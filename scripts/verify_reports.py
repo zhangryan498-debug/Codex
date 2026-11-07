@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""D&T 报告一键复算 + 质量门禁（roadmap 阶段 1.3「断言与幂等进 CI」的落地脚本）
+r"""D&T 报告一键复算 + 质量门禁（roadmap 阶段 1.3「断言与幂等进 CI」的落地脚本）
 
 一条命令跑完全部报告的可复算校验，任何一项不过即非零退出：
 
@@ -21,7 +21,9 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import hashlib
+import os
 import pathlib
 import re
 import subprocess
@@ -102,7 +104,20 @@ def sha16(path: pathlib.Path) -> str:
 
 
 def run(cmd: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=900)
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                          encoding="utf-8", env=env, timeout=900)
+
+
+def artifact_hashes() -> dict[str, str]:
+    """覆盖 docs 下全部报告与 JSON，包含目录外的项目进度汇报。"""
+    return {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((ROOT / "docs").rglob("*"))
+            if p.is_file() and p.suffix in {".md", ".json"}}
+
+
+def changed_artifacts(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
 
 
 def section(title: str) -> None:
@@ -190,7 +205,7 @@ def main() -> int:
 
     failures: list[str] = []
     print(f"项目根：{ROOT}")
-    print(f"校验时间：{run(['date', '+%Y-%m-%d %H:%M:%S']).stdout.strip()}")
+    print(f"校验时间：{datetime.now().astimezone().isoformat(timespec='seconds')}")
 
     # ---------------------------------------------------------------- 1 断言门禁
     section("1. 断言门禁：calc-*.py 全部 exit 0")
@@ -216,23 +231,23 @@ def main() -> int:
         section("2. 渲染幂等：render-*.py --apply 连跑两次，md sha256 须一致")
         renderers = sorted(REPORTS.glob("render-*.py"))
         for rp in renderers:
-            before = {p.name: sha16(p) for p in REPORTS.glob("*.md")}
+            before = artifact_hashes()
             r1 = run([sys.executable, "-u", str(rp), "--apply"])
             if r1.returncode != 0:
                 print(f"  ❌ {rp.name} 渲染失败 exit={r1.returncode}")
                 failures.append(f"[渲染] {rp.name} exit={r1.returncode}")
                 continue
-            mid = {p.name: sha16(p) for p in REPORTS.glob("*.md")}
+            mid = artifact_hashes()
             r2 = run([sys.executable, "-u", str(rp), "--apply"])
-            after = {p.name: sha16(p) for p in REPORTS.glob("*.md")}
-            changed = [k for k in after if mid.get(k) != after.get(k)]
+            after = artifact_hashes()
+            changed = changed_artifacts(mid, after)
             ok = r2.returncode == 0 and not changed
             print(f"  {'✅' if ok else '❌'} {rp.name}"
                   + (f"  非幂等文件：{changed}" if changed else ""))
             if not ok:
                 failures.append(f"[幂等] {rp.name} 变化文件 {changed}")
             # 渲染器若改动了本轮未提交的 md，提示核对
-            delta = [k for k in after if before.get(k) != after.get(k)]
+            delta = changed_artifacts(before, after)
             if delta:
                 print(f"      ⚠️ 本次渲染改写了：{delta}（应与 JSON 一致；若非预期请复核）")
 
