@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>D&amp;T 海报工作台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳到工作区</a>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="/" aria-label="D&amp;T 海报工作台首页">
+        <strong>D&amp;T</strong><span>海报工作台</span>
+      </a>
+      <nav class="nav" aria-label="工作区">
+        <button type="button" data-view="poster" aria-current="page"><span class="nav-icon image-icon" aria-hidden="true"></span>商品海报</button>
+        <button type="button" data-view="transcription"><span class="nav-icon waveform-icon" aria-hidden="true"></span>视频转写</button>
+        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"></span>岗位工具</button>
+        <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"></span>任务记录</button>
+        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"></span>模型设置</button>
+      </nav>
+      <div class="rail-footer">
+        <span class="nav-icon folder-icon" aria-hidden="true"></span><span>本机工作区</span>
+        <span id="profile-name"></span>
+      </div>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <header class="topbar">
+        <div class="page-heading"><h1 id="page-title">商品海报</h1><span class="mode" id="mode-badge" hidden></span></div>
+        <button type="button" class="text-button" id="top-settings">模型设置</button>
+      </header>
+      <div class="content">
+        <p id="session-status" class="notice" role="alert" hidden></p>
+        <section class="poster-grid" id="poster-view" aria-label="商品海报工作区">
+          <form id="poster-form" class="panel information">
+            <h2>商品信息</h2>
+            <div class="field">
+              <label for="site">站点</label>
+              <select id="site" name="site" required>
+                <option value="CN">抖音中国</option>
+                <option value="PH">菲律宾 TikTok Shop</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="product-title">商品名称</label>
+              <input id="product-title" name="title" required autocomplete="off" maxlength="46" placeholder="输入商品名称">
+            </div>
+            <div class="field">
+              <label for="product-facts">商品事实</label>
+              <textarea id="product-facts" name="facts" required maxlength="2000" rows="4" placeholder="填写你确认的大小、材料或特点"></textarea>
+              <small>请输入可核实的信息。海报文案生成前会使用这些事实。</small>
+            </div>
+            <div class="field">
+              <label for="confirmed-poster-title">已确认的海报标题（选填）</label>
+              <textarea id="confirmed-poster-title" rows="2"></textarea>
+              <label for="confirmed-poster-subtitle">已确认的海报副标题（选填）</label>
+              <textarea id="confirmed-poster-subtitle" rows="2"></textarea>
+              <small>两项都填写时原样使用。都留空时保存为待提炼，直至有真实 Skill 执行入口。</small>
+              <label for="poster-product-ref">商品编号（使用本任务排版计划时填写）</label>
+              <input id="poster-product-ref" type="text" maxlength="64" autocomplete="off">
+              <small>验收新商品海报时，请填写新商品编号、上传本机原图并留下两条已核实的短事实，已确认标题和副标题留空。</small>
+              <small>填写商品编号后，先保存原图与文案，提交并核对排版计划才会渲染。</small>
+            </div>
+            <div class="field">
+              <label for="product-file">商品原图</label>
+              <input id="product-file" type="file" name="image" accept="image/png,image/jpeg,.png,.jpg,.jpeg">
+              <small id="source-note">选择本机 PNG 或 JPG 商品图片。</small>
+            </div>
+            <div class="field">
+              <label class="combined-detail-option"><input type="checkbox" id="poster-combined-detail" autocomplete="off" aria-describedby="poster-combined-scope"> 同时做主图和商品详情页</label>
+              <small id="poster-combined-scope">抖音中国可选做商品详情页。新建时只做海报就不用勾选。</small>
+              <div id="poster-combined-note" hidden>
+                <h3>做商品详情页还需要这些信息</h3>
+                <p>这些信息用来写商品详情页。照片不一定能看出尺寸、材质或怎么用，我们不会替你猜。能说明多项的照片可以重复选，已上传的图片不用重传。</p>
+                <small>每项写一句你确认的话，再选一张能说明它的照片。每张 PNG 或 JPG 不超过 4 MiB。可以先保存任务，晚点再补。</small>
+              </div>
+              <section id="poster-combined-fields" class="combined-detail-fields" aria-label="商品详情页信息" hidden></section>
+              <p id="poster-combined-missing" class="muted" role="status" hidden></p>
+            </div>
+            <div class="sample-actions" aria-label="模拟样例">
+              <button class="button outline" type="button" data-fixture="CN" disabled>载入中国模拟样例</button>
+              <button class="button outline" type="button" data-fixture="PH" disabled>载入菲律宾模拟样例</button>
+            </div>
+            <p id="poster-status" class="notice" role="status" hidden></p>
+            <div class="form-bottom model-access-actions">
+              <button type="button" class="button outline" id="poster-form-model-access">接入我的模型</button>
+              <button type="submit" class="button primary" id="make-poster" disabled>生成海报</button>
+            </div>
+          </form>
+          <section class="panel result" aria-label="结果预览">
+            <div class="panel-heading">
+              <h2>结果预览</h2>
+              <span class="muted" id="local-result-status" hidden>已保存到本机</span>
+            </div>
+            <div id="task-summary" class="task-summary" aria-live="polite" hidden>
+              <strong id="result-name"></strong><span id="result-state"></span>
+              <p id="result-message" hidden></p>
+              <p id="result-usage" hidden></p>
+            </div>
+              <section id="poster-agent-panel" class="card" hidden aria-label="客户交互会话">
+                <button type="button" id="poster-agent-start" class="button outline">开始本机交互模拟</button>
+                <p id="poster-agent-status" class="muted" role="status"></p>
+              </section>
+            <section id="poster-token-plan-status" class="field" hidden>
+              <h3>连接模型</h3>
+              <p id="poster-token-plan-detail" class="muted" role="status"></p>
+              <p id="poster-token-plan-new-scope" class="muted" hidden>海报采用本机上传原图和本地排版，提供 720×880 PNG 及可编辑 PSD。</p>
+              <p id="poster-task-detail-summary" class="muted" role="status" hidden></p>
+              <details id="poster-task-detail-edit" hidden>
+                <summary>补充商品信息</summary>
+                <form id="poster-task-detail-form" class="field">
+                  <h4>做商品详情页还需要这些信息</h4>
+                  <p>这些信息用来写商品详情页。照片不一定能看出尺寸、材质或怎么用，我们不会替你猜。能说明多项的照片可以重复选，已上传的图片不用重传。</p>
+                  <small>每项写一句你确认的话，再选一张能说明它的照片。可以先保存，晚点再补。</small>
+                  <section id="poster-task-detail-fields" class="combined-detail-fields" aria-label="商品详情页信息"></section>
+                  <p id="poster-task-detail-error" class="notice" role="status" hidden></p>
+                  <button type="submit" id="poster-task-detail-save" class="button outline">保存商品信息</button>
+                </form>
+              </details>
+              <div id="poster-token-plan-launch" hidden>
+                <p id="poster-token-plan-new-notice" hidden>请本人在本机确认窗选择自己的模型并发起会话。云端读取会话所需的商品事实、工具定义、版本标识和回执摘要。本机处理商品图和成品文件。</p>
+                <div id="poster-token-plan-old-notice">
+                <p>请本人在本机确认窗中选择自己的模型并输入个人 Key。此次核对使用已审 BAVA 稿件，模型在同一会话中选择卖点 Skill 和商城 Agent。</p>
+                <p>会向所选服务发送用于本次会话的文本及工具结果。原图、海报 PNG、PSD 和其他文件留在本机。</p>
+                </div>
+                <button type="button" class="button primary" id="poster-token-plan-start">接入我的模型</button>
+              </div>
+              <p id="poster-token-plan-error" class="notice" role="status" hidden></p>
+              <button type="button" class="button outline" id="poster-token-plan-receipt" hidden>查看商城同版收件</button>
+            </section>
+            <section id="poster-copy-panel" class="field" hidden>
+              <button type="button" id="poster-copy-run" class="button outline">提炼卖点</button>
+              <p id="poster-copy-status" role="status" class="notice" hidden></p>
+            </section>
+            <section id="planned-panel" class="field" hidden>
+              <h3>本任务排版与审校</h3>
+              <div id="planned-manual-input">
+              <label for="planned-submission">排版计划（JSON）</label>
+              <textarea id="planned-submission" rows="10"></textarea>
+              <button id="planned-save" class="button outline" type="button">保存排版计划</button>
+              </div>
+              <fieldset id="planned-approval" hidden>
+                <legend>审校已保存的计划</legend>
+                <p id="planned-customer-review" hidden>请核对商品原图与卖点是否一致，以及计划中的图层、位置和尺寸。渲染后可在下方检查成品。</p>
+                <p id="planned-reviewed-copy" hidden></p>
+                <pre id="planned-summary"></pre>
+                <label><input type="checkbox" id="planned-check-copy">已核对首屏卖点和文案</label>
+                <label><input type="checkbox" id="planned-check-asset">已核对本任务原图与商品编号</label>
+                <label><input type="checkbox" id="planned-check-layout">已核对计划的层、位置和尺寸</label>
+                <button id="planned-render" class="button primary" type="button">确认审校并渲染</button>
+              </fieldset>
+              <p id="planned-status" class="notice" role="status" hidden></p>
+            </section>
+            <div id="preview-area" class="preview-area">
+              <div class="empty" id="preview-empty">
+                <span class="preview-icon image-icon" aria-hidden="true"></span>
+                <p id="preview-empty-text">提交商品信息后在这里查看海报</p>
+              </div>
+              <img id="poster-preview" alt="" hidden>
+            </div>
+            <div id="output-tools" class="output-tools" hidden>
+              <div class="version-picker">
+                <label for="version-select">版本</label>
+                <select id="version-select"></select>
+              </div>
+              <div class="result-actions">
+                <a id="download-png" class="button outline">下载 PNG</a>
+                <a id="download-psd" class="button outline">下载 PSD</a>
+                <a id="download-review" class="button neutral" target="_blank" rel="noopener">编号图</a>
+                <button id="edit-toggle" type="button" class="button neutral" aria-controls="edit-form" aria-expanded="false">修改文字</button>
+              </div>
+              <p id="revision-status" class="notice" role="status" hidden></p>
+            </div>
+            <form id="edit-form" class="edit-form" hidden>
+              <div class="field">
+                <label for="element-select">元素编号</label>
+                <select id="element-select" required></select>
+              </div>
+              <div class="field">
+                <label for="element-text" id="element-value-label">新文字</label>
+                <textarea id="element-text" rows="2" required aria-describedby="element-text-help"></textarea>
+                <small id="element-text-help"></small>
+              </div>
+              <label id="planned-edit-review-label" hidden><input type="checkbox" id="planned-edit-reviewed">已核对当前版这一个编号的修改</label>
+              <div class="edit-actions">
+                <button type="submit" id="edit-submit" class="button primary">保存为新版</button>
+                <button type="button" id="edit-cancel" class="button neutral">取消</button>
+              </div>
+            </form>
+          </section>
+        </section>
+        <section class="poster-grid" id="transcription-view" aria-label="视频转写工作区" hidden>
+          <form id="transcription-form" class="panel information">
+            <h2>转写设置</h2>
+            <div class="field">
+              <label for="transcription-site">站点</label>
+              <select id="transcription-site" required>
+                <option value="CN">抖音中国</option>
+                <option value="PH">菲律宾 TikTok Shop</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="transcription-language">音频语言</label>
+              <select id="transcription-language" required></select>
+            </div>
+            <div class="field">
+              <label for="transcription-media">本地视频或音频</label>
+              <input id="transcription-media" type="file" accept=".wav,.mp4,.mov,.m4a" required aria-describedby="transcription-limit">
+              <small id="transcription-limit"></small>
+            </div>
+            <p id="transcription-form-status" class="notice" role="status" hidden></p>
+            <div class="form-bottom"><button id="transcription-submit" class="button primary" type="submit" disabled>开始转写</button></div>
+          </form>
+          <section class="panel result" aria-labelledby="transcription-result-heading">
+            <div class="panel-heading"><h2 id="transcription-result-heading">转写结果</h2></div>
+            <div id="transcription-result" class="workflow-result" role="region" aria-labelledby="transcription-result-heading"></div>
+          </section>
+        </section>
+        <section class="poster-grid" id="role-view" aria-label="岗位工具工作区" hidden>
+          <form id="role-form" class="panel information">
+            <h2>任务输入</h2>
+            <p class="muted execution-note">素材和岗位任务在本机处理。选择生成字幕时使用本机语音模型。</p>
+            <div class="field">
+              <label for="role-site">站点</label>
+              <select id="role-site" required>
+                <option value="CN">抖音中国</option>
+                <option value="PH">菲律宾 TikTok Shop</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="role-tool">岗位工具</label>
+              <select id="role-tool" required aria-describedby="role-description role-scope"></select>
+              <small id="role-description"></small>
+              <small id="role-scope" hidden></small>
+            </div>
+            <div class="field" id="role-input-field">
+              <label for="role-input">任务材料（JSON）</label>
+              <textarea id="role-input" rows="9" required spellcheck="false" aria-describedby="role-input-help"></textarea>
+              <small id="role-input-help">提交一个 JSON 对象。</small>
+              <button id="role-example" type="button" class="button outline" hidden>填入示例</button>
+            </div>
+            <fieldset id="main-image-input" class="field" hidden disabled>
+              <legend>主图材料</legend>
+              <label for="main-image-product">合成商品编号</label>
+              <input id="main-image-product" type="text" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" aria-describedby="main-image-id-help">
+              <small id="main-image-id-help">编号用英文字母或数字开头，可含点、下划线或连字符。</small>
+              <small id="main-image-file-help"></small>
+              <small id="main-image-market" hidden>菲律宾文案请使用英文，币种为 PHP。未提交价格和尺寸资料时保留待核。</small>
+              <label for="main-image-extra-edge">附加方图边长（选填）</label>
+              <input id="main-image-extra-edge" type="number" min="720" max="1599" step="1" aria-describedby="main-image-extra-help">
+              <label for="main-image-extra-ref">附加规格来源编号（填写边长时必填）</label>
+              <input id="main-image-extra-ref" type="text" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" aria-describedby="main-image-extra-help">
+              <small id="main-image-extra-help">默认仍导出 1600 × 1600。附加规格另存入同一源文件包；请填写本次需求单或规格记录的编号。</small>
+              <div id="main-image-cards"></div>
+            </fieldset>
+            <fieldset id="long-detail-input" class="field" hidden disabled>
+              <legend>长商详材料</legend>
+              <div id="long-detail-fields"></div>
+            </fieldset>
+            <div class="field" id="role-media-field" hidden>
+              <label for="role-media">本地视频素材</label>
+              <input id="role-media" type="file" accept=".mp4,video/mp4" multiple aria-describedby="role-media-limit" disabled>
+              <small id="role-media-limit"></small>
+            </div>
+            <p id="role-form-status" class="notice" role="status" hidden></p>
+            <div class="form-bottom"><button id="role-submit" class="button primary" type="submit" disabled>运行岗位工具</button></div>
+          </form>
+          <section class="panel result" aria-labelledby="role-result-heading">
+            <div class="panel-heading"><h2 id="role-result-heading">岗位结果</h2></div>
+            <div id="role-result" class="workflow-result" role="region" aria-labelledby="role-result-heading"></div>
+          </section>
+        </section>
+        <section class="panel secondary" id="tasks-view" aria-labelledby="task-heading" hidden>
+          <div class="panel-heading">
+            <h2 id="task-heading">本机任务</h2>
+            <button class="button neutral" id="refresh-tasks" type="button">刷新</button>
+          </div>
+          <p id="task-list-status" class="notice" role="status" hidden></p>
+          <p id="task-list-empty" class="muted" hidden>还没有任务。完成的结果会保存在此工作区。</p>
+          <div id="task-table-wrap" class="table-wrap" hidden>
+            <table>
+              <thead><tr><th scope="col">任务</th><th scope="col">类型</th><th scope="col">站点</th><th scope="col">状态</th><th scope="col">更新时间</th><th scope="col">操作</th></tr></thead>
+              <tbody id="task-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel secondary settings" id="settings-view" aria-labelledby="settings-heading" hidden>
+          <div class="panel-heading"><h2 id="settings-heading">模型连接</h2></div>
+          <form id="settings-form">
+            <div class="field">
+              <label for="model-mode">运行方式</label>
+              <select id="model-mode">
+                <option value="demo">模拟演示</option>
+                <option value="ollama">Ollama</option>
+                <option value="openai_compatible">自带云端模型</option>
+              </select>
+              <small id="mode-note">模拟演示不发出模型请求。</small>
+            </div>
+            <div id="model-fields" hidden>
+              <div class="field">
+                <label for="model-base">服务地址</label>
+                <input id="model-base" type="url" autocomplete="off" maxlength="300" placeholder="http://127.0.0.1:11434" aria-describedby="mode-note">
+              </div>
+              <div class="field">
+                <label for="model-name">模型名称</label>
+                <input id="model-name" autocomplete="off" maxlength="128" placeholder="输入服务中已安装的模型">
+              </div>
+              <div class="field">
+                <label for="model-key">访问密钥（可选）</label>
+                <input type="password" id="model-key" autocomplete="new-password" maxlength="4096" aria-describedby="key-note">
+                <small id="key-note"></small>
+              </div>
+              <label class="checkbox" id="forget-control" hidden><input type="checkbox" id="forget-key">清除已保存的密钥</label>
+            </div>
+            <div class="settings-actions">
+              <button type="submit" id="save-settings" class="button primary" disabled>保存设置</button>
+              <button type="button" id="test-connection" class="button outline" disabled>测试已保存的连接</button>
+            </div>
+            <p class="muted">设置和密钥保存在本机。云端连接测试会先提示本次发送的内容和可能的费用。</p>
+            <p id="settings-status" class="notice" role="status" hidden></p>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="cloud-consent-dialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-detail cloud-consent-target cloud-consent-cost">
+    <form method="dialog">
+      <h2 id="cloud-consent-title"></h2>
+      <p id="cloud-consent-detail"></p>
+      <p id="cloud-consent-target"></p>
+      <p id="cloud-consent-cost">本次会发出一次请求，模型服务商可能依账户套餐收费。</p>
+      <div class="consent-actions">
+        <button type="submit" value="cancel" class="button neutral" autofocus>取消</button>
+        <button type="submit" value="confirm" class="button primary" id="cloud-consent-confirm"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="model-access-dialog" aria-labelledby="model-access-title">
+    <form method="dialog" class="field">
+      <h2 id="model-access-title">连接模型</h2>
+      <label for="model-access-provider">模型服务</label>
+      <select id="model-access-provider"><option>阿里云百炼 · Token Plan</option></select>
+      <p class="muted">打开这个窗口不需要先填商品详情页信息。你可以在本机连接窗选自己的模型和填写凭据。</p>
+      <p id="model-access-reason" class="notice" role="status"></p>
+      <div class="form-bottom model-access-actions">
+        <button type="button" class="button primary" id="model-access-next"></button>
+        <button type="submit" class="button outline">关闭</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

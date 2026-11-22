@@ -41,3 +41,15 @@ echo "TIKHUB_TOKEN=<你的 token>" > data-pipeline/.env
    ```
 
 4. 采集脚本自带**连续失败熔断**（同端点连错 8 次即停），避免参数契约错时空烧额度。
+
+## Codex 补充（2026-11-08）
+
+Just One 的新调用使用本机 JUSTONE_API_TOKEN（环境变量或受保护本地 .env）；包内不保存值。FastMoss MCP 的 OAuth 由 Codex 管理，与 CLI 独立，不能复制令牌到项目。TIKHUB_OPENAPI_SPEC 指定计费扫描的 OpenAPI 文件。DT_JD_SOURCE 指定补回的历史 JD 生成器目录。所有历史计费和政策结论需重新验证。
+
+## FastMoss OpenAPI（2026-11-15）
+
+REST API 使用 FastMoss 开发者中心 API Key 管理页的 `client_secret`。运行 `scripts/fastmoss_openapi.ps1 -Configure` 后，密钥由当前 Windows 用户的 DPAPI 加密并存于 `%LOCALAPPDATA%\DandT\fastmoss-openapi.dpapi`。换 Windows 用户或机器时重新配置。调用通过 HTTPS Bearer 鉴权，配置和计费独立于 MCP／CLI。参数及命令见[迁移运行说明](../docs/Codex迁移运行说明.md#fastmoss-openapi)。
+
+## 本地语音（2026-11-09）
+
+Large-v3-turbo 使用项目 `.venv`、固定公开模型缓存和 NVIDIA 官方运行库，无需 API 密钥。执行 `scripts/transcribe_local_video.py`，由进程内DLL加载助手补齐CUDA依赖；不修改系统PATH/驱动。安装、离线调用、来源与验收边界见 `docs/本地语音GPU运行说明.md`。首次下载联网，后续转写素材留本机。
