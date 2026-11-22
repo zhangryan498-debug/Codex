@@ -2,8 +2,8 @@
 
 const el = (id) => document.getElementById(id);
 const sites = { CN: "抖音中国", PH: "菲律宾 TikTok Shop" };
-const viewLabels = { poster: "商品海报", transcription: "视频转写", role: "岗位工具",
-  tasks: "任务记录", settings: "模型设置" };
+const viewLabels = { home: "首页", poster: "商品任务", video: "视频任务", transcription: "视频转写",
+  role: "岗位工具", tasks: "任务记录", models: "模型连接", settings: "设置" };
 const cloudMode = "openai_compatible";
 const mebibyte = 1024 * 1024;
 const defaultRoleMediaBytes = 24 * mebibyte;
@@ -37,7 +37,7 @@ const workflows = {
 };
 const context = {
   session: null, jobs: [], task: null, version: null, followLatest: true, fixture: null,
-  page: "poster", pollId: 0, pollFailures: 0, settingsDirty: false, isEditing: false,
+  page: "home", pollId: 0, pollFailures: 0, settingsDirty: false, isEditing: false,
   submitting: false, editing: false, saving: false, testing: false, tokenPlanStarting: null
 };
 
@@ -86,7 +86,7 @@ function usageNotice(mode, runtime) {
 function updateModeBadge() {
   const badge = el("mode-badge");
   const local = { transcription: "本机转写", role: "本机岗位工具" }[context.page];
-  const label = local || modeLabels[context.session?.settings?.mode];
+  const label = context.session?.model_workspace_preview ? "本机预览" : local || modeLabels[context.session?.settings?.mode];
   badge.hidden = !label;
   badge.textContent = label || "";
 }
@@ -101,9 +101,13 @@ function setPage(view, moveFocus = false) {
   }
   el("page-title").textContent = viewLabels[view];
   updateModeBadge();
-  el("top-settings").hidden = view === "settings";
+  el("top-settings").hidden = view === "models";
   if (view === "tasks") refreshTasks();
-  if (moveFocus) el("workspace").focus({ preventScroll: true });
+  if (moveFocus) {
+    window.scrollTo(0, 0);
+    el("workspace").focus({ preventScroll: true });
+  }
+  document.dispatchEvent(new CustomEvent("dt-view", {detail: view}));
 }
 
 function settingsMode() {
@@ -187,7 +191,7 @@ function showSource() {
   const file = el("product-file").files[0];
   el("source-note").textContent = selectedFixture() ?
     ("正在使用" + sites[context.fixture] + "授权模拟素材。此任务在本机演示，不发出模型请求。") :
-    file ? ("选中的本机文件：" + file.name) : "选择本机 PNG 或 JPG 商品图片。";
+    file ? ("选中的本机文件：" + file.name) : "选择一张本机 PNG 或 JPG，最大 4 MiB。";
 }
 
 function loadFixture(site) {
@@ -294,6 +298,7 @@ async function refreshTasks() {
     if (Array.isArray(body.tasks)) body.tasks.forEach(storeTask);
     renderTaskList();
     notice("task-list-status");
+    document.dispatchEvent(new Event("dt-tasks"));
     return true;
   } catch (error) {
     notice("task-list-status", error.message, true);
@@ -1320,6 +1325,8 @@ async function saveTaskDetail(event) {
 
 function showTokenPlan(task) {
   const status = task?.token_plan_acceptance;
+  const isPreview = context.session?.model_workspace_preview === true;
+  if (isPreview) el("poster-token-plan-start").textContent = "用所选模型开始本机预检";
   el("poster-token-plan-status").hidden = !task;
   showTaskDetail(task);
   if (!status) {
@@ -1384,15 +1391,15 @@ function showTokenPlan(task) {
     interrupted: "工作台已关闭，会话已终止。",
   };
   let detail = descriptions[status.state] ?? descriptions.disabled;
-  if (status.state === "completed" && status.proof_scope === "http_simulation") {
+  if (status.state === "completed" && ["local_model_simulation", "http_simulation"].includes(status.proof_scope)) {
     detail = "本机模型替身通过工具回合与同版取件。真人点验尚无结果。";
   } else if (status.state === "blocked" && messages[status.reason]) {
     detail = messages[status.reason];
   }
   el("poster-token-plan-detail").textContent = combined && status.state === "ready_for_customer" && !status.detail.ready ? "" : hint + detail;
-  el("poster-token-plan-launch").hidden = false;
-  el("poster-token-plan-new-notice").hidden = !isNewPoster || !canOpenModelForTask(status);
-  el("poster-token-plan-old-notice").hidden = isNewPoster || !canOpenModelForTask(status);
+  el("poster-token-plan-launch").hidden = isPreview && ["completed", "starting", "drafting", "waiting_for_review", "receiving"].includes(status.state);
+  el("poster-token-plan-new-notice").hidden = isPreview || !isNewPoster || !canOpenModelForTask(status);
+  el("poster-token-plan-old-notice").hidden = isPreview || isNewPoster || !canOpenModelForTask(status);
   el("poster-token-plan-start").disabled = Boolean(context.tokenPlanStarting || context.detailSaving);
   el("poster-token-plan-receipt").hidden = status.state !== "completed" ||
     !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
@@ -1450,6 +1457,7 @@ function showModelAccess(task) {
 async function startTokenPlan(event) {
   const task = context.task;
   if (!event.isTrusted || context.tokenPlanStarting || context.detailSaving) return;
+  if (context.session?.model_workspace_preview && window.DTWorkspace && !window.DTWorkspace.canStart(task)) return;
   if (!task) {
     showModelAccess(null);
     return;
@@ -1463,7 +1471,11 @@ async function startTokenPlan(event) {
     if (context.task?.id !== task.id || latest?.id !== task.id) return;
     adoptTask(latest);
     if (!canOpenModelForTask(latest.token_plan_acceptance)) {
-      showModelAccess(latest);
+      if (context.session?.model_workspace_preview) {
+        notice("poster-token-plan-error", modelAccessReason(latest), true);
+        const edit = el("poster-task-detail-edit");
+        if (!edit.hidden) edit.open = true;
+      } else showModelAccess(latest);
       return;
     }
     const body = await request(endpoint + "/token-plan-foreground", {start: true});
@@ -1669,6 +1681,7 @@ function adoptTask(task, reset = false) {
   storeTask(task);
   renderResult();
   if (context.page === "tasks") renderTaskList();
+  document.dispatchEvent(new Event("dt-task"));
 }
 
 function stopPolling() {
@@ -1723,6 +1736,7 @@ function updatePosterControl() {
 async function makePoster(event) {
   event.preventDefault();
   if (context.submitting || !context.session) return;
+  if (context.session.model_workspace_preview && window.DTWorkspace && !window.DTWorkspace.canSave()) return;
   const site = el("site").value;
   const title = el("product-title").value.trim();
   const facts = el("product-facts").value.trim();
@@ -1770,6 +1784,7 @@ async function makePoster(event) {
     if (detail) data.detail = await encodeDetailEvidence(detail);
     const body = await request(fixture ? "/api/tasks" : "/api/tasks/poster", data);
     adoptTask(body.task, true);
+    if (context.session?.model_workspace_preview) document.dispatchEvent(new Event("dt-saved-product"));
     notice("poster-status");
     context.pollFailures = 0;
     pollTask(body.task.id);
@@ -1929,6 +1944,8 @@ async function initialize() {
   try {
     const body = await request("/api/session");
     context.session = body;
+    document.dispatchEvent(new Event("dt-session"));
+    updateModeBadge();
     el("profile-name").textContent = typeof body.profile === "string" ? body.profile : "";
     setSettings(body.settings);
     for (const button of document.querySelectorAll("button[data-fixture]")) {
@@ -1943,6 +1960,7 @@ async function initialize() {
       const latestByPage = new Map();
       for (const task of context.jobs) {
         const page = pageForTask(task);
+        if (page === "poster" && body.model_workspace_preview) continue;
         const current = latestByPage.get(page);
         if (!current || (page === "poster" && cancelledBeforeModel(current) && !cancelledBeforeModel(task))) {
           latestByPage.set(page, task);
@@ -1959,7 +1977,7 @@ async function initialize() {
 }
 
 for (const item of document.querySelectorAll("button[data-view]")) item.addEventListener("click", () => setPage(item.dataset.view, true));
-el("top-settings").addEventListener("click", () => setPage("settings", true));
+el("top-settings").addEventListener("click", () => setPage("models", true));
 el("refresh-tasks").addEventListener("click", refreshTasks);
 for (const button of document.querySelectorAll("button[data-fixture]")) {
   button.addEventListener("click", () => loadFixture(button.dataset.fixture));
@@ -2031,7 +2049,10 @@ el("edit-form").addEventListener("submit", makeRevision);
 el("poster-copy-run").addEventListener("click", startPosterCopy);
 el("poster-agent-start").addEventListener("click", startCustomerAgent);
 el("poster-form-model-access")?.addEventListener("click", (event) => {
-  if (event.isTrusted) showModelAccess(null);
+  if (event.isTrusted) {
+    if (context.session?.model_workspace_preview && window.DTWorkspace) window.DTWorkspace.openModels("poster");
+    else showModelAccess(null);
+  }
 });
 el("poster-token-plan-start").addEventListener("click", startTokenPlan);
 el("poster-token-plan-receipt").addEventListener("click", openTokenPlanReceipt);

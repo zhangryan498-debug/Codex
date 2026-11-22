@@ -49,6 +49,7 @@ class NewPosterSession(ForegroundSession):
         self.captured_detail = task.get("foreground_detail")
         self.selectors = None
         self.visual_outputs = None
+        self.demo_model_id = None
         self.order = (SELL,LAYOUT,DETAIL,SHOP) if self.captured_detail is not None else (SELL,LAYOUT,SHOP)
         self.tool_turns = len(self.order)
 
@@ -56,6 +57,8 @@ class NewPosterSession(ForegroundSession):
         data = {**self.binding,"product":self.product,"facts":self.facts}
         if self.captured_detail is not None:
             data["detail_facts"] = foreground_detail_outputs.model_evidence(self.captured_detail)["facts"]
+        if self.demo_model_id is not None:
+            data["local_demo_model"] = self.demo_model_id
         return data
 
     def mall_options(self):

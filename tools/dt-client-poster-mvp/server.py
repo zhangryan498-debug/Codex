@@ -1,6 +1,7 @@
 """Local D&T workbench. No shared profiles or ambient model credentials."""
 
 import argparse
+import sys
 import base64
 import binascii
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +38,7 @@ import foreground_agent_bridge
 import fresh_poster_agent_bridge
 import foreground_detail_outputs
 import foreground_mall_combo
+from prototype_models import AUTHORIZED_MOCKS, ModelWorkspace, WorkspaceError
 from fresh_poster_contract import SCOPE as FRESH_FOREGROUND
 import mall_agent_worker
 from profile_paths import resolve_profile, verify_profile_path
@@ -192,6 +194,8 @@ NAMED_WORKER_FILES = {
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{8,100}")
 TASK_PATH = re.compile(r"/api/tasks/([0-9a-f]{32})(?:/(revise|versions/([1-9][0-9]*)/(png|psd|review)))?")
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                "/workspace-design.js": ("workspace-design.js", "application/javascript; charset=utf-8"),
+                "/workspace-design.css": ("workspace-design.css", "text/css; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8")}
 
 class APIError(Exception):
@@ -334,6 +338,8 @@ class Workbench:
             raise ValueError("Copy substitution requires a dedicated test profile.")
         self.test_copy_executor = test_copy_executor
         self.root = profile
+        self.model_workspace = (ModelWorkspace(profile) if self.fresh_fixture_profile
+                                and profile.name.startswith("bava-tokenplan-new-test-design") else None)
         self.project = project
         self.engine = engine
         self.node = node
@@ -454,11 +460,15 @@ class Workbench:
         return poster_copy_executor.CLOUD
 
     def settings(self):
+        if self.model_workspace is not None:
+            return {"connection": validate_config({"mode": "demo"})}
         if self.settings_file.exists():
             return read_json(self.settings_file)
         return {"connection": validate_config({"mode": "demo"})}
 
     def save_settings(self, payload):
+        if self.model_workspace is not None:
+            raise APIError(409,"prototype_local_only","本机预览请在「模型连接」使用演示凭据。")
         connection = validate_config(payload)
         key = payload.get("key")
         if key is not None and not isinstance(key, str):
@@ -481,6 +491,8 @@ class Workbench:
             return public_model(result)
 
     def connection(self, settings):
+        if self.model_workspace is not None:
+            raise APIError(409,"prototype_local_only","本机预览只用本机替身。")
         config = settings["connection"]
         require_fixed_backend_route(config)
         key = None
@@ -495,6 +507,7 @@ class Workbench:
         return {"profile": self.root.name, "settings": public_model(saved), "copy_limits": public_limits(),
                 "poster_copy_capability": self.poster_copy_scope(saved),
                 "poster_agent_fixture": self.agent_fixture is not None,
+                "model_workspace_preview": self.model_workspace is not None,
                 "transcription": {"max_upload_bytes": MAX_UPLOAD_BYTES, "languages": LANGUAGES},
                 "role_tools": [tool for tool, _ in self.role_tools.values()],
                 "main_images": {"sites": list(PLATFORMS), "slots": list(main_images.SLOTS),
@@ -3059,7 +3072,10 @@ class Workbench:
                 )
                 message = "已原样使用确认文案并保存 PNG 和分层 PSD。当前为本地模板预览，正式设计与商品一致性待核。"
             else:
-                config, key = self.connection(settings)
+                if self.model_workspace is not None and task["source"].get("kind") == "synthetic_fixture":
+                    config, key = validate_config({"mode": "demo"}), None
+                else:
+                    config, key = self.connection(settings)
                 result, run_details = run_poster_workflow(
                     project=self.project, profile=self.root, task_dir=task_dir, task=task,
                     config=config, key=key, draft=draft_copy, accept=render_accepted_copy,
@@ -3100,11 +3116,26 @@ class Workbench:
                 if status and status.get("detail") and not status["detail"]["ready"]:
                     raise APIError(409,"visual_material_missing","请补齐页面列出的商详事实和图片，再发起模型。")
                 raise APIError(409,"foreground_task_not_available","请核对本任务的本机原图、已核事实、商品编号和当前状态。")
+            selection = None
+            if self.model_workspace is not None:
+                if status["flow"] != "new_poster":
+                    raise APIError(409,"prototype_new_task_only","此预览请使用新本机商品任务。")
+                selection = self.model_workspace.chosen("language")
+                if (not selection or selection.get("runnable") is not True
+                        or not isinstance(selection.get("model_id"), str)
+                        or selection["model_id"] not in AUTHORIZED_MOCKS.get(selection.get("provider"), ())):
+                    raise APIError(409,"model_language_required","请在模型连接分配支持工具调用的本机演示语言模型。")
             session = uuid4().hex
             if status["flow"] == "new_poster":
                 runner = fresh_poster_agent_bridge.NewPosterSession(self,task,session,atomic_write)
+                if selection:
+                    runner.local_demo_only = True
+                    runner.demo_model_id = selection["model_id"]
+                    runner.record["model_assignment"] = {
+                        key:selection[key] for key in ("account_id","model_id","provider","plan")}
                 state, scope = "drafting", FRESH_FOREGROUND
-                message = "等待本人在本机确认窗发起。新商品原图留在本机。"
+                message = ("正在使用所选本机演示模型。商品原图留在本机。" if selection
+                           else "等待本人在本机确认窗发起。新商品原图留在本机。")
             else:
                 _, _, snapshot = self.verified_poster_delivery_source("CN",ident,1,reviewed=True)
                 runner = foreground_agent_bridge.ForegroundSession(self,task,session,atomic_write,snapshot)
@@ -3472,6 +3503,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes((APP / "web" / file).read_bytes(), mime)
         elif path == "/api/session":
             self.as_json(self.app.session())
+        elif path == "/api/model-workspace" and self.app.model_workspace is not None:
+            self.as_json(self.app.model_workspace.snapshot())
         elif path == "/api/tasks":
             with self.app.gate:
                 tasks = sorted(self.app.store.values(), key=lambda task: task["created_at"], reverse=True)
@@ -3530,12 +3563,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.fresh_foreground and (path=="/api/tasks/poster"
                 or re.fullmatch(r"/api/tasks/[0-9a-f]{32}/detail-evidence",path)):
             limit = MAX_FOREGROUND_VISUAL_BODY
+        workspace = re.fullmatch(r"/api/model-workspace/(connect|assign|manual|remove)", path)
+        if workspace and self.app.model_workspace is not None:
+            if self.headers.get("Origin") != "http://" + self.headers.get("Host",""):
+                raise APIError(403,"model_workspace_origin","请在本机模型连接页面操作。")
+            try:
+                result = self.app.model_workspace.change(workspace[1],self.payload(8192))
+            except WorkspaceError as error:
+                raise APIError(400,error.code,error.message) from None
+            self.as_json(result)
+            return
         foreground = re.fullmatch(r"/api/tasks/([0-9a-f]{32})/token-plan-foreground", path)
         if foreground:
             if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
                 raise APIError(403,"foreground_origin_required","请从本机工作台任务页本人发起。")
             self.as_json({"task":self.app.start_token_plan_foreground(foreground[1],self.payload(64))},202)
             return
+        if self.app.model_workspace is not None and (path in {"/api/settings", "/api/model/test"}
+                or re.fullmatch(r"/api/tasks/[0-9a-f]{32}/(agent-session|execute-copy)", path)):
+            raise APIError(403,"preview_model_path_blocked","此预览仅通过已配置的本机模型替身运行商品会话。")
         payload = self.payload(limit)
         if path == "/api/settings":
             self.as_json({"settings": self.app.save_settings(payload)})
@@ -3588,12 +3634,21 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
     project = option.project.resolve(strict=True)
     engine = option.engine.resolve(strict=True)
     root = resolve_profile(option.profile)
+    if not option.foreground_token_plan or not root.name.startswith("bava-tokenplan-new-test-design-"):
+        parser.error("This checkout is the local model preview. Use --foreground-token-plan and a bava-tokenplan-new-test-design- profile.")
     root.mkdir(parents=True, exist_ok=True)
     with profile_lock(root):
         verify_profile_path(root)
         app = Workbench(root, project, engine, option.node, poster_copy_runner=poster_copy_runner,
                         poster_copy_kind=poster_copy_kind, cloud_fixture=cloud_fixture, agent_fixture=agent_fixture,
                         agent_role_fixture=agent_role_fixture, foreground_token_plan=option.foreground_token_plan)
+        if app.model_workspace is not None:
+            def loopback_only(event, args):
+                if event == "socket.getaddrinfo" and args[0] not in (None, "localhost", "127.0.0.1", "::1"):
+                    raise PermissionError("Workstation preview allows only loopback network access.")
+                if event == "socket.connect" and (not isinstance(args[1], tuple) or args[1][0] not in ("127.0.0.1", "::1")):
+                    raise PermissionError("Workstation preview allows only loopback network access.")
+            sys.addaudithook(loopback_only)
         try:
             with ThreadingHTTPServer(("127.0.0.1", option.port), Handler) as svr:
                 svr.workbench = app

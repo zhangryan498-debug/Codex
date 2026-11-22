@@ -6,12 +6,12 @@ if not defined DT_POSTER_PYTHON set "DT_POSTER_PYTHON=%DT_POSTER_PROJECT%\.venv\
 if not defined DT_POSTER_ENGINE set "DT_POSTER_ENGINE=%DT_POSTER_PROJECT%\tools\psd-engine\engine.cjs"
 if not defined DT_POSTER_NODE set "DT_POSTER_NODE=node.exe"
 set "DT_POSTER_PROFILE=%~1"
-if not defined DT_POSTER_PROFILE set "DT_POSTER_PROFILE=%LOCALAPPDATA%\DT\IndependentWorkbench\PosterWorkbench"
+if not defined DT_POSTER_PROFILE set "DT_POSTER_PROFILE=%LOCALAPPDATA%\DT\IndependentWorkbench\bava-tokenplan-new-test-design-workspace"
 set "DT_POSTER_PORT=%~2"
 if not defined DT_POSTER_PORT set "DT_POSTER_PORT=8735"
 set "DT_POSTER_OPEN=--open-browser"
 if /i "%~3"=="--no-browser" set "DT_POSTER_OPEN="
-set "DT_POSTER_FOREGROUND="
+set "DT_POSTER_FOREGROUND=--foreground-token-plan"
 if /i "%~4"=="--foreground-token-plan" set "DT_POSTER_FOREGROUND=--foreground-token-plan"
 if not exist "%DT_POSTER_PYTHON%" goto python_missing
 "%DT_POSTER_PYTHON%" -B -X utf8 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>&1

@@ -3,23 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>D&amp;T 海报工作台</title>
+  <title>D&amp;T 工作台</title>
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/workspace-design.css">
   <script src="/app.js" defer></script>
+  <script src="/workspace-design.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#workspace">跳到工作区</a>
   <div class="shell">
     <aside class="rail">
-      <a class="brand" href="/" aria-label="D&amp;T 海报工作台首页">
-        <strong>D&amp;T</strong><span>海报工作台</span>
+      <a class="brand" href="/" aria-label="D&amp;T 工作台首页">
+        <strong>D&amp;T 工作台</strong><span>D&amp;T Workbench</span>
       </a>
       <nav class="nav" aria-label="工作区">
-        <button type="button" data-view="poster" aria-current="page"><span class="nav-icon image-icon" aria-hidden="true"></span>商品海报</button>
-        <button type="button" data-view="transcription"><span class="nav-icon waveform-icon" aria-hidden="true"></span>视频转写</button>
-        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"></span>岗位工具</button>
+        <button type="button" data-view="home" aria-current="page"><span class="nav-icon home-icon" aria-hidden="true"></span>首页</button>
+        <button type="button" data-view="poster"><span class="nav-icon image-icon" aria-hidden="true"></span>商品任务</button>
+        <button type="button" data-view="video"><span class="nav-icon video-icon" aria-hidden="true"></span>视频任务</button>
         <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"></span>任务记录</button>
-        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"></span>模型设置</button>
+        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"></span>岗位工具</button>
+        <button type="button" data-view="models"><span class="nav-icon link-icon" aria-hidden="true"></span>模型连接</button>
+        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"></span>设置</button>
       </nav>
       <div class="rail-footer">
         <span class="nav-icon folder-icon" aria-hidden="true"></span><span>本机工作区</span>
@@ -28,14 +32,98 @@
     </aside>
     <main id="workspace" tabindex="-1">
       <header class="topbar">
-        <div class="page-heading"><h1 id="page-title">商品海报</h1><span class="mode" id="mode-badge" hidden></span></div>
-        <button type="button" class="text-button" id="top-settings">模型设置</button>
+        <div class="page-heading"><h1 id="page-title">首页</h1><span class="mode" id="mode-badge" hidden></span></div>
+        <button type="button" class="text-button" id="top-settings">模型连接</button>
       </header>
       <div class="content">
         <p id="session-status" class="notice" role="alert" hidden></p>
-        <section class="poster-grid" id="poster-view" aria-label="商品海报工作区">
+        <section class="ws-stack" id="home-view" aria-labelledby="home-title">
+          <div class="ws-intro"><h2 id="home-title">今天要做什么？</h2><p>从一件商品或一段视频开始。</p></div>
+          <div class="ws-start-grid">
+            <article class="ws-start"><span class="ws-tile-icon image-icon" aria-hidden="true"></span><div>
+              <h3>商品海报与详情页</h3><p>用自己的商品图做海报，也可一起制作主图和详情页。</p>
+              <button type="button" id="workspace-new-product" class="button primary">新建商品任务 <span aria-hidden="true">→</span></button>
+            </div></article>
+            <article class="ws-start video-start"><span class="ws-tile-icon video-icon" aria-hidden="true"></span><div>
+              <h3>视频任务</h3><p>剪辑已有视频，或查看生成新镜头需要什么。</p>
+              <button type="button" id="workspace-open-video" class="button primary">打开视频任务 <span aria-hidden="true">→</span></button>
+            </div></article>
+          </div>
+          <section class="panel ws-recent" aria-labelledby="home-task-title">
+            <div class="panel-heading"><h3 id="home-task-title">继续上次的任务</h3><button type="button" class="button outline" id="workspace-all-tasks">查看全部</button></div>
+            <p class="muted" id="workspace-empty">这份预览暂时没有已保存任务。保存商品信息后，可以在这里接着做。</p>
+            <div id="workspace-recent" class="ws-task-list" hidden></div>
+          </section>
+          <div class="ws-start-grid ws-shortcuts">
+            <button type="button" class="panel" id="workspace-open-roles"><span class="nav-icon tools-icon" aria-hidden="true"></span><span><strong>岗位工具</strong><small>打开原有岗位和商城收件工具</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" class="panel" id="workspace-open-models"><span class="nav-icon link-icon" aria-hidden="true"></span><span><strong>模型连接</strong><small id="workspace-model-shortcut">检查语言与工具调用</small></span><span aria-hidden="true">→</span></button>
+          </div>
+        </section>
+        <section class="ws-stack" id="video-view" aria-labelledby="ws-video-title" hidden>
+          <div class="ws-intro"><h2 id="ws-video-title">从已有视频开始</h2><p>按任务选择已有素材或生成新镜头。</p></div>
+          <fieldset class="ws-chooser panel"><legend>这次要做什么？</legend>
+            <label><input type="radio" name="workspace-video-mode" id="workspace-video-existing" checked> 剪辑已有视频</label>
+            <label><input type="radio" name="workspace-video-mode" id="workspace-video-new"> 生成新镜头</label>
+          </fieldset>
+          <section class="panel ws-stack" id="workspace-video-local" aria-labelledby="ws-video-local-title">
+            <h3 id="ws-video-local-title">用本机已有素材</h3><p>已有视频可直接走原剪辑或转写工具。剪辑需要本机 MP4，按工具提示提供时间轴或字幕。此路径无需视频生成模型。</p>
+            <div class="ws-actions"><button type="button" id="workspace-video-edit" class="button primary">打开原剪辑工具</button><button type="button" id="workspace-video-transcribe" class="button outline">打开视频转写</button></div>
+          </section>
+          <section class="panel ws-stack" id="workspace-video-cloud" aria-labelledby="ws-video-cloud-title" hidden>
+            <h3 id="ws-video-cloud-title">生成新镜头</h3><p id="workspace-video-need" role="status"></p>
+            <div class="ws-actions"><button type="button" id="workspace-video-models" class="button primary">配置视频生成模型</button><button type="button" id="workspace-video-reuse" class="button outline">改用已有视频</button><button type="button" id="workspace-video-later" class="button neutral">稍后处理</button></div>
+          </section>
+        </section>
+        <section class="ws-stack" id="models-view" aria-labelledby="mc-title" hidden>
+          <div class="ws-intro"><div class="ws-intro-row"><div><h2 id="mc-title">连接账户并按用途选择模型</h2><p>语言、生图和视频可以各用不同账户。这里只演示本机替身，请勿输入真实 API Key。</p></div><button type="button" id="mc-return" class="button outline" hidden>返回原任务</button></div></div>
+          <section class="panel" aria-labelledby="mc-form-title">
+            <h3 id="mc-form-title">连接账户</h3>
+            <form id="workspace-model-form" autocomplete="off">
+              <div class="ws-model-fields">
+                <div class="field"><label for="mc-provider">供应商</label><select id="mc-provider" disabled></select></div>
+                <div class="field"><label for="mc-plan">账户或套餐类型</label><select id="mc-plan" disabled></select></div>
+                <div class="field"><label for="mc-key">API Key</label><input type="password" id="mc-key" autocomplete="new-password" placeholder="仅本机测试凭据" maxlength="32"></div>
+                <div class="field" id="mc-workspace-field" hidden><label for="mc-workspace">北京工作空间编号</label><input id="mc-workspace" placeholder="llm-demo123" maxlength="64"></div>
+                <div class="field"><label for="mc-label">账户名称（选填）</label><input id="mc-label" placeholder="例如 商品文案" maxlength="64"></div>
+                <div class="field"><label for="mc-scenario">测试替身返回</label><select id="mc-scenario"><option value="demo-local-ok">正常</option><option value="demo-local-empty">空目录</option><option value="demo-local-denied">无目录权限</option><option value="demo-local-failed">连接失败</option></select></div>
+              </div>
+              <div id="mc-plan-hint" class="ws-help" aria-live="polite"></div>
+              <div class="ws-connect-actions"><p class="muted">本机不保存 API Key。预览尚未启用系统安全保存。删除账户会清除其本机配置和用途分配。</p><button type="submit" id="mc-connect" class="button primary" disabled>连接并获取模型</button></div>
+              <p id="mc-connect-status" class="notice" role="status" hidden></p>
+            </form>
+          </section>
+          <section class="panel" aria-labelledby="mc-assign-title">
+            <h3 id="mc-assign-title">按用途配置模型</h3>
+            <div class="ws-assignments">
+              <div class="field"><label for="mc-assign-language">语言与视觉理解</label><select id="mc-assign-language"></select><small id="mc-language-note">运行 Agent 和 Skill 需要支持工具调用。</small></div>
+              <div class="field"><label for="mc-assign-image">图片生成</label><select id="mc-assign-image"></select><small id="mc-image-note">生成新图时才用。商品图排版可直接用原图。</small></div>
+              <div class="field"><label for="mc-assign-video">视频生成</label><select id="mc-assign-video"></select><small id="mc-video-note">生成新镜头时才用。已有视频可直接剪辑。</small></div>
+            </div>
+            <p id="mc-assign-status" class="notice" role="status" hidden></p>
+          </section>
+          <section class="panel" aria-labelledby="mc-accounts-title">
+            <h3 id="mc-accounts-title">保存在本机的账户配置</h3>
+            <p class="muted" id="mc-account-empty">添加账户后可以在新任务中复用。真实连接和账号权限尚未验证。</p>
+            <div id="mc-accounts"></div>
+          </section>
+        </section>
+        <section class="poster-grid" id="poster-view" aria-label="商品工作区" hidden>
+          <div class="ws-product-header">
+            <div class="ws-intro-row"><div class="ws-intro"><h2>制作商品内容</h2><p id="workspace-product-subtitle">先保存商品图片和事实，再开始模型会话。</p></div><button type="button" id="workspace-reset-product" class="button outline" hidden>新建商品任务</button></div>
+            <ol class="ws-steps" aria-label="商品任务进度">
+              <li data-ws-step="1"><span>1</span>选产物</li><li data-ws-step="2"><span>2</span>加材料</li><li data-ws-step="3"><span>3</span>审校出件</li><li data-ws-step="4"><span>4</span>商城收件</li>
+            </ol>
+          </div>
           <form id="poster-form" class="panel information">
-            <h2>商品信息</h2>
+            <h2>商品图片与资料</h2>
+            <fieldset class="ws-chooser ws-inline-choice"><legend>这次用什么商品图？</legend>
+              <label><input type="radio" name="workspace-image-mode" id="workspace-image-existing" checked> 用已有商品图</label>
+              <label><input type="radio" name="workspace-image-mode" id="workspace-image-new"> 生成新图片</label>
+            </fieldset>
+            <div class="ws-help" id="workspace-image-gate" hidden>
+              <p id="workspace-image-need" role="status"></p>
+              <div class="ws-actions"><button type="button" class="button outline" id="workspace-image-models">配置图片生成模型</button><button type="button" class="button neutral" id="workspace-image-reuse">改用已有图片</button><button type="button" class="button neutral" id="workspace-image-later">稍后处理</button></div>
+            </div>
             <div class="field">
               <label for="site">站点</label>
               <select id="site" name="site" required>
@@ -53,20 +141,14 @@
               <small>请输入可核实的信息。海报文案生成前会使用这些事实。</small>
             </div>
             <div class="field">
-              <label for="confirmed-poster-title">已确认的海报标题（选填）</label>
-              <textarea id="confirmed-poster-title" rows="2"></textarea>
-              <label for="confirmed-poster-subtitle">已确认的海报副标题（选填）</label>
-              <textarea id="confirmed-poster-subtitle" rows="2"></textarea>
-              <small>两项都填写时原样使用。都留空时保存为待提炼，直至有真实 Skill 执行入口。</small>
-              <label for="poster-product-ref">商品编号（使用本任务排版计划时填写）</label>
-              <input id="poster-product-ref" type="text" maxlength="64" autocomplete="off">
-              <small>验收新商品海报时，请填写新商品编号、上传本机原图并留下两条已核实的短事实，已确认标题和副标题留空。</small>
-              <small>填写商品编号后，先保存原图与文案，提交并核对排版计划才会渲染。</small>
+              <label for="poster-product-ref">商品编号</label>
+              <input id="poster-product-ref" type="text" maxlength="64" autocomplete="off" placeholder="例如 DEMO-001">
+              <small>制作新商品海报或详情页时，填一个能对应这件商品的编号，用来核对商城收到的版本。</small>
             </div>
             <div class="field">
               <label for="product-file">商品原图</label>
               <input id="product-file" type="file" name="image" accept="image/png,image/jpeg,.png,.jpg,.jpeg">
-              <small id="source-note">选择本机 PNG 或 JPG 商品图片。</small>
+              <img class="ws-source-preview" id="workspace-source-preview" alt="刚选择的商品原图" hidden>\n              <small id="source-note">选择本机 PNG 或 JPG 商品图片。</small>
             </div>
             <div class="field">
               <label class="combined-detail-option"><input type="checkbox" id="poster-combined-detail" autocomplete="off" aria-describedby="poster-combined-scope"> 同时做主图和商品详情页</label>
@@ -79,6 +161,16 @@
               <section id="poster-combined-fields" class="combined-detail-fields" aria-label="商品详情页信息" hidden></section>
               <p id="poster-combined-missing" class="muted" role="status" hidden></p>
             </div>
+            <details class="ws-direct-copy">
+              <summary>我已有确认好的海报文案</summary>
+              <div class="field">
+                <label for="confirmed-poster-title">海报标题</label>
+                <textarea id="confirmed-poster-title" rows="2"></textarea>
+                <label for="confirmed-poster-subtitle">海报副标题</label>
+                <textarea id="confirmed-poster-subtitle" rows="2"></textarea>
+                <small>两项都填时沿用原文案。要由模型提炼卖点，请留空。</small>
+              </div>
+            </details>
             <div class="sample-actions" aria-label="模拟样例">
               <button class="button outline" type="button" data-fixture="CN" disabled>载入中国模拟样例</button>
               <button class="button outline" type="button" data-fixture="PH" disabled>载入菲律宾模拟样例</button>
@@ -86,14 +178,20 @@
             <p id="poster-status" class="notice" role="status" hidden></p>
             <div class="form-bottom model-access-actions">
               <button type="button" class="button outline" id="poster-form-model-access">接入我的模型</button>
-              <button type="submit" class="button primary" id="make-poster" disabled>生成海报</button>
+              <button type="submit" class="button primary" id="make-poster" disabled>保存商品资料</button>
             </div>
           </form>
           <section class="panel result" aria-label="结果预览">
             <div class="panel-heading">
-              <h2>结果预览</h2>
+              <h2 id="workspace-result-heading" tabindex="-1">审校与同版取件</h2>
               <span class="muted" id="local-result-status" hidden>已保存到本机</span>
             </div>
+                        <section class="ws-requirements" aria-labelledby="workspace-needs-title">
+              <h3 id="workspace-needs-title">本任务需要</h3>
+              <dl><div><dt>语言与工具调用</dt><dd id="workspace-language-need">正在检查配置</dd></div><div><dt>图片生成</dt><dd id="workspace-image-summary">已有商品图可直接使用</dd></div><div><dt>视频生成</dt><dd>此任务无需</dd></div></dl>
+              <button type="button" id="workspace-product-models" class="button outline">查看模型连接</button>
+              <p class="muted">商品照片和成品存在本机。当前预览的模型也只在本机运行。</p>
+            </section>
             <div id="task-summary" class="task-summary" aria-live="polite" hidden>
               <strong id="result-name"></strong><span id="result-state"></span>
               <p id="result-message" hidden></p>
@@ -104,7 +202,7 @@
                 <p id="poster-agent-status" class="muted" role="status"></p>
               </section>
             <section id="poster-token-plan-status" class="field" hidden>
-              <h3>连接模型</h3>
+              <h3>商品任务会话</h3>
               <p id="poster-token-plan-detail" class="muted" role="status"></p>
               <p id="poster-token-plan-new-scope" class="muted" hidden>海报采用本机上传原图和本地排版，提供 720×880 PNG 及可编辑 PSD。</p>
               <p id="poster-task-detail-summary" class="muted" role="status" hidden></p>
@@ -287,8 +385,10 @@
           </div>
         </section>
         <section class="panel secondary settings" id="settings-view" aria-labelledby="settings-heading" hidden>
-          <div class="panel-heading"><h2 id="settings-heading">模型连接</h2></div>
-          <form id="settings-form">
+          <div class="panel-heading"><h2 id="settings-heading">本机工作区</h2></div>
+          <p>当前为原工作台的独立预览。任务、账户配置与产物保存到本机测试目录。</p>
+          <button type="button" class="button outline" id="settings-model-link">打开模型连接</button>
+          <form id="settings-form" hidden>
             <div class="field">
               <label for="model-mode">运行方式</label>
               <select id="model-mode">
