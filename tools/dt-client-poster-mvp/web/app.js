@@ -32,8 +32,8 @@ const states = {
 const activeStates = new Set(["queued", "drafting", "rendering", "revising", "processing"]);
 const tokenPlanActiveStates = new Set(["starting", "drafting", "waiting_for_review", "receiving"]);
 const workflows = {
-  transcription: { task: null, busy: false, poll: 0, failures: 0, submission: null },
-  role: { task: null, busy: false, poll: 0, failures: 0, submission: null }
+  transcription: { task: null, pending: null, formRevision: 0, poll: 0, failures: 0, submission: null },
+  role: { task: null, pending: null, formRevision: 0, poll: 0, failures: 0, submission: null }
 };
 const context = {
   session: null, jobs: [], task: null, version: null, followLatest: true, fixture: null,
@@ -108,6 +108,26 @@ function updateModeBadge() {
   badge.textContent = label || "";
 }
 
+function markTaskOpenControl(active, control) {
+  active.control = control;
+  active.text = control.textContent;
+  active.label = control.getAttribute("aria-label");
+  control.textContent = "取消打开";
+  control.setAttribute("aria-label", "取消打开");
+  control.setAttribute("aria-pressed", "true");
+}
+
+function replaceTaskOpenRows(list, rows) {
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : null;
+  const active = context.taskOpen?.list === list ? context.taskOpen : null;
+  list.replaceChildren(...rows);
+  if (!active && !focused) return;
+  for (const button of list.querySelectorAll("[data-task-id]")) {
+    if (button.dataset.taskId === active?.id) markTaskOpenControl(active, button);
+    if (button.dataset.taskId === focused) button.focus({preventScroll:true});
+  }
+}
+
 function cancelTaskOpen(announce = false) {
   const active = context.taskOpen;
   if (!active) return;
@@ -115,6 +135,8 @@ function cancelTaskOpen(announce = false) {
   active.controller.abort();
   if (active.control?.isConnected) {
     active.control.textContent = active.text;
+    if (active.label === null) active.control.removeAttribute("aria-label");
+    else active.control.setAttribute("aria-label", active.label);
     active.control.removeAttribute("aria-pressed");
   }
   notice("workspace-open-status", announce ? "已取消打开。可以继续当前工作。" : "");
@@ -125,7 +147,9 @@ function setPage(view, moveFocus = false) {
   cancelTaskOpen();
   context.navigation += 1;
   notice("workspace-open-status");
+  clearWorkflowProgress(context.page);
   context.page = view;
+  if (view === "role" && workflows.role.pending) updateRoleControls();
   for (const name of Object.keys(viewLabels)) el(name + "-view").hidden = name !== view;
   for (const item of document.querySelectorAll("button[data-view]")) {
     if (item.dataset.view === view) item.setAttribute("aria-current", "page");
@@ -294,7 +318,6 @@ function renderTaskList() {
   const signature = JSON.stringify(context.jobs.map(t => [t.id, t.title, t.site, pageForTask(t), taskStatus(t), t.updated_at || t.created_at]));
   if (signature === taskListSignature) return;
   taskListSignature = signature;
-  const focused = el("task-rows").contains(document.activeElement) ? document.activeElement.dataset.taskId : null;
   const items = [];
   for (const task of context.jobs) {
     const row = document.createElement("tr");
@@ -324,8 +347,7 @@ function renderTaskList() {
     row.append(cell);
     items.push(row);
   }
-  el("task-rows").replaceChildren(...items);
-  if (focused) [...el("task-rows").querySelectorAll("[data-task-id]")].find(button => button.dataset.taskId === focused)?.focus();
+  replaceTaskOpenRows(el("task-rows"), items);
   el("task-list-empty").hidden = items.length > 0;
   el("task-table-wrap").hidden = !items.length;
 }
@@ -675,6 +697,7 @@ function setInputFiles(input, files) {
 
 function restoreRoleDraft(key) {
   if (roleDraftKey === key) return;
+  reviseWorkflowForm("role");
   const input = el("role-input");
   const media = el("role-media");
   if (roleDraftKey) roleDrafts.set(roleDraftKey, {text:input.value, files:[...media.files], undo:roleExampleUndo});
@@ -693,7 +716,7 @@ function updateRoleControls() {
   if (!select.value && tools.length) select.value = tools[0].id;
   const tool = selectedRoleTool();
   restoreRoleDraft(tool ? el("role-site").value + "/" + tool.id : "");
-  const busy = workflows.role.busy;
+  const busy = ownsWorkflowSubmission("role");
   select.disabled = !tool || busy;
   el("role-site").disabled = busy;
   const isMainImage = tool?.id === mainImageTool.id;
@@ -710,7 +733,7 @@ function updateRoleControls() {
   el("role-example").hidden = !roleExample(tool);
   el("role-example").disabled = busy;
   el("role-example").textContent = roleExampleUndo ? "撤回示例" : "填入示例";
-  el("role-submit").disabled = !tool || busy;
+  el("role-submit").disabled = !tool || Boolean(workflows.role.pending);
   const media = el("role-media");
   const mediaLimits = roleMediaLimits(tool);
   el("role-media-field").hidden = !mediaLimits;
@@ -728,7 +751,7 @@ function updateTranscriptionControls() {
   setOptions(language, enabled ? Object.entries(config.languages) : [], language.value || undefined);
   language.disabled = !enabled;
   el("transcription-media").disabled = !enabled;
-  el("transcription-submit").disabled = !enabled || workflows.transcription.busy;
+  el("transcription-submit").disabled = !enabled || Boolean(workflows.transcription.pending);
   el("transcription-limit").textContent = enabled
     ? "支持 WAV、MP4、MOV 和 M4A，最大 " + config.max_upload_bytes / (1024 * 1024) + " MiB，音轨最长 5 分钟。仅在本机处理。"
     : context.session ? "本机转写入口暂不可用。" : "正在读取本机配置。";
@@ -1015,10 +1038,27 @@ function readMedia(file) {
   });
 }
 
+function ownsWorkflowSubmission(page) {
+  const state = workflows[page];
+  const pending = state.pending;
+  return Boolean(pending && context.page === page && context.navigation === pending.navigation &&
+    state.task?.id === pending.taskId && state.formRevision === pending.formRevision);
+}
+
+function clearWorkflowProgress(page) {
+  const pending = workflows[page]?.pending;
+  if (pending?.progress && el(page + "-form-status").textContent === pending.progress) notice(page + "-form-status");
+}
+
+function reviseWorkflowForm(page) {
+  workflows[page].formRevision += 1;
+  clearWorkflowProgress(page);
+}
+
 async function submitWorkflow(event, page) {
   event.preventDefault();
   const state = workflows[page];
-  if (state.busy || !context.session) return;
+  if (state.pending || !context.session || context.page !== page) return;
   const status = page + "-form-status";
   const site = el(page + "-site").value;
   const data = { site };
@@ -1110,15 +1150,22 @@ async function submitWorkflow(event, page) {
   if (retryFailedTask || state.submission?.signature !== signature || !sameFiles) {
     state.submission = { signature, files, id: requestId() };
   }
-  data.request_id = state.submission.id;
-  state.busy = true;
+  const submission = state.submission;
+  data.request_id = submission.id;
+  const pending = {navigation: context.navigation, taskId: state.task?.id, formRevision: state.formRevision};
+  state.pending = pending;
+  const progress = (message) => {
+    if (!ownsWorkflowSubmission(page)) return;
+    pending.progress = message;
+    notice(status, message);
+  };
   const update = page === "transcription" ? updateTranscriptionControls : updateRoleControls;
   update();
   try {
     if (files.length) {
       const media = [];
       for (const [index, file] of files.entries()) {
-        notice(status, `正在读取本机素材（${index + 1}/${files.length}）。`);
+        progress(`正在读取本机素材（${index + 1}/${files.length}）。`);
         media.push({ name: file.name, data: await readMedia(file) });
       }
       if (isMainImage) {
@@ -1129,16 +1176,22 @@ async function submitWorkflow(event, page) {
         data.media = page === "transcription" ? media[0] : media;
       }
     }
-    notice(status, "正在提交任务。");
-    const response = await request(endpoint, data);
-    if (!response.task?.id || pageForTask(response.task) !== page) throw new Error("未收到有效任务回执，请查看任务记录。");
-    state.submission.taskId = response.task.id;
-    showWorkflowTask(page, response.task);
-    notice(status);
+    progress("正在提交任务。");
+    const {task} = await request(endpoint, data);
+    if (!task?.id || pageForTask(task) !== page) throw new Error("未收到有效任务回执，请查看任务记录。");
+    submission.taskId = task.id;
+    if (ownsWorkflowSubmission(page)) {
+      notice(status);
+      showWorkflowTask(page, task);
+    } else {
+      storeTask(task);
+      if (context.page === "tasks") renderTaskList();
+      document.dispatchEvent(new Event("dt-tasks"));
+    }
   } catch (error) {
-    notice(status, error.message, true);
+    if (ownsWorkflowSubmission(page)) notice(status, error.message, true);
   } finally {
-    state.busy = false;
+    state.pending = null;
     update();
   }
 }
@@ -1824,13 +1877,11 @@ async function openTask(id, navigate, {control, version, returnTo} = {}) {
   let active;
   if (navigate) {
     cancelTaskOpen();
-    active = {id, control, text: control?.textContent, controller: new AbortController()};
+    active = {id, list: control?.closest("#task-rows, #workspace-recent"), controller: new AbortController()};
     context.taskOpen = active;
     context.navigation += 1;
-    if (control) {
-      control.textContent = "取消打开";
-      control.setAttribute("aria-pressed", "true");
-    }
+    clearWorkflowProgress(context.page);
+    if (control) markTaskOpenControl(active, control);
     notice("workspace-open-status", "正在打开本机任务…");
   }
   const navigation = context.navigation;
@@ -2173,13 +2224,16 @@ el("poster-task-detail-form").addEventListener("submit", saveTaskDetail);
 el("poster-form").addEventListener("submit", makePoster);
 for (const page of Object.keys(workflows)) {
   renderWorkflowTask(page, null);
-  el(page + "-form").addEventListener("submit", (event) => submitWorkflow(event, page));
+  const form = el(page + "-form");
+  form.addEventListener("submit", (event) => submitWorkflow(event, page));
+  for (const name of ["input", "change"]) form.addEventListener(name, () => reviseWorkflowForm(page));
 }
 el("role-site").addEventListener("change", updateRoleControls);
 el("role-tool").addEventListener("change", updateRoleControls);
 el("role-example").addEventListener("click", () => {
   const example = roleExample(selectedRoleTool());
   if (!example) return;
+  reviseWorkflowForm("role");
   const input = el("role-input");
   if (roleExampleUndo) {
     input.value = roleExampleUndo.text;

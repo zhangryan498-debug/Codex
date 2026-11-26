@@ -364,7 +364,6 @@
     if (signature === recentSignature) return;
     recentSignature = signature;
     const list = el("workspace-recent");
-    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : null;
     el("workspace-empty").hidden = tasks.length > 0;
     list.hidden = tasks.length === 0;
     const rows = tasks.map(task => {
@@ -379,8 +378,7 @@
       item.append(title, state, open);
       return item;
     });
-    list.replaceChildren(...rows);
-    if (focused) [...list.querySelectorAll("[data-task-id]")].find(button => button.dataset.taskId === focused)?.focus();
+    replaceTaskOpenRows(list, rows);
   }
 
   function renderProductState() {
