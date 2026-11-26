@@ -21,7 +21,29 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 & $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8784 --foreground-token-plan
 ```
 
-打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。此分支要求独立 `bava-tokenplan-new-test-design-` 配置和前台启动参数，API Key 只允许本机替身，真人操作用稳定版。图片和视频的用途配置可以保留，真实生成适配仍待验。
+打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。此分支要求独立 `bava-tokenplan-new-test-design-` 配置和前台启动参数，API Key 只允许本机替身，真人点验可使用下文的改版本人模式。图片和视频的用途配置可以保留，真实生成适配仍待验。
+
+
+## 改版工作台 · 本人点验
+
+在主线代码使用单独的本人模式和空白本机配置。原预览仍通过原预览启动方式进入。将 PowerShell 打开在本项目根目录，并按上节设置现成的 Python、Node 和本机 PSD 依赖。
+
+```powershell
+$dtProject = (Get-Location).Path
+$dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan-new-customer-redesign'
+& $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8788 --foreground-token-plan --customer-model-workspace
+```
+
+1. 打开启动器回显的本机地址，在新版「模型连接」自行选择发行方与个人 Token Plan。
+2. 在 Windows 本机「D&T 模型连接」窗口输入自己的 Key，并选择语言模型。关闭窗口可取消。该步骤没有模型请求。页面显示官方目录参考及本机选择状态，账号的模型权限由本次真实请求结果核实。当前两种个人套餐未接入按 Key 发现模型或额度的接口。
+3. 返回原草稿，按业务填写事实并使用已有商品图。要同时制作海报、主图和详情页，选择三件套并补齐页面所需事实和证据。核对内容后点当前任务的开工按钮，在第二个 Windows 本机窗口核对字段，亲自确认请求。
+4. 同一交互会话由已选语言模型发起受限工具调用。工作台本机执行卖点和设计 Skill，等待人工审校，再渲染、生成可编辑 PSD 并交接商城。商城收件可从该任务按同一版本领取。
+
+两种套餐各自绑定固定 HTTPS 主机。阿里云百炼（北京）用 `token-plan.cn-beijing.maas.aliyuncs.com`，千问 AI 平台（中国）用 `token-plan.maas.qianwenaiapi.com`。不使用普通按量地址、用户自定义地址或静默切换。参考 [阿里云百炼使用规范](https://help.aliyun.com/zh/model-studio/token-plan-permissions-and-usage) 与 [千问 AI 平台通用接入](https://platform.qianwenai.com/docs/developer-guides/clients-and-developer-tools/other-tools)。
+
+Windows 原生进程只在本次交互内持有 Key。浏览器和本机网页服务仅交换连接状态及任务标识，Key 仅以所选供应商的 HTTPS 鉴权头发送。出站确认窗列明商品名、已筛选文字事实、任务与版本标识、允许的工具以及必要的结果摘要。商品照片、PNG、PSD 和任务文件留在本机。当前工作台的本人模式没有图片或视频生成适配。用已有商品照片不要求配置图片或视频模型。
+
+协议替身仅能以 `--customer-protocol-fixture` 显式启用，要求专用 `bava-tokenplan-new-test-customer-` profile 与固定回环 Chat Completions 地址。本人 profile 拒绝该参数。客户的原 8775 资料和连接留在原处；恢复旧草稿须另行确认本机任务绑定，始终单向，使用干净独立配置。
 
 ## 稳定开发线 · 客户本人点验
 

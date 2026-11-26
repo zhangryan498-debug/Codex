@@ -148,90 +148,114 @@ class ForegroundSession(CustomerSession):
                 "agent_subsession_id":binding["subsession_id"],"receipt_sha256":execution["receipt_sha256"]}
 
     def run(self):
+        native = getattr(self, "native_connection", None)
+        local_preview = getattr(self, "local_demo_only", False)
         try:
-            exe = Path(sys._base_executable).resolve(strict=True)
-            launch = [str(exe), "-I", "-B", str(APP/self.runtime)]
-            local_preview = getattr(self, "local_demo_only", False)
-            if local_preview:
-                require(self.runtime == "fresh_poster_agent_runtime.py", "invalid_preview_runtime")
-                launch.append("--local-preview-only")
-            self.proc = subprocess.Popen(launch,cwd=APP,env={k:v for k,v in os.environ.items() if k.upper() in ENV_ALLOW},
-                                        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),bufsize=0)
-            frames = SimpleQueue()
-            Thread(target=self.receive_frames,args=(frames,),daemon=True).start()
-            self.send(self.bootstrap())
-            self.note("local_model_runtime_started" if local_preview else "foreground_dialog_process_started", pid=self.proc.pid)
-            while True:
-                row = self.read_frame(frames)
-                event = row.get("event")
-                if event == "foreground_confirmed":
-                    demo_id = getattr(self, "demo_model_id", None)
-                    valid_model = (row["simulated"] is True and row["model"] == demo_id
-                                   if demo_id else row["model"] in MODELS)
-                    require(not self.confirmed and valid_model and type(row["simulated"]) is bool,
-                            "invalid_foreground_confirmation")
-                    self.confirmed = True
-                    self.record["simulated"] = row["simulated"]
-                    self.record["selected_model"] = row["model"]
-                    self.note(event, model=row["model"], tools_sha256=row["tools_sha256"])
-                    self.update("drafting")
-                elif event == "model_request":
-                    refs = [{"call_id":call,"sha256":h} for call,h in self.calls.items()]
-                    require(self.confirmed and row["turn"] == self.models + 1 == len(refs) + 1 and self.models <= self.tool_turns
-                            and row["tool_results"] == refs, "wrong_model_history")
-                    self.models += 1
-                    self.note("interactive_model_turn", turn=self.models, returned_tool_results=refs)
-                elif event == "provider_transport_attempt":
-                    require(self.confirmed and not self.record["simulated"]
-                            and row["turn"] == self.models == self.record["real_provider_calls"] + 1,
-                            "invalid_transport_receipt")
-                    self.record["real_provider_calls"] += 1
-                    self.record["token_plan_used"] = True
-                    self.note(event, turn=self.models)
-                elif event == "provider_transport_response":
-                    require(self.confirmed and not self.record["simulated"]
-                            and row["turn"] == self.models == self.record["real_provider_calls"]
-                            == self.record["provider_responses"] + 1, "invalid_transport_receipt")
-                    self.record["provider_responses"] += 1
-                    self.note(event, turn=self.models)
-                elif event == "model_tool_call":
-                    self.tool(row)
-                elif event == "completed":
-                    refs = [{"call_id":call,"sha256":h} for call,h in self.calls.items()]
-                    require(not self.child_failed and self.child_id and len(refs) == self.tool_turns
-                            and row["turns"] == self.models == self.tool_turns+1
-                            and row["result_refs"] == refs and row["acknowledgement_sha256"] == self.result_nonce_digest,
-                            "missing_tool_roundtrip")
-                    require(self.proc.wait(timeout=4) == 0, "foreground_runtime_error")
-                    expected = 0 if self.record["simulated"] else self.tool_turns+1
-                    require(self.record["real_provider_calls"] == expected == self.record["provider_responses"],
-                            "invalid_transport_receipt")
-                    self.note("same_model_received_and_acknowledged_mall_tool", result_sha256=refs[-1]["sha256"])
-                    scope = ("local_model_simulation" if local_preview else "http_simulation"
-                             if self.record["simulated"] else "foreground_provider_response")
-                    self.update("completed", mall_task_id=self.child_id, model_turns=self.models, proof_scope=scope)
-                    return
-                elif event == "failed":
-                    reason = row.get("code")
-                    allowed = {"foreground_session_closed","desktop_required","model_did_not_call_tool","invalid_tool_call",
-                               "tool_binding_or_copy_mismatch","local_tool_rejected","model_did_not_acknowledge_tools",
-                               "provider_auth_rejected","provider_limit","provider_response_rejected"}
-                    raise SessionError(reason if reason in allowed else "foreground_runtime_error")
-                else:
-                    raise SessionError("invalid_agent_frame")
+            if native is not None:
+                require(not local_preview and getattr(self, "demo_model_id", None) is None,
+                        "invalid_preview_runtime")
+                self.proc = native.proc
+                frames = native.frames
+                native.send({"event": "task", "connection_id": native.connection_id,
+                             "runtime": self.runtime, "boot": self.bootstrap()})
+            else:
+                frames = self.launch_legacy(local_preview)
+            self.note("local_model_runtime_started" if local_preview else "foreground_dialog_process_started",
+                      pid=self.proc.pid)
+            self.read_session(frames, local_preview, native)
         except (OSError, TypeError, ValueError, KeyError, Empty, subprocess.SubprocessError) as error:
             reason = str(error) if isinstance(error, SessionError) else "foreground_runtime_error"
             self.note("blocked", reason=reason)
             self.update("blocked", reason=reason, model_turns=self.models)
             self.on_blocked()
         finally:
-            if self.proc is not None:
-                if self.proc.poll() is None:
-                    self.proc.kill()
-                    self.proc.wait(timeout=4)
-                self.proc.stdin.close()
-                self.proc.stdout.close()
-            with self.bench.gate:
-                self.bench.agent_active = None
-                self.bench.foreground_active = None
+            try:
+                if native is not None:
+                    native.finish()
+                elif self.proc is not None:
+                    if self.proc.poll() is None:
+                        self.proc.kill()
+                        self.proc.wait(timeout=4)
+                    self.proc.stdin.close()
+                    self.proc.stdout.close()
+            finally:
+                with self.bench.gate:
+                    self.bench.agent_active = None
+                    self.bench.foreground_active = None
+
+    def launch_legacy(self, local_preview):
+        exe = Path(sys._base_executable).resolve(strict=True)
+        launch = [str(exe), "-I", "-B", str(APP/self.runtime)]
+        if local_preview:
+            require(self.runtime == "fresh_poster_agent_runtime.py", "invalid_preview_runtime")
+            launch.append("--local-preview-only")
+        self.proc = subprocess.Popen(launch,cwd=APP,env={k:v for k,v in os.environ.items() if k.upper() in ENV_ALLOW},
+                                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),bufsize=0)
+        frames = SimpleQueue()
+        Thread(target=self.receive_frames,args=(frames,),daemon=True).start()
+        self.send(self.bootstrap())
+        return frames
+
+    def read_session(self, frames, local_preview, native):
+        while True:
+            row = self.read_frame(frames)
+            event = row.get("event")
+            if event == "foreground_confirmed":
+                demo_id = getattr(self, "demo_model_id", None)
+                if native is not None:
+                    valid_model = row["model"] == native.selected_model and row["simulated"] is native.fixture
+                else:
+                    valid_model = (row["simulated"] is True and row["model"] == demo_id
+                                   if demo_id else row["model"] in MODELS)
+                require(not self.confirmed and valid_model and type(row["simulated"]) is bool,
+                        "invalid_foreground_confirmation")
+                self.confirmed = True
+                self.record["simulated"] = row["simulated"]
+                self.record["selected_model"] = row["model"]
+                self.note(event, model=row["model"], tools_sha256=row["tools_sha256"])
+                self.update("drafting")
+            elif event == "model_request":
+                refs = [{"call_id":call,"sha256":h} for call,h in self.calls.items()]
+                require(self.confirmed and row["turn"] == self.models + 1 == len(refs) + 1 and self.models <= self.tool_turns
+                        and row["tool_results"] == refs, "wrong_model_history")
+                self.models += 1
+                self.note("interactive_model_turn", turn=self.models, returned_tool_results=refs)
+            elif event == "provider_transport_attempt":
+                require(self.confirmed and not self.record["simulated"]
+                        and row["turn"] == self.models == self.record["real_provider_calls"] + 1,
+                        "invalid_transport_receipt")
+                self.record["real_provider_calls"] += 1
+                self.record["token_plan_used"] = True
+                self.note(event, turn=self.models)
+            elif event == "provider_transport_response":
+                require(self.confirmed and not self.record["simulated"]
+                        and row["turn"] == self.models == self.record["real_provider_calls"]
+                        == self.record["provider_responses"] + 1, "invalid_transport_receipt")
+                self.record["provider_responses"] += 1
+                self.note(event, turn=self.models)
+            elif event == "model_tool_call":
+                self.tool(row)
+            elif event == "completed":
+                refs = [{"call_id":call,"sha256":h} for call,h in self.calls.items()]
+                require(not self.child_failed and self.child_id and len(refs) == self.tool_turns
+                        and row["turns"] == self.models == self.tool_turns+1
+                        and row["result_refs"] == refs and row["acknowledgement_sha256"] == self.result_nonce_digest,
+                        "missing_tool_roundtrip")
+                require(self.proc.wait(timeout=4) == 0, "foreground_runtime_error")
+                expected = 0 if self.record["simulated"] else self.tool_turns+1
+                require(self.record["real_provider_calls"] == expected == self.record["provider_responses"],
+                        "invalid_transport_receipt")
+                self.note("same_model_received_and_acknowledged_mall_tool", result_sha256=refs[-1]["sha256"])
+                scope = ("local_model_simulation" if local_preview else "http_simulation"
+                         if self.record["simulated"] else "foreground_provider_response")
+                self.update("completed", mall_task_id=self.child_id, model_turns=self.models, proof_scope=scope)
+                return
+            elif event == "failed":
+                reason = row.get("code")
+                allowed = {"foreground_session_closed","desktop_required","model_did_not_call_tool","invalid_tool_call",
+                           "tool_binding_or_copy_mismatch","local_tool_rejected","model_did_not_acknowledge_tools",
+                           "provider_auth_rejected","provider_limit","provider_response_rejected"}
+                raise SessionError(reason if reason in allowed else "foreground_runtime_error")
+            else:
+                raise SessionError("invalid_agent_frame")

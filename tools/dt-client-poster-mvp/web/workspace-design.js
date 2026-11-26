@@ -13,6 +13,129 @@
   let draftedProduct = false;
   let sourcePreview = null;
 
+  const customerStates = {
+    not_connected: "尚未在本机选定模型。",
+    pending: "请切换到刚打开的 Windows 本机连接窗口。",
+    ready: "已在本机选定语言模型。当前账号权限未验证，可回原草稿。",
+    cancelled: "本机窗口已取消。商品草稿已保留，可重新打开。",
+    consumed: "本次凭据已交给已启动的任务。下一次使用请重新连接。",
+    expired: "本机连接已到期。请重新打开连接窗口。",
+    failed: "本机连接未完成。请确认 Windows 桌面可用后重试。"
+  };
+  let customerSnapshot = null;
+  let customerBusy = false;
+  let customerRefresh = null;
+  let customerTimer = null;
+
+  function renderCustomerSelection() {
+    const providers = customerSnapshot?.providers || [];
+    const hasPlan = customerSnapshot?.plan === "token-personal";
+    const provider = el("mc-customer-provider");
+    const plan = el("mc-customer-plan");
+    const state = customerSnapshot?.connection?.state;
+    const waiting = state === "pending";
+    const selectedProvider = provider.value;
+    const selectedPlan = plan.value;
+    provider.replaceChildren(new Option("请选择供应商", ""));
+    for (const entry of providers) provider.add(new Option(entry.label, entry.id));
+    provider.value = providers.some((entry) => entry.id === selectedProvider) ? selectedProvider : "";
+    plan.replaceChildren(new Option("请选择账户或套餐", ""));
+    if (hasPlan && provider.value) plan.add(new Option("个人 Token Plan", "token-personal"));
+    plan.value = selectedPlan || "";
+    provider.disabled = providers.length === 0 || customerBusy || waiting;
+    plan.disabled = !provider.value || customerBusy || waiting;
+    el("mc-customer-connect").disabled = !provider.value || !plan.value || customerBusy || waiting || state === "ready";
+    el("mc-customer-disconnect").hidden = state !== "ready";
+    el("mc-customer-disconnect").disabled = customerBusy;
+    const catalog = provider.value ? (customerSnapshot?.candidates || []).filter((entry) => entry.provider === provider.value) : [];
+    el("mc-customer-candidates").replaceChildren(...(catalog.length ? catalog.map((entry) =>
+      node("li", (entry.name || entry.id) + (entry.name && entry.name !== entry.id ? "（" + entry.id + "）" : "") +
+        (entry.tools === "official_reference" ? " · 工具调用见官方说明" : " · 工具调用待验证")))
+      : [node("li", provider.value ? "目前没有可显示的官方参考条目。" : "请选择供应商查看对应条目。")]));
+  }
+
+  function renderCustomer(data) {
+    if (data?.customer !== true || !Object.hasOwn(customerStates, data.connection?.state)) {
+      throw new Error("无法核对本机连接状态。请刷新本机状态后重试。");
+    }
+    customerSnapshot = data;
+    if (data.protocol_fixture && customerModelWorkspace()) el("mode-badge").textContent = "本机协议替身";
+    const {state, model_id: model} = data.connection;
+    el("mc-customer-status").dataset.state = state;
+    notice("mc-customer-status", customerStates[state], state === "failed");
+    el("mc-customer-model").textContent = state === "ready" && model
+      ? model + " · 本机已选，账号权限未验证" : "尚未选定语言模型";
+    renderCustomerSelection();
+    updateNeeds();
+    if (state === "pending") customerTimer = setTimeout(reloadCustomer, 700);
+  }
+
+  function reloadCustomer() {
+    if (!customerModelWorkspace() || customerBusy) return;
+    if (customerRefresh) return customerRefresh;
+    clearTimeout(customerTimer);
+    customerRefresh = request("/api/model-workspace").then(renderCustomer).catch(() => {
+      customerSnapshot = null;
+      el("mc-customer-status").dataset.state = "unavailable";
+      notice("mc-customer-status", "无法读取本机连接状态。请点「刷新本机状态」重试。", true);
+      renderCustomerSelection();
+      updateNeeds();
+    }).finally(() => { customerRefresh = null; });
+    return customerRefresh;
+  }
+
+  async function changeCustomer(action, payload) {
+    if (customerBusy) return;
+    customerBusy = true;
+    clearTimeout(customerTimer);
+    renderCustomerSelection();
+    let failed = false;
+    try {
+      if (customerRefresh) await customerRefresh;
+      await request("/api/model-workspace/" + action, payload);
+    } catch {
+      failed = true;
+    } finally {
+      customerBusy = false;
+      renderCustomerSelection();
+    }
+    await reloadCustomer();
+    if (failed && customerSnapshot?.connection?.state !== "pending") {
+      notice("mc-customer-status", "未能完成操作。请确认 Windows 本机窗口状态后重试。", true);
+    }
+  }
+
+  function updateCustomerNeeds() {
+    const connection = customerSnapshot?.connection;
+    const ready = connection?.state === "ready" && connection?.model_id;
+    el("workspace-model-shortcut").textContent = ready ? "已在本机选定语言模型" : "还未在本机选定语言模型";
+    el("workspace-language-need").textContent = ready ? connection.model_id + " · 账号权限未验证" : "连接支持工具调用的语言模型后再开始任务";
+    const newImage = el("workspace-image-new").checked;
+    el("workspace-image-gate").hidden = !newImage;
+    el("workspace-image-summary").textContent = newImage ? "新图生成暂不可用" : "可使用现有商品图";
+    el("workspace-image-need").textContent = "当前本人模式暂未接入图片生成。可以换用现有商品图，也可以稍后再做。";
+    const newVideo = el("workspace-video-new").checked;
+    el("workspace-video-local").hidden = newVideo;
+    el("workspace-video-cloud").hidden = !newVideo;
+    el("workspace-video-need").textContent = "当前本人模式暂未接入视频生成。可用现有视频继续剪辑。";
+  }
+
+  el("mc-customer-provider").addEventListener("change", () => {
+    el("mc-customer-plan").value = "";
+    renderCustomerSelection();
+  });
+  el("mc-customer-plan").addEventListener("change", renderCustomerSelection);
+  el("mc-customer-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!event.isTrusted || !customerModelWorkspace() || el("mc-customer-connect").disabled) return;
+    changeCustomer("native-connect", {provider: el("mc-customer-provider").value, plan: el("mc-customer-plan").value});
+  });
+  el("mc-customer-disconnect").addEventListener("click", (event) => {
+    if (event.isTrusted && customerModelWorkspace()) changeCustomer("native-disconnect", {});
+  });
+  el("mc-customer-refresh").addEventListener("click", reloadCustomer);
+
+
   function node(tag, content, className) {
     const out = document.createElement(tag);
     if (content) out.textContent = content;
@@ -305,6 +428,10 @@
   }
 
   function updateNeeds() {
+    if (customerModelWorkspace()) {
+      updateCustomerNeeds();
+      return;
+    }
     const picked = currentModel("language");
     el("workspace-model-shortcut").textContent = picked?.model.runnable
       ? "已配置语言模型替身" : "尚未配置语言模型";
@@ -327,6 +454,7 @@
 
   window.DTWorkspace = {
     openModels,
+    reloadCustomer,
     canSave() {
       if (!el("workspace-image-new").checked) return true;
       notice("poster-status", "新图片还未准备好。改用已有图片后可保存这份资料。", true);
@@ -342,8 +470,9 @@
         if (!el("poster-task-detail-edit").hidden) el("poster-task-detail-edit").open = true;
         return false;
       }
-      if (currentModel("language")?.model.runnable) return true;
-      notice("poster-token-plan-error", "请先选好支持工具调用的语言模型，再回来开始此任务。", true);
+      if (customerModelWorkspace() && customerSnapshot?.connection?.state === "ready") return true;
+      if (!customerModelWorkspace() && currentModel("language")?.model.runnable) return true;
+      notice("poster-token-plan-error", customerModelWorkspace() ? "请在 Windows 本机窗口选择支持工具调用的语言模型，再回到原任务开始。" : "请先选一个支持工具调用的语言模型，再回来开始生成。", true);
       openModels("poster");
       return false;
     }
@@ -417,13 +546,25 @@
   el("poster-form").addEventListener("input", () => { draftedProduct = true; });
   el("product-file").addEventListener("change", updateLocalPreview);
   el("workspace-source-preview").addEventListener("error", () => { el("workspace-source-preview").hidden = true; });
-  document.addEventListener("dt-session", () => {
-    if (context.session?.model_workspace_preview) reloadModels();
-  });
+  function activateModelWorkspace() {
+    const customer = customerModelWorkspace();
+    el("mc-customer-content").hidden = !customer;
+    el("mc-preview-content").hidden = customer;
+    el("mc-preview-intro").hidden = customer;
+    el("mc-customer-intro").hidden = !customer;
+    if (customer) {
+      el("mc-title").textContent = "模型连接";
+      reloadCustomer();
+    } else if (context.session?.model_workspace_preview) reloadModels();
+  }
+  document.addEventListener("dt-session", activateModelWorkspace);
   document.addEventListener("dt-view", (event) => {
     if (event.detail !== "models") returnView = null;
     el("mc-return").hidden = !returnView;
-    if (event.detail === "models" && !snapshot && context.session?.model_workspace_preview) reloadModels();
+    if (event.detail === "models") {
+      if (customerModelWorkspace()) reloadCustomer();
+      else if (!snapshot && context.session?.model_workspace_preview) reloadModels();
+    }
     if (event.detail === "home") renderRecent();
     if (event.detail === "poster") renderProductState();
   });
@@ -439,7 +580,7 @@
       el("workspace-result-heading").focus({preventScroll:true});
     }
   });
-  if (context.session?.model_workspace_preview) reloadModels();
+  if (context.session) activateModelWorkspace();
   renderProductState();
   updateNeeds();
 })();

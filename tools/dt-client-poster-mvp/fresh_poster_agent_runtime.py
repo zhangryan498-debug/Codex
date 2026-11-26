@@ -144,16 +144,7 @@ def exchange(boot, request, *, simulated=False):
     emit("completed",turns=final_turn,result_refs=results,acknowledgement_sha256=digest(last["nonce"]))
 
 
-def main():
-    boot = read_line()
-    preview = boot.pop("local_demo_model", None)
-    local_only = sys.argv[1:] == ["--local-preview-only"]
-    if local_only:
-        from prototype_models import AUTHORIZED_MOCKS
-        if not isinstance(preview, str) or not any(preview in choices for choices in AUTHORIZED_MOCKS.values()):
-            raise Denied("invalid_session_binding")
-    elif preview is not None or len(sys.argv) > 1:
-        raise Denied("invalid_session_binding")
+def validate_boot(boot):
     combined = "detail_facts" in boot
     if (set(boot)!={"session_id","task_id","version","product","facts"} | ({"detail_facts"} if combined else set())
             or any(not isinstance(boot[k],str) or not ID.fullmatch(boot[k]) for k in ("session_id","task_id"))
@@ -164,6 +155,19 @@ def main():
     if combined and (not isinstance(boot["detail_facts"],dict) or set(boot["detail_facts"]) != set(VISUAL_SECTIONS)
                      or any(not isinstance(f,str) or not 0<len(f)<=160 for f in boot["detail_facts"].values())):
         raise Denied("invalid_session_binding")
+
+
+def main():
+    boot = read_line()
+    preview = boot.pop("local_demo_model", None)
+    local_only = sys.argv[1:] == ["--local-preview-only"]
+    if local_only:
+        from prototype_models import AUTHORIZED_MOCKS
+        if not isinstance(preview, str) or not any(preview in choices for choices in AUTHORIZED_MOCKS.values()):
+            raise Denied("invalid_session_binding")
+    elif preview is not None or len(sys.argv) > 1:
+        raise Denied("invalid_session_binding")
+    validate_boot(boot)
     if not local_only:
         from_customer(boot, lambda request: exchange(boot,request), fresh=True)
     else:

@@ -87,14 +87,18 @@ def exchange(boot, request, *, simulated=False):
     emit("completed", turns=3, result_refs=results, acknowledgement_sha256=digest(nonce))
 
 
-def main():
-    boot = read_line()
+def validate_boot(boot):
     if (set(boot) != {"session_id","task_id","version","approved_copy","release_sha256"}
             or not all(isinstance(boot[k], str) and ID.fullmatch(boot[k]) for k in ("session_id","task_id"))
             or type(boot["version"]) is not int or boot["version"] != 1
             or not HASH.fullmatch(boot["release_sha256"]) or set(boot["approved_copy"]) != {"title","subtitle"}
             or not all(isinstance(v, str) and 0 < len(v) <= 70 for v in boot["approved_copy"].values())):
         raise Denied("invalid_session_binding")
+
+
+def main():
+    boot = read_line()
+    validate_boot(boot)
     from_customer(boot["approved_copy"], lambda request: exchange(boot, request))
 
 

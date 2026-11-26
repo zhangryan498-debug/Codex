@@ -1,22 +1,51 @@
 """The D&T foreground Agent transport. The HTTP service never receives the customer's key."""
 from contextlib import closing
-from http.client import HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection
 import json
 import re
 from threading import Event, Thread
 from time import monotonic
+from urllib.parse import urlsplit
 
 from interactive_agent_runtime import Denied, MAX_RESPONSE, emit
 
 HOST = "token-plan.cn-beijing.maas.aliyuncs.com"
 TARGET = "/compatible-mode/v1/chat/completions"
 MODELS = ("qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus")
+# Each provider issues its own Token Plan credentials; the common key prefix cannot select a host.
+PROVIDERS = {
+    "bailian": (HOST, MODELS),
+    "qwen-china": ("token-plan.maas.qianwenaiapi.com",
+                   ("qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash")),
+}
 KEY_FORMAT = re.compile(r"sk-sp-[A-Za-z0-9_-]{12,180}")
 
 
+def protocol_fixture_endpoint(value):
+    if not isinstance(value, str):
+        raise Denied("fixture_loopback_only")
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        raise Denied("fixture_loopback_only") from None
+    if (url.scheme != "http" or not port or url.netloc != f"127.0.0.1:{port}"
+            or url.path not in {TARGET, "/v1/chat/completions"} or url.query or url.fragment):
+        raise Denied("fixture_loopback_only")
+    return port, url.path
+
+
 class TokenPlan:
-    def __init__(self, model, key, stopped, *, audit=None, fresh=False, combined=False):
-        if model not in MODELS or not KEY_FORMAT.fullmatch(key):
+    def __init__(self, model, key, stopped, *, audit=None, fresh=False, combined=False,
+                 provider="bailian", protocol_fixture=None):
+        self.fixture = protocol_fixture_endpoint(protocol_fixture) if protocol_fixture is not None else None
+        if provider not in PROVIDERS:
+            raise Denied("unsupported_native_provider")
+        self.host, models = PROVIDERS[provider]
+        self.provider = provider
+        if not self.fixture and (model not in models or not isinstance(key, str) or not KEY_FORMAT.fullmatch(key)):
+            raise Denied("customer_config_invalid")
+        if self.fixture and key is not None:
             raise Denied("customer_config_invalid")
         self.model = model
         self._key = key
@@ -27,21 +56,31 @@ class TokenPlan:
         self.until = monotonic() + (445 if fresh else 125)
 
     def __call__(self, messages, tools):
-        if self.stopped.is_set() or monotonic() >= self.until or self.turns >= self.max_turns or not self._key:
+        if self.stopped.is_set() or monotonic() >= self.until or self.turns >= self.max_turns or (not self.fixture and not self._key):
             raise Denied("foreground_session_closed")
         self.turns += 1
-        body = json.dumps({"model": self.model, "messages": messages, "tools": tools,
-                           "tool_choice": "auto", "stream": False, "max_tokens": 1200}).encode()
+        payload = {"model": self.model, "messages": messages, "tools": tools,
+                   "tool_choice": "auto", "stream": False, "max_tokens": 1200}
+        if self.provider == "qwen-china":
+            payload.update(enable_thinking=False, parallel_tool_calls=False)
+        body = json.dumps(payload).encode()
         if len(body) > 49152:
             raise Denied("model_history_too_large")
         try:
-            with closing(HTTPSConnection(HOST, 443, timeout=22)) as connection:
+            target = TARGET
+            headers = {"Content-Type": "application/json", "Connection": "close"}
+            if self.fixture:
+                port, target = self.fixture
+                connector = HTTPConnection("127.0.0.1", port, timeout=22)
+            else:
+                connector = HTTPSConnection(self.host, 443, timeout=22)
+                headers["Authorization"] = "Bearer " + self._key
+            with closing(connector) as connection:
                 if self.stopped.is_set():
                     raise Denied("foreground_session_closed")
-                if self.audit is not None:
+                if self.audit is not None and not self.fixture:
                     self.audit("provider_transport_attempt", turn=self.turns)
-                connection.request("POST", TARGET, body, {"Authorization": "Bearer " + self._key,
-                                   "Content-Type": "application/json", "Connection": "close"})
+                connection.request("POST", target, body, headers)
                 response = connection.getresponse()
                 if response.status != 200:
                     raise Denied({401:"provider_auth_rejected", 403:"provider_auth_rejected", 429:"provider_limit"}
@@ -60,7 +99,7 @@ class TokenPlan:
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 raise ValueError()
             finish = result["finish_reason"]
-            if self.audit is not None:
+            if self.audit is not None and not self.fixture:
                 self.audit("provider_transport_response", turn=self.turns)
             return finish, message
         except Denied:
@@ -69,6 +108,7 @@ class TokenPlan:
             raise Denied("provider_response_rejected") from None
 
     def close(self):
+        self.stopped.set()
         self._key = None
 
 

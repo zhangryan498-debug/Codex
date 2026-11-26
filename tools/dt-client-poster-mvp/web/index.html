@@ -75,7 +75,44 @@
           </section>
         </section>
         <section class="ws-stack" id="models-view" aria-labelledby="mc-title" hidden>
-          <div class="ws-intro"><div class="ws-intro-row"><div><h2 id="mc-title">连接账户并按用途选择模型</h2><p>语言、生图和视频可以各用不同账户。这里只演示本机替身，请勿输入真实 API Key。</p></div><button type="button" id="mc-return" class="button outline" hidden>返回原任务</button></div></div>
+          <div class="ws-intro"><div class="ws-intro-row"><div><h2 id="mc-title">连接账户并按用途选择模型</h2><p id="mc-preview-intro">语言、生图和视频可以各用不同账户。这里只演示本机替身，请勿输入真实 API Key。</p></div><button type="button" id="mc-return" class="button outline" hidden>返回原任务</button></div></div>
+            <section class="panel" id="mc-customer-content" aria-labelledby="mc-customer-title" hidden>
+              <h3 id="mc-customer-title">连接账户</h3>
+              <p id="mc-customer-intro" class="muted">先选择供应商和套餐，再在 Windows 本机窗口输入自己的 API Key、选定语言模型。模型设置完成后可返回原草稿。</p>
+              <form id="mc-customer-form" autocomplete="off">
+                <div class="ws-model-fields">
+                  <div class="field">
+                    <label for="mc-customer-provider">供应商</label>
+                    <select id="mc-customer-provider" required disabled><option value="">请选择供应商</option></select>
+                  </div>
+                  <div class="field">
+                    <label for="mc-customer-plan">账户或套餐类型</label>
+                    <select id="mc-customer-plan" required disabled><option value="">请选择账户或套餐</option></select>
+                  </div>
+                </div>
+                <p class="ws-help">Key 只在本机连接窗口输入，仅供本次会话使用。打开窗口、选模型或取消都不会发出供应商请求。开始商品任务并授权后才可能使用你的套餐或产生费用。</p>
+                <div class="ws-actions">
+                  <button type="submit" id="mc-customer-connect" class="button primary" disabled>打开本机连接窗口</button>
+                  <button type="button" id="mc-customer-disconnect" class="button neutral" hidden>移除本次凭据</button>
+                  <button type="button" id="mc-customer-refresh" class="button outline">刷新本机状态</button>
+                </div>
+                <p id="mc-customer-status" class="notice" role="status" data-state="not_loaded">正在读取本机连接状态。</p>
+              </form>
+              <section aria-labelledby="mc-customer-purposes">
+                <h3 id="mc-customer-purposes">按用途查看模型</h3>
+                <div class="ws-assignments">
+                  <div class="field"><strong>语言与视觉理解</strong><span id="mc-customer-model">尚未选定语言模型</span><small>商品流程需要工具调用。当前接入使用商品文字信息，原图和导出文件留在本机。</small></div>
+                  <div class="field"><strong>图片生成</strong><span>本人模式暂未接入</span><small>可用已有商品图制作主图、海报和详情页。</small></div>
+                  <div class="field"><strong>视频生成</strong><span>本人模式暂未接入</span><small>可继续处理已有视频。</small></div>
+                </div>
+              </section>
+              <details class="ws-model-list">
+                <summary>官方套餐目录 · 当前账号权限未验证</summary>
+                <p class="muted">个人套餐没有已核实的按 Key 查询目录入口。以下条目供选择时参考，实际账号和工具调用能力要由本人使用时确认。阿里云百炼和千问 AI 平台（中国）的个人套餐使用各自的端点和凭据。普通百炼工作空间不在此入口范围内。</p>
+                <ul id="mc-customer-candidates"></ul>
+              </details>
+            </section>
+            <div id="mc-preview-content" class="ws-stack" hidden>
           <section class="panel" aria-labelledby="mc-form-title">
             <h3 id="mc-form-title">连接账户</h3>
             <form id="workspace-model-form" autocomplete="off">
@@ -106,6 +143,7 @@
             <p class="muted" id="mc-account-empty">添加账户后可以在新任务中复用。真实连接和账号权限尚未验证。</p>
             <div id="mc-accounts"></div>
           </section>
+            </div>
         </section>
         <section class="poster-grid" id="poster-view" aria-label="商品工作区" hidden>
           <div class="ws-product-header">
@@ -148,7 +186,8 @@
             <div class="field">
               <label for="product-file">商品原图</label>
               <input id="product-file" type="file" name="image" accept="image/png,image/jpeg,.png,.jpg,.jpeg">
-              <img class="ws-source-preview" id="workspace-source-preview" alt="刚选择的商品原图" hidden>\n              <small id="source-note">选择本机 PNG 或 JPG 商品图片。</small>
+                <img class="ws-source-preview" id="workspace-source-preview" alt="刚选择的商品原图" hidden>
+                <small id="source-note">选择本机 PNG 或 JPG 商品图片。</small>
             </div>
             <div class="field">
               <label class="combined-detail-option"><input type="checkbox" id="poster-combined-detail" autocomplete="off" aria-describedby="poster-combined-scope"> 同时做主图和商品详情页</label>
@@ -223,6 +262,7 @@
                 <p>请本人在本机确认窗中选择自己的模型并输入个人 Key。此次核对使用已审 BAVA 稿件，模型在同一会话中选择卖点 Skill 和商城 Agent。</p>
                 <p>会向所选服务发送用于本次会话的文本及工具结果。原图、海报 PNG、PSD 和其他文件留在本机。</p>
                 </div>
+                <p id="poster-customer-consent-note" class="muted" hidden>开始前会打开 Windows 本机确认，显示这次任务的模型和拟发送的商品文字。只有在该窗口确认才会请求供应商。原图、草稿和导出文件留在本机。</p>
                 <button type="button" class="button primary" id="poster-token-plan-start">接入我的模型</button>
               </div>
               <p id="poster-token-plan-error" class="notice" role="status" hidden></p>
