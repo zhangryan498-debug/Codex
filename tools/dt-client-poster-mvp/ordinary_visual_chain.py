@@ -12,6 +12,7 @@ import planned_poster
 import poster_copy_executor
 import foreground_detail_outputs
 from provider_model_workspace import KEY_LIKE
+from provider_inference_wire import TOKEN_PLAN_METHOD
 
 TRANSPORT = "ordinary_api_visual_chain"
 SELL_TOOL = "dt_run_registered_selling_skill"
@@ -41,12 +42,17 @@ class OrdinaryVisualChain(NewPosterSession):
     def __init__(self, bench, task, ident, save, account_id, model_id, child):
         super().__init__(bench, task, ident, save)
         simulated = bool(bench.customer_models.fixture)
-        self.proof_scope = "ordinary_api_loopback" if simulated else "ordinary_api_customer"
+        with bench.customer_models.lock:
+            selected = bench.customer_models.account(account_id)
+            provider, method = selected["provider"], selected["method"]
+        self.token_plan = (provider, method) == TOKEN_PLAN_METHOD
+        self.proof_scope = ("token_plan_loopback" if simulated else "token_plan_customer") if self.token_plan else (
+            "ordinary_api_loopback" if simulated else "ordinary_api_customer")
         self.customer, self.proc = child, child.proc
         self.record.update(scope=TRANSPORT, transport=TRANSPORT, simulated=simulated, token_plan_used=False,
                            request_attempts=0, fixture_requests=0, fixture_responses=0, max_requests=self.max_requests,
                            model_assignment={"account_id": account_id, "model_id": model_id,
-                                             "provider": "bailian", "method": "workspace-payg"})
+                                             "provider": provider, "method": method})
         if simulated:
             self.record["spend"] = 0
         self.account_id = account_id
@@ -72,7 +78,7 @@ class OrdinaryVisualChain(NewPosterSession):
         payload = {"messages": messages, "tools": tools}
         require(self.record["request_attempts"] < self.max_requests, "visual_request_limit")
         require(not KEY_LIKE.search(json_text(payload)), "protected_visual_input")
-        child = self.bench.customer_models.operation_child("language", self.account_id, self.model_id)
+        child = self.bench.customer_models.operation_child("language", self.account_id, self.model_id, visual_session=True)
         if child is not self.customer:
             child.operation_gate.release()
             raise SessionError("visual_connection_changed")
@@ -88,6 +94,8 @@ class OrdinaryVisualChain(NewPosterSession):
         message = child.operate("language", self.model_id, payload)["message"]
         self.require_active()
         self.record["fixture_responses" if self.record["simulated"] else "provider_responses"] += 1
+        if self.token_plan and not self.record["simulated"]:
+            self.record["token_plan_used"] = True
         self.note("ordinary_model_response", phase=phase, worker_pid=self.proc.pid, response_sha256=digest(message))
         return ("tool_calls" if message.get("tool_calls") else "stop"), message
 

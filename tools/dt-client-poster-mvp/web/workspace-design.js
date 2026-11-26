@@ -529,7 +529,7 @@
     failed: "本机输入未完成。请确认 Windows 桌面可用后重试。"
   };
   const v2ConnectionIssues = {
-    token_plan_direct_disabled: "这是 Token Plan 套餐地址。D&T 暂未开放这种直连方式。不会打开 Key 输入窗，也不会向供应商发送请求。",
+    token_plan_direct_disabled: "此套餐地址不能通过自定义供应商直连。北京百炼请选「阿里云百炼 → Token Plan 个人版 · 北京」。",
     catalog_protocol_mismatch: "地址与所选协议不匹配。请按供应商文档核对协议和基础地址。",
     invalid_catalog_endpoint: "无法使用该地址。请填写所选协议的 HTTPS 基础地址，地址里不要包含 /models、参数或凭据。",
     native_window_unavailable: "本机输入窗未能启动。请确认正在运行工作台的 Windows 桌面会话可用，然后重新打开输入窗。",
@@ -583,6 +583,12 @@
     return null;
   }
 
+  function v2BeijingPlan(method, value) {
+    const available = v2Snapshot?.providers.find(item => item.id === "bailian")?.methods.find(item => item.id === "personal-token-plan");
+    return available?.catalog === "supported" && el("mc-v2-provider").value === "custom" &&
+      method?.id === "openai-compatible" && /^https:\/\/token-plan\.cn-beijing\.maas\.aliyuncs\.com\/compatible-mode\/v1\/?$/i.test(value);
+  }
+
   function v2TokenPlanDetails(method, value) {
     let address = null;
     if (method?.base_required && value) {
@@ -591,21 +597,23 @@
     }
     const provider = el("mc-v2-provider").value;
     const beijing = address?.hostname === "token-plan.cn-beijing.maas.aliyuncs.com" ||
-      (!address && method?.catalog === "blocked" && provider === "bailian");
+      (!address && method?.id === "personal-token-plan" && provider === "bailian");
     const qwenChina = address?.hostname === "token-plan.maas.qianwenaiapi.com" ||
       (!address && method?.catalog === "blocked" && provider === "qwen-cn");
     if (!beijing && !qwenChina) return "";
     const owner = beijing ? "阿里云百炼 · 华北 2（北京）" : "千问 AI 平台 · 中国站";
     const endpointPath = address?.pathname.replace(/\/+$/, "");
     const protocol = {"/compatible-mode/v1": "OpenAI 兼容", "/apps/anthropic": "Anthropic 兼容"}[endpointPath];
-    return [owner, "Token Plan", protocol, "官方 Agent 接入待核实"].filter(Boolean).join(" · ");
+    const ready = v2BeijingPlan(method, value) || (beijing && !address && method?.catalog === "supported");
+    return [owner, "Token Plan", protocol, ready ? "北京个人套餐 · 可本人连接" : "该连接方式不可用"].filter(Boolean).join(" · ");
   }
 
   function v2UpdateEndpoint(method) {
     const field = el(method?.workspace_required ? "mc-v2-workspace" : "mc-v2-base-url");
     const value = field.value.trim();
     const reserved = method?.workspace_required && /^(?:token-plan|coding-plan|coding)$/i.test(value);
-    const issue = reserved ? "token_plan_direct_disabled" : v2EndpointIssue(method, value);
+    const useBeijing = v2BeijingPlan(method, value);
+    const issue = reserved ? "token_plan_direct_disabled" : useBeijing ? null : v2EndpointIssue(method, value);
     const plan = v2TokenPlanDetails(method, value);
     const planStatus = el("mc-v2-token-plan-details");
     planStatus.textContent = plan;
@@ -613,6 +621,8 @@
     notice("mc-v2-endpoint-status", issue ? v2ConnectionIssues[issue] : "", Boolean(issue));
     if (issue) field.setAttribute("aria-invalid", "true");
     else field.removeAttribute("aria-invalid");
+    el("mc-v2-open").textContent = useBeijing ? "用北京 Token Plan 打开本机 Key 窗口" :
+      method?.catalog === "unsupported" ? "记录账户配置" : "打开本机窗口输入 Key";
     el("mc-v2-open").disabled = !method || method.catalog === "blocked" || Boolean(v2Request) || Boolean(issue) ||
       Boolean(v2Snapshot?.accounts.some((account) => account.credential === "pending"));
     return issue;
@@ -649,7 +659,6 @@
       return item;
     }));
     v2UpdateEndpoint(method);
-    el("mc-v2-open").textContent = method?.catalog === "unsupported" ? "记录账户配置" : "打开本机窗口输入 Key";
   }
 
   function v2OptionKey(account, model) {
@@ -668,6 +677,8 @@
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
+    if (assignment.execution === "token_plan_visual_ready") return "已保存。可在商品任务中确认使用此套餐，账号调用权限待验证。";
+    if (assignment.execution === "token_plan_visual_fixture") return "已保存。可用本机替身预检商品任务。";
     if (assignment.execution === "provider_ready") return "已保存。此用途支持发起请求，账号推理权限待实际确认。";
     if (assignment.execution === "provider_fixture_ready" && v2Snapshot?.fixture) return "已保存。可用本机替身验证此用途。";
     if (assignment.execution === "fixture_ready" && v2Snapshot?.fixture) return "已保存，可在本机测试路由。真实调用未验证。";
@@ -961,8 +972,16 @@
   });
   el("mc-v2-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    const method = v2Method();
+    let method = v2Method();
     if (!event.isTrusted || !method || method.catalog === "blocked" || v2UpdateEndpoint(method)) return;
+    if (v2BeijingPlan(method, el("mc-v2-base-url").value.trim())) {
+      el("mc-v2-provider").value = "bailian";
+      v2SelectSetup();
+      el("mc-v2-method").value = "personal-token-plan";
+      el("mc-v2-base-url").value = "";
+      v2SelectSetup();
+      method = v2Method();
+    }
     v2Change("open", {provider: el("mc-v2-provider").value, method: method.id,
       label: el("mc-v2-label").value.trim(),
       workspace_id: method.workspace_required ? el("mc-v2-workspace").value.trim() : "",
@@ -1013,9 +1032,9 @@
 
   function ordinaryChainSelection(task) {
     const picked = v2Snapshot?.assignments.language;
-    const execution = v2Snapshot?.fixture ? "provider_fixture_ready" : "provider_ready";
+    const executions = v2Snapshot?.fixture ? ["provider_fixture_ready", "token_plan_visual_fixture"] : ["provider_ready", "token_plan_visual_ready"];
     if (!ordinaryChainEligible(task) || !v2ModelWorkspace() ||
-        picked?.execution !== execution || context.page !== "poster" ||
+        !executions.includes(picked?.execution) || context.page !== "poster" ||
         taskOperationList?.task_id !== task?.id || !Number.isInteger(taskOperationList?.version) ||
         !/^[0-9a-f]{64}$/.test(taskOperationList?.revision || "")) return null;
     return picked;
@@ -1090,13 +1109,16 @@
       };
       el("workspace-task-ordinary-chain-target").textContent =
         [selection.label || "当前测试账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
-        const fixture = selection.execution === "provider_fixture_ready";
+      const fixture = v2Snapshot.fixture;
+      const tokenPlan = selection.provider === "bailian" && selection.method === "personal-token-plan";
       el("workspace-task-ordinary-chain-scope").textContent = fixture
         ? "本机预检使用测试接口。商品照片与导出文件留在本机。请核对排版后确认出图，再由商城接收同版。"
         : "会把商品名称、已保存的商品事实和选用的详情文字、任务与版本标识、卖点 Skill 的工具指令和核对结果摘要发送给所选供应商。图片、PSD 和其他导出文件留在本机。";
       el("workspace-task-ordinary-chain-cost").textContent = fixture
         ? "本次预检不调用真实供应商，不产生模型费用。"
-        : "这次制作最多发起 7 次语言模型请求，费用按你所选账号的规则结算。海报出图前需要你确认排版。";
+        : tokenPlan
+          ? "本次最多发起 7 次语言模型请求，按你所选的北京 Token Plan 套餐结算。海报出图前需要你确认排版。"
+          : "这次制作最多发起 7 次语言模型请求，费用按你所选账号的规则结算。海报出图前需要你确认排版。";
       dialog.returnValue = "";
       dialog.showModal();
     } catch {

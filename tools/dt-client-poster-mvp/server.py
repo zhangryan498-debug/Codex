@@ -3161,7 +3161,7 @@ class Workbench:
                     or not status["detail"] or not status["detail"]["ready"] or task.get("agent_session")):
                 raise APIError(409, "visual_chain_not_available", "请核对尚未提炼文案的商品任务及完整商详资料。")
             try:
-                child = self.customer_models.operation_child("language", payload["account_id"], payload["model_id"])
+                child = self.customer_models.operation_child("language", payload["account_id"], payload["model_id"], visual_session=True)
             except WorkspaceError as error:
                 raise APIError(409, error.code, error.message) from None
             child.operation_gate.release()

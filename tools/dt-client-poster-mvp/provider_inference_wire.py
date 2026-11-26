@@ -1,4 +1,4 @@
-"""Wire adapter for the ordinary Beijing Bailian workspace API.
+"""Wire adapters for explicit Beijing Bailian account routes.
 
 The Windows credential worker supplies its in-memory key. An explicitly
 configured loopback fixture substitutes all network destinations and uses no key.
@@ -13,6 +13,9 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 
 
 PROVIDER_METHOD = ("bailian", "workspace-payg")
+TOKEN_PLAN_METHOD = ("bailian", "personal-token-plan")
+TOKEN_PLAN_ORIGIN = "https://token-plan.cn-beijing.maas.aliyuncs.com"
+TOKEN_PLAN_TEXT_MODELS = frozenset({"qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus"})
 WORKSPACE_ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST_SUFFIX = ".cn-beijing.maas.aliyuncs.com"
@@ -51,15 +54,22 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def supports_route(provider, method, purpose, model_id):
+    if (provider, method) == TOKEN_PLAN_METHOD:
+        return purpose == "language" and isinstance(model_id, str) and model_id in TOKEN_PLAN_TEXT_MODELS
     return ((provider, method) == PROVIDER_METHOD and isinstance(purpose, str)
             and model_id in ROUTES.get(purpose, ()))
 
 
-def _origin(workspace_id, key, fixture):
-    if not isinstance(workspace_id, str) or not WORKSPACE_ID.fullmatch(workspace_id):
-        raise InferenceWireError("invalid_workspace")
-    if workspace_id in RESERVED_PLAN_WORKSPACES:
-        raise InferenceWireError("token_plan_direct_disabled")
+def _origin(provider, method, workspace_id, key, fixture):
+    token_plan = (provider, method) == TOKEN_PLAN_METHOD
+    if token_plan:
+        if workspace_id is not None:
+            raise InferenceWireError("invalid_workspace")
+    else:
+        if not isinstance(workspace_id, str) or not WORKSPACE_ID.fullmatch(workspace_id):
+            raise InferenceWireError("invalid_workspace")
+        if workspace_id in RESERVED_PLAN_WORKSPACES:
+            raise InferenceWireError("token_plan_direct_disabled")
     if fixture is not None:
         try:
             parts = urlsplit(fixture)
@@ -71,7 +81,7 @@ def _origin(workspace_id, key, fixture):
         return fixture
     if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.~+/=-]{8,512}", key):
         raise InferenceWireError("credential_required")
-    return f"https://{workspace_id}{HOST_SUFFIX}"
+    return TOKEN_PLAN_ORIGIN if token_plan else f"https://{workspace_id}{HOST_SUFFIX}"
 
 
 def _transport(opener, url, *, key=None, payload=None, async_job=False, media=False, timeout=30):
@@ -243,7 +253,7 @@ def dispatch_inference(provider, method, workspace_id, key, operation, model_id,
         raise InferenceWireError("unsupported_route")
     if not isinstance(payload, dict):
         raise InferenceWireError("invalid_payload")
-    origin = _origin(workspace_id, key, fixture)
+    origin = _origin(provider, method, workspace_id, key, fixture)
     if key and key in json.dumps(payload, ensure_ascii=False):
         raise InferenceWireError("protected_input")
     opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))

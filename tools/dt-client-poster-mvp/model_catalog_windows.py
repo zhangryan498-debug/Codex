@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 from provider_inference_ipc import worker_operation
-from provider_inference_wire import RESERVED_PLAN_WORKSPACES
+from provider_inference_wire import RESERVED_PLAN_WORKSPACES, TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN, TOKEN_PLAN_TEXT_MODELS
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
@@ -77,6 +77,8 @@ def protocol_mismatch(method, host, path):
 def catalog_endpoint(provider, method, workspace_id=None, base_url=None):
     if (provider, method) == ("openai", "api") and workspace_id is None and base_url is None:
         return OPENAI_MODELS
+    if (provider, method) == TOKEN_PLAN_METHOD and workspace_id is None and base_url is None:
+        return TOKEN_PLAN_ORIGIN + "/compatible-mode/v1/models"
     if (provider, method) == ("bailian", "workspace-payg") and base_url is None:
         if not isinstance(workspace_id, str) or not WORKSPACE_ID.fullmatch(workspace_id):
             raise CatalogError("invalid_setup")
@@ -123,6 +125,7 @@ def read_setup(message):
     fields = {
         ("openai", "api"): {"op", "provider", "method"},
         ("bailian", "workspace-payg"): {"op", "provider", "method", "workspace_id"},
+        TOKEN_PLAN_METHOD: {"op", "provider", "method"},
         ("custom", "openai-compatible"): {"op", "provider", "method", "base_url"},
         ("custom", "anthropic-compatible"): {"op", "provider", "method", "base_url"},
     }
@@ -182,6 +185,8 @@ def prompt_credential(provider, method, endpoint):
         raise CatalogError("desktop_required") from None
 
     name = {"openai": "OpenAI API", "bailian": "阿里云百炼 · 北京业务空间按量 API", "custom": f"自定义供应商 · {method}"}[provider]
+    if (provider, method) == TOKEN_PLAN_METHOD:
+        name = "阿里云百炼 · 北京 Token Plan 个人版"
     window.title("D&T 模型账户")
     window.attributes("-topmost", True)
     window.resizable(False, False)
@@ -286,7 +291,7 @@ class PublicHTTPSHandler(HTTPSHandler):
         return self.do_open(PublicHTTPS, request, context=self._context)
 
 
-def request_metadata(url, key, deadline, *, anthropic=False, custom=False):
+def request_metadata(url, key, deadline, *, anthropic=False, custom=False, optional_catalog=False):
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise CatalogError("query_limit")
@@ -317,7 +322,7 @@ def request_metadata(url, key, deadline, *, anthropic=False, custom=False):
         with exc:
             if exc.code in {401, 403}:
                 raise CatalogError("denied") from None
-            if custom and exc.code in {404, 405}:
+            if (custom or optional_catalog) and exc.code in {404, 405}:
                 raise CatalogError("unsupported") from None
             raise CatalogError("bad_response") from None
     except (OSError, URLError, HTTPException):
@@ -390,11 +395,14 @@ def anthropic_rows(endpoint, key, deadline, *, custom):
 def normalize_model(provider, method, row, key):
     if not isinstance(row, dict):
         raise CatalogError("bad_response")
-    name = row.get("model" if provider == "bailian" else "id")
+    token_plan = (provider, method) == TOKEN_PLAN_METHOD
+    name = row.get("model" if provider == "bailian" and not token_plan else "id")
     if not isinstance(name, str) or not MODEL_ID.fullmatch(name) or (key and key in name):
         raise CatalogError("bad_response")
     capabilities = set()
-    if provider == "bailian":
+    if token_plan and name in TOKEN_PLAN_TEXT_MODELS:
+        capabilities.add("language")
+    if provider == "bailian" and not token_plan:
         raw = row.get("capabilities", [])
         features = row.get("features", [])
         if not isinstance(raw, list) or not isinstance(features, list):
@@ -411,15 +419,16 @@ def normalize_model(provider, method, row, key):
     return {
         "id": name,
         "capabilities": sorted(capabilities),
-        "capability_source": "provider_metadata" if capabilities else "unknown",
+        "capability_source": ("official_reference" if token_plan else "provider_metadata") if capabilities else "unknown",
         "permission": "unverified",
     }
 
 
 def list_models(provider, method, endpoint, key, fixture=None):
-    source = "fixture" if fixture else {
+    token_plan = (provider, method) == TOKEN_PLAN_METHOD
+    source = ("fixture" if fixture else "account_response" if token_plan else {
         "openai": "account_response", "bailian": "workspace_catalog", "custom": "custom_response",
-    }[provider]
+    }[provider])
     custom = provider == "custom"
     if fixture:
         endpoint = fixture_url(fixture) + urlsplit(endpoint).path
@@ -427,8 +436,8 @@ def list_models(provider, method, endpoint, key, fixture=None):
     deadline = monotonic() + MAX_COLLECTION_SECONDS
     if method == "anthropic-compatible":
         rows = anthropic_rows(endpoint, key, deadline, custom=custom)
-    elif provider != "bailian":
-        doc = request_metadata(endpoint, key, deadline, custom=custom)
+    elif provider != "bailian" or token_plan:
+        doc = request_metadata(endpoint, key, deadline, custom=custom, optional_catalog=token_plan)
         rows = doc.get("data")
         if doc.get("object") != "list" or not isinstance(rows, list):
             raise CatalogError("bad_response")

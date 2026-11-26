@@ -16,7 +16,7 @@ from uuid import uuid4
 from model_catalog_windows import CatalogError, catalog_endpoint
 from model_route_fixture import FixtureRouteError, dispatch_fixture
 from provider_inference_ipc import read_media
-from provider_inference_wire import InferenceWireError, supports_route
+from provider_inference_wire import InferenceWireError, TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN, supports_route
 from prototype_models import WorkspaceError
 
 
@@ -49,8 +49,9 @@ PROVIDERS = [
         method("legacy-payg", "普通兼容地址 · 手动记录", "OpenAI 兼容", "unsupported",
                "这条连接方式未核实可查询的账号目录。可手动记录准确型号，实际调用仍待接入。",
                reference="https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope"),
-        method("personal-token-plan", "Token Plan 个人版", "套餐", "blocked",
-               "当前 D&T 自有进程直连未获适用确认，此方式已停用。",
+        method("personal-token-plan", "Token Plan 个人版 · 北京", "OpenAI 兼容", "supported",
+               "使用你的北京个人套餐。先在本机输入 Key，再获取模型；若目录不可读，可手动填入准确型号。此入口用于商品任务的语言和工具调用。",
+               endpoint=TOKEN_PLAN_ORIGIN + "/compatible-mode/v1/models",
                reference="https://help.aliyun.com/zh/model-studio/more-tools")]},
     {"id": "qwen-cn", "label": "千问 AI 平台（中国）", "methods": [
         method("personal-token-plan", "Token Plan 个人版", "套餐", "blocked",
@@ -261,7 +262,8 @@ def clean_models(raw, source):
         seen.add(row["id"])
         result.append({"id": row["id"], "source": "workspace" if source == "workspace" else "account",
                        "capabilities": caps, "permission": "unverified",
-                       "capability_source": "provider_metadata" if caps else "unknown"})
+                       "capability_source": "official_reference" if caps and row.get("capability_source") == "official_reference" else
+                       "provider_metadata" if caps else "unknown"})
     return result
 
 
@@ -325,6 +327,14 @@ class ProviderModelWorkspace:
             return None
         model = next((m for m in account["models"] if m["id"] == pick["model_id"]), None)
         caps = model["capabilities"] if model else []
+        token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
+        supported = supports_route(account["provider"], account["method"], purpose, pick["model_id"])
+        if token_plan:
+            ready = model is not None and supported and account["credential"] == "ready"
+            return {**pick, "provider": account["provider"], "method": account["method"], "label": account["label"],
+                    "state": "ready" if ready else "credential_required" if account["credential"] != "ready" else
+                    "capability_unverified", "source": model["source"] if model else pick.get("source", "manual"),
+                    "execution": ("token_plan_visual_fixture" if self.fixture else "token_plan_visual_ready") if ready else "not_wired"}
         proven = purpose in caps and (purpose != "language" or "tools" in caps)
         state = "ready" if proven else "capability_unverified" if model else "catalog_required"
         if account["credential"] != "ready" and account["catalog_state"] != "unsupported":
@@ -333,7 +343,7 @@ class ProviderModelWorkspace:
             state = "catalog_required"
         execution = "not_wired"
         if state == "ready":
-            if supports_route(account["provider"], account["method"], purpose, pick["model_id"]):
+            if supported:
                 execution = "provider_fixture_ready" if self.fixture else "provider_ready"
             elif self.fixture:
                 execution = "fixture_ready"
@@ -443,6 +453,9 @@ class ProviderModelWorkspace:
             raise WorkspaceError("invalid_model_id", "请填写准确模型 ID，勿填写地址或密钥。")
         rows = self.public_account(account)["models"]
         row = next((m for m in rows if m["id"] == ident), None)
+        if ((account["provider"], account["method"]) == TOKEN_PLAN_METHOD
+                and not supports_route(account["provider"], account["method"], purpose, ident)):
+            raise WorkspaceError("unsupported_route", "北京 Token Plan 在此页仅支持商品任务使用的已适配语言模型。")
         if action == "manual":
             options = account["manual"].setdefault(ident, [])
             if purpose not in options:
@@ -454,15 +467,19 @@ class ProviderModelWorkspace:
         self.save()
 
 
-    def operation_child(self, purpose, account_id, model_id, *, continuation=False):
+    def operation_child(self, purpose, account_id, model_id, *, continuation=False, visual_session=False):
         with self.lock:
             account = self.account(account_id)
+            token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
+            if token_plan and (not visual_session or continuation):
+                raise WorkspaceError("token_plan_interactive_only", "请在商品任务中本人确认开始，套餐仅用于本次交互。")
             if not supports_route(account["provider"], account["method"], purpose, model_id):
                 raise WorkspaceError("unsupported_route", "该连接方式与模型没有可用的任务适配。")
             if not continuation:
                 selected = self.snapshot()["assignments"].get(purpose)
+                enabled = {"token_plan_visual_ready", "token_plan_visual_fixture"} if token_plan else {"provider_ready", "provider_fixture_ready"}
                 if (not selected or selected["account_id"] != account_id or selected["model_id"] != model_id
-                        or selected["execution"] not in {"provider_ready", "provider_fixture_ready"}):
+                        or selected["execution"] not in enabled):
                     raise WorkspaceError("selection_changed", "当前用途的账户或模型已变更，或连接尚未就绪。")
             child = self.children.get(account_id)
             if child is None:
