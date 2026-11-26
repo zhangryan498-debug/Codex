@@ -1483,7 +1483,7 @@ function showModelAccess(task) {
 async function startTokenPlan(event) {
   const task = context.task;
   if (!event.isTrusted || context.tokenPlanStarting || context.detailSaving) return;
-  if (context.session?.ordinary_visual_chain_fixture === true) {
+  if (context.session?.ordinary_visual_chain === true) {
     window.DTWorkspace?.openOrdinaryVisualChain(task);
     return;
   }

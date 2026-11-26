@@ -241,6 +241,8 @@ def dispatch_inference(provider, method, workspace_id, key, operation, model_id,
     if not isinstance(payload, dict):
         raise InferenceWireError("invalid_payload")
     origin = _origin(workspace_id, key, fixture)
+    if key and key in json.dumps(payload, ensure_ascii=False):
+        raise InferenceWireError("protected_input")
     opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
 
     if operation == "language":

@@ -10,7 +10,10 @@ from interactive_agent_bridge import SessionError, require
 from interactive_agent_runtime import WORD, digest
 import planned_poster
 import poster_copy_executor
+import foreground_detail_outputs
+from provider_model_workspace import KEY_LIKE
 
+TRANSPORT = "ordinary_api_visual_chain"
 SELL_TOOL = "dt_run_registered_selling_skill"
 ROLE_FILE = "runtime-agents/douyin-shop-ops/agent.md"
 ROLE_SKILL = ".agents/skills/douyin-shop-ops-playbook/SKILL.md"
@@ -27,32 +30,65 @@ def definition(root, relative, expected):
     text = raw.decode("utf-8")
     require(text.startswith(f"---\nname: {expected}\n") or text.startswith(f"---\r\nname: {expected}\r\n"),
             "registered_role_missing")
-    return text, sha256(raw).hexdigest()
+    return sha256(raw).hexdigest()
 
 
 class OrdinaryVisualChain(NewPosterSession):
-    """Only enabled under the explicitly isolated customer loopback profile."""
+    """An operator-approved, bounded visual session on one ordinary API connection."""
 
-    def __init__(self, bench, task, ident, save, account_id, model_id):
+    max_requests = 7
+
+    def __init__(self, bench, task, ident, save, account_id, model_id, child):
         super().__init__(bench, task, ident, save)
-        self.record.update(transport="ordinary_api_loopback", simulated=True, spend=0, token_plan_used=False,
-                           provider_authorization="unverified", fixture_requests=0,
+        simulated = bool(bench.customer_models.fixture)
+        self.proof_scope = "ordinary_api_loopback" if simulated else "ordinary_api_customer"
+        self.customer, self.proc = child, child.proc
+        self.record.update(scope=TRANSPORT, transport=TRANSPORT, simulated=simulated, token_plan_used=False,
+                           request_attempts=0, fixture_requests=0, fixture_responses=0, max_requests=self.max_requests,
                            model_assignment={"account_id": account_id, "model_id": model_id,
                                              "provider": "bailian", "method": "workspace-payg"})
+        if simulated:
+            self.record["spend"] = 0
         self.account_id = account_id
         self.model_id = model_id
         self.model = model_id
         self.result_frame = None
         self.role_proof = None
 
+    def require_active(self):
+        workspace = self.bench.customer_models
+        with self.bench.gate, workspace.lock:
+            task = self.bench.task(self.binding["task_id"])
+            selected = workspace.state["assignments"]["language"]
+            require(self.bench.agent_active == self.binding["session_id"]
+                    and task["agent_session"]["session_id"] == self.binding["session_id"]
+                    and monotonic() < self.deadline, "visual_session_closed")
+            require(selected and selected["account_id"] == self.account_id and selected["model_id"] == self.model_id
+                    and workspace.children.get(self.account_id) is self.customer and self.proc.poll() is None,
+                    "visual_connection_changed")
+
     def request(self, messages, tools, phase):
-        require(monotonic() < self.deadline and self.bench.ordinary_visual_chain_fixture, "session_deadline")
+        self.require_active()
+        payload = {"messages": messages, "tools": tools}
+        require(self.record["request_attempts"] < self.max_requests, "visual_request_limit")
+        require(not KEY_LIKE.search(json_text(payload)), "protected_visual_input")
         child = self.bench.customer_models.operation_child("language", self.account_id, self.model_id)
-        self.proc = child.proc
-        message = child.operate("language", self.model_id, {"messages": messages, "tools": tools})["message"]
-        self.record["fixture_requests"] += 1
-        self.note("ordinary_loopback_response", phase=phase, worker_pid=self.proc.pid,
-                  request_sha256=digest({"messages": messages, "tools": tools}), response_sha256=digest(message))
+        if child is not self.customer:
+            child.operation_gate.release()
+            raise SessionError("visual_connection_changed")
+        # The per-account gate remains held through the credential worker's one dispatch.
+        self.record["request_attempts"] += 1
+        count = "fixture_requests" if self.record["simulated"] else "real_provider_calls"
+        self.record[count] += 1
+        try:
+            self.note("ordinary_model_request", phase=phase, request_sha256=digest(payload))
+        except OSError:
+            child.operation_gate.release()
+            raise
+        message = child.operate("language", self.model_id, payload)["message"]
+        self.require_active()
+        self.record["fixture_responses" if self.record["simulated"] else "provider_responses"] += 1
+        self.note("ordinary_model_response", phase=phase, worker_pid=self.proc.pid, response_sha256=digest(message))
         return ("tool_calls" if message.get("tool_calls") else "stop"), message
 
     def __call__(self, messages, tools):
@@ -68,11 +104,12 @@ class OrdinaryVisualChain(NewPosterSession):
         return frame
 
     def emit_event(self, event, **row):
+        self.require_active()
         if event == "foreground_confirmed":
-            require(not self.confirmed and row["simulated"] is True and row["model"] == self.model_id,
+            require(not self.confirmed and row["simulated"] is self.record["simulated"] and row["model"] == self.model_id,
                     "invalid_fixture_confirmation")
             self.confirmed = True
-            self.note("ordinary_loopback_confirmed", model=self.model_id, tools_sha256=row["tools_sha256"])
+            self.note("ordinary_model_confirmed", model=self.model_id, tools_sha256=row["tools_sha256"])
             self.update("drafting")
         elif event == "model_request":
             refs = [{"call_id": call, "sha256": h} for call, h in self.calls.items()]
@@ -89,7 +126,7 @@ class OrdinaryVisualChain(NewPosterSession):
                     and row["acknowledgement_sha256"] == self.result_nonce_digest, "missing_tool_roundtrip")
             self.note("same_model_received_and_acknowledged_mall_tool", result_sha256=refs[-1]["sha256"])
             self.update("completed", mall_task_id=self.child_id, model_turns=self.models,
-                        proof_scope="ordinary_api_loopback")
+                        proof_scope=self.proof_scope)
         else:
             raise SessionError("unexpected_visual_event")
 
@@ -97,7 +134,8 @@ class OrdinaryVisualChain(NewPosterSession):
         try:
             boot = self.bootstrap()
             runtime.validate_boot(boot)
-            runtime.exchange(boot, self, simulated=True, send_event=self.emit_event, receive_result=self.receive_result)
+            runtime.exchange(boot, self, simulated=self.record["simulated"], send_event=self.emit_event,
+                             receive_result=self.receive_result, send_failure_feedback=False)
         except Exception as error:
             reason = str(error) if isinstance(error, (SessionError, runtime.Denied)) else "ordinary_visual_chain_failed"
             self.note("blocked", reason=reason)
@@ -108,18 +146,19 @@ class OrdinaryVisualChain(NewPosterSession):
                 self.bench.agent_active = self.bench.foreground_active = None
 
     def selling_point_new(self, task, _args, call):
-        scope = poster_copy_executor.FRESH_TEST
+        scope = self.mock_scope() or poster_copy_executor.ORDINARY_VISUAL
 
         def execute(binding, prompt):
+            challenge = uuid4().hex
             fields = {"task_id": {"type": "string", "enum": [binding["task_id"]]},
                       "version": {"type": "integer", "enum": [binding["target_version"]]},
-                      "skill_sha256": {"type": "string", "enum": [binding["skill_sha256"]]},
+                      "skill_run_id": {"type": "string", "enum": [challenge]},
                       "title": {"type": "string"}, "subtitle": {"type": "string"}}
             tools = [{"type": "function", "function": {"name": SELL_TOOL,
                 "description": "Return the assigned installed Skill's fact-bound copy.",
                 "parameters": runtime.object_shape(fields)}}]
-            model_binding = {key: binding[key] for key in (
-                "task_id", "target_version", "site", "product_ref", "asset_sha256", "route", "skill", "skill_sha256")}
+            model_binding = {key: binding[key] for key in ("task_id", "target_version", "skill")}
+            model_binding["skill_run_id"] = challenge
             messages = [
                 {"role": "system", "content": prompt["guidance"]},
                 {"role": "user", "content": json_text({"skill_binding": model_binding,
@@ -131,11 +170,11 @@ class OrdinaryVisualChain(NewPosterSession):
             answer = json.loads(selected["function"]["arguments"])
             require(selected["function"]["name"] == SELL_TOOL and selected["id"] != call
                     and WORD.fullmatch(selected["id"]) and isinstance(answer, dict) and set(answer) == set(fields)
-                    and digest({k: answer[k] for k in ("task_id", "version", "skill_sha256")}) == digest({
+                    and digest({k: answer[k] for k in ("task_id", "version", "skill_run_id")}) == digest({
                         "task_id": binding["task_id"], "version": binding["target_version"],
-                        "skill_sha256": binding["skill_sha256"]}), "registered_skill_binding_mismatch")
+                        "skill_run_id": challenge}), "registered_skill_binding_mismatch")
             self.note("registered_selling_skill_model_result", parent_call_id=call,
-                      invocation_id=selected["id"], binding=model_binding,
+                      invocation_id=selected["id"], binding=binding,
                       applied_guidance_sha256=digest(prompt["guidance"]))
             return {"binding": binding, "copy": {key: answer[key] for key in ("title", "subtitle")},
                     "invocation_id": selected["id"]}
@@ -158,30 +197,44 @@ class OrdinaryVisualChain(NewPosterSession):
 
     def mall_receipt(self, task):
         require(self.visual_outputs is not None and self.role_proof is None, "mall_visual_payload_missing")
-        role, role_hash = definition(self.bench.project, ROLE_FILE, "douyin-shop-ops")
-        guide, guide_hash = definition(self.bench.project, ROLE_SKILL, "douyin-shop-ops-playbook")
+        self.require_active()
+        role_hash = definition(self.bench.project, ROLE_FILE, "douyin-shop-ops")
+        guide_hash = definition(self.bench.project, ROLE_SKILL, "douyin-shop-ops-playbook")
+        with self.bench.gate:
+            _, _, source = self.bench.verified_poster_delivery_source(
+                "CN", task["id"], 1, reviewed=True, agent_session=self.binding["session_id"])
+            require(sha256(source["poster-chain-release.json"]).hexdigest() == self.release, "reviewed_source_changed")
+            captured = self.visual_outputs["binding"]
+            current = foreground_detail_outputs.verify_outputs(self.bench, captured, self.selectors)
+            require(current == self.visual_outputs, "reviewed_source_changed")
         pin = {"role_subsession_id": uuid4().hex, "parent_session_id": self.binding["session_id"],
                "task_id": task["id"], "version": self.binding["version"], "site": task["site"],
                "sku": task["source"]["sku"], "poster_release_sha256": self.release,
-               "visual_receipt_sha256": digest(self.visual_outputs), "role_sha256": role_hash,
+               "visual_receipt_sha256": digest(current), "role_sha256": role_hash,
                "playbook_sha256": guide_hash}
+        challenge = {key: pin[key] for key in ("role_subsession_id", "version")}
+        view = {"same_source": True, "same_sku": True, "same_release": True,
+                "poster": [{"size": [720, 880], "native_text_layers": 2}]}
+        for kind in ("main", "detail"):
+            view[kind] = [{key: piece[key] for key in ("size", "native_text_layers")}
+                          for piece in current["artifacts"][kind]["pieces"]]
         messages = [
             {"role": "system", "content": (
-                "D&T registered mall role. Independent offline acceptance sub-session. Use the supplied role "
-                "and playbook for local commodity-card intake only. Never claim live store or human approval. "
-                "Check the same SKU and version and all three verified visual deliverables. "
-                'Return JSON only with {"binding": <exact supplied binding>, "decision":"accept" or "hold"}.'
-                "\n\n" + role + "\n\n" + guide)},
-            {"role": "user", "content": json_text({"binding": pin, "visual": self.visual_outputs})},
+                "D&T registered mall role. Perform only local product-card acceptance. "
+                "Require this version's matching source, SKU and release, a legible poster, main images, and a detail "
+                "page with editable native text. Hold if any check is missing. Do not claim store or human approval. "
+                'Return JSON only with {"binding": <exact supplied binding>, "decision":"accept" or "hold"}.')},
+            {"role": "user", "content": json_text({"binding": challenge, "visual": view})},
         ]
         finish, reply = self.request(messages, [], "registered_mall_role")
         result = json.loads(reply["content"] or "null")
         require(finish == "stop" and isinstance(result, dict) and set(result) == {"binding", "decision"}
-                and digest(result["binding"]) == digest(pin) and result["decision"] == "accept",
+                and digest(result["binding"]) == digest(challenge) and result["decision"] == "accept",
                 "mall_role_binding_or_decision")
-        self.role_proof = digest(result)
+        self.require_active()
+        self.role_proof = digest({"binding": pin, "reply": result})
         self.note("registered_mall_role_accepted", binding=pin, response_sha256=self.role_proof,
-                  role_file=ROLE_FILE, playbook_file=ROLE_SKILL, proof_scope="ordinary_api_loopback")
+                  role_file=ROLE_FILE, playbook_file=ROLE_SKILL, proof_scope=self.proof_scope)
         local = super().mall_receipt(task)
         local["role_review"] = {"role_subsession_id": pin["role_subsession_id"],
                                 "response_sha256": self.role_proof, "visual_receipt_sha256": pin["visual_receipt_sha256"]}

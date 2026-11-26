@@ -775,20 +775,27 @@
   let ordinaryChainApproval = null;
   let ordinaryChainStarting = false;
 
+  function ordinaryChainEligible(task) {
+    const status = task?.token_plan_acceptance;
+    return context.session?.ordinary_visual_chain === true && task?.site === "CN" &&
+      status?.flow === "new_poster" && status.detail?.requested === true;
+  }
+
   function ordinaryChainSelection(task) {
     const picked = v2Snapshot?.assignments.language;
-    if (context.session?.ordinary_visual_chain_fixture !== true || !v2ModelWorkspace() ||
-        !v2Snapshot?.fixture || picked?.execution !== "provider_fixture_ready" || context.page !== "poster" ||
+    const execution = v2Snapshot?.fixture ? "provider_fixture_ready" : "provider_ready";
+    if (!ordinaryChainEligible(task) || !v2ModelWorkspace() ||
+        picked?.execution !== execution || context.page !== "poster" ||
         taskOperationList?.task_id !== task?.id || !Number.isInteger(taskOperationList?.version) ||
         !/^[0-9a-f]{64}$/.test(taskOperationList?.revision || "")) return null;
     return picked;
   }
 
   function showOrdinaryVisualChain(task) {
-    if (context.session?.ordinary_visual_chain_fixture !== true) return false;
+    if (context.session?.ordinary_visual_chain !== true) return false;
     const status = task?.token_plan_acceptance;
     const details = status?.detail;
-    const eligible = status?.flow === "new_poster" && details?.requested === true;
+    const eligible = ordinaryChainEligible(task);
     const state = status?.state;
     const active = ["starting", "drafting", "waiting_for_review", "receiving"].includes(state);
     const picked = eligible ? ordinaryChainSelection(task) : null;
@@ -803,26 +810,30 @@
     el("poster-token-plan-new-notice").hidden = true;
     const scope = el("poster-token-plan-new-scope");
     scope.hidden = !eligible;
-    scope.textContent = "本机模拟会复用已保存的商品事实和图片。海报出图前需要你确认排版。";
+    scope.textContent = "制作会复用已保存的商品事实和图片。海报出图前需要你确认排版。";
     el("poster-token-plan-launch").hidden = !eligible || active || state === "completed";
     receipt.hidden = state !== "completed" || !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
-    button.textContent = "开始商品三件套模拟";
+    button.textContent = "开始制作商品三件套";
     button.disabled = Boolean(!status?.can_start || !details?.ready || !draft || !picked || busy);
     note.textContent = ({
-      starting: "正在启动本机模拟。",
-      drafting: "正在使用所选模拟模型运行卖点 Skill 与排版工具。",
+      starting: "正在启动商品三件套任务。",
+      drafting: "所选语言模型正在处理卖点和排版。",
       waiting_for_review: "排版已准备好。请核对文案、商品图片和版面，再确认渲染。",
       receiving: "正在生成主图和详情页，并由商城接收同版文件。",
-      completed: "本机模拟已完成。可打开商城同版收件，核对三件套和可编辑 PSD。"
+      completed: v2Snapshot?.fixture
+        ? "本机预检已完成，可打开商城同版收件核对文件。"
+        : "商城已接收同版文件，可打开收件核对三件套和可编辑 PSD。"
     })[state] || (!details?.ready
-      ? "先补齐下方商品详情页资料，再开始商品三件套模拟。"
-      : state === "blocked"
-        ? "这次模拟未完成。请保留当前任务回执，用新测试草稿重试。"
+      ? "请先补齐商品详情页资料。"
+      : state === "blocked" && !draft
+        ? "这次制作未完成。请保留此任务的回执，再用新草稿继续。"
         : !draft
-          ? "当前任务已有确认文案或成品。原稿会保留，请用待提炼卖点的测试草稿开始模拟。"
+          ? "当前任务已有确认文案或成品。继续使用下方的原稿和取件入口。"
           : !picked
-            ? "请在模型连接里选一个有本机模拟路线的语言模型，再刷新当前任务的执行记录。"
-            : "可用当前语言模型开始本机模拟。");
+            ? "请先在模型连接选择已接通且支持工具调用的语言模型，再刷新任务执行记录。"
+            : state === "blocked"
+              ? "上次制作未完成。请核对当前草稿和模型连接后重试。"
+              : "使用已选语言模型，把本机商品图片做成主图、海报和详情页。");
     return true;
   }
 
@@ -845,10 +856,17 @@
       }
       ordinaryChainApproval = {
         taskId: task.id, account_id: selection.account_id, model_id: selection.model_id,
-        task_version: snapshot.version, revision: snapshot.revision
+        task_version: snapshot.version, revision: snapshot.revision, execution: selection.execution
       };
       el("workspace-task-ordinary-chain-target").textContent =
         [selection.label || "当前测试账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
+        const fixture = selection.execution === "provider_fixture_ready";
+      el("workspace-task-ordinary-chain-scope").textContent = fixture
+        ? "本机预检使用测试接口。商品照片与导出文件留在本机。请核对排版后确认出图，再由商城接收同版。"
+        : "会把商品名称、已保存的商品事实和选用的详情文字、任务与版本标识、卖点 Skill 的工具指令和核对结果摘要发送给所选供应商。图片、PSD 和其他导出文件留在本机。";
+      el("workspace-task-ordinary-chain-cost").textContent = fixture
+        ? "本次预检不调用真实供应商，不产生模型费用。"
+        : "这次制作最多发起 7 次语言模型请求，费用按你所选账号的规则结算。海报出图前需要你确认排版。";
       dialog.returnValue = "";
       dialog.showModal();
     } catch {
@@ -862,11 +880,11 @@
   }
 
   async function runOrdinaryVisualChain(approval) {
-    const {taskId, account_id, model_id, task_version, revision} = approval;
+    const {taskId, account_id, model_id, task_version, revision, execution} = approval;
     const task = context.task;
     const picked = ordinaryChainSelection(task);
     if (ordinaryChainStarting || taskOperationBusy || task?.id !== taskId) return;
-    if (picked?.account_id !== account_id || picked?.model_id !== model_id ||
+    if (picked?.account_id !== account_id || picked?.model_id !== model_id || picked?.execution !== execution ||
         taskOperationList?.version !== task_version || taskOperationList?.revision !== revision) {
       notice("poster-token-plan-error", "任务或模型选择已经变更，请刷新执行记录后重新确认。", true);
       return;
@@ -898,7 +916,7 @@
           task_changed: "任务已经更新，请刷新执行记录并核对当前输入。",
           selection_changed: "语言模型选择已经变更，请到模型连接核对后重新确认。",
           visual_material_missing: "缺少商品详情页资料。请补齐页面列出的信息后重试。",
-          account_busy: "测试账户正在处理另一个操作，请等该操作结束后再尝试。"
+          account_busy: "当前账户正在处理另一个操作，请等该操作结束后再尝试。"
         };
         notice("poster-token-plan-error", guidance[error.code] ||
           "本次启动未得到可验证回执。请从任务记录查看当前状态，确认未启动后再重试。", true);
@@ -925,13 +943,16 @@
       const assignment = v2Snapshot?.assignments[purpose];
       ui.model.textContent = v2TaskLabel(purpose);
       const useExistingCopy = purpose === "language" && Boolean(task?.confirmed_copy);
+      const useTriad = purpose === "language" && ordinaryChainEligible(task);
       const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
       const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
-      const canRun = !useExistingCopy && assignment && taskOperationSupported.has(assignment.execution);
+      const canRun = !useExistingCopy && !useTriad && assignment && taskOperationSupported.has(assignment.execution);
       ui.scope.textContent = useExistingCopy
         ? "此任务沿用你已确认的文案。"
+        : useTriad
+        ? "从本页的「开始制作商品三件套」运行正式卖点 Skill 与制作流程。"
         : purpose === "language"
-        ? "向所选模型发送此任务已保存的商品文字和执行所需的工具消息。"
+        ? "向所选模型发送和分析已保存的商品名称和执行所需的公开信息。"
         : "仅发送下面填写的生成描述。生成文件可单独取回，原商品图和草稿会保留。";
       ui.inputField.hidden = !ui.prompt || !canRun || Boolean(unresolved);
       ui.start.hidden = !canRun || Boolean(unresolved);
@@ -1007,7 +1028,7 @@
     if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
         taskOperationList?.task_id !== task.id) return;
     if (!operation && !taskOperationSupported.has(assignment?.execution)) return;
-    if (purpose === "language" && task.confirmed_copy) return;
+    if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
     if (!operation && ui.prompt && !ui.prompt.value.trim()) {
       notice("workspace-task-operation-status", "请先写下希望模型生成的内容。", true);

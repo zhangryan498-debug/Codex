@@ -15,7 +15,8 @@ CLOUD_KINDS = {CLOUD, CLOUD_TEST}
 INTERACTIVE_TEST = "customer_interactive_agent_mock"
 FRESH_LIVE = "customer_foreground_poster_tool_calls"
 FRESH_TEST = "customer_foreground_poster_protocol_mock"
-INTERACTIVE_KINDS = {INTERACTIVE_TEST, FRESH_LIVE, FRESH_TEST}
+ORDINARY_VISUAL = "customer_ordinary_api_visual_skill"
+INTERACTIVE_KINDS = {INTERACTIVE_TEST, FRESH_LIVE, FRESH_TEST, ORDINARY_VISUAL}
 WORKBENCH_MOCK_KINDS = {CLOUD_TEST, INTERACTIVE_TEST, FRESH_TEST}
 RUNNERS = {TEST, LOCAL, *INTERACTIVE_KINDS, *CLOUD_KINDS}
 RECEIPT = "poster-copy-executor-receipt.json"
@@ -153,8 +154,8 @@ def run(project, task_dir, task, state, kind, executor, persist):
     return copy, {"execution_kind": kind, "copy_route": route, "skill": binding["skill"],
                   "skill_sha256": binding["skill_sha256"], "copy_receipt_sha256": digest,
                   "invocation_id": entry["invocation_id"], "copy_bound_version": 1,
-                  "model_called": kind in {LOCAL, CLOUD, FRESH_LIVE}, "native_skill_execution_verified": kind == LOCAL,
-                  "cloud_provider_called": kind in {CLOUD, FRESH_LIVE}, "cloud_http_simulated": kind in {CLOUD_TEST, FRESH_TEST}}
+                  "model_called": kind in {LOCAL, CLOUD, FRESH_LIVE, ORDINARY_VISUAL}, "native_skill_execution_verified": kind == LOCAL,
+                  "cloud_provider_called": kind in {CLOUD, FRESH_LIVE, ORDINARY_VISUAL}, "cloud_http_simulated": kind in {CLOUD_TEST, FRESH_TEST}}
 
 
 def verify_accepted(project, task_dir, task):

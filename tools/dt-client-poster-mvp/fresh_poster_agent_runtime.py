@@ -50,7 +50,8 @@ def make_tools(task, combined=False):
             for name,desc,args in steps]
 
 
-def exchange(boot, request, *, simulated=False, send_event=emit, receive_result=read_line):
+def exchange(boot, request, *, simulated=False, send_event=emit, receive_result=read_line,
+             send_failure_feedback=True):
     key = {k:boot[k] for k in ("session_id","task_id","version")}
     task = {"task_id":boot["task_id"],"version":1}
     combined = "detail_facts" in boot
@@ -132,8 +133,9 @@ def exchange(boot, request, *, simulated=False, send_event=emit, receive_result=
         results.append({"call_id":call_id,"sha256":digest(last)})
         messages += [message,{"role":"tool","tool_call_id":call_id,"content":json.dumps(last,separators=(",",":"))}]
         if last["status"]=="failed":
-            send_event("model_request",turn=turn+1,tool_results=results)
-            request(messages,tools)
+            if send_failure_feedback:
+                send_event("model_request",turn=turn+1,tool_results=results)
+                request(messages,tools)
             raise Denied("local_tool_rejected")
     final_turn = len(order) + 1
     send_event("model_request",turn=final_turn,tool_results=results)
