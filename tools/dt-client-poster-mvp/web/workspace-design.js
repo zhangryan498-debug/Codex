@@ -529,7 +529,7 @@
     failed: "本机输入未完成。请确认 Windows 桌面可用后重试。"
   };
   const v2ConnectionIssues = {
-    token_plan_direct_disabled: "此套餐地址不能通过自定义供应商直连。北京百炼请选「阿里云百炼 → Token Plan 个人版 · 北京」。",
+    token_plan_direct_disabled: "此连接方式暂不支持该套餐地址，请核对服务地址和连接方式。",
     catalog_protocol_mismatch: "地址与所选协议不匹配。请按供应商文档核对协议和基础地址。",
     invalid_catalog_endpoint: "无法使用该地址。请填写所选协议的 HTTPS 基础地址，地址里不要包含 /models、参数或凭据。",
     native_window_unavailable: "本机输入窗未能启动。请确认正在运行工作台的 Windows 桌面会话可用，然后重新打开输入窗。",
@@ -589,40 +589,16 @@
       method?.id === "openai-compatible" && /^https:\/\/token-plan\.cn-beijing\.maas\.aliyuncs\.com\/compatible-mode\/v1\/?$/i.test(value);
   }
 
-  function v2TokenPlanDetails(method, value) {
-    let address = null;
-    if (method?.base_required && value) {
-      try { address = new URL(value.includes("://") ? value : "https://" + value); }
-      catch { return ""; }
-    }
-    const provider = el("mc-v2-provider").value;
-    const beijing = address?.hostname === "token-plan.cn-beijing.maas.aliyuncs.com" ||
-      (!address && method?.id === "personal-token-plan" && provider === "bailian");
-    const qwenChina = address?.hostname === "token-plan.maas.qianwenaiapi.com" ||
-      (!address && method?.catalog === "blocked" && provider === "qwen-cn");
-    if (!beijing && !qwenChina) return "";
-    const owner = beijing ? "阿里云百炼 · 华北 2（北京）" : "千问 AI 平台 · 中国站";
-    const endpointPath = address?.pathname.replace(/\/+$/, "");
-    const protocol = {"/compatible-mode/v1": "OpenAI 兼容", "/apps/anthropic": "Anthropic 兼容"}[endpointPath];
-    const ready = v2BeijingPlan(method, value) || (beijing && !address && method?.catalog === "supported");
-    return [owner, "Token Plan", protocol, ready ? "北京个人套餐 · 可本人连接" : "该连接方式不可用"].filter(Boolean).join(" · ");
-  }
-
   function v2UpdateEndpoint(method) {
     const field = el(method?.workspace_required ? "mc-v2-workspace" : "mc-v2-base-url");
     const value = field.value.trim();
     const reserved = method?.workspace_required && /^(?:token-plan|coding-plan|coding)$/i.test(value);
     const useBeijing = v2BeijingPlan(method, value);
     const issue = reserved ? "token_plan_direct_disabled" : useBeijing ? null : v2EndpointIssue(method, value);
-    const plan = v2TokenPlanDetails(method, value);
-    const planStatus = el("mc-v2-token-plan-details");
-    planStatus.textContent = plan;
-    planStatus.hidden = !plan;
     notice("mc-v2-endpoint-status", issue ? v2ConnectionIssues[issue] : "", Boolean(issue));
     if (issue) field.setAttribute("aria-invalid", "true");
     else field.removeAttribute("aria-invalid");
-    el("mc-v2-open").textContent = useBeijing ? "用北京 Token Plan 打开本机 Key 窗口" :
-      method?.catalog === "unsupported" ? "记录账户配置" : "打开本机窗口输入 Key";
+    el("mc-v2-open").textContent = method?.catalog === "unsupported" ? "记录账户配置" : "输入 API Key";
     el("mc-v2-open").disabled = !method || method.catalog === "blocked" || Boolean(v2Request) || Boolean(issue) ||
       Boolean(v2Snapshot?.accounts.some((account) => account.credential === "pending"));
     return issue;
@@ -972,20 +948,16 @@
   });
   el("mc-v2-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    let method = v2Method();
+    const method = v2Method();
     if (!event.isTrusted || !method || method.catalog === "blocked" || v2UpdateEndpoint(method)) return;
-    if (v2BeijingPlan(method, el("mc-v2-base-url").value.trim())) {
-      el("mc-v2-provider").value = "bailian";
-      v2SelectSetup();
-      el("mc-v2-method").value = "personal-token-plan";
-      el("mc-v2-base-url").value = "";
-      v2SelectSetup();
-      method = v2Method();
-    }
-    v2Change("open", {provider: el("mc-v2-provider").value, method: method.id,
-      label: el("mc-v2-label").value.trim(),
-      workspace_id: method.workspace_required ? el("mc-v2-workspace").value.trim() : "",
-      ...(method.base_required ? {base_url: el("mc-v2-base-url").value.trim()} : {})});
+    const base = el("mc-v2-base-url").value.trim();
+    const connection = v2BeijingPlan(method, base) ? {provider: "bailian", method: "personal-token-plan"} : {
+      provider: el("mc-v2-provider").value,
+      method: method.id,
+      ...(method.workspace_required ? {workspace_id: el("mc-v2-workspace").value.trim()} : {}),
+      ...(method.base_required ? {base_url: base} : {})
+    };
+    v2Change("open", {...connection, label: el("mc-v2-label").value.trim()});
   });
   el("mc-v2-base-url").addEventListener("input", () => {
     closeCatalogueDetails();

@@ -171,6 +171,15 @@ def input_desktop():
     return user
 
 
+def validate_credential(provider, method, entered):
+    entered = entered.strip()
+    if not CREDENTIAL.fullmatch(entered):
+        raise CatalogError("invalid_credential_format")
+    if entered.lower().startswith("sk-sp-") and (provider, method) != TOKEN_PLAN_METHOD:
+        raise CatalogError("credential_plan_mismatch")
+    return entered
+
+
 def prompt_credential(provider, method, endpoint):
     user = input_desktop()
     try:
@@ -208,11 +217,13 @@ def prompt_credential(provider, method, endpoint):
 
     def submit():
         nonlocal result
-        entered = credential.get()
-        if not CREDENTIAL.fullmatch(entered) or entered.lower().startswith("sk-sp-"):
-            feedback.configure(text="请输入适用于所选方式的 API Key。此入口不支持个人 Token Plan。")
+        try:
+            result = validate_credential(provider, method, credential.get())
+        except CatalogError as exc:
+            messages = {"invalid_credential_format": "API Key 格式不正确，请确认已完整复制。",
+                        "credential_plan_mismatch": "此 Key 属于套餐，请选择匹配的连接方式。"}
+            feedback.configure(text=messages[str(exc)])
             return
-        result = entered
         window.quit()
 
     ttk.Button(frame, text="在本次会话保留", command=submit).grid(row=3, column=0, sticky="w", pady=8)

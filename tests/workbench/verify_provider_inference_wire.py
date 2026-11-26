@@ -3,12 +3,14 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 import unittest
+from unittest.mock import MagicMock, patch
 
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'dt-client-poster-mvp'))
 
+from model_catalog_windows import CatalogError, prompt_credential, read_setup, validate_credential
 from provider_inference_wire import (
     CHAT_PATH, IMAGE_PATH, TASK_PATH, VIDEO_PATH, InferenceWireError, dispatch_inference,
     supports_route,
@@ -20,6 +22,48 @@ MP4 = bytes.fromhex("000000186674797069736f6d") + b"synthetic-mp4-bytes"
 TOOL = {"type": "function", "function": {"name": "selling_points", "parameters": {"type": "object"}}}
 CALL = {"id": "call_fixture", "type": "function",
         "function": {"name": "selling_points", "arguments": "{}"}}
+
+
+class CredentialInputTests(unittest.TestCase):
+    def test_personal_plan_setup_accepts_prefixed_and_unprefixed_synthetic_keys(self):
+        provider, method, endpoint = read_setup({
+            "op": "configure", "provider": "bailian", "method": "personal-token-plan",
+        })
+        self.assertEqual(endpoint, "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models")
+        for value in ("sk-sp-local-test-only", "unprefixed-local-test-only"):
+            with self.subTest(value=value):
+                self.assertEqual(validate_credential(provider, method, f" {value}\n"), value)
+
+    def test_native_personal_plan_submit_accepts_a_synthetic_plan_key(self):
+        provider, method, endpoint = read_setup({
+            "op": "configure", "provider": "bailian", "method": "personal-token-plan",
+        })
+        toolkit = MagicMock()
+        toolkit.ttk.Entry.return_value.get.return_value = "sk-sp-local-test-only"
+
+        def submit():
+            for call in toolkit.ttk.Button.call_args_list:
+                if call.kwargs["text"] == "在本次会话保留":
+                    call.kwargs["command"]()
+                    return
+            self.fail("Missing native submit action")
+
+        toolkit.Tk.return_value.mainloop.side_effect = submit
+        with patch.dict(sys.modules, {"tkinter": toolkit}), patch("model_catalog_windows.input_desktop"), \
+                patch("model_catalog_windows.emit") as notify:
+            self.assertEqual(prompt_credential(provider, method, endpoint), "sk-sp-local-test-only")
+            notify.assert_called_once_with({"state": "prompt_visible"})
+
+    def test_personal_plan_key_is_rejected_on_other_routes(self):
+        for provider, method in (("bailian", "workspace-payg"), ("openai", "api"),
+                                 ("custom", "openai-compatible"), ("qwen-cn", "personal-token-plan")):
+            with self.subTest(provider=provider, method=method):
+                with self.assertRaisesRegex(CatalogError, "^credential_plan_mismatch$"):
+                    validate_credential(provider, method, "sk-sp-local-test-only")
+
+    def test_invalid_format_is_rejected_on_personal_plan(self):
+        with self.assertRaisesRegex(CatalogError, "^invalid_credential_format$"):
+            validate_credential("bailian", "personal-token-plan", "invalid key format")
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
