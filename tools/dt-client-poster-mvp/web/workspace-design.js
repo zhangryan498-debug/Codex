@@ -444,14 +444,71 @@
     cancelled: "已取消本机输入，草稿与已保存的用途仍可查看。",
     failed: "本机输入未完成。请确认 Windows 桌面可用后重试。"
   };
+  const v2ConnectionIssues = {
+    token_plan_direct_disabled: "这是 Token Plan 套餐地址。D&T 暂未开放这种直连方式。不会打开 Key 输入窗，也不会向供应商发送请求。",
+    catalog_protocol_mismatch: "地址与所选协议不匹配。请按供应商文档核对协议和基础地址。",
+    invalid_catalog_endpoint: "无法使用该地址。请填写所选协议的 HTTPS 基础地址，地址里不要包含 /models、参数或凭据。",
+    native_window_unavailable: "本机输入窗未能启动。请确认正在运行工作台的 Windows 桌面会话可用，然后重新打开输入窗。",
+    native_window_active: "已有一个 Windows 输入窗在等待操作。请先完成或关闭该窗口。",
+    desktop_required: "当前 Windows 会话无法显示输入窗。请回到运行工作台的 Windows 桌面，再打开输入窗。",
+    connection_expired: "上一次本机连接已过期。请重新打开输入窗，输入 Key 后再点「获取可用模型」。",
+    credential_prompt_expired: "本机输入窗等待超时。请重新打开输入窗；账户设置和任务草稿仍可继续使用。",
+    worker_closed: "本机连接已关闭。请重新打开输入窗，输入 Key 后再获取模型。",
+    native_key_required: "当前没有可用的本机 Key。请重新打开输入窗，输入 Key 后再获取模型。",
+    model_workspace_origin: "请回到本机工作台的「模型连接」页面发起操作。",
+    credential_launch_timeout: "本机输入窗未能及时启动，已结束等待。请回到运行工作台的 Windows 桌面重新打开输入窗。",
+    unsafe_endpoint: "供应商地址未通过安全检查。请核对官方 HTTPS 基础地址。",
+    non_public_endpoint: "此地址未解析到公开的供应商服务。请核对官方 HTTPS 基础地址。"
+  };
+  const v2SubscriptionEndpoint = /(?:token[-_.]?plan|coding[-_.]?plan|claude[-_.]?code|(?:^|[./-])coding(?:[./-]|$))/i;
   const v2Purposes = {language: "语言与工具调用", image: "图片生成", video: "视频生成"};
   let v2Snapshot = null;
   let v2Request = null;
   let v2Timer = null;
+  let v2WindowAccountId = null;
+  let v2WindowPollUntil = null;
+  const v2WindowPollDurationMs = 140_000;
 
   function v2Method() {
     const provider = v2Snapshot?.providers.find((item) => item.id === el("mc-v2-provider").value);
     return provider?.methods.find((item) => item.id === el("mc-v2-method").value);
+  }
+
+  function v2EndpointIssue(method, input) {
+    if (!method?.base_required || !input) return null;
+    const unchecked = input.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[?#]/, 1)[0];
+    if (v2SubscriptionEndpoint.test(unchecked)) return "token_plan_direct_disabled";
+    let endpoint;
+    try {
+      endpoint = new URL(input);
+    } catch {
+      return "invalid_catalog_endpoint";
+    }
+    const path = endpoint.pathname.replace(/\/+$/, "");
+    if (!input.startsWith("https://") || endpoint.port || endpoint.username || endpoint.password ||
+        /[?#]/.test(input) || path.endsWith("/models") || !endpoint.hostname.includes(".")) {
+      return "invalid_catalog_endpoint";
+    }
+    const anthropicPath = /\/apps\/anthropic(?:\/v1)?$/i.test(path);
+    const openAIPath = /\/compatible-mode\/v1$/i.test(path);
+    if ((method.id === "openai-compatible" && (anthropicPath || endpoint.hostname === "api.anthropic.com")) ||
+        (method.id === "anthropic-compatible" && (openAIPath || endpoint.hostname === "api.openai.com"))) {
+      return "catalog_protocol_mismatch";
+    }
+    return null;
+  }
+
+  function v2UpdateEndpoint(method) {
+    const field = el(method?.workspace_required ? "mc-v2-workspace" : "mc-v2-base-url");
+    const value = field.value.trim();
+    const reserved = method?.workspace_required && /^(?:token-plan|coding-plan|coding)$/i.test(value);
+    const issue = reserved ? "token_plan_direct_disabled" : v2EndpointIssue(method, value);
+    notice("mc-v2-endpoint-status", issue ? v2ConnectionIssues[issue] : "", Boolean(issue));
+    if (issue) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
+    el("mc-v2-open").disabled = !method || method.catalog === "blocked" || Boolean(v2Request) || Boolean(issue) ||
+      Boolean(v2Snapshot?.accounts.some((account) => account.credential === "pending"));
+    return issue;
   }
 
   function v2SelectSetup() {
@@ -485,8 +542,7 @@
       }
       return item;
     }));
-    el("mc-v2-open").disabled = !method || method.catalog === "blocked" || Boolean(v2Request) ||
-      v2Snapshot.accounts.some((account) => account.credential === "pending");
+    v2UpdateEndpoint(method);
     el("mc-v2-open").textContent = method?.catalog === "unsupported" ? "记录账户配置" : "打开本机窗口输入 Key";
   }
 
@@ -611,6 +667,28 @@
     return form;
   }
 
+  function v2WindowMessage(account) {
+    if (!account) return "";
+    if (v2ConnectionIssues[account.code]) return v2ConnectionIssues[account.code];
+    if (account.credential === "pending") {
+      return account.window_state === "visible"
+        ? "本机窗口已打开。请到 Windows 输入 Key 或取消。"
+        : "正在打开 Windows 本机输入窗。";
+    }
+    return v2Credentials[account.credential] || "";
+  }
+
+  function v2WatchCredentialWindow(account) {
+    if (!account) return;
+    if (account.credential === "pending") {
+      v2WindowAccountId = account.id;
+      notice("mc-v2-status", v2WindowMessage(account));
+    } else if (v2WindowAccountId === account.id) {
+      v2WindowAccountId = null;
+      notice("mc-v2-status", v2WindowMessage(account), account.credential === "failed");
+    }
+  }
+
   function v2Account(account) {
     const provider = v2Snapshot.providers.find((item) => item.id === account.provider);
     const method = provider?.methods.find((item) => item.id === account.method);
@@ -618,6 +696,7 @@
     row.dataset.v2Account = account.id;
     row.dataset.catalogState = account.catalog_state;
     row.dataset.credentialState = account.credential;
+    if (account.window_state) row.dataset.windowState = account.window_state;
     const heading = node("div", "", "ws-intro-row");
     const meta = node("div");
     meta.append(node("h4", account.label), node("p", [provider?.label, method?.label, method?.protocol, account.workspace_id, account.base_url].filter(Boolean).join(" · "), "muted"));
@@ -643,13 +722,13 @@
     row.append(heading);
     if (method?.catalog === "supported") {
       const credential = v2Snapshot?.fixture && account.credential === "ready" ? "本机替身已就绪（未输入 Key）。"
-        : v2Credentials[account.credential] || "请重新输入 Key。";
+        : v2WindowMessage(account) || "请重新输入 Key。";
       row.append(node("p", credential, "muted"));
     }
     const catalogStatus = account.catalog_state === "listed" && account.catalog_source === "workspace"
       ? "接口已返回工作空间目录。模型调用权限仍需单独验证。"
-      : v2Catalogs[account.catalog_state] || "请刷新本机状态。";
-    row.append(node("p", catalogStatus, account.catalog_state === "denied" ? "notice error" : "ws-help"));
+      : v2ConnectionIssues[account.code] ? "" : v2Catalogs[account.catalog_state] || "请刷新本机状态。";
+    if (catalogStatus) row.append(node("p", catalogStatus, account.catalog_state === "denied" ? "notice error" : "ws-help"));
     if (account.models.length) row.append(v2ModelList(account));
     if (method && method.catalog !== "blocked" && account.credential !== "pending") {
       row.append(v2Manual(account));
@@ -690,25 +769,48 @@
     el("mc-v2-refresh").disabled = true;
     try {
       v2SetSnapshot(await v2Request);
-      const messages = {open: "请查看下方账户的本机输入状态。随后可单独获取目录。",
+      const manualSetup = action === "open" && v2Method()?.catalog === "unsupported" && !payload?.account_id;
+      const messages = {open: manualSetup
+        ? "已保存账户信息。此方式没有已验证的账号目录查询，可在账户下手动填写准确模型 ID。"
+        : "请查看下方账户的本机输入状态；完成后点获取目录。",
         catalog: "目录操作结束。请查看对应账户的结果。", manual: "已记录模型，能力和调用权限仍需验证。",
         assign: payload?.model_id ? "已保存此用途。" : "此用途已清除。",
         close: "本次本机凭据已移除。", remove: "本机账户已删除。"};
       if (action) notice(target, messages[action]);
+      if (action === "open" && !manualSetup) {
+        v2WatchCredentialWindow(v2Snapshot.accounts.find((account) => account.credential === "pending"));
+      } else if (!action && v2WindowAccountId) {
+        v2WatchCredentialWindow(v2Snapshot.accounts.find((account) => account.id === v2WindowAccountId));
+      }
     } catch (error) {
-      const nativeFailure = "未能打开本机窗口。请在 Windows 桌面重试。";
       const fixes = {catalog_denied: "没有目录读取权限。请核对账号、Key 和工作空间。",
         catalog_unsupported: "该连接方式未支持按账号读取目录。", catalog_failed: "目录查询失败，请核对工作空间或重新输入 Key。",
         invalid_workspace: "工作空间编号无效，请核对后重试。", model_workspace_blocked: "该方式暂不可通过 D&T 接入。",
         LOCAL_UNREACHABLE: "无法连接本机工作台，请刷新本机状态后重试。"};
-      notice(target, fixes[error.code] || (action === "open" ? nativeFailure : "本机操作没有完成，请刷新状态后重试。"), true);
+      notice(target, v2ConnectionIssues[error.code] || fixes[error.code] ||
+        "这项操作没有完成，请刷新状态后重试。", true);
+      if (action === "open" && !payload?.account_id &&
+          ["token_plan_direct_disabled", "catalog_protocol_mismatch", "invalid_catalog_endpoint"].includes(error.code)) {
+        el(v2Method()?.base_required ? "mc-v2-base-url" : v2Method()?.workspace_required ? "mc-v2-workspace" : "mc-v2-method").focus();
+      }
       if (!action) v2Snapshot = null;
     } finally {
       v2Request = null;
       el("mc-v2-refresh").disabled = false;
       v2Render();
     }
-    if (v2Snapshot?.accounts.some((account) => account.credential === "pending" || account.catalog_state === "loading")) v2Timer = setTimeout(v2Change, 800);
+    const pendingWindow = v2Snapshot?.accounts.some((account) => account.credential === "pending");
+    if (pendingWindow) {
+      if (v2WindowPollUntil === null) v2WindowPollUntil = Date.now() + v2WindowPollDurationMs;
+    } else {
+      v2WindowPollUntil = null;
+    }
+    const catalogLoading = v2Snapshot?.accounts.some((account) => account.catalog_state === "loading");
+    if (catalogLoading || (pendingWindow && Date.now() < v2WindowPollUntil)) {
+      v2Timer = setTimeout(v2Change, 800);
+    } else if (pendingWindow && v2WindowAccountId) {
+      notice("mc-v2-status", "输入窗状态尚未更新。请检查 Windows 输入窗，再点「刷新本机状态」。", true);
+    }
   }
 
   function closeCatalogueDetails() {
@@ -734,7 +836,7 @@
   el("mc-v2-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const method = v2Method();
-    if (!event.isTrusted || !method || method.catalog === "blocked") return;
+    if (!event.isTrusted || !method || method.catalog === "blocked" || v2UpdateEndpoint(method)) return;
     v2Change("open", {provider: el("mc-v2-provider").value, method: method.id,
       label: el("mc-v2-label").value.trim(),
       workspace_id: method.workspace_required ? el("mc-v2-workspace").value.trim() : "",
@@ -743,7 +845,9 @@
   el("mc-v2-base-url").addEventListener("input", () => {
     closeCatalogueDetails();
     notice("mc-v2-status");
+    v2UpdateEndpoint(v2Method());
   });
+  el("mc-v2-workspace").addEventListener("input", () => v2UpdateEndpoint(v2Method()));
   el("mc-v2-refresh").addEventListener("click", () => v2Change());
   for (const purpose of purposes) {
     el("mc-v2-assign-" + purpose).addEventListener("change", (event) => {

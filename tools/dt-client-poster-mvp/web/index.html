@@ -120,9 +120,10 @@
                       <div class="field"><label for="mc-v2-provider">供应商</label><select id="mc-v2-provider" required></select></div>
                       <div class="field"><label for="mc-v2-method">连接方式</label><select id="mc-v2-method" required></select></div>
                       <div class="field"><label for="mc-v2-label">账户名称（选填）</label><input id="mc-v2-label" maxlength="64" placeholder="例如 商品文案"></div>
-                      <div class="field" id="mc-v2-base-field" hidden><label for="mc-v2-base-url">服务地址</label><input id="mc-v2-base-url" type="url" autocomplete="off" maxlength="300" placeholder="https://供应商域名/v1"><small>填写供应商提供的 API 地址。请勿在地址中填写 Key。</small></div>
-                      <div class="field" id="mc-v2-workspace-field" hidden><label for="mc-v2-workspace">工作空间编号</label><input id="mc-v2-workspace" maxlength="64"></div>
+                      <div class="field" id="mc-v2-base-field" hidden><label for="mc-v2-base-url">服务地址</label><input id="mc-v2-base-url" type="url" autocomplete="off" maxlength="300" placeholder="https://供应商域名/v1" aria-describedby="mc-v2-base-help mc-v2-endpoint-status"><small id="mc-v2-base-help">填写供应商为该协议提供的 HTTPS 基础地址。Key 请在本机输入窗填写。</small></div>
+                      <div class="field" id="mc-v2-workspace-field" hidden><label for="mc-v2-workspace">工作空间编号</label><input id="mc-v2-workspace" maxlength="64" aria-describedby="mc-v2-endpoint-status"></div>
                     </div>
+                    <p id="mc-v2-endpoint-status" class="notice" role="status" hidden></p>
                     <p id="mc-v2-method-detail" class="ws-help" aria-live="polite">先选择供应商和连接方式。</p>
                     <details id="mc-v2-reference" class="ws-model-list" hidden>
                       <summary>官方参考 · 当前账号权限未验证</summary>

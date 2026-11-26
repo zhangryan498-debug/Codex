@@ -26,7 +26,9 @@ PUBLIC_ENV = {"APPDATA", "LOCALAPPDATA", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "T
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:/._-]{0,127}")
 KEY_LIKE = re.compile(r"(?:bearer\s|\bsk-[\w-]{8,}|\bakia[0-9a-z]{16}\b|\beyJ[A-Za-z0-9_-]+\.)", re.I)
 FAILURES = {"denied", "network", "bad_response", "query_limit", "invalid_setup", "desktop_required",
-            "unsupported", "connection_expired", "invalid_command", "worker_closed", "unsafe_endpoint"}
+            "unsupported", "connection_expired", "invalid_command", "worker_closed", "unsafe_endpoint",
+            "credential_prompt_expired", "credential_launch_timeout", "token_plan_direct_disabled",
+            "catalog_protocol_mismatch"}
 
 
 def method(ident, label, protocol, catalog, detail, *, workspace=False, base=False, endpoint=None, reference=None):
@@ -65,6 +67,21 @@ PROVIDERS = [
 METHODS = {(row["id"], mode["id"]): mode for row in PROVIDERS for mode in row["methods"]}
 
 
+
+def checked_endpoint(provider, mode, workspace, base):
+    try:
+        return catalog_endpoint(provider, mode, workspace, base)
+    except (CatalogError, ValueError) as error:
+        messages = {
+            "token_plan_direct_disabled": "这是 Token Plan 套餐地址，当前工作台不支持这种直连。",
+            "catalog_protocol_mismatch": "所选协议与这个服务地址不匹配，请按服务商提供的协议和基础地址填写。",
+        }
+        code = str(error)
+        if code in messages:
+            raise WorkspaceError(code, messages[code]) from None
+        raise WorkspaceError("invalid_catalog_endpoint", "请核对 HTTPS 基础地址或业务空间编号。") from None
+
+
 def usable_id(value):
     return isinstance(value, str) and bool(ID.fullmatch(value)) and not KEY_LIKE.search(value) and "://" not in value
 
@@ -97,6 +114,8 @@ class CatalogueChild:
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.events = SimpleQueue()
         self.credential = "pending"
+        self.window_state = "opening" if fixture is None else "closed"
+        self.opening_since = monotonic()
         self.catalog_state = "not_requested"
         self.catalog_source = None
         self.models = []
@@ -136,10 +155,14 @@ class CatalogueChild:
             if not isinstance(frame, dict):
                 frame = {"state": "error", "code": "bad_response"}
             kind = frame.get("state")
-            if self.credential == "pending" and kind == "ready":
+            if self.credential == "pending" and kind == "prompt_visible":
+                self.window_state = "visible"
+            elif self.credential == "pending" and kind == "ready":
                 self.credential = "ready"
+                self.window_state = "closed"
             elif self.credential == "pending" and kind == "cancelled":
                 self.credential = "cancelled"
+                self.window_state = "closed"
             elif self.credential == "ready" and self.catalog_state == "loading" and kind in {"listed", "empty"}:
                 source = frame.get("source")
                 self.catalog_source = {"workspace_catalog": "workspace", "fixture": "fixture"}.get(source, "account")
@@ -150,10 +173,15 @@ class CatalogueChild:
                 self.code = code if code in FAILURES else "bad_response"
                 if self.credential == "pending" or self.code == "connection_expired":
                     self.credential = "failed"
+                    self.window_state = "closed"
                     self.models = []
                 self.catalog_state = self.code if self.code in {"denied", "unsupported"} else "failed"
+        if self.window_state == "opening" and monotonic() - self.opening_since >= 12 and self.proc.poll() is None:
+            self.code = "credential_launch_timeout"
+            self.close()
         if self.proc.poll() is not None and self.credential in {"pending", "ready"}:
             self.credential = "failed"
+            self.window_state = "closed"
             self.catalog_state = "failed"
             self.code = self.code or "worker_closed"
             self.models = []
@@ -273,13 +301,20 @@ class ProviderModelWorkspace:
                 models[ident] = {"id": ident, "capabilities": [], "source": "manual", "permission": "unverified",
                                  "capability_source": "manual"}
             models[ident]["manual_purposes"] = caps.copy()
+        endpoint = configured.get("endpoint")
+        problem = None
+        if configured["catalog"] == "supported":
+            try:
+                endpoint = checked_endpoint(provider, mode, account["workspace_id"], account["base_url"])
+            except WorkspaceError as error:
+                endpoint, problem = None, error.code
         return {**{k: v for k, v in account.items() if k != "manual"}, "models": list(models.values()),
-                "endpoint": configured.get("endpoint") if configured["catalog"] != "supported" else
-                catalog_endpoint(provider, mode, account["workspace_id"], account["base_url"]),
-                "credential": child.credential if child else "not_connected",
-                "catalog_state": child.catalog_state if child else "unsupported" if configured["catalog"] == "unsupported"
-                else "not_requested",
-                "catalog_source": child.catalog_source if child else None, "code": child.code if child else None}
+                "endpoint": endpoint,
+                "credential": "failed" if problem else child.credential if child else "not_connected",
+                "window_state": child.window_state if child and not problem else "closed",
+                "catalog_state": "failed" if problem else child.catalog_state if child else
+                "unsupported" if configured["catalog"] == "unsupported" else "not_requested",
+                "catalog_source": child.catalog_source if child else None, "code": problem or (child.code if child else None)}
 
     def assignment(self, purpose, accounts):
         pick = self.state["assignments"].get(purpose)
@@ -335,10 +370,7 @@ class ProviderModelWorkspace:
                 raise WorkspaceError("invalid_catalog_endpoint", "请填写这一方式对应的业务空间或 HTTPS API 基础地址。")
             row = {"provider": provider, "method": mode, "label": label.strip(), "workspace_id": workspace, "base_url": base}
             if config["catalog"] == "supported":
-                try:
-                    catalog_endpoint(provider, mode, workspace, base)
-                except (CatalogError, ValueError):
-                    raise WorkspaceError("invalid_catalog_endpoint", "此地址不可用。请核对协议、HTTPS 基础地址及套餐限制。") from None
+                checked_endpoint(provider, mode, workspace, base)
             account = next((a for a in self.state["accounts"] if all(a[k] == v for k, v in row.items())), None)
             if account is None:
                 account = {"id": uuid4().hex, **row, "manual": {}}
@@ -349,8 +381,11 @@ class ProviderModelWorkspace:
             return
         if conf["catalog"] != "supported":
             raise WorkspaceError("token_plan_direct_disabled", "此 Token Plan 直连方式已停用。")
+        checked_endpoint(account["provider"], account["method"], account["workspace_id"], account["base_url"])
         for ident, child in self.children.items():
             child.refresh()
+            if ident == account["id"] and child.credential == "ready":
+                return
             if child.credential == "pending":
                 if ident == account["id"]:
                     return

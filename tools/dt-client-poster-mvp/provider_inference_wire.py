@@ -16,6 +16,7 @@ PROVIDER_METHOD = ("bailian", "workspace-payg")
 WORKSPACE_ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST_SUFFIX = ".cn-beijing.maas.aliyuncs.com"
+RESERVED_PLAN_WORKSPACES = {"token-plan", "coding-plan", "coding"}
 CHAT_PATH = "/compatible-mode/v1/chat/completions"
 IMAGE_PATH = "/api/v1/services/aigc/multimodal-generation/generation"
 VIDEO_PATH = "/api/v1/services/aigc/video-generation/video-synthesis"
@@ -57,6 +58,8 @@ def supports_route(provider, method, purpose, model_id):
 def _origin(workspace_id, key, fixture):
     if not isinstance(workspace_id, str) or not WORKSPACE_ID.fullmatch(workspace_id):
         raise InferenceWireError("invalid_workspace")
+    if workspace_id in RESERVED_PLAN_WORKSPACES:
+        raise InferenceWireError("token_plan_direct_disabled")
     if fixture is not None:
         try:
             parts = urlsplit(fixture)
