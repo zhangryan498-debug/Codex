@@ -348,28 +348,39 @@
     }
   }
 
+  let modelReturnFocus = null;
   function openModels(from) {
     returnView = from || null;
+    modelReturnFocus = returnView ? document.activeElement : null;
     el("mc-return").hidden = !returnView;
     el("mc-return").textContent = from === "video" ? "返回视频任务" : "返回原任务";
     setPage("models", true);
   }
 
+  let recentSignature = "";
   function renderRecent() {
     const tasks = context.jobs.slice(0, 4);
+    const signature = JSON.stringify(tasks.map(task => [task.id, task.title, pageForTask(task), taskStatus(task)]));
+    if (signature === recentSignature) return;
+    recentSignature = signature;
     const list = el("workspace-recent");
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.taskId : null;
     el("workspace-empty").hidden = tasks.length > 0;
     list.hidden = tasks.length === 0;
-    const rows = tasks.map((task) => {
+    const rows = tasks.map(task => {
       const item = node("article", "", "ws-task-row");
       const title = node("div");
       title.append(node("strong", task.title || "未命名任务"), node("small", viewLabels[pageForTask(task)], "muted"));
       const state = node("span", taskStatus(task), "ws-chip");
-      const open = control(task.status === "ready" ? "查看结果" : "继续处理", () => openTask(task.id, true));
+      const open = control(task.status === "ready" ? "查看结果" : "继续处理", event => {
+        openTask(task.id, true, {control:event.currentTarget});
+      });
+      open.dataset.taskId = task.id;
       item.append(title, state, open);
       return item;
     });
     list.replaceChildren(...rows);
+    if (focused) [...list.querySelectorAll("[data-task-id]")].find(button => button.dataset.taskId === focused)?.focus();
   }
 
   function renderProductState() {
@@ -386,6 +397,7 @@
       else item.removeAttribute("aria-current");
     }
     el("workspace-reset-product").hidden = !task;
+    updateDraftActions();
     if (task) {
       el("workspace-product-subtitle").textContent = task.title + " · " + taskStatus(task);
     } else {
@@ -393,19 +405,93 @@
     }
   }
 
+  const productDraftKey = "dt-workbench.product-draft.v1";
+  let clearedProduct = null;
+
+  function draftFields() {
+    const regular = ["site", "product-title", "product-facts", "poster-product-ref", "product-file",
+      "confirmed-poster-title", "confirmed-poster-subtitle", "poster-combined-detail",
+      "workspace-image-existing", "workspace-image-new"].map(el);
+    return regular.concat([...el("poster-combined-fields").querySelectorAll("input[id],select[id],textarea[id]")]);
+  }
+
+  function captureProduct() {
+    return draftFields().map(field => [field.id, field.type === "file" ? [...field.files]
+      : ["checkbox","radio"].includes(field.type) ? field.checked : field.value]);
+  }
+
+  function writeProductDraft() {
+    try {
+      if (!draftedProduct) sessionStorage.removeItem(productDraftKey);
+      else {
+        const input = captureProduct();
+        sessionStorage.setItem(productDraftKey, JSON.stringify({
+          fields: input.filter(([,value]) => !Array.isArray(value)),
+          missingFiles: input.some(([,value]) => Array.isArray(value) && value.length > 0)
+        }));
+      }
+    } catch {}
+  }
+
+  function applyProduct(input) {
+    const saved = new Map(input);
+    let filesRestored = true;
+    for (const field of draftFields()) {
+      const value = saved.get(field.id);
+      if (field.type === "file" && Array.isArray(value)) {
+        filesRestored = setInputFiles(field, value) && filesRestored;
+      } else if (["checkbox","radio"].includes(field.type) && typeof value === "boolean") field.checked = value;
+      else if (field.type !== "file" && typeof value === "string") field.value = value;
+    }
+    showSource();
+    updateCombinedForm();
+    updateLocalPreview();
+    return filesRestored;
+  }
+
+  function restoreProductDraft() {
+    try {
+      const raw = sessionStorage.getItem(productDraftKey);
+      const saved = raw ? JSON.parse(raw) : null;
+      if (!Array.isArray(saved?.fields)) return;
+      applyProduct(saved.fields);
+      draftedProduct = true;
+      notice("workspace-draft-status", saved.missingFiles
+        ? "已恢复草稿文字。刷新前未保存的图片请重新选择。"
+        : "已恢复本页未保存的草稿。");
+    } catch {}
+  }
+
+  function resetProductForm() {
+    el("poster-form").reset();
+    context.fixture = null;
+    context.draftRevision += 1;
+    draftedProduct = false;
+    showSource();
+    updateCombinedForm();
+    updateLocalPreview();
+    writeProductDraft();
+  }
+
+  function updateDraftActions() {
+    el("workspace-new-product").textContent = draftedProduct ? "继续商品草稿" : "新建商品任务";
+    el("workspace-reset-product").textContent = draftedProduct ? "继续未保存草稿" : "新建商品任务";
+    el("workspace-clear-product").hidden = !draftedProduct;
+    el("workspace-undo-product").hidden = !clearedProduct;
+  }
+
   function newProduct() {
-    if (draftedProduct && !window.confirm("要清空尚未保存的表单并新建商品任务吗？已经保存的任务仍可在任务记录中找到。")) return;
-    if (typeof stopPolling === "function") stopPolling();
+    if (context.submitting) {
+      setPage("poster", true);
+      notice("poster-status", "正在保存这份商品资料…");
+      return;
+    }
+    stopPolling();
     context.task = null;
     context.version = null;
-    context.fixture = null;
-    el("poster-form").reset();
-    updateLocalPreview();
-    updateCombinedForm();
-    showSource();
+    if (!draftedProduct && !clearedProduct) resetProductForm();
     renderResult();
     notice("poster-status");
-    draftedProduct = false;
     setPage("poster", true);
     renderProductState();
     updateNeeds();
@@ -463,6 +549,7 @@
   const v2SubscriptionEndpoint = /(?:token[-_.]?plan|coding[-_.]?plan|claude[-_.]?code|(?:^|[./-])coding(?:[./-]|$))/i;
   const v2Purposes = {language: "语言与工具调用", image: "图片生成", video: "视频生成"};
   let v2Snapshot = null;
+  let v2AccountsSignature = "";
   let v2Request = null;
   let v2Timer = null;
   let v2WindowAccountId = null;
@@ -498,11 +585,33 @@
     return null;
   }
 
+  function v2TokenPlanDetails(method, value) {
+    let address = null;
+    if (method?.base_required && value) {
+      try { address = new URL(value.includes("://") ? value : "https://" + value); }
+      catch { return ""; }
+    }
+    const provider = el("mc-v2-provider").value;
+    const beijing = address?.hostname === "token-plan.cn-beijing.maas.aliyuncs.com" ||
+      (!address && method?.catalog === "blocked" && provider === "bailian");
+    const qwenChina = address?.hostname === "token-plan.maas.qianwenaiapi.com" ||
+      (!address && method?.catalog === "blocked" && provider === "qwen-cn");
+    if (!beijing && !qwenChina) return "";
+    const owner = beijing ? "阿里云百炼 · 华北 2（北京）" : "千问 AI 平台 · 中国站";
+    const endpointPath = address?.pathname.replace(/\/+$/, "");
+    const protocol = {"/compatible-mode/v1": "OpenAI 兼容", "/apps/anthropic": "Anthropic 兼容"}[endpointPath];
+    return [owner, "Token Plan", protocol, "官方 Agent 接入待核实"].filter(Boolean).join(" · ");
+  }
+
   function v2UpdateEndpoint(method) {
     const field = el(method?.workspace_required ? "mc-v2-workspace" : "mc-v2-base-url");
     const value = field.value.trim();
     const reserved = method?.workspace_required && /^(?:token-plan|coding-plan|coding)$/i.test(value);
     const issue = reserved ? "token_plan_direct_disabled" : v2EndpointIssue(method, value);
+    const plan = v2TokenPlanDetails(method, value);
+    const planStatus = el("mc-v2-token-plan-details");
+    planStatus.textContent = plan;
+    planStatus.hidden = !plan;
     notice("mc-v2-endpoint-status", issue ? v2ConnectionIssues[issue] : "", Boolean(issue));
     if (issue) field.setAttribute("aria-invalid", "true");
     else field.removeAttribute("aria-invalid");
@@ -517,10 +626,9 @@
     const providers = v2Snapshot?.providers || [];
     const provider = providers.find((item) => item.id === providerSelect.value);
     const methodId = methodSelect.value;
-    providerSelect.replaceChildren(new Option("请选择供应商", ""), ...providers.map((entry) => new Option(entry.label, entry.id)));
-    providerSelect.value = provider?.id || "";
-    methodSelect.replaceChildren(new Option("请选择连接方式", ""), ...(provider?.methods || []).map((entry) => new Option(entry.label, entry.id)));
-    methodSelect.value = provider?.methods.some((entry) => entry.id === methodId) ? methodId : "";
+    setOptions(providerSelect, [["", "请选择供应商"], ...providers.map((entry) => [entry.id, entry.label])], provider?.id || "");
+    setOptions(methodSelect, [["", "请选择连接方式"], ...(provider?.methods || []).map((entry) => [entry.id, entry.label])],
+      provider?.methods.some((entry) => entry.id === methodId) ? methodId : "");
     providerSelect.disabled = !providers.length;
     methodSelect.disabled = !provider;
     const method = v2Method();
@@ -743,10 +851,31 @@
     const activeAccount = active?.dataset?.accountId;
     const accounts = el("mc-v2-accounts");
     el("mc-v2-empty").hidden = Boolean(v2Snapshot?.accounts.length);
-    accounts.replaceChildren(...(v2Snapshot?.accounts || []).map(v2Account));
-    if (activeAction && activeAccount) {
-      [...accounts.querySelectorAll("[data-v2-action]")].find((button) =>
-        button.dataset.accountId === activeAccount && button.dataset.v2Action === activeAction)?.focus();
+    const accountList = v2Snapshot?.accounts || [];
+    const signature = JSON.stringify(accountList);
+    if (signature !== v2AccountsSignature) {
+      v2AccountsSignature = signature;
+      const previous = new Map(Array.from(accounts.children, (row) => [row.dataset.v2Account, row]));
+      const activeForm = active?.closest?.("[data-v2-manual]");
+      accounts.replaceChildren(...accountList.map((account) => {
+        const old = previous.get(account.id);
+        const row = v2Account(account);
+        const oldForm = old?.querySelector("[data-v2-manual]");
+        const newForm = row.querySelector("[data-v2-manual]");
+        if (oldForm && newForm) {
+          newForm.elements.model_id.value = oldForm.elements.model_id.value;
+          newForm.elements.purpose.value = oldForm.elements.purpose.value;
+        }
+        if (old?.querySelector("details[open]") && row.querySelector("details")) row.querySelector("details").open = true;
+        return row;
+      }));
+      if (activeAction && activeAccount) {
+        [...accounts.querySelectorAll("[data-v2-action]")].find((button) =>
+          button.dataset.accountId === activeAccount && button.dataset.v2Action === activeAction)?.focus();
+      } else if (activeForm && active.name) {
+        [...accounts.querySelectorAll("[data-v2-manual]")].find((form) =>
+          form.dataset.v2Manual === activeForm.dataset.v2Manual)?.elements.namedItem(active.name)?.focus();
+      }
     }
     v2Assignments();
     updateNeeds();
@@ -793,7 +922,6 @@
           ["token_plan_direct_disabled", "catalog_protocol_mismatch", "invalid_catalog_endpoint"].includes(error.code)) {
         el(v2Method()?.base_required ? "mc-v2-base-url" : v2Method()?.workspace_required ? "mc-v2-workspace" : "mc-v2-method").focus();
       }
-      if (!action) v2Snapshot = null;
     } finally {
       v2Request = null;
       el("mc-v2-refresh").disabled = false;
@@ -1455,11 +1583,15 @@
   el("workspace-video-models").addEventListener("click", () => openModels("video"));
   el("mc-return").addEventListener("click", () => {
     const view = returnView || "home";
+    const trigger = modelReturnFocus;
     returnView = null;
+    modelReturnFocus = null;
     setPage(view, true);
+    if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll:true});
   });
   el("workspace-video-edit").addEventListener("click", () => {
-    el("role-site").value = "CN";
+    const site = context.task?.site;
+    if (["CN", "PH"].includes(site)) el("role-site").value = site;
     updateRoleControls();
     el("role-tool").value = "director-local-montage";
     updateRoleControls();
@@ -1476,7 +1608,37 @@
   for (const id of ["workspace-image-existing", "workspace-image-new", "workspace-video-new", "workspace-video-existing"]) {
     el(id).addEventListener("change", updateNeeds);
   }
-  el("poster-form").addEventListener("input", () => { draftedProduct = true; });
+  function productChanged() {
+    context.draftRevision += 1;
+    draftedProduct = true;
+    clearedProduct = null;
+    writeProductDraft();
+    updateDraftActions();
+  }
+  el("poster-form").addEventListener("input", productChanged);
+  el("poster-form").addEventListener("change", event => {
+    if (event.target.type === "file") productChanged();
+  });
+  el("workspace-clear-product").addEventListener("click", () => {
+    if (!draftedProduct || context.submitting || !window.confirm("清空这份未保存的商品草稿？可以在继续编辑前撤回。")) return;
+    clearedProduct = captureProduct();
+    resetProductForm();
+    updateDraftActions();
+    notice("workspace-draft-status", "草稿已清空。继续编辑前，可以撤回清空。");
+    el("workspace-undo-product").focus();
+  });
+  el("workspace-undo-product").addEventListener("click", () => {
+    if (!clearedProduct || context.submitting) return;
+    const input = clearedProduct;
+    clearedProduct = null;
+    draftedProduct = true;
+    context.draftRevision += 1;
+    const filesRestored = applyProduct(input);
+    writeProductDraft();
+    updateDraftActions();
+    notice("workspace-draft-status", filesRestored ? "原草稿已恢复。" : "原文字已恢复，请重新选择图片。");
+    el("workspace-clear-product").focus();
+  });
   el("product-file").addEventListener("change", updateLocalPreview);
   el("workspace-source-preview").addEventListener("error", () => { el("workspace-source-preview").hidden = true; });
   function activateModelWorkspace() {
@@ -1515,13 +1677,19 @@
     renderProductState();
     updateNeeds();
   });
-  document.addEventListener("dt-saved-product", () => {
-    draftedProduct = false;
-    if (context.page === "poster") {
+  document.addEventListener("dt-saved-product", event => {
+    if (event.detail?.clearDraft) {
+      clearedProduct = null;
+      resetProductForm();
+      notice("workspace-draft-status");
+      updateDraftActions();
+    }
+    if (event.detail?.showSaved && context.page === "poster") {
       window.scrollTo(0, 0);
       el("workspace-result-heading").focus({preventScroll:true});
     }
   });
+  restoreProductDraft();
   if (context.session) activateModelWorkspace();
   renderProductState();
   updateNeeds();

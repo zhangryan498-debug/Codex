@@ -38,7 +38,8 @@ const workflows = {
 const context = {
   session: null, jobs: [], task: null, version: null, followLatest: true, fixture: null,
   page: "home", pollId: 0, pollFailures: 0, settingsDirty: false, isEditing: false,
-  submitting: false, editing: false, saving: false, testing: false, tokenPlanStarting: null
+  submitting: false, editing: false, saving: false, testing: false, tokenPlanStarting: null,
+  navigation: 0, taskOpen: null, artworkReturn: null, draftRevision: 0, productSubmission: null
 };
 
 class ServiceError extends Error {
@@ -49,8 +50,8 @@ class ServiceError extends Error {
   }
 }
 
-async function request(path, data) {
-  const options = { cache: "no-store", credentials: "same-origin" };
+async function request(path, data, signal) {
+  const options = { cache: "no-store", credentials: "same-origin", signal };
   if (data !== undefined) {
     options.method = "POST";
     options.headers = { "Content-Type": "application/json", "X-DT-Local": "1" };
@@ -71,7 +72,7 @@ async function request(path, data) {
 
 function notice(id, text = "", error = false) {
   const box = el(id);
-  box.textContent = text;
+  if (box.textContent !== text) box.textContent = text;
   box.classList.toggle("error", error);
   box.hidden = !text;
 }
@@ -107,8 +108,23 @@ function updateModeBadge() {
   badge.textContent = label || "";
 }
 
+function cancelTaskOpen(announce = false) {
+  const active = context.taskOpen;
+  if (!active) return;
+  context.taskOpen = null;
+  active.controller.abort();
+  if (active.control?.isConnected) {
+    active.control.textContent = active.text;
+    active.control.removeAttribute("aria-pressed");
+  }
+  notice("workspace-open-status", announce ? "已取消打开。可以继续当前工作。" : "");
+}
+
 function setPage(view, moveFocus = false) {
   if (!Object.hasOwn(viewLabels, view)) return;
+  cancelTaskOpen();
+  context.navigation += 1;
+  notice("workspace-open-status");
   context.page = view;
   for (const name of Object.keys(viewLabels)) el(name + "-view").hidden = name !== view;
   for (const item of document.querySelectorAll("button[data-view]")) {
@@ -273,7 +289,12 @@ function taskStatus(task) {
   return states[task.status] || "状态未知";
 }
 
+let taskListSignature = "";
 function renderTaskList() {
+  const signature = JSON.stringify(context.jobs.map(t => [t.id, t.title, t.site, pageForTask(t), taskStatus(t), t.updated_at || t.created_at]));
+  if (signature === taskListSignature) return;
+  taskListSignature = signature;
+  const focused = el("task-rows").contains(document.activeElement) ? document.activeElement.dataset.taskId : null;
   const items = [];
   for (const task of context.jobs) {
     const row = document.createElement("tr");
@@ -297,12 +318,14 @@ function renderTaskList() {
     open.type = "button";
     open.textContent = "查看";
     open.setAttribute("aria-label", "查看" + fields[0]);
-    open.addEventListener("click", () => openTask(task.id, true));
+    open.dataset.taskId = task.id;
+    open.addEventListener("click", () => openTask(task.id, true, {control: open}));
     cell.append(open);
     row.append(cell);
     items.push(row);
   }
   el("task-rows").replaceChildren(...items);
+  if (focused) [...el("task-rows").querySelectorAll("[data-task-id]")].find(button => button.dataset.taskId === focused)?.focus();
   el("task-list-empty").hidden = items.length > 0;
   el("task-table-wrap").hidden = !items.length;
 }
@@ -630,12 +653,46 @@ function roleMediaLimits(tool) {
   };
 }
 
+const roleDrafts = new Map();
+let roleDraftKey = "";
+let roleExampleUndo = null;
+
+function setInputFiles(input, files) {
+  if (!files.length) {
+    input.value = "";
+    return true;
+  }
+  try {
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    input.files = transfer.files;
+    return input.files.length === files.length;
+  } catch {
+    input.value = "";
+    return false;
+  }
+}
+
+function restoreRoleDraft(key) {
+  if (roleDraftKey === key) return;
+  const input = el("role-input");
+  const media = el("role-media");
+  if (roleDraftKey) roleDrafts.set(roleDraftKey, {text:input.value, files:[...media.files], undo:roleExampleUndo});
+  const draft = roleDrafts.get(key);
+  input.value = draft?.text || "";
+  roleExampleUndo = draft?.undo || null;
+  roleDraftKey = key;
+  input.removeAttribute("aria-invalid");
+  notice("role-form-status", setInputFiles(media, draft?.files || []) ? "" : "任务文字已恢复，请重新选择该工具的素材。");
+}
+
 function updateRoleControls() {
   const tools = availableRoleTools();
   const select = el("role-tool");
   setOptions(select, tools.map((tool) => [tool.id, tool.label]), select.value || tools[0]?.id);
   if (!select.value && tools.length) select.value = tools[0].id;
   const tool = selectedRoleTool();
+  restoreRoleDraft(tool ? el("role-site").value + "/" + tool.id : "");
   const busy = workflows.role.busy;
   select.disabled = !tool || busy;
   el("role-site").disabled = busy;
@@ -652,14 +709,10 @@ function updateRoleControls() {
   scope.hidden = !scope.textContent;
   el("role-example").hidden = !roleExample(tool);
   el("role-example").disabled = busy;
+  el("role-example").textContent = roleExampleUndo ? "撤回示例" : "填入示例";
   el("role-submit").disabled = !tool || busy;
   const media = el("role-media");
   const mediaLimits = roleMediaLimits(tool);
-  const selection = mediaLimits ? el("role-site").value + "/" + tool.id : "";
-  if (media.dataset.selection !== selection) {
-    media.value = "";
-    media.dataset.selection = selection;
-  }
   el("role-media-field").hidden = !mediaLimits;
   media.disabled = !mediaLimits || busy;
   media.setAttribute("aria-required", String(Boolean(mediaLimits?.required)));
@@ -806,6 +859,13 @@ function renderWorkflowTask(page, task) {
       link.textContent = label;
       link.addEventListener("click", async event => {
         event.preventDefault();
+        if (link.getAttribute("aria-disabled") === "true") return;
+        link.setAttribute("aria-disabled", "true");
+        const statusId = page === "role" ? "role-download-status" : page + "-form-status";
+        const report = (message, error) => {
+          if (context.page === page && workflows[page].task?.id === task.id) notice(statusId, message, error);
+        };
+        report("正在检查并准备本机文件…");
         try {
           const response = await fetch(localFile(task.artifacts[kind]), {cache: "no-store"});
           if (response.status !== 200) throw new Error("Local artifact unavailable");
@@ -819,8 +879,11 @@ function renderWorkflowTask(page, task) {
           save.click();
           save.remove();
           setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+          report("文件已交给浏览器下载。");
         } catch {
-          notice(page + "-form-status", "文件未通过取件校验。请从任务记录重新打开。", true);
+          report("未能取到此文件。可从当前任务重新下载。", true);
+        } finally {
+          link.removeAttribute("aria-disabled");
         }
       });
       download.append(link);
@@ -1011,10 +1074,14 @@ async function submitWorkflow(event, page) {
     try { data.input = JSON.parse(el("role-input").value); }
     catch {
       notice(status, "任务材料有 JSON 格式错误，请检查引号、逗号和括号。", true);
+      el("role-input").setAttribute("aria-invalid", "true");
+      el("role-input").focus();
       return;
     }
     if (!data.input || typeof data.input !== "object" || Array.isArray(data.input)) {
       notice(status, "任务材料须为 JSON 对象，例如 { \"商品\": \"示例\" }。", true);
+      el("role-input").setAttribute("aria-invalid", "true");
+      el("role-input").focus();
       return;
     }
     const mediaLimits = roleMediaLimits(tool);
@@ -1295,7 +1362,7 @@ function showTaskDetail(task) {
     (!task.agent_session || task.agent_session.state === "blocked") &&
     ["waiting_for_detail_evidence", "ready_for_customer", "blocked"].includes(status.state);
   panel.hidden = !editable;
-  message.hidden = !requested;
+  message.hidden = !editable;
   if (!editable) panel.open = false;
   if (!requested) return;
   const missing = detailMissingText(detail.missing || []);
@@ -1539,7 +1606,8 @@ async function startTokenPlan(event) {
 function openTokenPlanReceipt() {
   const status = context.task?.token_plan_acceptance;
   if (status?.state === "completed" && /^[0-9a-f]{32}$/.test(status.mall_task_id || "")) {
-    openTask(status.mall_task_id, true);
+    openTask(status.mall_task_id, true, {control: el("poster-token-plan-receipt"),
+      returnTo: {id: context.task.id, version: context.version}});
   }
 }
 
@@ -1596,12 +1664,9 @@ function showPlannedControls(task) {
     : ["awaiting_layout_plan", "awaiting_layout_review"].includes(task?.status)
       && (!task.agent_session || task.agent_session.state === "waiting_for_review");
   panel.hidden = !active;
+  el("poster-view").classList.toggle("ws-reviewing", active && task.status === "awaiting_layout_review");
   el("planned-manual-input").hidden = isNewPoster;
   el("planned-customer-review").hidden = !isNewPoster;
-  el("planned-reviewed-copy").hidden = !isNewPoster || !task?.confirmed_copy;
-  el("planned-reviewed-copy").textContent = isNewPoster && task?.confirmed_copy
-    ? `标题：${task.confirmed_copy.title}｜副标题：${task.confirmed_copy.subtitle}`
-    : "";
   if (!active) return;
   const key = task.id + ":" + (task.plan_gate?.plan_sha256 || "");
   if (panel.dataset.binding !== key) {
@@ -1609,7 +1674,16 @@ function showPlannedControls(task) {
     for (const field of ["copy", "asset", "layout"]) el("planned-check-" + field).checked = false;
   }
   el("planned-approval").hidden = task.status !== "awaiting_layout_review";
-  el("planned-summary").textContent = JSON.stringify(task.plan_gate?.review_summary || {}, null, 2);
+  const plan = task.plan_gate?.review_summary;
+  const copy = task.confirmed_copy;
+  el("planned-readable").textContent = plan || copy ? [
+    task.source?.sku ? "商品 " + task.source.sku : task.title,
+    copy?.title ? "标题 " + copy.title : plan?.selected_selling_point,
+    copy?.subtitle ? "副标题 " + copy.subtitle : null,
+  ].filter(Boolean).join(" · ") : "";
+  el("planned-technical").hidden = !plan;
+  const json = JSON.stringify(plan || {}, null, 2);
+  if (el("planned-summary").textContent !== json) el("planned-summary").textContent = json;
 }
 
 async function plannedAction(review) {
@@ -1635,7 +1709,7 @@ async function plannedAction(review) {
     adoptTask(result.task);
     pollTask(current.id);
   } catch(error) {
-    notice("planned-status", error.message || "排版计划或审校未提交。", true);
+    if (context.task?.id === current.id) notice("planned-status", error.message || "排版计划或审校未提交。", true);
   } finally {
     el("planned-save").disabled = false;
     el("planned-render").disabled = false;
@@ -1699,6 +1773,7 @@ function renderResult() {
 function adoptTask(task, reset = false) {
   if (!task?.id) return;
   const changed = context.task?.id !== task.id;
+  if (!reset && !changed && JSON.stringify(context.task) === JSON.stringify(task)) return;
   if (reset || changed) {
     context.followLatest = true;
     el("planned-submission").value = "";
@@ -1741,22 +1816,60 @@ function pollTask(id) {
   }, 800);
 }
 
-async function openTask(id, navigate) {
+async function openTask(id, navigate, {control, version, returnTo} = {}) {
+  if (navigate && context.taskOpen?.id === id) {
+    cancelTaskOpen(true);
+    return;
+  }
+  let active;
+  if (navigate) {
+    cancelTaskOpen();
+    active = {id, control, text: control?.textContent, controller: new AbortController()};
+    context.taskOpen = active;
+    context.navigation += 1;
+    if (control) {
+      control.textContent = "取消打开";
+      control.setAttribute("aria-pressed", "true");
+    }
+    notice("workspace-open-status", "正在打开本机任务…");
+  }
+  const navigation = context.navigation;
   try {
-    const body = await request("/api/tasks/" + encodeURIComponent(id));
+    const body = await request("/api/tasks/" + encodeURIComponent(id), undefined, active?.controller.signal);
+    if (navigation !== context.navigation || active && active !== context.taskOpen) return;
     if (body.task?.id !== id) throw new Error("未找到此任务。");
     const page = pageForTask(body.task);
     if (page === "poster") {
+      if (!navigate && context.task) return;
+      if (version != null && !orderedVersions(body.task).some(entry => entry.version === version)) {
+        throw new Error("原任务的这一版暂时无法读取。请保留当前收件，稍后重试。");
+      }
       adoptTask(body.task, true);
+      if (version != null) {
+        context.version = version;
+        context.followLatest = false;
+        renderResult();
+      }
       notice("poster-status");
       context.pollFailures = 0;
       pollTask(id);
     } else {
+      if (!navigate && workflows[page].task) return;
+      if (navigate && page === "role") context.artworkReturn = returnTo ? {...returnTo, mall: id} : null;
       showWorkflowTask(page, body.task);
+      if (page === "role") {
+        el("workspace-return-artwork").hidden = context.artworkReturn?.mall !== id;
+        notice("role-download-status");
+      }
     }
-    if (navigate) setPage(page, true);
+    if (navigate) {
+      cancelTaskOpen();
+      setPage(page, true);
+    }
   } catch (error) {
-    notice(navigate ? "task-list-status" : "poster-status", error.message, true);
+    if (navigation !== context.navigation || active && active !== context.taskOpen) return;
+    if (active) cancelTaskOpen();
+    notice(navigate ? "workspace-open-status" : "poster-status", error.message, true);
   }
 }
 
@@ -1803,9 +1916,12 @@ async function makePoster(event) {
     return;
   }
   context.submitting = true;
+  const navigation = context.navigation;
+  const revision = context.draftRevision;
+  if (context.productSubmission?.revision !== revision) context.productSubmission = {revision, id: requestId()};
   updatePosterControl();
   try {
-    const data = { site, title, facts, request_id: requestId() };
+    const data = { site, title, facts, request_id: context.productSubmission.id };
     const detail = combined ? collectDetailEvidence(el("poster-combined-fields"), true).detail : null;
     notice("poster-status", "正在提交任务…");
     if (fixture) data.fixture = fixture;
@@ -1814,11 +1930,23 @@ async function makePoster(event) {
     if (productRef) data.product_ref = productRef;
     if (detail) data.detail = await encodeDetailEvidence(detail);
     const body = await request(fixture ? "/api/tasks" : "/api/tasks/poster", data);
-    adoptTask(body.task, true);
-    if (redesignedModelWorkspace()) document.dispatchEvent(new Event("dt-saved-product"));
-    notice("poster-status");
-    context.pollFailures = 0;
-    pollTask(body.task.id);
+    if (!body.task?.id) throw new Error("工作台没有返回可读取的任务。");
+    const clearDraft = context.draftRevision === revision;
+    const showSaved = clearDraft && navigation === context.navigation && context.page === "poster";
+    if (showSaved) {
+      adoptTask(body.task, true);
+      notice("poster-status");
+      context.pollFailures = 0;
+      pollTask(body.task.id);
+    } else {
+      storeTask(body.task);
+      if (context.page === "tasks") renderTaskList();
+      document.dispatchEvent(new Event("dt-tasks"));
+      notice("workspace-open-status", "商品已保存，可以在任务记录里继续。");
+    }
+    if (redesignedModelWorkspace()) {
+      document.dispatchEvent(new CustomEvent("dt-saved-product", {detail: {clearDraft, showSaved}}));
+    }
   } catch (error) {
     notice("poster-status", combined ? detailErrorText(error) : (error.message || "提交失败。"), true);
   } finally {
@@ -2008,6 +2136,15 @@ async function initialize() {
 }
 
 for (const item of document.querySelectorAll("button[data-view]")) item.addEventListener("click", () => setPage(item.dataset.view, true));
+document.querySelector(".brand").addEventListener("click", event => {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  setPage("home", true);
+});
+el("workspace-return-artwork").addEventListener("click", event => {
+  const source = context.artworkReturn;
+  if (source?.mall === workflows.role.task?.id) openTask(source.id, true, {control: event.currentTarget, version: source.version});
+});
 el("top-settings").addEventListener("click", () => {
   if ((v2ModelWorkspace() || customerModelWorkspace()) && window.DTWorkspace) {
     window.DTWorkspace.openModels(["poster", "video"].includes(context.page) ? context.page : null);
@@ -2044,14 +2181,23 @@ el("role-example").addEventListener("click", () => {
   const example = roleExample(selectedRoleTool());
   if (!example) return;
   const input = el("role-input");
-  if (input.value.trim()) {
-    notice("role-form-status", "请先清空任务材料，再填入示例。");
-    input.focus();
-    return;
+  if (roleExampleUndo) {
+    input.value = roleExampleUndo.text;
+    roleExampleUndo = null;
+    notice("role-form-status", "已恢复原来的任务材料。");
+  } else {
+    roleExampleUndo = {text: input.value};
+    input.value = typeof example === "string" ? example : JSON.stringify(example, null, 2);
+    notice("role-form-status", "示例已填入。可以撤回示例，恢复原来的材料。");
   }
-  input.value = typeof example === "string" ? example : JSON.stringify(example, null, 2);
-  notice("role-form-status");
-  input.focus();
+  input.removeAttribute("aria-invalid");
+  el("role-example").textContent = roleExampleUndo ? "撤回示例" : "填入示例";
+});
+el("role-input").addEventListener("input", () => {
+  roleExampleUndo = null;
+  el("role-example").textContent = "填入示例";
+  if (el("role-input").getAttribute("aria-invalid") === "true") notice("role-form-status");
+  el("role-input").removeAttribute("aria-invalid");
 });
 el("settings-form").addEventListener("submit", saveSettings);
 el("settings-form").addEventListener("input", () => { context.settingsDirty = true; });

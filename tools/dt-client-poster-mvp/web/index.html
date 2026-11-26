@@ -37,6 +37,7 @@
       </header>
       <div class="content">
         <p id="session-status" class="notice" role="alert" hidden></p>
+        <p id="workspace-open-status" class="notice" role="status" hidden></p>
         <section class="ws-stack" id="home-view" aria-labelledby="home-title">
           <div class="ws-intro"><h2 id="home-title">今天要做什么？</h2><p>从一件商品或一段视频开始。</p></div>
           <div class="ws-start-grid">
@@ -123,6 +124,7 @@
                       <div class="field" id="mc-v2-base-field" hidden><label for="mc-v2-base-url">服务地址</label><input id="mc-v2-base-url" type="url" autocomplete="off" maxlength="300" placeholder="https://供应商域名/v1" aria-describedby="mc-v2-base-help mc-v2-endpoint-status"><small id="mc-v2-base-help">填写供应商为该协议提供的 HTTPS 基础地址。Key 请在本机输入窗填写。</small></div>
                       <div class="field" id="mc-v2-workspace-field" hidden><label for="mc-v2-workspace">工作空间编号</label><input id="mc-v2-workspace" maxlength="64" aria-describedby="mc-v2-endpoint-status"></div>
                     </div>
+                    <p id="mc-v2-token-plan-details" class="ws-help" hidden></p>
                     <p id="mc-v2-endpoint-status" class="notice" role="status" hidden></p>
                     <p id="mc-v2-method-detail" class="ws-help" aria-live="polite">先选择供应商和连接方式。</p>
                     <details id="mc-v2-reference" class="ws-model-list" hidden>
@@ -195,6 +197,7 @@
           </div>
           <form id="poster-form" class="panel information">
             <h2>商品图片与资料</h2>
+            <p id="workspace-draft-status" class="notice" role="status" hidden></p>
             <fieldset class="ws-chooser ws-inline-choice"><legend>这次用什么商品图？</legend>
               <label><input type="radio" name="workspace-image-mode" id="workspace-image-existing" checked> 用已有商品图</label>
               <label><input type="radio" name="workspace-image-mode" id="workspace-image-new"> 生成新图片</label>
@@ -259,6 +262,8 @@
             <div class="form-bottom model-access-actions">
               <button type="button" class="button outline" id="poster-form-model-access">接入我的模型</button>
               <button type="submit" class="button primary" id="make-poster" disabled>保存商品资料</button>
+              <button type="button" class="button neutral" id="workspace-clear-product" hidden>清空草稿</button>
+              <button type="button" class="button outline" id="workspace-undo-product" hidden>撤回清空</button>
             </div>
           </form>
           <section class="panel result" aria-label="结果预览">
@@ -266,7 +271,7 @@
               <h2 id="workspace-result-heading" tabindex="-1">审校与同版取件</h2>
               <span class="muted" id="local-result-status" hidden>已保存到本机</span>
             </div>
-                        <section class="ws-requirements" aria-labelledby="workspace-needs-title">
+                        <section id="workspace-product-requirements" class="ws-requirements" aria-labelledby="workspace-needs-title">
               <h3 id="workspace-needs-title">本任务需要</h3>
               <dl><div><dt>语言模型</dt><dd id="workspace-language-need">正在检查配置</dd></div><div><dt>图片生成</dt><dd id="workspace-image-summary">已有商品图可直接使用</dd></div><div><dt>视频生成</dt><dd>此任务无需</dd></div></dl>
               <button type="button" id="workspace-product-models" class="button outline">查看模型连接</button>
@@ -332,8 +337,8 @@
               <fieldset id="planned-approval" hidden>
                 <legend>审校已保存的计划</legend>
                 <p id="planned-customer-review" hidden>请核对商品原图与卖点是否一致，以及计划中的图层、位置和尺寸。渲染后可在下方检查成品。</p>
-                <p id="planned-reviewed-copy" hidden></p>
-                <pre id="planned-summary"></pre>
+                <p id="planned-readable"></p>
+                <details id="planned-technical"><summary>查看排版数据</summary><pre id="planned-summary"></pre></details>
                 <label><input type="checkbox" id="planned-check-copy">已核对首屏卖点和文案</label>
                 <label><input type="checkbox" id="planned-check-asset">已核对本任务原图与商品编号</label>
                 <label><input type="checkbox" id="planned-check-layout">已核对计划的层、位置和尺寸</label>
@@ -425,7 +430,7 @@
             </div>
             <div class="field" id="role-input-field">
               <label for="role-input">任务材料（JSON）</label>
-              <textarea id="role-input" rows="9" required spellcheck="false" aria-describedby="role-input-help"></textarea>
+              <textarea id="role-input" rows="9" required spellcheck="false" aria-describedby="role-input-help role-form-status"></textarea>
               <small id="role-input-help">提交一个 JSON 对象。</small>
               <button id="role-example" type="button" class="button outline" hidden>填入示例</button>
             </div>
@@ -456,7 +461,8 @@
             <div class="form-bottom"><button id="role-submit" class="button primary" type="submit" disabled>运行岗位工具</button></div>
           </form>
           <section class="panel result" aria-labelledby="role-result-heading">
-            <div class="panel-heading"><h2 id="role-result-heading">岗位结果</h2></div>
+            <div class="panel-heading"><h2 id="role-result-heading">岗位结果</h2><button id="workspace-return-artwork" type="button" class="button outline" hidden>返回原商品</button></div>
+            <p id="role-download-status" class="notice" role="status" hidden></p>
             <div id="role-result" class="workflow-result" role="region" aria-labelledby="role-result-heading"></div>
           </section>
         </section>
