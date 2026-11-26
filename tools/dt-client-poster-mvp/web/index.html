@@ -144,7 +144,7 @@
                   <h3 id="mc-v2-assign-title">按用途选择模型</h3>
                   <p class="muted">三种用途可以来自不同账户。选项保存在本机，只有任务需要时才检查对应模型。</p>
                   <div class="ws-assignments">
-                    <div class="field"><label for="mc-v2-assign-language">语言与工具调用</label><select id="mc-v2-assign-language"></select><small id="mc-v2-note-language">运行卖点 Skill 和商城 Agent 时使用。</small></div>
+                    <div class="field"><label for="mc-v2-assign-language">语言与工具调用</label><select id="mc-v2-assign-language"></select><small id="mc-v2-note-language">支持的语言模型可生成待审卖点文案。</small></div>
                     <div class="field"><label for="mc-v2-assign-image">图片生成</label><select id="mc-v2-assign-image"></select><small id="mc-v2-note-image">只有生成新图片时需要。</small></div>
                     <div class="field"><label for="mc-v2-assign-video">视频生成</label><select id="mc-v2-assign-video"></select><small id="mc-v2-note-video">只有生成新镜头时需要。</small></div>
                   </div>
@@ -267,9 +267,18 @@
             </div>
                         <section class="ws-requirements" aria-labelledby="workspace-needs-title">
               <h3 id="workspace-needs-title">本任务需要</h3>
-              <dl><div><dt>语言与工具调用</dt><dd id="workspace-language-need">正在检查配置</dd></div><div><dt>图片生成</dt><dd id="workspace-image-summary">已有商品图可直接使用</dd></div><div><dt>视频生成</dt><dd>此任务无需</dd></div></dl>
+              <dl><div><dt>语言模型</dt><dd id="workspace-language-need">正在检查配置</dd></div><div><dt>图片生成</dt><dd id="workspace-image-summary">已有商品图可直接使用</dd></div><div><dt>视频生成</dt><dd>此任务无需</dd></div></dl>
               <button type="button" id="workspace-product-models" class="button outline">查看模型连接</button>
               <p id="workspace-local-files-note" class="muted">商品照片和成品存在本机。当前预览的模型也只在本机运行。</p><div data-v2-dispatch-wrap="language"><button type="button" class="button outline" data-v2-dispatch="language" hidden>验证本机语言路由</button><p data-v2-dispatch-result="language" class="muted" role="status"></p></div>
+            </section>
+
+            <section id="workspace-task-provider-operations" class="card field" aria-labelledby="workspace-task-provider-title" hidden>
+              <h3 id="workspace-task-provider-title">用所选模型处理此商品</h3>
+              <p class="muted">只有你确认后才会调用对应服务。已有图片可继续用来本机排版，剪辑已有视频也无需生成模型。</p>
+              <p id="workspace-task-operation-version" class="muted"></p>
+              <div id="workspace-task-operation-cards"></div>
+              <p id="workspace-task-operation-status" class="notice" role="status" hidden></p>
+              <button type="button" id="workspace-task-operations-refresh" class="button neutral">刷新本机回执</button>
             </section>
             <div id="task-summary" class="task-summary" aria-live="polite" hidden>
               <strong id="result-name"></strong><span id="result-state"></span>
@@ -505,6 +514,19 @@
       </div>
     </main>
   </div>
+
+  <dialog id="workspace-task-provider-confirm" aria-labelledby="workspace-task-provider-confirm-title"
+      aria-describedby="workspace-task-provider-confirm-details workspace-task-provider-confirm-charges">
+    <form method="dialog" class="field">
+      <h2 id="workspace-task-provider-confirm-title">确认调用所选模型</h2>
+      <p id="workspace-task-provider-confirm-details"></p>
+      <p id="workspace-task-provider-confirm-charges"></p>
+      <div class="ws-actions">
+        <button type="submit" value="cancel" class="button outline" autofocus>取消</button>
+        <button type="submit" value="approve" id="workspace-task-provider-approve" class="button primary">确认开始</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="cloud-consent-dialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-detail cloud-consent-target cloud-consent-cost">
     <form method="dialog">
       <h2 id="cloud-consent-title"></h2>

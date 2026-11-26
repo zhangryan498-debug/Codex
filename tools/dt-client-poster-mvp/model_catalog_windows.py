@@ -1,7 +1,7 @@
 """Interactive, memory-only Windows credential worker for model catalogue metadata.
 
 The parent sends only fixed IPC commands. The native dialog supplies the key.
-This process implements catalogue GET only; it cannot submit a model job.
+Model jobs use the same explicitly connected account through a bounded IPC command.
 """
 import argparse
 from http.client import HTTPException, HTTPSConnection
@@ -16,6 +16,8 @@ from threading import Thread
 from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
+from pathlib import Path
+from provider_inference_ipc import worker_operation
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
@@ -30,7 +32,7 @@ CUSTOM_PATH = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 SUBSCRIPTION_ENDPOINT = re.compile(r"(?:token[-_.]?plan|coding[-_.]?plan|claude[-_.]?code|(?:^|[./-])coding(?:[./-]|$))")
 NAT64_PREFIXES = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 BAILIAN_CAPABILITIES = {"TG": "language", "VU": "vision", "IG": "image", "VG": "video"}
-MAX_IPC_INPUT = 4096
+MAX_IPC_INPUT = 16384
 MAX_HTTP_RESPONSE = 2 * 1024 * 1024
 MAX_ROWS = 600
 PAGE_SIZE = 20
@@ -397,7 +399,7 @@ def next_command(queue):
     return message
 
 
-def worker(fixture=None):
+def worker(fixture=None, spool=None):
     commands = Queue(maxsize=1)
 
     def receive():
@@ -424,6 +426,12 @@ def worker(fixture=None):
         command = next_command(commands)
         if command is None or command == {"op": "close"}:
             return
+        if command.get("op") == "operate":
+            try:
+                emit(worker_operation(command, provider, method, first.get("workspace_id"), key, fixture, spool))
+            except ValueError:
+                raise CatalogError("invalid_command") from None
+            continue
         if command != {"op": "catalog"}:
             raise CatalogError("invalid_command")
         try:
@@ -435,9 +443,11 @@ def worker(fixture=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture")
+    parser.add_argument("--operation-spool", type=Path)
     args = parser.parse_args()
     try:
-        worker(fixture_url(args.fixture) if args.fixture is not None else None)
+        worker(fixture_url(args.fixture) if args.fixture is not None else None,
+               args.operation_spool.resolve(strict=True) if args.operation_spool else None)
     except CatalogError as exc:
         emit({"state": "error", "code": str(exc)})
     except (BrokenPipeError, OSError):

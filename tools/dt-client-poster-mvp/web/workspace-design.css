@@ -144,3 +144,11 @@
 [data-v2-dispatch-wrap]:has(button[hidden]) { display:none; }
 [data-v2-dispatch-wrap] { margin-top:10px; }
 [data-v2-dispatch-result]:empty { display:none; }
+
+#workspace-task-provider-confirm { width:min(34rem,calc(100% - 2rem)); padding:1.4rem; border:1px solid var(--line); border-radius:.8rem; color:var(--ink); }
+#workspace-task-provider-confirm h2 { margin-top:0; }
+#workspace-task-provider-confirm::backdrop { background:rgb(15 36 75 / 42%); }
+#workspace-task-operation-cards > section { border-block-start:1px solid var(--line); padding-block:13px; margin:0; }
+#workspace-task-operation-cards :is(h4,p,ul) { margin-block:0; overflow-wrap:anywhere; }
+#workspace-task-operation-cards button { justify-self:start; }
+#workspace-task-operation-cards li + li { margin-block-start:10px; }

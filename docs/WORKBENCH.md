@@ -55,3 +55,18 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 ## 复验
 
 `node tools/psd-engine/test-synthetic.cjs` 做一次本机合成 PSD 可编辑文字层与回读检查。预览线的 `tests/workbench/verify-workbench.cjs` 接受显式新测试回环地址，在临时目录保留合成报告，避免把报告混进 Git。它会在指定工作台创建合成任务和模型配置，只对空白测试 profile 使用。岗位配置可用 `python -B scripts/build_codex_agents.py` 在本项目重建。
+
+
+### 普通百炼任务调用
+
+在新版 `模型连接` 选择阿里云百炼与北京普通工作空间。本人在 Windows 窗口输入该工作空间的 Key，再在网页主动获取目录并选用途。目录标注能力和当前连接状态。账号能否实际调用仍须本人按账户权限验证。Key 只保留在本机凭据进程的当前会话，重启或过期后要重新连接。
+
+从首页进入 `商品任务`，保存带商品图的任务，在 `为这个任务使用模型` 选相应用途。每次启动前会显示账户、模型、出站文字和费用提示。
+
+- 语言 `qwen-plus`。发送商品名称和已保存的文字事实，以及一个候选文案工具定义。只有模型明确调用该工具并返回符合版面规则的标题与副标题，才留同任务的待审 JSON。既有确认文案沿用。候选文案仍需人工审校，现场正式卖点 Skill、商城岗位 Agent 与这条普通 API 路径独立验收。
+- 生图 `wan2.6-t2i`。仅发送用户填写的文本描述，下载 1280 × 1280 PNG 到本机同任务。已有商品图做本机排版可跳过生成。
+- 视频 `wan2.7-t2v` 或 `wan2.7-t2v-2026-06-12`。仅发送用户填写的文本描述，使用 720P、16:9、5 秒。工作台保存供应商的任务号，重开可用原账户查询并下载 MP4。提交结果不明且未收到可信任务号时，先到供应商侧核对。工作台不会自动补发提交。视频生成是商品任务的单独产出，当前不含图生视频或自动剪辑。
+
+原图、现有 PSD、草稿均留在本机。已下载的结果按任务、版本、模型和账户保存。查询视频状态只用原任务号与原账户。其它供应商及模型按各自目录和实际适配显示。两个 Token Plan 直连入口继续停用。
+
+[百炼 Chat 接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) · [文生图](https://help.aliyun.com/zh/model-studio/text-to-image-v2-api-reference) · [文生视频](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference)

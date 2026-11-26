@@ -506,6 +506,8 @@
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
+    if (assignment.execution === "provider_ready") return "已保存。此用途支持发起请求，账号推理权限待实际确认。";
+    if (assignment.execution === "provider_fixture_ready" && v2Snapshot?.fixture) return "已保存。可用本机替身验证此用途。";
     if (assignment.execution === "fixture_ready" && v2Snapshot?.fixture) return "已保存，可在本机测试路由。真实调用未验证。";
     return purpose === "language"
       ? "已保存。工具调用和真实任务执行尚未验证。"
@@ -752,6 +754,266 @@
 
 
 
+
+  const taskOperationCopy = {
+    language: {name: "语言模型", start: "用语言模型处理商品", download: "下载返回文本"},
+    image: {name: "图片生成模型", start: "生成新图片", prompt: "你想生成什么图片？", download: "下载生成图片"},
+    video: {name: "视频生成模型", start: "生成新镜头", prompt: "你想生成什么镜头？", download: "下载生成视频"}
+  };
+  const taskOperationStates = {
+    submitting: "正在提交，请勿重复操作", submitted: "已提交，可查询进度",
+    pending: "供应商处理中", succeeded: "已返回结果", failed: "这次操作未完成",
+    unknown: "提交结果不明，系统已停止，未重新提交"
+  };
+  const taskOperationOpen = new Set(["submitting", "submitted", "pending", "unknown"]);
+  const taskOperationSupported = new Set(["provider_ready", "provider_fixture_ready"]);
+  const taskOperationActions = {};
+  let taskOperationList = null;
+  let taskOperationTaskId = null;
+  let taskOperationBusy = false;
+  let taskOperationApproval = null;
+
+  function taskOperationPath(taskId, operationId = "") {
+    return "/api/tasks/" + encodeURIComponent(taskId) + "/provider-operations" +
+      (operationId ? "/" + encodeURIComponent(operationId) : "");
+  }
+
+  function drawTaskOperationControls() {
+    const task = context.page === "poster" ? context.task : null;
+    const versionText = el("workspace-task-operation-version");
+    const matching = task && taskOperationList?.task_id === task.id;
+    versionText.textContent = matching ? "当前任务版本：" + taskOperationList.version : "";
+    for (const purpose of purposes) {
+      const ui = taskOperationActions[purpose];
+      const assignment = v2Snapshot?.assignments[purpose];
+      ui.model.textContent = v2TaskLabel(purpose);
+      const useExistingCopy = purpose === "language" && Boolean(task?.confirmed_copy);
+      const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
+      const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
+      const canRun = !useExistingCopy && assignment && taskOperationSupported.has(assignment.execution);
+      ui.scope.textContent = useExistingCopy
+        ? "此任务沿用你已确认的文案。"
+        : purpose === "language"
+        ? "向所选模型发送此任务已保存的商品文字和执行所需的工具消息。"
+        : "仅发送下面填写的生成描述。生成文件可单独取回，原商品图和草稿会保留。";
+      ui.inputField.hidden = !ui.prompt || !canRun || Boolean(unresolved);
+      ui.start.hidden = !canRun || Boolean(unresolved);
+      ui.start.disabled = taskOperationBusy || !matching;
+      ui.results.hidden = !operations.length;
+      ui.results.replaceChildren(...operations.map((operation) => taskOperationRow(task, operation, purpose)));
+    }
+    el("workspace-task-operations-refresh").disabled = taskOperationBusy;
+  }
+
+  function taskOperationRow(task, operation, purpose) {
+    const item = node("li");
+    const status = taskOperationStates[operation.state] || "暂时无法读取状态";
+    item.append(node("p", [status, operation.model_id, operation.task_version && "版本 " + operation.task_version].filter(Boolean).join(" · ")));
+    if (operation.state === "unknown" && !operation.job_id) {
+      item.append(node("p", "供应商未确认接单。请先在供应商处核对这次请求，再决定下一步。", "muted"));
+    }
+    if (operation.state === "failed" && operation.error) {
+      item.append(node("p", "可核对账户、模型权限及输入内容。", "muted"));
+    }
+    if (purpose === "video" && operation.job_id && ["submitted", "pending"].includes(operation.state)) {
+      if (operation.error) {
+        item.append(node("p", "暂时未能从供应商取到结果。可用原账户继续查询这条视频。", "muted"));
+      }
+      const poll = control("查询这条视频的进度", (event) => {
+        if (event.isTrusted) askTaskOperation(purpose, operation);
+      });
+      poll.id = "workspace-task-poll-video";
+      poll.disabled = taskOperationBusy;
+      item.append(poll);
+    }
+    const output = taskOperationPath(task.id, operation.id) + "/output";
+    if (operation.state === "succeeded" && operation.output_href === output) {
+      const link = node("a", taskOperationCopy[purpose].download, "button outline");
+      link.href = output;
+      link.dataset.workspaceTaskDownload = purpose;
+      link.download = "";
+      item.append(link);
+    }
+    if (operation.state === "succeeded" && typeof operation.preview === "string" && operation.preview) {
+      item.append(node("p", operation.preview, "muted"));
+    }
+    return item;
+  }
+
+  async function loadTaskOperations(task, quiet = false) {
+    if (!task || taskOperationBusy) return;
+    taskOperationBusy = true;
+    drawTaskOperationControls();
+    if (!quiet) notice("workspace-task-operation-status", "正在刷新本机回执…");
+    try {
+      const response = await request(taskOperationPath(task.id));
+      if (taskOperationTaskId !== task.id) return;
+      if (response?.task_id !== task.id || !Array.isArray(response.operations)) throw new Error("task_mismatch");
+      taskOperationList = response;
+      notice("workspace-task-operation-status");
+    } catch {
+      if (taskOperationTaskId === task.id) {
+        notice("workspace-task-operation-status", "未能读取本机回执。刷新后再检查，避免重复提交。", true);
+      }
+    } finally {
+      taskOperationBusy = false;
+      drawTaskOperationControls();
+      if (taskOperationTaskId && taskOperationTaskId !== task.id) loadTaskOperations(context.task, true);
+    }
+  }
+
+  function askTaskOperation(purpose, operation = null) {
+    const task = context.task;
+    const assignment = v2Snapshot?.assignments[purpose];
+    const dialog = el("workspace-task-provider-confirm");
+    if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
+        taskOperationList?.task_id !== task.id) return;
+    if (!operation && !taskOperationSupported.has(assignment?.execution)) return;
+    if (purpose === "language" && task.confirmed_copy) return;
+    const ui = taskOperationActions[purpose];
+    if (!operation && ui.prompt && !ui.prompt.value.trim()) {
+      notice("workspace-task-operation-status", "请先写下希望模型生成的内容。", true);
+      ui.prompt.focus();
+      return;
+    }
+    const text = ui.prompt?.value.trim() || "";
+    const account = operation
+      ? v2Snapshot?.accounts?.find((entry) => entry.id === operation.account_id)?.label || "原提交账户"
+      : assignment.label || "所选账户";
+    const model = operation?.model_id || assignment.model_id;
+    const fixture = Boolean(v2Snapshot?.fixture);
+    const data = operation ? "这次只发送该视频生成的查询标识。"
+      : purpose === "language" ? "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。"
+      : "将发送你填写的生成描述。原图、其他素材和草稿留在本机。";
+    el("workspace-task-provider-confirm-title").textContent = operation ? "确认查询视频进度" : "确认调用所选模型";
+    el("workspace-task-provider-confirm-details").textContent =
+      account + " · " + model + " · " + taskOperationCopy[purpose].name + "。" + data;
+    el("workspace-task-provider-confirm-charges").textContent = fixture
+      ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
+      : "费用按该服务商账户规则计算。本次使用你选定的模型。";
+    el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";
+    taskOperationApproval = {
+      taskId: task.id, version: taskOperationList.version, revision: taskOperationList.revision,
+      purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text
+    };
+    dialog.returnValue = "";
+    dialog.showModal();
+  }
+
+  async function runTaskOperation(approval) {
+    const {taskId, purpose, operation, account_id, model_id, prompt} = approval;
+    const selection = v2Snapshot?.assignments[purpose];
+    if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
+        taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
+        (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
+          !taskOperationSupported.has(selection?.execution)))) return;
+    taskOperationBusy = true;
+    drawTaskOperationControls();
+    const path = taskOperationPath(taskId, operation?.id) + (operation ? "/poll" : "");
+    notice("workspace-task-operation-status", operation ? "正在查询这条视频的进度…" : "正在请求所选模型…");
+    try {
+      const response = await request(path, operation ? {approved: true}
+        : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision});
+      const result = response?.operation;
+      if (!result || result.purpose !== purpose || result.account_id !== account_id || result.model_id !== model_id ||
+          (operation && result.id !== operation.id)) throw new Error("operation_mismatch");
+      if (taskOperationTaskId === taskId) {
+        const previous = taskOperationList.operations.filter((entry) => entry.id !== result.id);
+        taskOperationList.operations = [result, ...previous];
+        notice("workspace-task-operation-status");
+        if (purpose === "language" && result.state === "succeeded") {
+          refreshProductAfterLanguage(taskId);
+        }
+      }
+    } catch (error) {
+      if (taskOperationTaskId === taskId) {
+        const guidance = {purpose_unavailable: "所选模型暂时不能用于这一步。请查看模型连接状态。",
+          provider_operations_blocked: "该连接方式不能从 D&T 发起调用。请查看模型连接状态。",
+          provider_operation_in_progress: "已有一条请求需要核对。请刷新本机回执。",
+          LOCAL_UNREACHABLE: "暂未收到本机响应。请先刷新本机回执，核对这次请求后再继续。"};
+        notice("workspace-task-operation-status", guidance[error.code] ||
+          "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。", true);
+        taskOperationList = null;
+      }
+    } finally {
+      taskOperationBusy = false;
+      drawTaskOperationControls();
+      if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
+    }
+  }
+
+  async function refreshProductAfterLanguage(taskId) {
+    try {
+      const response = await request("/api/tasks/" + encodeURIComponent(taskId));
+      if (response?.task?.id !== taskId || context.task?.id !== taskId) return;
+      adoptTask(response.task);
+      if (context.page === "poster") loadTaskOperations(context.task, true);
+    } catch {
+      // The saved operation receipt remains readable. Reopening the task refreshes product data.
+    }
+  }
+
+  function initTaskOperations() {
+    const cards = el("workspace-task-operation-cards");
+    for (const purpose of purposes) {
+      const copy = taskOperationCopy[purpose];
+      const section = node("section", "", "field");
+      const title = node("h4", copy.name);
+      const model = node("p", "", "muted");
+      const scope = node("p", "", "muted");
+      const inputField = node("div", "", "field");
+      let prompt = null;
+      if (copy.prompt) {
+        prompt = node("textarea");
+        prompt.id = "workspace-task-prompt-" + purpose;
+        prompt.maxLength = 2000;
+        prompt.rows = 2;
+        const label = node("label", copy.prompt);
+        label.htmlFor = prompt.id;
+        inputField.append(label, prompt);
+      }
+      const start = control(copy.start, (event) => {
+        if (event.isTrusted) askTaskOperation(purpose);
+      });
+      start.id = "workspace-task-start-" + purpose;
+      const results = node("ul");
+      results.id = "workspace-task-result-" + purpose;
+      results.setAttribute("aria-live", "polite");
+      section.append(title, model, scope, inputField, start, results);
+      cards.append(section);
+      taskOperationActions[purpose] = {model, scope, inputField, prompt, start, results};
+    }
+    el("workspace-task-provider-confirm").querySelector("form").addEventListener("submit", (event) => {
+      if (!event.isTrusted) event.preventDefault();
+    });
+    el("workspace-task-provider-confirm").addEventListener("close", (event) => {
+      const approval = taskOperationApproval;
+      taskOperationApproval = null;
+      if (approval && event.target.returnValue === "approve") runTaskOperation(approval);
+    });
+    el("workspace-task-operations-refresh").addEventListener("click", () => loadTaskOperations(context.task));
+  }
+
+  function updateTaskOperations() {
+    const task = context.page === "poster" ? context.task : null;
+    el("workspace-task-provider-operations").hidden = !v2ModelWorkspace() || !task;
+    if (!v2ModelWorkspace()) return;
+    const id = task?.id || null;
+    if (id !== taskOperationTaskId) {
+      taskOperationTaskId = id;
+      taskOperationList = null;
+      taskOperationApproval = null;
+      for (const {prompt} of Object.values(taskOperationActions)) {
+        if (prompt) prompt.value = "";
+      }
+      notice("workspace-task-operation-status");
+      if (id) loadTaskOperations(task, true);
+    }
+    drawTaskOperationControls();
+  }
+
+  initTaskOperations();
+
   function v2TaskLabel(purpose) {
     const assignment = v2Snapshot?.assignments[purpose];
     return assignment ? [assignment.model_id, assignment.label, v2Execution(purpose, assignment)].filter(Boolean).join(" · ")
@@ -759,7 +1021,7 @@
   }
 
   function v2DispatchControl(target, purpose, applicable) {
-    if (!applicable || !v2Snapshot?.fixture || v2Snapshot.assignments[purpose]?.execution !== "fixture_ready") {
+    if (!applicable || !target || !v2Snapshot?.fixture || v2Snapshot.assignments[purpose]?.execution !== "fixture_ready") {
       target.hidden = true;
       return;
     }
@@ -786,6 +1048,7 @@
   }
 
   function updateV2Needs() {
+    updateTaskOperations();
     const newImage = el("workspace-image-new").checked;
     const newVideo = el("workspace-video-new").checked;
     const task = context.task;
@@ -794,7 +1057,7 @@
     el("workspace-model-shortcut").textContent = language ? "已选择语言模型" : "添加账户并按用途选择模型";
     el("workspace-language-need").textContent = confirmedCopy
       ? "本任务已有确认文案，本机排版沿用该文案。新任务的卖点 Skill 和商城 Agent 需要可执行的语言模型。"
-      : "卖点 Skill 与商城 Agent · " + v2TaskLabel("language");
+      : "卖点草稿 · " + v2TaskLabel("language");
     el("workspace-image-gate").hidden = !newImage;
     el("workspace-image-summary").textContent = newImage ? v2TaskLabel("image") : "商品图和版式在本机处理，无需生图";
     el("workspace-image-need").textContent = v2TaskLabel("image") + " 可改用已有商品图继续。";
@@ -848,7 +1111,7 @@
     reloadCustomer,
     reloadV2: v2Change,
     canSave() {
-      if (!el("workspace-image-new").checked) return true;
+      if (v2ModelWorkspace() || !el("workspace-image-new").checked) return true;
       notice("poster-status", "新图片还未准备好。改用已有图片后可保存这份资料。", true);
       return false;
     },
@@ -970,6 +1233,7 @@
     }
     if (event.detail === "home") renderRecent();
     if (event.detail === "poster") renderProductState();
+    if (v2ModelWorkspace()) updateNeeds();
   });
   document.addEventListener("dt-tasks", renderRecent);
   document.addEventListener("dt-task", () => {

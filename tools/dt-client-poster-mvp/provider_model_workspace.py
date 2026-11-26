@@ -3,16 +3,20 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 from queue import Empty, SimpleQueue
 import re
 import subprocess
 import sys
-from threading import RLock, Thread
+from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from model_catalog_windows import CatalogError, catalog_endpoint
 from model_route_fixture import FixtureRouteError, dispatch_fixture
+from provider_inference_ipc import read_media
+from provider_inference_wire import InferenceWireError, supports_route
 from prototype_models import WorkspaceError
 
 
@@ -79,7 +83,13 @@ def fixture_url(value):
 
 class CatalogueChild:
     def __init__(self, account, fixture):
-        argv = [str(Path(sys._base_executable).resolve(strict=True)), "-I", "-B", str(APP / "model_catalog_windows.py")]
+        self.scratch = TemporaryDirectory(prefix="dt-provider-")
+        self.spool = Path(self.scratch.name).resolve()
+        self.operation_gate = Lock()
+        self.results = SimpleQueue()
+        boot = "import os, runpy, sys; sys.path.insert(0, os.getcwd()); runpy.run_module('model_catalog_windows', run_name='__main__')"
+        argv = [str(Path(sys._base_executable).resolve(strict=True)), "-I", "-B", "-c", boot,
+                "--operation-spool", str(self.spool)]
         if fixture:
             argv.extend(["--fixture", fixture])
         self.proc = subprocess.Popen(argv, cwd=APP, env={k: v for k, v in os.environ.items() if k.upper() in PUBLIC_ENV},
@@ -107,7 +117,9 @@ class CatalogueChild:
                     return
                 if len(line) > 1_048_576:
                     raise ValueError
-                self.events.put(json.loads(line))
+                frame = json.loads(line)
+                queue = self.results if isinstance(frame, dict) and "operation_id" in frame else self.events
+                queue.put(frame)
         except (OSError, ValueError, TypeError):
             self.events.put({"state": "error", "code": "bad_response"})
 
@@ -147,6 +159,8 @@ class CatalogueChild:
             self.models = []
 
     def lookup(self):
+        if self.operation_gate.locked():
+            raise WorkspaceError("account_busy", "此账户正在处理一个请求。")
         self.refresh()
         if self.credential != "ready":
             raise WorkspaceError("native_key_required", "请先在 Windows 本机窗完成输入。")
@@ -163,6 +177,37 @@ class CatalogueChild:
             self.credential = "failed"
             self.code = "worker_closed"
 
+
+    def operate(self, operation, model_id, payload):
+        ident = uuid4().hex
+        relative = self.spool / (ident + ".bin")
+        try:
+            self.send({"op": "operate", "id": ident, "operation": operation,
+                       "model_id": model_id, "payload": payload})
+            deadline = monotonic() + 150
+            while monotonic() < deadline:
+                try:
+                    frame = self.results.get(timeout=0.25)
+                except Empty:
+                    if self.proc.poll() is not None:
+                        break
+                    continue
+                if frame.get("operation_id") != ident:
+                    continue
+                if "error" in frame:
+                    raise InferenceWireError(frame["error"])
+                result = frame["result"]
+                if "media_size" in result:
+                    result["media"] = read_media(self.spool, ident, result)
+                return result
+            raise InferenceWireError("worker_unavailable")
+        except (OSError, KeyError, TypeError, ValueError):
+            raise InferenceWireError("worker_unavailable") from None
+        finally:
+            with suppress(OSError):
+                relative.unlink(missing_ok=True)
+            self.operation_gate.release()
+
     def close(self):
         with suppress(OSError, ValueError):
             self.proc.stdin.close()
@@ -171,6 +216,8 @@ class CatalogueChild:
                 self.proc.kill()
             with suppress(OSError, subprocess.TimeoutExpired):
                 self.proc.wait(timeout=2)
+        with suppress(OSError):
+            self.scratch.cleanup()
 
 
 def clean_models(raw, source):
@@ -249,9 +296,15 @@ class ProviderModelWorkspace:
             state = "credential_required"
         if account["catalog_state"] not in {"listed", "empty", "unsupported"} and state == "capability_unverified":
             state = "catalog_required"
+        execution = "not_wired"
+        if state == "ready":
+            if supports_route(account["provider"], account["method"], purpose, pick["model_id"]):
+                execution = "provider_fixture_ready" if self.fixture else "provider_ready"
+            elif self.fixture:
+                execution = "fixture_ready"
         return {**pick, "provider": account["provider"], "method": account["method"], "label": account["label"],
                 "state": state, "source": model["source"] if model else pick.get("source", "manual"),
-                "execution": "fixture_ready" if self.fixture and state == "ready" else "not_wired"}
+                "execution": execution}
 
     def snapshot(self):
         with self.lock:
@@ -308,7 +361,10 @@ class ProviderModelWorkspace:
         except OSError:
             raise WorkspaceError("native_window_unavailable", "无法在此 Windows 桌面打开本机输入窗。") from None
 
-    def close_account(self, ident):
+    def close_account(self, ident, *, shutting_down=False):
+        child = self.children.get(ident)
+        if child and child.operation_gate.locked() and not shutting_down:
+            raise WorkspaceError("account_busy", "此账户仍有任务请求，请等待任务回执。")
         child = self.children.pop(ident, None)
         if child:
             child.close()
@@ -362,9 +418,30 @@ class ProviderModelWorkspace:
             self.state["assignments"][purpose] = {"account_id": account["id"], "model_id": ident, "source": row["source"]}
         self.save()
 
+
+    def operation_child(self, purpose, account_id, model_id, *, continuation=False):
+        with self.lock:
+            account = self.account(account_id)
+            if not supports_route(account["provider"], account["method"], purpose, model_id):
+                raise WorkspaceError("unsupported_route", "该连接方式与模型没有可用的任务适配。")
+            if not continuation:
+                selected = self.snapshot()["assignments"].get(purpose)
+                if (not selected or selected["account_id"] != account_id or selected["model_id"] != model_id
+                        or selected["execution"] not in {"provider_ready", "provider_fixture_ready"}):
+                    raise WorkspaceError("selection_changed", "当前用途的账户或模型已变更，或连接尚未就绪。")
+            child = self.children.get(account_id)
+            if child is None:
+                raise WorkspaceError("native_key_required", "请在模型连接中重新连接此账户。")
+            child.refresh()
+            if child.credential != "ready":
+                raise WorkspaceError("native_key_required", "请在模型连接中重新连接此账户。")
+            if child.catalog_state == "loading" or not child.operation_gate.acquire(blocking=False):
+                raise WorkspaceError("account_busy", "此账户正在处理一个请求，请稍后返回本任务。")
+            return child
+
     def dispatch(self, payload):
         if not self.fixture or set(payload) != {"purpose"} or payload["purpose"] not in PURPOSES:
-            raise WorkspaceError("real_inference_disabled", "此入口仅用于本机替身预检。真实推理尚未接入。")
+            raise WorkspaceError("fixture_only", "此入口仅用于本机替身预检。请从已保存的任务发起普通 API 调用。")
         with self.lock:
             purpose = payload["purpose"]
             snapshot = self.snapshot()
@@ -385,4 +462,4 @@ class ProviderModelWorkspace:
     def close(self):
         with self.lock:
             for ident in list(self.children):
-                self.close_account(ident)
+                self.close_account(ident, shutting_down=True)

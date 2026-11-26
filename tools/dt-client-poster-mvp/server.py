@@ -40,6 +40,7 @@ import foreground_detail_outputs
 import foreground_mall_combo
 from prototype_models import AUTHORIZED_MOCKS, ModelWorkspace, WorkspaceError
 from provider_model_workspace import ProviderModelWorkspace, fixture_url
+from provider_task_routes import PATH as PROVIDER_TASK_PATH, TaskModelError, TaskModelOperations
 from fresh_poster_contract import SCOPE as FRESH_FOREGROUND
 import mall_agent_worker
 from profile_paths import resolve_profile, verify_profile_path
@@ -350,6 +351,8 @@ class Workbench:
         self.engine = engine
         self.node = node
         self.gate = threading.RLock()
+        self.provider_tasks = (TaskModelOperations(profile, self.customer_models, self.task, self.gate)
+                               if self.customer_models is not None else None)
         self.settings_file = profile / "model.json"
         self.tasks_dir = profile / "tasks"
         self.tasks_dir.mkdir(exist_ok=True)
@@ -3493,7 +3496,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.allowed_origin()
             action()
-        except APIError as error:
+        except (APIError, TaskModelError) as error:
             self.as_json({"error": {"code": error.code, "message": str(error)}}, error.status)
         except ConnectorError as error:
             self.as_json({"error": {"code": error.code, "message": str(error)}}, 400)
@@ -3519,6 +3522,15 @@ class Handler(BaseHTTPRequestHandler):
             self.as_json(self.app.customer_models.snapshot())
         elif path == "/api/model-workspace" and self.app.model_workspace is not None:
             self.as_json(self.app.model_workspace.snapshot())
+        elif self.app.provider_tasks and (provider_route := PROVIDER_TASK_PATH.fullmatch(path)):
+            ident, operation, action = provider_route.groups()
+            if action == "output":
+                data, mime, name = self.app.provider_tasks.output(ident, operation)
+                self.send_bytes(data, mime, name=name)
+            elif action is None:
+                self.as_json(self.app.provider_tasks.summary(ident))
+            else:
+                raise APIError(405, "method_not_allowed", "请在工作台确认查询。")
         elif path == "/api/tasks":
             with self.app.gate:
                 tasks = sorted(self.app.store.values(), key=lambda task: task["created_at"], reverse=True)
@@ -3577,6 +3589,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.fresh_foreground and (path=="/api/tasks/poster"
                 or re.fullmatch(r"/api/tasks/[0-9a-f]{32}/detail-evidence",path)):
             limit = MAX_FOREGROUND_VISUAL_BODY
+        if self.app.provider_tasks and (provider_route := PROVIDER_TASK_PATH.fullmatch(path)):
+            if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
+                raise APIError(403, "model_workspace_origin", "请从本机任务页发起。")
+            ident, operation, action = provider_route.groups()
+            data = self.payload(12288)
+            try:
+                if action is None:
+                    result = self.app.provider_tasks.start(ident, data)
+                elif action == "poll":
+                    result = self.app.provider_tasks.poll(ident, operation, data)
+                else:
+                    raise APIError(405, "method_not_allowed", "请在工作台取回本机产物。")
+            except WorkspaceError as error:
+                raise APIError(400, error.code, error.message) from None
+            self.as_json({"operation": result}, 202)
+            return
         if self.app.customer_models is not None:
             if path in {"/api/model-workspace/native-connect", "/api/model-workspace/native-disconnect"}:
                 raise APIError(403, "token_plan_direct_disabled", "当前工作台已停用 Token Plan 直连。")
