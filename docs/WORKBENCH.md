@@ -70,3 +70,14 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 原图、现有 PSD、草稿均留在本机。已下载的结果按任务、版本、模型和账户保存。查询视频状态只用原任务号与原账户。其它供应商及模型按各自目录和实际适配显示。两个 Token Plan 直连入口继续停用。
 
 [百炼 Chat 接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) · [文生图](https://help.aliyun.com/zh/model-studio/text-to-image-v2-api-reference) · [文生视频](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference)
+
+
+### 隔离核验正式商品视觉链
+
+同源工作台在独立客户测试资料目录中，可以同时启用 `--account-catalog-fixture http://127.0.0.1:<替身端口>` 和 `--ordinary-visual-chain-fixture`。该入口要求带完整商详证据、文案尚未确认的中国站商品任务，并绑定当前任务修订和已选的普通 API 测试账户。客户模式没有此入口。
+
+从商品任务点「开始商品三件套模拟」并确认。沿用仓库 A/B 轮转，卖点执行器读取登记的 Skill 及其引用，根据商品事实形成独立的工作范围，再请求本机语言替身。工作台校验返回的任务、版本、Skill 摘要和实际文案，使用正式执行回执中的文案进入人工排版审校。
+
+审校后在本机渲染海报、主图和详情页，商城接件使用独立岗位审核回合及现有收件子进程。审核回合读取正式岗位定义和手册，响应必须匹配会话、任务、版本、SKU 和三件套证据。完成后可从商城同版收件取回海报分层 PSD、主图和商详源包。主会话还须用原工具调用标识收到并确认商城结果。
+
+技术证据保存在测试任务的 `poster-copy-executor-receipt.json`、`fresh-layout-skill-receipt.json`、`customer-agent-session.json` 和商城子任务回执中。替身只用于协议及工作台实物链验证，真实模型、店铺授权、费用和真人验收各自另计。

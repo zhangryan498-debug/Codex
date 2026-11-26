@@ -772,6 +772,143 @@
   let taskOperationTaskId = null;
   let taskOperationBusy = false;
   let taskOperationApproval = null;
+  let ordinaryChainApproval = null;
+  let ordinaryChainStarting = false;
+
+  function ordinaryChainSelection(task) {
+    const picked = v2Snapshot?.assignments.language;
+    if (context.session?.ordinary_visual_chain_fixture !== true || !v2ModelWorkspace() ||
+        !v2Snapshot?.fixture || picked?.execution !== "provider_fixture_ready" || context.page !== "poster" ||
+        taskOperationList?.task_id !== task?.id || !Number.isInteger(taskOperationList?.version) ||
+        !/^[0-9a-f]{64}$/.test(taskOperationList?.revision || "")) return null;
+    return picked;
+  }
+
+  function showOrdinaryVisualChain(task) {
+    if (context.session?.ordinary_visual_chain_fixture !== true) return false;
+    const status = task?.token_plan_acceptance;
+    const details = status?.detail;
+    const eligible = status?.flow === "new_poster" && details?.requested === true;
+    const state = status?.state;
+    const active = ["starting", "drafting", "waiting_for_review", "receiving"].includes(state);
+    const picked = eligible ? ordinaryChainSelection(task) : null;
+    const draft = task?.status === "awaiting_selling_points" && !task?.confirmed_copy && !task?.versions?.length;
+    const busy = ordinaryChainStarting || taskOperationBusy || context.detailSaving;
+    const note = el("poster-token-plan-detail");
+    const button = el("poster-token-plan-start");
+    const receipt = el("poster-token-plan-receipt");
+    el("poster-token-plan-status").hidden = !eligible;
+    el("poster-customer-consent-note").hidden = true;
+    el("poster-token-plan-old-notice").hidden = true;
+    el("poster-token-plan-new-notice").hidden = true;
+    const scope = el("poster-token-plan-new-scope");
+    scope.hidden = !eligible;
+    scope.textContent = "本机模拟会复用已保存的商品事实和图片。海报出图前需要你确认排版。";
+    el("poster-token-plan-launch").hidden = !eligible || active || state === "completed";
+    receipt.hidden = state !== "completed" || !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
+    button.textContent = "开始商品三件套模拟";
+    button.disabled = Boolean(!status?.can_start || !details?.ready || !draft || !picked || busy);
+    note.textContent = ({
+      starting: "正在启动本机模拟。",
+      drafting: "正在使用所选模拟模型运行卖点 Skill 与排版工具。",
+      waiting_for_review: "排版已准备好。请核对文案、商品图片和版面，再确认渲染。",
+      receiving: "正在生成主图和详情页，并由商城接收同版文件。",
+      completed: "本机模拟已完成。可打开商城同版收件，核对三件套和可编辑 PSD。"
+    })[state] || (!details?.ready
+      ? "先补齐下方商品详情页资料，再开始商品三件套模拟。"
+      : state === "blocked"
+        ? "这次模拟未完成。请保留当前任务回执，用新测试草稿重试。"
+        : !draft
+          ? "当前任务已有确认文案或成品。原稿会保留，请用待提炼卖点的测试草稿开始模拟。"
+          : !picked
+            ? "请在模型连接里选一个有本机模拟路线的语言模型，再刷新当前任务的执行记录。"
+            : "可用当前语言模型开始本机模拟。");
+    return true;
+  }
+
+  async function openOrdinaryVisualChain(task) {
+    const dialog = el("workspace-task-ordinary-chain-confirm");
+    const picked = ordinaryChainSelection(task);
+    if (!picked || !task || dialog.open || el("poster-token-plan-start").disabled) return;
+    ordinaryChainStarting = true;
+    notice("poster-token-plan-error");
+    showOrdinaryVisualChain(task);
+    try {
+      const snapshot = await request(taskOperationPath(task.id));
+      if (context.page !== "poster" || context.task !== task) return;
+      if (snapshot?.task_id !== task.id || !Array.isArray(snapshot.operations)) throw new Error("task_mismatch");
+      taskOperationList = snapshot;
+      const selection = ordinaryChainSelection(task);
+      if (selection?.account_id !== picked.account_id || selection?.model_id !== picked.model_id) {
+        notice("poster-token-plan-error", "语言模型选择已变更。请核对模型连接后重新打开确认窗。", true);
+        return;
+      }
+      ordinaryChainApproval = {
+        taskId: task.id, account_id: selection.account_id, model_id: selection.model_id,
+        task_version: snapshot.version, revision: snapshot.revision
+      };
+      el("workspace-task-ordinary-chain-target").textContent =
+        [selection.label || "当前测试账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
+      dialog.returnValue = "";
+      dialog.showModal();
+    } catch {
+      if (context.task?.id === task.id) {
+        notice("poster-token-plan-error", "暂时读不到任务版本。请刷新执行记录后重试。", true);
+      }
+    } finally {
+      ordinaryChainStarting = false;
+      showOrdinaryVisualChain(context.task);
+    }
+  }
+
+  async function runOrdinaryVisualChain(approval) {
+    const {taskId, account_id, model_id, task_version, revision} = approval;
+    const task = context.task;
+    const picked = ordinaryChainSelection(task);
+    if (ordinaryChainStarting || taskOperationBusy || task?.id !== taskId) return;
+    if (picked?.account_id !== account_id || picked?.model_id !== model_id ||
+        taskOperationList?.version !== task_version || taskOperationList?.revision !== revision) {
+      notice("poster-token-plan-error", "任务或模型选择已经变更，请刷新执行记录后重新确认。", true);
+      return;
+    }
+    ordinaryChainStarting = true;
+    notice("poster-token-plan-error");
+    showOrdinaryVisualChain(task);
+    const base = "/api/tasks/" + encodeURIComponent(taskId);
+    try {
+      const response = await request(base + "/ordinary-visual-chain",
+        {approved: true, account_id, model_id, task_version, revision});
+      if (context.task?.id !== taskId) return;
+      if (response?.task?.id !== taskId) throw new Error("task_mismatch");
+      adoptTask(response.task);
+      context.pollFailures = 0;
+      pollTask(taskId);
+    } catch (error) {
+      if (context.task?.id !== taskId) return;
+      try {
+        const {task: latest} = await request(base);
+        if (latest?.id === taskId && context.task?.id === taskId) {
+          adoptTask(latest);
+          context.pollFailures = 0;
+          pollTask(taskId);
+        }
+      } catch {}
+      if (context.task?.id === taskId) {
+        const guidance = {
+          task_changed: "任务已经更新，请刷新执行记录并核对当前输入。",
+          selection_changed: "语言模型选择已经变更，请到模型连接核对后重新确认。",
+          visual_material_missing: "缺少商品详情页资料。请补齐页面列出的信息后重试。",
+          account_busy: "测试账户正在处理另一个操作，请等该操作结束后再尝试。"
+        };
+        notice("poster-token-plan-error", guidance[error.code] ||
+          "本次启动未得到可验证回执。请从任务记录查看当前状态，确认未启动后再重试。", true);
+        loadTaskOperations(context.task, true);
+      }
+    } finally {
+      ordinaryChainStarting = false;
+      showOrdinaryVisualChain(context.task);
+    }
+  }
 
   function taskOperationPath(taskId, operationId = "") {
     return "/api/tasks/" + encodeURIComponent(taskId) + "/provider-operations" +
@@ -803,6 +940,7 @@
       ui.results.replaceChildren(...operations.map((operation) => taskOperationRow(task, operation, purpose)));
     }
     el("workspace-task-operations-refresh").disabled = taskOperationBusy;
+    if (context.page === "poster") showOrdinaryVisualChain(task);
   }
 
   function taskOperationRow(task, operation, purpose) {
@@ -983,6 +1121,15 @@
       cards.append(section);
       taskOperationActions[purpose] = {model, scope, inputField, prompt, start, results};
     }
+    const chain = el("workspace-task-ordinary-chain-confirm");
+    chain.querySelector("form").addEventListener("submit", (event) => {
+      if (!event.isTrusted) event.preventDefault();
+    });
+    chain.addEventListener("close", () => {
+      const approval = ordinaryChainApproval;
+      ordinaryChainApproval = null;
+      if (approval && chain.returnValue === "approve") runOrdinaryVisualChain(approval);
+    });
     el("workspace-task-provider-confirm").querySelector("form").addEventListener("submit", (event) => {
       if (!event.isTrusted) event.preventDefault();
     });
@@ -1110,6 +1257,8 @@
     openModels,
     reloadCustomer,
     reloadV2: v2Change,
+    showOrdinaryVisualChain,
+    openOrdinaryVisualChain,
     canSave() {
       if (v2ModelWorkspace() || !el("workspace-image-new").checked) return true;
       notice("poster-status", "新图片还未准备好。改用已有图片后可保存这份资料。", true);

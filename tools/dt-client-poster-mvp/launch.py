@@ -44,6 +44,7 @@ def main():
     parser.add_argument("--customer-model-workspace", action="store_true")
     parser.add_argument("--customer-protocol-fixture")
     parser.add_argument("--account-catalog-fixture")
+    parser.add_argument("--ordinary-visual-chain-fixture", action="store_true")
     options = parser.parse_args()
     if not 0 <= options.port <= 65535:
         return fail("port", "端口应为 1–65535。只做本机测试时可指定 0，由系统分配空闲端口。")

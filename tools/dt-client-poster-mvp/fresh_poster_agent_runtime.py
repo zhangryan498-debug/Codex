@@ -50,7 +50,7 @@ def make_tools(task, combined=False):
             for name,desc,args in steps]
 
 
-def exchange(boot, request, *, simulated=False):
+def exchange(boot, request, *, simulated=False, send_event=emit, receive_result=read_line):
     key = {k:boot[k] for k in ("session_id","task_id","version")}
     task = {"task_id":boot["task_id"],"version":1}
     combined = "detail_facts" in boot
@@ -82,12 +82,12 @@ def exchange(boot, request, *, simulated=False):
         )},
         {"role":"user","content":json.dumps(data,ensure_ascii=False)},
     ]
-    emit("foreground_confirmed", simulated=simulated, model=request.model, tools_sha256=digest(tools))
+    send_event("foreground_confirmed", simulated=simulated, model=request.model, tools_sha256=digest(tools))
     results = []
     last = None
     poster = None
     for turn, tool in enumerate(order,1):
-        emit("model_request",turn=turn,tool_results=results)
+        send_event("model_request",turn=turn,tool_results=results)
         finish, message = request(messages,tools)
         calls = message.get("tool_calls")
         if (finish!="tool_calls" or message.get("content") not in ("",None) or not isinstance(calls,list)
@@ -115,8 +115,8 @@ def exchange(boot, request, *, simulated=False):
                                     or args["decision"] not in ("accept","hold")
                                     or combined and args["visual_result_id"]!=last["nonce"])):
             raise Denied("tool_binding_or_copy_mismatch")
-        emit("model_tool_call",turn=turn,name=tool,call_id=call_id,arguments=args)
-        frame = read_line()
+        send_event("model_tool_call",turn=turn,name=tool,call_id=call_id,arguments=args)
+        frame = receive_result()
         last = frame.get("result")
         if (set(frame)!={"event","session_id","call_id","result"} or frame["event"]!="tool_result"
                 or frame["session_id"]!=boot["session_id"] or frame["call_id"]!=call_id or not isinstance(last,dict)
@@ -132,16 +132,16 @@ def exchange(boot, request, *, simulated=False):
         results.append({"call_id":call_id,"sha256":digest(last)})
         messages += [message,{"role":"tool","tool_call_id":call_id,"content":json.dumps(last,separators=(",",":"))}]
         if last["status"]=="failed":
-            emit("model_request",turn=turn+1,tool_results=results)
+            send_event("model_request",turn=turn+1,tool_results=results)
             request(messages,tools)
             raise Denied("local_tool_rejected")
     final_turn = len(order) + 1
-    emit("model_request",turn=final_turn,tool_results=results)
+    send_event("model_request",turn=final_turn,tool_results=results)
     finish, message = request(messages,tools)
     if finish!="stop" or message.get("tool_calls") or json.loads(message.get("content") or "null")!={
             "status":"completed","result_nonce":last["nonce"]}:
         raise Denied("model_did_not_acknowledge_tools")
-    emit("completed",turns=final_turn,result_refs=results,acknowledgement_sha256=digest(last["nonce"]))
+    send_event("completed",turns=final_turn,result_refs=results,acknowledgement_sha256=digest(last["nonce"]))
 
 
 def validate_boot(boot):

@@ -40,7 +40,8 @@ import foreground_detail_outputs
 import foreground_mall_combo
 from prototype_models import AUTHORIZED_MOCKS, ModelWorkspace, WorkspaceError
 from provider_model_workspace import ProviderModelWorkspace, fixture_url
-from provider_task_routes import PATH as PROVIDER_TASK_PATH, TaskModelError, TaskModelOperations
+from provider_task_routes import PATH as PROVIDER_TASK_PATH, TaskModelError, TaskModelOperations, task_binding
+from ordinary_visual_chain import OrdinaryVisualChain
 from fresh_poster_contract import SCOPE as FRESH_FOREGROUND
 import mall_agent_worker
 from profile_paths import resolve_profile, verify_profile_path
@@ -306,7 +307,8 @@ class Workbench:
     def __init__(self, profile, project, engine, node, *, test_copy_executor=None,
                  poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, agent_fixture=None,
                  agent_role_fixture=False, foreground_token_plan=False,
-                 customer_model_workspace=False, account_catalog_fixture=None):
+                 customer_model_workspace=False, account_catalog_fixture=None,
+                 ordinary_visual_chain_fixture=False):
         self.foreground_token_plan = (foreground_token_plan and profile.name.startswith("bava-tokenplan-")
                                       and agent_fixture is None and cloud_fixture is None)
         self.foreground_active = None
@@ -345,6 +347,10 @@ class Workbench:
                                 and profile.name.startswith("bava-tokenplan-new-test-design") else None)
         self.customer_models = (ProviderModelWorkspace(profile, account_catalog_fixture)
                                 if customer_model_workspace else None)
+        if ordinary_visual_chain_fixture and not (self.customer_models and self.customer_models.fixture
+                                                  and profile.name.startswith("bava-tokenplan-new-test-customer-")):
+            raise ValueError("The ordinary visual chain requires a dedicated loopback-only customer profile.")
+        self.ordinary_visual_chain_fixture = ordinary_visual_chain_fixture
         if self.customer_models and (self.model_workspace or not self.fresh_foreground):
             raise ValueError("Customer models require the separate native foreground route.")
         self.project = project
@@ -520,6 +526,7 @@ class Workbench:
                 "model_workspace_customer": self.customer_models is not None,
                 "model_workspace_protocol_fixture": False,
                 "model_workspace_v2": self.customer_models is not None,
+                "ordinary_visual_chain_fixture": self.ordinary_visual_chain_fixture,
                 "model_workspace_catalog_fixture": bool(self.customer_models and self.customer_models.fixture),
                 "transcription": {"max_upload_bytes": MAX_UPLOAD_BYTES, "languages": LANGUAGES},
                 "role_tools": [tool for tool, _ in self.role_tools.values()],
@@ -567,9 +574,11 @@ class Workbench:
             missing = [{"field":row["module"],"reason":row["field"]} for row in captured["missing"]]
             detail = {"requested":True,"ready":not missing,"missing":missing,"fields":{
                 key:{"fact":row["fact"],"image_kind":row["image_kind"]} for key,row in captured["fields"].items()}}
-        available = bool(self.model_workspace is not None and self.foreground_token_plan and setup and self.agent_active is None
-                         and (detail is None or detail["ready"])
-                         and (not agent or foreground and agent["state"] == "blocked"))
+        demo_ready = (self.model_workspace is not None and (detail is None or detail["ready"])
+                      and (not agent or foreground and agent["state"] == "blocked"))
+        ordinary_ready = self.ordinary_visual_chain_fixture and new and detail and detail["ready"] and not agent
+        available = bool((demo_ready or ordinary_ready) and self.foreground_token_plan
+                         and setup and self.agent_active is None)
         state = (agent["state"] if foreground else "waiting_for_detail_evidence" if detail and not detail["ready"]
                  else "ready_for_customer" if available else "disabled")
         return {"state":state,"evidence":evidence,"can_start":available,"real_acceptance_passed":False,
@@ -3117,6 +3126,35 @@ class Workbench:
             self.status(task,task["status"],"商详资料已在本机保存。",foreground_detail=captured)
             return self.serialize(task)
 
+    def start_ordinary_visual_chain(self, ident, payload):
+        if not self.ordinary_visual_chain_fixture:
+            raise APIError(403, "visual_chain_fixture_only", "完整视觉链仅在独立本机替身实例开放。")
+        if (set(payload) != {"approved", "account_id", "model_id", "task_version", "revision"}
+                or payload["approved"] is not True or type(payload["task_version"]) is not int
+                or any(not isinstance(payload[key], str) for key in ("account_id", "model_id", "revision"))):
+            raise APIError(400, "visual_chain_explicit_only", "请从当前商品任务确认发起。")
+        with self.gate:
+            task = self.task(ident)
+            if (payload["task_version"], payload["revision"]) != task_binding(task):
+                raise APIError(409, "task_changed", "本机商品任务已有变更，请刷新后核对。")
+            status = self.token_plan_poster_status(task)
+            if (not status or not status["can_start"] or status["flow"] != "new_poster"
+                    or not status["detail"] or not status["detail"]["ready"] or task.get("agent_session")):
+                raise APIError(409, "visual_chain_not_available", "请核对尚未提炼文案的商品任务及完整商详资料。")
+            try:
+                child = self.customer_models.operation_child("language", payload["account_id"], payload["model_id"])
+            except WorkspaceError as error:
+                raise APIError(409, error.code, error.message) from None
+            child.operation_gate.release()
+            session = uuid4().hex
+            runner = OrdinaryVisualChain(self, task, session, atomic_write, payload["account_id"], payload["model_id"])
+            self.status(task, "drafting", "本机替身正在走正式视觉与商城收件流程。",
+                        agent_session={"scope": FRESH_FOREGROUND, "session_id": session, "state": "starting",
+                                       "transport": "ordinary_api_loopback", "mock": True})
+            self.agent_active = self.foreground_active = session
+            threading.Thread(target=runner.run, name="dt-ordinary-visual-chain", daemon=True).start()
+            return self.serialize(task)
+
     def start_token_plan_foreground(self, ident, payload):
         if self.model_workspace is None:
             raise APIError(403, "token_plan_direct_disabled", "当前工作台已停用 Token Plan 直连，请从模型连接选择支持的方式。")
@@ -3630,6 +3668,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise APIError(400,error.code,error.message) from None
             self.as_json(result)
             return
+        if visual_route := re.fullmatch(r"/api/tasks/([0-9a-f]{32})/ordinary-visual-chain", path):
+            if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
+                raise APIError(403, "foreground_origin_required", "请从本机工作台任务页发起。")
+            self.as_json({"task": self.app.start_ordinary_visual_chain(visual_route[1], self.payload(4096))}, 202)
+            return
         foreground = re.fullmatch(r"/api/tasks/([0-9a-f]{32})/token-plan-foreground", path)
         if foreground:
             if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
@@ -3688,6 +3731,7 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
     parser.add_argument("--customer-model-workspace", action="store_true")
     parser.add_argument("--customer-protocol-fixture")
     parser.add_argument("--account-catalog-fixture")
+    parser.add_argument("--ordinary-visual-chain-fixture", action="store_true")
     option = parser.parse_args()
     if not option.node:
         parser.error("Node runtime not found. Provide its local path.")
@@ -3708,6 +3752,9 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
             fixture_url(option.account_catalog_fixture)
         except ValueError as error:
             parser.error(str(error))
+    if option.ordinary_visual_chain_fixture and not (customer_test and option.customer_model_workspace
+                                                     and option.account_catalog_fixture):
+        parser.error("The ordinary visual chain is available only with the isolated customer catalogue fixture.")
     root.mkdir(parents=True, exist_ok=True)
     with profile_lock(root):
         verify_profile_path(root)
@@ -3715,7 +3762,8 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
                         poster_copy_kind=poster_copy_kind, cloud_fixture=cloud_fixture, agent_fixture=agent_fixture,
                         agent_role_fixture=agent_role_fixture, foreground_token_plan=option.foreground_token_plan,
                         customer_model_workspace=option.customer_model_workspace,
-                        account_catalog_fixture=option.account_catalog_fixture)
+                        account_catalog_fixture=option.account_catalog_fixture,
+                        ordinary_visual_chain_fixture=option.ordinary_visual_chain_fixture)
         if app.model_workspace is not None or app.customer_models is not None:
             # The web service remains local. An explicitly approved native child owns any model transport.
             def loopback_only(event, args):

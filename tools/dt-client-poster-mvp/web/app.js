@@ -1349,6 +1349,7 @@ function showTokenPlan(task) {
   if (isPreview) el("poster-token-plan-start").textContent = "用所选模型开始本机预检";
   el("poster-token-plan-status").hidden = !task;
   showTaskDetail(task);
+  if (window.DTWorkspace?.showOrdinaryVisualChain(task)) return;
   if (!status) {
     el("poster-token-plan-new-scope").hidden = true;
     el("poster-token-plan-old-notice").hidden = true;
@@ -1482,6 +1483,10 @@ function showModelAccess(task) {
 async function startTokenPlan(event) {
   const task = context.task;
   if (!event.isTrusted || context.tokenPlanStarting || context.detailSaving) return;
+  if (context.session?.ordinary_visual_chain_fixture === true) {
+    window.DTWorkspace?.openOrdinaryVisualChain(task);
+    return;
+  }
   if (redesignedModelWorkspace() && window.DTWorkspace && !window.DTWorkspace.canStart(task)) return;
   if (!task) {
     showModelAccess(null);
