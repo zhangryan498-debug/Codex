@@ -21,43 +21,30 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 & $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8784 --foreground-token-plan
 ```
 
-打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。此分支要求独立 `bava-tokenplan-new-test-design-` 配置和前台启动参数，API Key 只允许本机替身，真人点验可使用下文的改版本人模式。图片和视频的用途配置可以保留，真实生成适配仍待验。
+打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。此分支要求独立 `bava-tokenplan-new-test-design-` 配置和前台启动参数，API Key 只允许本机替身，改版客户设置使用下文独立入口。图片和视频的用途配置可以保留，真实生成适配仍待验。
 
 
-## 改版工作台 · 本人点验
+## 改版工作台 · 模型连接
 
-在主线代码使用单独的本人模式和空白本机配置。原预览仍通过原预览启动方式进入。将 PowerShell 打开在本项目根目录，并按上节设置现成的 Python、Node 和本机 PSD 依赖。
+以 `--foreground-token-plan --customer-model-workspace` 启动新版客户配置。前一个参数是原工作台启动器的模式标记。新版页面和服务端均阻止 Token Plan 直连。预览使用上节独立配置，不能把替身设为本人账号。
 
-```powershell
-$dtProject = (Get-Location).Path
-$dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan-new-customer-redesign'
-& $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8788 --foreground-token-plan --customer-model-workspace
-```
+1. 从「设置 → 模型连接」选择供应商和连接方式。内置连接展示已知目录地址。自定义连接先选 OpenAI 兼容或 Anthropic 兼容，再填写服务商提供的公共 HTTPS API 基础地址。
+2. 按「本机输入 API Key」打开 Windows 本机窗口，核对协议和实际目录地址再输入。Key 留在该进程的本次会话内存。取消不查询，关闭连接或重启工作台后需要重新输入。
+3. 本机输入完成后，另点「获取可用模型」。工作台只发目录 GET。OpenAI 或兼容端使用 Bearer 鉴权，Anthropic 兼容端用 `x-api-key` 和协议版本头。百炼北京业务空间使用公开的空间原生目录。目录不支持、权限失败及空列表各自显示，均不发推理探测。目录请求本身不生成推理用量。第三方接口费用以该服务约定为准。
+4. 分别为语言、生图和视频选账户和型号。可跨供应商。目录响应、官方参考、手填声明、实际执行状态分别显示。OpenAI 列表不提供模态或工具调用能力时可手动标记用途，调用仍待验证。普通百炼的空间目录不能代替推理授权。改协议、地址或重新输入凭据时，由对应账户重新获取目录，不沿用旧响应。
+5. 从商品任务返回原草稿。现有商品图片、已有文案和已有视频仍走相应的本机处理。生图和视频只在相应新素材步骤才需要。语言、图片和视频真实推理当前均未接入新版目录流程。测试实例可用回环替身核对三条不同路线。
 
-1. 打开启动器回显的本机地址，在新版「模型连接」自行选择发行方与个人 Token Plan。
-2. 在 Windows 本机「D&T 模型连接」窗口输入自己的 Key，并选择语言模型。关闭窗口可取消。该步骤没有模型请求。页面显示官方目录参考及本机选择状态，账号的模型权限由本次真实请求结果核实。当前两种个人套餐未接入按 Key 发现模型或额度的接口。
-3. 返回原草稿，按业务填写事实并使用已有商品图。要同时制作海报、主图和详情页，选择三件套并补齐页面所需事实和证据。核对内容后点当前任务的开工按钮，在第二个 Windows 本机窗口核对字段，亲自确认请求。
-4. 同一交互会话由已选语言模型发起受限工具调用。工作台本机执行卖点和设计 Skill，等待人工审校，再渲染、生成可编辑 PSD 并交接商城。商城收件可从该任务按同一版本领取。
+自定义地址禁止用户信息、查询参数、重定向、私网解析和已知 Token Plan 专用地址。选择协议和地址后在本机窗口查看实际目标。Token Plan 的官方参考与传统兼容地址需区分。兼容对话并不保证提供目录查询。厂商支持的交互工具是单独接法，当前未在 D&T 启用。
 
-两种套餐各自绑定固定 HTTPS 主机。阿里云百炼（北京）用 `token-plan.cn-beijing.maas.aliyuncs.com`，千问 AI 平台（中国）用 `token-plan.maas.qianwenaiapi.com`。不使用普通按量地址、用户自定义地址或静默切换。参考 [阿里云百炼使用规范](https://help.aliyun.com/zh/model-studio/token-plan-permissions-and-usage) 与 [千问 AI 平台通用接入](https://platform.qianwenai.com/docs/developer-guides/clients-and-developer-tools/other-tools)。
+- [OpenAI 模型目录](https://developers.openai.com/api/reference/resources/models/methods/list)
+- [Anthropic 模型目录](https://platform.claude.com/docs/en/api/models/list)
+- [百炼北京目录](https://help.aliyun.com/zh/model-studio/list-models)及[推理授权](https://help.aliyun.com/zh/model-studio/list-model-permissions)
+- [百炼 Token Plan 适用规则](https://help.aliyun.com/zh/model-studio/more-tools)与[千问 AI 平台适用规则](https://platform.qianwenai.com/docs/developer-guides/clients-and-developer-tools/other-tools)
 
-Windows 原生进程只在本次交互内持有 Key。浏览器和本机网页服务仅交换连接状态及任务标识，Key 仅以所选供应商的 HTTPS 鉴权头发送。出站确认窗列明商品名、已筛选文字事实、任务与版本标识、允许的工具以及必要的结果摘要。商品照片、PNG、PSD 和任务文件留在本机。当前工作台的本人模式没有图片或视频生成适配。用已有商品照片不要求配置图片或视频模型。
+`--account-catalog-fixture` 仅在独立 `bava-tokenplan-new-test-customer-` profile 可用，地址必须是固定 IPv4 回环。客户生产 profile 拒绝这一参数。
+## 稳定开发线 · 8775 历史版本
 
-协议替身仅能以 `--customer-protocol-fixture` 显式启用，要求专用 `bava-tokenplan-new-test-customer-` profile 与固定回环 Chat Completions 地址。本人 profile 拒绝该参数。客户的原 8775 资料和连接留在原处；恢复旧草稿须另行确认本机任务绑定，始终单向，使用干净独立配置。
-
-## 稳定开发线 · 客户本人点验
-
-在同一 Git 下为稳定分支创建单独检出，首次运行一次即可。已有检出直接使用，不用重复创建。
-
-```powershell
-git worktree add '.local/stable-8775' stable/customer-entry-8775
-Set-Location '.local/stable-8775'
-$dtProject = (Get-Location).Path
-$dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan-new-stable-workspace'
-& $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8783 --foreground-token-plan
-```
-
-归档稳定线有原工作台「商品任务 → 接入我的模型」及本机确认窗。新商品需有效商品编号、原图、已核事实；做商品详情页时再补所需证据。真人点验由客户本人选受支持模型、在本机窗输入自己的个人 Key 并确认。旧资料不随归档复制；需要继续原任务请留在运行中的 8775。安装依赖、打开服务或合成测试均不会代客户真人点验。
+稳定分支 `stable/customer-entry-8775` 保留旧工作台代码与本机验收证据。它包含厂商适用范围尚未确认的自有进程直连。Token Plan 用户导向以新版的限制为准。旧任务与资料继续保存在其独立本机目录。新版 8788 适用本页的模型目录流程。
 
 ## 本机资料位置
 

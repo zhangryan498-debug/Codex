@@ -132,3 +132,15 @@
 .ws-source-preview { width:128px; height:112px; object-fit:contain; border:1px solid var(--line); border-radius:7px; background:#f7f7f3; }
 #poster-view.ws-saved-product .result { grid-column:1 / -1; }
 #poster-view.ws-saved-product .preview-area { min-height:180px; }
+
+/* Provider model workspace uses the existing workbench palette and controls. */
+#mc-v2-content h3 { margin-block:0 8px; }
+#mc-v2-content .ws-assignments select { min-width:0; width:100%; }
+#mc-v2-content .ws-account .ws-help { margin-top:10px; overflow-wrap:anywhere; }
+#mc-v2-content .ws-account .muted { overflow-wrap:anywhere; }
+#mc-v2-content .ws-manual select { max-width:100%; min-height:36px; padding:6px 9px; }
+#mc-v2-content .ws-model-list td:first-child { overflow-wrap:anywhere; }
+#mc-v2-content .ws-assignments small,#workspace-language-need,#workspace-image-summary { overflow-wrap:anywhere; }
+[data-v2-dispatch-wrap]:has(button[hidden]) { display:none; }
+[data-v2-dispatch-wrap] { margin-top:10px; }
+[data-v2-dispatch-result]:empty { display:none; }

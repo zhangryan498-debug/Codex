@@ -70,7 +70,7 @@
             <div class="ws-actions"><button type="button" id="workspace-video-edit" class="button primary">打开原剪辑工具</button><button type="button" id="workspace-video-transcribe" class="button outline">打开视频转写</button></div>
           </section>
           <section class="panel ws-stack" id="workspace-video-cloud" aria-labelledby="ws-video-cloud-title" hidden>
-            <h3 id="ws-video-cloud-title">生成新镜头</h3><p id="workspace-video-need" role="status"></p>
+            <h3 id="ws-video-cloud-title">生成新镜头</h3><p id="workspace-video-need" role="status"></p><div data-v2-dispatch-wrap="video"><button type="button" class="button outline" data-v2-dispatch="video" hidden>验证本机视频路由</button><p data-v2-dispatch-result="video" class="muted" role="status"></p></div>
             <div class="ws-actions"><button type="button" id="workspace-video-models" class="button primary">配置视频生成模型</button><button type="button" id="workspace-video-reuse" class="button outline">改用已有视频</button><button type="button" id="workspace-video-later" class="button neutral">稍后处理</button></div>
           </section>
         </section>
@@ -112,6 +112,46 @@
                 <ul id="mc-customer-candidates"></ul>
               </details>
             </section>
+              <div id="mc-v2-content" class="ws-stack" hidden>
+                <section class="panel" aria-labelledby="mc-v2-connect-title">
+                  <h3 id="mc-v2-connect-title">添加账户</h3>
+                  <form id="mc-v2-form" autocomplete="off">
+                    <div class="ws-model-fields">
+                      <div class="field"><label for="mc-v2-provider">供应商</label><select id="mc-v2-provider" required></select></div>
+                      <div class="field"><label for="mc-v2-method">连接方式</label><select id="mc-v2-method" required></select></div>
+                      <div class="field"><label for="mc-v2-label">账户名称（选填）</label><input id="mc-v2-label" maxlength="64" placeholder="例如 商品文案"></div>
+                      <div class="field" id="mc-v2-base-field" hidden><label for="mc-v2-base-url">服务地址</label><input id="mc-v2-base-url" type="url" autocomplete="off" maxlength="300" placeholder="https://供应商域名/v1"><small>填写供应商提供的 API 地址。请勿在地址中填写 Key。</small></div>
+                      <div class="field" id="mc-v2-workspace-field" hidden><label for="mc-v2-workspace">工作空间编号</label><input id="mc-v2-workspace" maxlength="64"></div>
+                    </div>
+                    <p id="mc-v2-method-detail" class="ws-help" aria-live="polite">先选择供应商和连接方式。</p>
+                    <details id="mc-v2-reference" class="ws-model-list" hidden>
+                      <summary>官方参考 · 当前账号权限未验证</summary>
+                      <ul id="mc-v2-reference-list"></ul>
+                    </details>
+                    <div class="ws-connect-actions">
+                      <p class="muted">API Key 只在 Windows 本机窗口输入，仅供本次会话使用。打开窗口和取消都不会发出供应商请求。</p>
+                      <button id="mc-v2-open" type="submit" class="button primary" disabled>打开本机窗口输入 Key</button>
+                    </div>
+                    <p id="mc-v2-status" class="notice" role="status" hidden></p>
+                  </form>
+                </section>
+                <section class="panel" aria-labelledby="mc-v2-accounts-title">
+                  <div class="ws-intro-row"><h3 id="mc-v2-accounts-title">账户与模型</h3><button id="mc-v2-refresh" class="button outline" type="button">刷新本机状态</button></div>
+                  <p class="muted" id="mc-v2-empty">添加账户后，可以分别查询各账号的模型目录。</p>
+                  <div id="mc-v2-accounts"></div>
+                </section>
+                <section class="panel" aria-labelledby="mc-v2-assign-title">
+                  <h3 id="mc-v2-assign-title">按用途选择模型</h3>
+                  <p class="muted">三种用途可以来自不同账户。选项保存在本机，只有任务需要时才检查对应模型。</p>
+                  <div class="ws-assignments">
+                    <div class="field"><label for="mc-v2-assign-language">语言与工具调用</label><select id="mc-v2-assign-language"></select><small id="mc-v2-note-language">运行卖点 Skill 和商城 Agent 时使用。</small></div>
+                    <div class="field"><label for="mc-v2-assign-image">图片生成</label><select id="mc-v2-assign-image"></select><small id="mc-v2-note-image">只有生成新图片时需要。</small></div>
+                    <div class="field"><label for="mc-v2-assign-video">视频生成</label><select id="mc-v2-assign-video"></select><small id="mc-v2-note-video">只有生成新镜头时需要。</small></div>
+                  </div>
+                  <p id="mc-v2-assign-status" class="notice" role="status" hidden></p>
+                </section>
+              </div>
+
             <div id="mc-preview-content" class="ws-stack" hidden>
           <section class="panel" aria-labelledby="mc-form-title">
             <h3 id="mc-form-title">连接账户</h3>
@@ -159,7 +199,7 @@
               <label><input type="radio" name="workspace-image-mode" id="workspace-image-new"> 生成新图片</label>
             </fieldset>
             <div class="ws-help" id="workspace-image-gate" hidden>
-              <p id="workspace-image-need" role="status"></p>
+              <p id="workspace-image-need" role="status"></p><div data-v2-dispatch-wrap="image"><button type="button" class="button outline" data-v2-dispatch="image" hidden>验证本机生图路由</button><p data-v2-dispatch-result="image" class="muted" role="status"></p></div>
               <div class="ws-actions"><button type="button" class="button outline" id="workspace-image-models">配置图片生成模型</button><button type="button" class="button neutral" id="workspace-image-reuse">改用已有图片</button><button type="button" class="button neutral" id="workspace-image-later">稍后处理</button></div>
             </div>
             <div class="field">
@@ -229,7 +269,7 @@
               <h3 id="workspace-needs-title">本任务需要</h3>
               <dl><div><dt>语言与工具调用</dt><dd id="workspace-language-need">正在检查配置</dd></div><div><dt>图片生成</dt><dd id="workspace-image-summary">已有商品图可直接使用</dd></div><div><dt>视频生成</dt><dd>此任务无需</dd></div></dl>
               <button type="button" id="workspace-product-models" class="button outline">查看模型连接</button>
-              <p class="muted">商品照片和成品存在本机。当前预览的模型也只在本机运行。</p>
+              <p id="workspace-local-files-note" class="muted">商品照片和成品存在本机。当前预览的模型也只在本机运行。</p><div data-v2-dispatch-wrap="language"><button type="button" class="button outline" data-v2-dispatch="language" hidden>验证本机语言路由</button><p data-v2-dispatch-result="language" class="muted" role="status"></p></div>
             </section>
             <div id="task-summary" class="task-summary" aria-live="polite" hidden>
               <strong id="result-name"></strong><span id="result-state"></span>

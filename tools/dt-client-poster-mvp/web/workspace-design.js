@@ -427,7 +427,398 @@
     }
   }
 
+
+  const v2Catalogs = {
+    not_requested: "尚未获取可用模型。",
+    loading: "正在获取此账户的模型目录。",
+    listed: "接口已返回目录。目录条目和模型实际调用权限分别确认。",
+    empty: "接口返回空名单。检查工作空间或账户，也可手动记录模型编号。",
+    denied: "供应商拒绝读取目录。请核对账号、Key 和工作空间权限后重试。",
+    unsupported: "此连接方式没有可用的账号目录查询。可查看官方参考或手动记录。",
+    failed: "目录获取失败。核对连接参数后可重试。"
+  };
+  const v2Credentials = {
+    ready: "已在本机输入 Key。点击「获取可用模型」才会向供应商查询目录。",
+    not_connected: "本机暂无有效 Key。",
+    pending: "请在 Windows 本机窗口输入 Key 或取消。",
+    cancelled: "已取消本机输入，草稿与已保存的用途仍可查看。",
+    failed: "本机输入未完成。请确认 Windows 桌面可用后重试。"
+  };
+  const v2Purposes = {language: "语言与工具调用", image: "图片生成", video: "视频生成"};
+  let v2Snapshot = null;
+  let v2Request = null;
+  let v2Timer = null;
+
+  function v2Method() {
+    const provider = v2Snapshot?.providers.find((item) => item.id === el("mc-v2-provider").value);
+    return provider?.methods.find((item) => item.id === el("mc-v2-method").value);
+  }
+
+  function v2SelectSetup() {
+    const providerSelect = el("mc-v2-provider");
+    const methodSelect = el("mc-v2-method");
+    const providers = v2Snapshot?.providers || [];
+    const provider = providers.find((item) => item.id === providerSelect.value);
+    const methodId = methodSelect.value;
+    providerSelect.replaceChildren(new Option("请选择供应商", ""), ...providers.map((entry) => new Option(entry.label, entry.id)));
+    providerSelect.value = provider?.id || "";
+    methodSelect.replaceChildren(new Option("请选择连接方式", ""), ...(provider?.methods || []).map((entry) => new Option(entry.label, entry.id)));
+    methodSelect.value = provider?.methods.some((entry) => entry.id === methodId) ? methodId : "";
+    providerSelect.disabled = !providers.length;
+    methodSelect.disabled = !provider;
+    const method = v2Method();
+    el("mc-v2-base-field").hidden = !method?.base_required;
+    el("mc-v2-base-url").required = Boolean(method?.base_required);
+    el("mc-v2-workspace-field").hidden = !method?.workspace_required;
+    el("mc-v2-workspace").required = Boolean(method?.workspace_required);
+    el("mc-v2-method-detail").textContent = method ? [method.protocol && "协议 " + method.protocol, method.endpoint && "目录 " + method.endpoint, method.detail].filter(Boolean).join("。") : "先选择供应商和连接方式。";
+    const references = Array.isArray(method?.reference) ? method.reference : [];
+    el("mc-v2-reference").hidden = !references.length;
+    el("mc-v2-reference-list").replaceChildren(...references.map((entry) => {
+      const item = node("li", entry.label || entry.id);
+      if (entry.url && entry.url.startsWith("https://")) {
+        const link = node("a", entry.label);
+        link.href = entry.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        item.replaceChildren(link);
+      }
+      return item;
+    }));
+    el("mc-v2-open").disabled = !method || method.catalog === "blocked" || Boolean(v2Request) ||
+      v2Snapshot.accounts.some((account) => account.credential === "pending");
+    el("mc-v2-open").textContent = method?.catalog === "unsupported" ? "记录账户配置" : "打开本机窗口输入 Key";
+  }
+
+  function v2OptionKey(account, model) {
+    return JSON.stringify([account, model]);
+  }
+
+  function v2ModelSource(model) {
+    if (model.source === "manual") return "手动填入 · 未验证";
+    if (v2Snapshot.fixture) return "接口返回 · 本机替身";
+    return model.source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
+  }
+
+  function v2Execution(purpose, assignment) {
+    if (!assignment) return "尚未选定模型。";
+    const state = {credential_required: "已保存。运行前请在本机重新连接账户。",
+      catalog_required: "已保存。请重新获取此账户的目录。",
+      capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
+    if (state) return state;
+    if (assignment.execution === "fixture_ready" && v2Snapshot?.fixture) return "已保存，可在本机测试路由。真实调用未验证。";
+    return purpose === "language"
+      ? "已保存。工具调用和真实任务执行尚未验证。"
+      : "已保存。当前工作台尚未启用此用途的真实调用。";
+  }
+
+  function v2Assignments() {
+    for (const purpose of purposes) {
+      const select = el("mc-v2-assign-" + purpose);
+      const assignment = v2Snapshot?.assignments[purpose];
+      const groups = [];
+      for (const account of v2Snapshot?.accounts || []) {
+        const models = account.models.filter((model) => model.capabilities.includes(purpose) || (model.manual_purposes || []).includes(purpose));
+        if (!models.length) continue;
+        const group = node("optgroup");
+        group.label = account.label;
+        for (const model of models) {
+          const declaration = (model.manual_purposes || []).includes(purpose) && !model.capabilities.includes(purpose) ? " · 用途手填，待验证" : "";
+          group.append(new Option(model.id + " · " + v2ModelSource(model) + declaration, v2OptionKey(account.id, model.id)));
+        }
+        groups.push(group);
+      }
+      const selected = assignment ? v2OptionKey(assignment.account_id, assignment.model_id) : "";
+      select.replaceChildren(new Option("暂不配置", ""), ...groups);
+      if (selected && !Array.from(select.options).some((option) => option.value === selected)) {
+        const option = new Option(assignment.model_id + " · 已保存，需重新获取目录", selected);
+        option.disabled = true;
+        select.add(option);
+      }
+      select.value = selected;
+      select.disabled = Boolean(v2Request);
+      el("mc-v2-note-" + purpose).textContent = v2Execution(purpose, assignment);
+    }
+  }
+
+  function v2StatusAction(text, action, payload, account, style) {
+    const button = control(text, (event) => {
+      if (event.isTrusted) v2Change(action, payload);
+    }, style);
+    button.dataset.v2Action = action;
+    button.dataset.accountId = account.id;
+    button.disabled = Boolean(v2Request);
+    return button;
+  }
+
+
+
+  function v2ModelList(account) {
+    const details = node("details", "", "ws-model-list");
+    details.append(node("summary", "查看 " + account.models.length + " 个模型"));
+    const wrap = node("div", "", "table-wrap");
+    const table = node("table");
+    const head = node("thead");
+    const header = node("tr");
+    for (const title of ["模型", "已知能力", "来源", "验证状态"]) {
+      const cell = node("th", title);
+      cell.scope = "col";
+      header.append(cell);
+    }
+    head.append(header);
+    const body = node("tbody");
+    for (const model of account.models) {
+      const capabilities = model.capabilities.map((value) => capabilityNames[value]).filter(Boolean);
+      if (model.vision === true && !capabilities.includes("视觉理解")) capabilities.push("视觉理解");
+      const classification = capabilities.length > 1 ? "多能力 · " + capabilities.join("、") : capabilities[0] || "能力未知";
+      const capabilitySource = {official_reference: "官方参考", provider_metadata: "目录标注", manual: "手动标注"}[model.capability_source];
+      const row = node("tr");
+      row.append(node("td", model.id), node("td", [classification, capabilitySource].filter(Boolean).join(" · ")),
+        node("td", v2ModelSource(model)), node("td", model.capabilities.includes("language") ? "调用权限及工具调用未验证" : "调用权限未验证"));
+      body.append(row);
+    }
+    table.append(head, body);
+    wrap.append(table);
+    details.append(wrap);
+    return details;
+  }
+
+  function v2Manual(account) {
+    const form = node("form", "", "ws-manual");
+    form.dataset.v2Manual = account.id;
+    const field = node("input");
+    field.name = "model_id";
+    field.required = true;
+    field.maxLength = 128;
+    field.placeholder = "填写模型编号";
+    field.setAttribute("aria-label", account.label + " 的模型编号");
+    const purpose = node("select");
+    purpose.name = "purpose";
+    purpose.required = true;
+    purpose.setAttribute("aria-label", account.label + " 的模型用途");
+    purpose.append(new Option("选择模型用途", ""), ...Object.entries(v2Purposes).map(([key, label]) => new Option(label, key)));
+    const submit = node("button", "记录未验证模型", "button outline");
+    submit.type = "submit";
+    submit.disabled = Boolean(v2Request);
+    form.append(field, purpose, submit);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!event.isTrusted || !field.value.trim()) return;
+      v2Change("manual", {account_id: account.id, model_id: field.value.trim(), purpose: purpose.value});
+    });
+    return form;
+  }
+
+  function v2Account(account) {
+    const provider = v2Snapshot.providers.find((item) => item.id === account.provider);
+    const method = provider?.methods.find((item) => item.id === account.method);
+    const row = node("article", "", "ws-account");
+    row.dataset.v2Account = account.id;
+    row.dataset.catalogState = account.catalog_state;
+    row.dataset.credentialState = account.credential;
+    const heading = node("div", "", "ws-intro-row");
+    const meta = node("div");
+    meta.append(node("h4", account.label), node("p", [provider?.label, method?.label, method?.protocol, account.workspace_id, account.base_url].filter(Boolean).join(" · "), "muted"));
+    const actions = node("div", "", "ws-actions");
+    if (method?.catalog === "supported") {
+      if (account.credential === "ready") {
+        actions.append(v2StatusAction("获取可用模型", "catalog", {account_id: account.id}, account, "button primary"));
+      } else if (account.credential !== "pending") {
+        actions.append(v2StatusAction("重新输入 Key", "open", {account_id: account.id}, account, "button outline"));
+      }
+      if (account.credential === "ready") {
+        actions.append(v2StatusAction("移除本次凭据", "close", {account_id: account.id}, account, "button outline"));
+      }
+    }
+    const remove = control("删除账户", (event) => {
+      if (event.isTrusted && window.confirm("删除此本机账户，并清除相应用途？")) v2Change("remove", {account_id: account.id});
+    }, "button neutral");
+    remove.dataset.v2Action = "remove";
+    remove.dataset.accountId = account.id;
+    remove.disabled = Boolean(v2Request) || account.credential === "pending";
+    actions.append(remove);
+    heading.append(meta, actions);
+    row.append(heading);
+    if (method?.catalog === "supported") {
+      const credential = v2Snapshot?.fixture && account.credential === "ready" ? "本机替身已就绪（未输入 Key）。"
+        : v2Credentials[account.credential] || "请重新输入 Key。";
+      row.append(node("p", credential, "muted"));
+    }
+    const catalogStatus = account.catalog_state === "listed" && account.catalog_source === "workspace"
+      ? "接口已返回工作空间目录。模型调用权限仍需单独验证。"
+      : v2Catalogs[account.catalog_state] || "请刷新本机状态。";
+    row.append(node("p", catalogStatus, account.catalog_state === "denied" ? "notice error" : "ws-help"));
+    if (account.models.length) row.append(v2ModelList(account));
+    if (method && method.catalog !== "blocked" && account.credential !== "pending") {
+      row.append(v2Manual(account));
+    }
+    return row;
+  }
+
+  function v2Render() {
+    v2SelectSetup();
+    const active = document.activeElement;
+    const activeAction = active?.dataset?.v2Action;
+    const activeAccount = active?.dataset?.accountId;
+    const accounts = el("mc-v2-accounts");
+    el("mc-v2-empty").hidden = Boolean(v2Snapshot?.accounts.length);
+    accounts.replaceChildren(...(v2Snapshot?.accounts || []).map(v2Account));
+    if (activeAction && activeAccount) {
+      [...accounts.querySelectorAll("[data-v2-action]")].find((button) =>
+        button.dataset.accountId === activeAccount && button.dataset.v2Action === activeAction)?.focus();
+    }
+    v2Assignments();
+    updateNeeds();
+  }
+
+  function v2SetSnapshot(payload) {
+    if (payload?.workspace !== "provider-catalog-v2") throw new Error("unexpected_snapshot");
+    v2Snapshot = payload;
+  }
+
+  async function v2Change(action = "", payload) {
+    if (!v2ModelWorkspace() || v2Request) return;
+    clearTimeout(v2Timer);
+    const target = action === "assign" ? "mc-v2-assign-status" : "mc-v2-status";
+    if (action === "catalog") notice(target, v2Snapshot?.fixture
+      ? "正在从本机替身获取目录。"
+      : "正在向所选供应商获取目录。此操作不发起推理。");
+    v2Request = request("/api/model-workspace" + (action ? "/" + action : ""), payload);
+    el("mc-v2-open").disabled = true;
+    el("mc-v2-refresh").disabled = true;
+    try {
+      v2SetSnapshot(await v2Request);
+      const messages = {open: "请查看下方账户的本机输入状态。随后可单独获取目录。",
+        catalog: "目录操作结束。请查看对应账户的结果。", manual: "已记录模型，能力和调用权限仍需验证。",
+        assign: payload?.model_id ? "已保存此用途。" : "此用途已清除。",
+        close: "本次本机凭据已移除。", remove: "本机账户已删除。"};
+      if (action) notice(target, messages[action]);
+    } catch (error) {
+      const nativeFailure = "未能打开本机窗口。请在 Windows 桌面重试。";
+      const fixes = {catalog_denied: "没有目录读取权限。请核对账号、Key 和工作空间。",
+        catalog_unsupported: "该连接方式未支持按账号读取目录。", catalog_failed: "目录查询失败，请核对工作空间或重新输入 Key。",
+        invalid_workspace: "工作空间编号无效，请核对后重试。", model_workspace_blocked: "该方式暂不可通过 D&T 接入。",
+        LOCAL_UNREACHABLE: "无法连接本机工作台，请刷新本机状态后重试。"};
+      notice(target, fixes[error.code] || (action === "open" ? nativeFailure : "本机操作没有完成，请刷新状态后重试。"), true);
+      if (!action) v2Snapshot = null;
+    } finally {
+      v2Request = null;
+      el("mc-v2-refresh").disabled = false;
+      v2Render();
+    }
+    if (v2Snapshot?.accounts.some((account) => account.credential === "pending" || account.catalog_state === "loading")) v2Timer = setTimeout(v2Change, 800);
+  }
+
+  function closeCatalogueDetails() {
+    for (const details of el("mc-v2-accounts").querySelectorAll("details[open]")) details.open = false;
+  }
+
+  el("mc-v2-provider").addEventListener("change", () => {
+    closeCatalogueDetails();
+    el("mc-v2-method").value = "";
+    el("mc-v2-label").value = "";
+    el("mc-v2-base-url").value = "";
+    el("mc-v2-workspace").value = "";
+    notice("mc-v2-status");
+    v2SelectSetup();
+  });
+  el("mc-v2-method").addEventListener("change", () => {
+    closeCatalogueDetails();
+    el("mc-v2-base-url").value = "";
+    el("mc-v2-workspace").value = "";
+    notice("mc-v2-status");
+    v2SelectSetup();
+  });
+  el("mc-v2-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const method = v2Method();
+    if (!event.isTrusted || !method || method.catalog === "blocked") return;
+    v2Change("open", {provider: el("mc-v2-provider").value, method: method.id,
+      label: el("mc-v2-label").value.trim(),
+      workspace_id: method.workspace_required ? el("mc-v2-workspace").value.trim() : "",
+      ...(method.base_required ? {base_url: el("mc-v2-base-url").value.trim()} : {})});
+  });
+  el("mc-v2-base-url").addEventListener("input", () => {
+    closeCatalogueDetails();
+    notice("mc-v2-status");
+  });
+  el("mc-v2-refresh").addEventListener("click", () => v2Change());
+  for (const purpose of purposes) {
+    el("mc-v2-assign-" + purpose).addEventListener("change", (event) => {
+      const [account_id, model_id] = event.target.value ? JSON.parse(event.target.value) : [null, null];
+      v2Change("assign", {purpose, account_id, model_id});
+    });
+  }
+
+
+
+  function v2TaskLabel(purpose) {
+    const assignment = v2Snapshot?.assignments[purpose];
+    return assignment ? [assignment.model_id, assignment.label, v2Execution(purpose, assignment)].filter(Boolean).join(" · ")
+      : v2Execution(purpose, null);
+  }
+
+  function v2DispatchControl(target, purpose, applicable) {
+    if (!applicable || !v2Snapshot?.fixture || v2Snapshot.assignments[purpose]?.execution !== "fixture_ready") {
+      target.hidden = true;
+      return;
+    }
+    target.hidden = false;
+  }
+
+  async function v2Dispatch(purpose) {
+    const button = document.querySelector("[data-v2-dispatch='" + purpose + "']");
+    const result = document.querySelector("[data-v2-dispatch-result='" + purpose + "']");
+    if (!v2Snapshot?.fixture || !v2Snapshot.assignments[purpose] || button.disabled) return;
+    const assignment = v2Snapshot.assignments[purpose];
+    button.disabled = true;
+    result.textContent = "正在请求本机替身。";
+    try {
+      const receipt = await request("/api/model-workspace/dispatch-test", {purpose});
+      if (receipt?.mode !== "fixture" || receipt.purpose !== purpose || receipt.model_id !== assignment.model_id ||
+          receipt.account_id !== assignment.account_id) throw new Error("route_mismatch");
+      result.textContent = "本机路由回执 · " + receipt.model_id + " · 真实调用未验证。";
+    } catch {
+      result.textContent = "本机路由未通过。请核对此用途的模型与账户。";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function updateV2Needs() {
+    const newImage = el("workspace-image-new").checked;
+    const newVideo = el("workspace-video-new").checked;
+    const task = context.task;
+    const language = v2Snapshot?.assignments.language;
+    const confirmedCopy = Boolean(task?.confirmed_copy);
+    el("workspace-model-shortcut").textContent = language ? "已选择语言模型" : "添加账户并按用途选择模型";
+    el("workspace-language-need").textContent = confirmedCopy
+      ? "本任务已有确认文案，本机排版沿用该文案。新任务的卖点 Skill 和商城 Agent 需要可执行的语言模型。"
+      : "卖点 Skill 与商城 Agent · " + v2TaskLabel("language");
+    el("workspace-image-gate").hidden = !newImage;
+    el("workspace-image-summary").textContent = newImage ? v2TaskLabel("image") : "商品图和版式在本机处理，无需生图";
+    el("workspace-image-need").textContent = v2TaskLabel("image") + " 可改用已有商品图继续。";
+    el("workspace-video-local").hidden = newVideo;
+    el("workspace-video-cloud").hidden = !newVideo;
+    el("workspace-video-need").textContent = v2TaskLabel("video") + " 可改用已有视频继续剪辑。";
+    for (const [purpose, applicable] of [["language", !confirmedCopy], ["image", newImage], ["video", newVideo]]) {
+      const control = document.querySelector("[data-v2-dispatch='" + purpose + "']");
+      v2DispatchControl(control, purpose, applicable);
+    }
+  }
+
+  for (const button of document.querySelectorAll("[data-v2-dispatch]")) {
+    button.addEventListener("click", (event) => {
+      if (event.isTrusted) v2Dispatch(button.dataset.v2Dispatch);
+    });
+  }
+
+
   function updateNeeds() {
+    if (v2ModelWorkspace()) {
+      updateV2Needs();
+      return;
+    }
     if (customerModelWorkspace()) {
       updateCustomerNeeds();
       return;
@@ -455,12 +846,17 @@
   window.DTWorkspace = {
     openModels,
     reloadCustomer,
+    reloadV2: v2Change,
     canSave() {
       if (!el("workspace-image-new").checked) return true;
       notice("poster-status", "新图片还未准备好。改用已有图片后可保存这份资料。", true);
       return false;
     },
     canStart(task) {
+      if (v2ModelWorkspace()) {
+        notice("poster-token-plan-error", "当前连接配置还不能执行真实商品会话。可查看模型的验证状态。", true);
+        return false;
+      }
       if (!task) {
         notice("poster-status", "请先保存商品图片和资料。可以先在模型连接里查看已配置的模型。", true);
         return false;
@@ -547,12 +943,18 @@
   el("product-file").addEventListener("change", updateLocalPreview);
   el("workspace-source-preview").addEventListener("error", () => { el("workspace-source-preview").hidden = true; });
   function activateModelWorkspace() {
+    const v2 = v2ModelWorkspace();
     const customer = customerModelWorkspace();
-    el("mc-customer-content").hidden = !customer;
-    el("mc-preview-content").hidden = customer;
-    el("mc-preview-intro").hidden = customer;
-    el("mc-customer-intro").hidden = !customer;
-    if (customer) {
+    el("mc-v2-content").hidden = !v2;
+    el("mc-customer-content").hidden = v2 || !customer;
+    el("mc-preview-content").hidden = v2 || customer;
+    el("mc-preview-intro").hidden = v2 || customer;
+    el("mc-customer-intro").hidden = v2 || !customer;
+    if (v2) {
+      el("mc-title").textContent = "模型连接";
+      el("workspace-local-files-note").textContent = "商品照片、草稿和导出文件留在本机。获取模型目录不会发送商品资料。";
+      v2Change();
+    } else if (customer) {
       el("mc-title").textContent = "模型连接";
       reloadCustomer();
     } else if (context.session?.model_workspace_preview) reloadModels();
@@ -562,7 +964,8 @@
     if (event.detail !== "models") returnView = null;
     el("mc-return").hidden = !returnView;
     if (event.detail === "models") {
-      if (customerModelWorkspace()) reloadCustomer();
+      if (v2ModelWorkspace()) v2Change();
+      else if (customerModelWorkspace()) reloadCustomer();
       else if (!snapshot && context.session?.model_workspace_preview) reloadModels();
     }
     if (event.detail === "home") renderRecent();
@@ -572,6 +975,7 @@
   document.addEventListener("dt-task", () => {
     renderRecent();
     renderProductState();
+    updateNeeds();
   });
   document.addEventListener("dt-saved-product", () => {
     draftedProduct = false;

@@ -87,14 +87,20 @@ function customerModelWorkspace() {
   return context.session?.model_workspace_customer === true;
 }
 
+function v2ModelWorkspace() {
+  return context.session?.model_workspace_v2 === true;
+}
+
 function redesignedModelWorkspace() {
-  return customerModelWorkspace() || context.session?.model_workspace_preview === true;
+  return v2ModelWorkspace() || customerModelWorkspace() || context.session?.model_workspace_preview === true;
 }
 
 function updateModeBadge() {
   const badge = el("mode-badge");
   const local = { transcription: "本机转写", role: "本机岗位工具" }[context.page];
-  const label = customerModelWorkspace()
+  const label = v2ModelWorkspace()
+    ? (context.session.model_workspace_catalog_fixture ? "本机协议替身" : "本机工作区")
+    : customerModelWorkspace()
     ? (context.session.model_workspace_protocol_fixture ? "本机协议替身" : "本人点验")
     : context.session?.model_workspace_preview ? "隔离预览" : local || modeLabels[context.session?.settings?.mode];
   badge.hidden = !label;
@@ -1348,7 +1354,7 @@ function showTokenPlan(task) {
     el("poster-token-plan-old-notice").hidden = true;
     el("poster-token-plan-new-notice").hidden = true;
     el("poster-token-plan-receipt").hidden = true;
-    el("poster-token-plan-launch").hidden = !task;
+    el("poster-token-plan-launch").hidden = v2ModelWorkspace() || !task;
     el("poster-token-plan-start").disabled = Boolean(context.tokenPlanStarting || context.detailSaving);
     el("poster-token-plan-detail").textContent = task ? modelAccessReason(task) : "";
     return;
@@ -1391,6 +1397,9 @@ function showTokenPlan(task) {
     descriptions.receiving = "正在把主图、海报和商品详情页交给商城。";
     descriptions.completed = "已完成。可从商城领取同版海报、主图和商品详情页。";
   }
+  if (v2ModelWorkspace() && ["disabled", "ready_for_customer"].includes(status.state) && (!combined || status.detail.ready)) {
+    descriptions[status.state] = "真实商品会话尚未启用。可在模型连接查看各用途的配置和验证状态。";
+  }
   const hint = status.state === "disabled" || !Object.hasOwn(descriptions, status.state)
     ? evidence[status.evidence] || "" : "";
   const messages = {
@@ -1413,7 +1422,7 @@ function showTokenPlan(task) {
     detail = messages[status.reason];
   }
   el("poster-token-plan-detail").textContent = combined && status.state === "ready_for_customer" && !status.detail.ready ? "" : hint + detail;
-  el("poster-token-plan-launch").hidden = isWorkspace && ["completed", "starting", "drafting", "waiting_for_review", "receiving"].includes(status.state);
+  el("poster-token-plan-launch").hidden = v2ModelWorkspace() || isWorkspace && ["completed", "starting", "drafting", "waiting_for_review", "receiving"].includes(status.state);
   el("poster-token-plan-new-notice").hidden = isWorkspace || !isNewPoster || !canOpenModelForTask(status);
   el("poster-token-plan-old-notice").hidden = isWorkspace || isNewPoster || !canOpenModelForTask(status);
   el("poster-token-plan-start").disabled = Boolean(context.tokenPlanStarting || context.detailSaving);
@@ -1995,7 +2004,7 @@ async function initialize() {
 
 for (const item of document.querySelectorAll("button[data-view]")) item.addEventListener("click", () => setPage(item.dataset.view, true));
 el("top-settings").addEventListener("click", () => {
-  if (customerModelWorkspace() && window.DTWorkspace) {
+  if ((v2ModelWorkspace() || customerModelWorkspace()) && window.DTWorkspace) {
     window.DTWorkspace.openModels(["poster", "video"].includes(context.page) ? context.page : null);
   } else setPage("models", true);
 });
