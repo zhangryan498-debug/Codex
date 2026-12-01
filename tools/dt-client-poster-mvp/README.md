@@ -4,7 +4,9 @@
 
 ## 开始体验
 
-在配置过 D&T 的 Windows 电脑双击 `Start-DT-Poster.cmd`。工作台会打开浏览器，默认入口是 `http://127.0.0.1:8735`。保留启动窗口即可使用。关闭窗口停止本机服务。默认数据目录是当前 Windows 用户的 `%LOCALAPPDATA%\DT\PosterWorkbench`。有独立本机客户目录时也可将它作为启动器第一个参数。每个运行实例只访问其启动时选定的目录。Windows 的中文、空格和较长的本机目录可直接使用，任务和作品保留在所选目录。如果启动器提示路径或资料数据库不可用，请缩短文件夹名称或改选更短、可写的本机目录。工作台不会自动搬迁已有文件。启动器会先检查配套 Python、Pillow、Node、PSD 引擎和端口，发现问题时在窗口中提示处理方法。
+在配置过 D&T 的 Windows 电脑双击 `Start-DT-Poster.cmd`。工作台会打开浏览器，客户工作台默认入口是 `http://127.0.0.1:8788`。保留启动窗口即可使用。关闭窗口停止本机服务。默认数据目录是当前 Windows 用户的 `%LOCALAPPDATA%\DT\IndependentWorkbench\bava-tokenplan-new-customer-redesign`。有独立本机客户目录时也可将它作为启动器第一个参数。每个运行实例只访问其启动时选定的目录。Windows 的中文、空格和较长的本机目录可直接使用，任务和作品保留在所选目录。如果启动器提示路径或资料数据库不可用，请缩短文件夹名称或改选更短、可写的本机目录。工作台不会自动搬迁已有文件。启动器会先检查配套 Python、Pillow、Node、PSD 引擎和端口，发现问题时在窗口中提示处理方法。
+
+在 PowerShell 中从启动器目录运行 `.\Start-DT-Poster.cmd --preview`，打开 8735 本机预览和独立的 `%LOCALAPPDATA%\DT\IndependentWorkbench\bava-tokenplan-new-test-design-workspace` 资料目录。`--preview` 后可依次指定资料目录、端口和 `--no-browser`。启动器从 PATH 查找 Node.js，也可将 `DT_POSTER_NODE` 设为本机 `node.exe` 的路径。
 
 1. 进入「商品海报」，选中国或菲律宾模拟样例，再点「生成海报」。测试商品和素材均是合成样例。样例文案固定离线运行。
 2. 在「任务记录」看进度，在详情打开预览并领取 PNG 和分层 PSD。生成时会保存原图、PSD 和编号图。
