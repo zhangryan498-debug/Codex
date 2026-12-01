@@ -74,6 +74,36 @@ function inside(child, parent) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+// Physical spelling of a path that may not exist yet: resolve the nearest existing
+// ancestor through junctions, symlinks and subst drives, then re-append the rest.
+// Read-only. Anything other than "does not exist" fails closed.
+function physical(target) {
+  const full = path.resolve(target);
+  const rest = [];
+  let current = full;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...rest);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") {
+        refuse("path_unresolved", "Cannot resolve " + current + " to its physical location (" + error.code + "). Nothing was written.");
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return full;
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+// True when dir, by spelling or by physical location, is the launcher root or inside it
+// (and, with containing, also when dir would contain the root).
+function touchesLauncher(dir, registry, containing = true) {
+  const roots = [registry.launcherRoot, physical(registry.launcherRoot)];
+  const forms = [path.resolve(dir), physical(dir)];
+  return forms.some(form => roots.some(root => inside(form, root) || (containing && inside(root, form))));
+}
+
 function checkPort(port, registry) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) refuse("port_invalid", "Use a port from 1 to 65535, or 0 for a free one.");
   if (registry.reservedPorts.includes(port)) {
@@ -87,8 +117,8 @@ function checkPort(port, registry) {
 function checkProfile(dir, registry) {
   const full = path.resolve(dir);
   const name = path.basename(full);
-  if (inside(full, registry.launcherRoot) || inside(registry.launcherRoot, full)) {
-    refuse("launcher_profile", "Profiles under " + registry.launcherRoot + " belong to the launcher. Nothing was written.");
+  if (touchesLauncher(full, registry)) {
+    refuse("launcher_profile", "Profiles under " + registry.launcherRoot + " (or an alias of it) belong to the launcher. Nothing was written.");
   }
   const reserved = registry.reservedPrefixes.find(prefix => (caseless ? name.toLowerCase() : name).startsWith(caseless ? prefix.toLowerCase() : prefix));
   if (reserved || same(name, registry.launcherProfile)) {
@@ -141,8 +171,12 @@ function refuseUnsafe(argv, registryFile) {
   const options = parseArgs(argv);
   checkPort(options.port, registry);
   const profile = options.profile === null ? null : checkProfile(options.profile, registry);
-  if (profile === null && (inside(os.tmpdir(), registry.launcherRoot))) {
-    refuse("launcher_profile", "The system temp folder is inside the launcher profile root. Nothing was written.");
+  // Every run writes its receipt folder (and, without --profile, its profile) under temp,
+  // so the physical temp folder is checked whatever --profile says.
+  const temp = os.tmpdir();
+  if (touchesLauncher(temp, registry, false)) {
+    refuse("launcher_profile", "The temp folder " + temp + " is inside the launcher profile root " +
+      registry.launcherRoot + ". Point TEMP/TMP elsewhere; nothing was written.");
   }
   return {registry, options, profile};
 }

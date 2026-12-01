@@ -8,6 +8,7 @@
 // Run from the repo root: node tests\workbench\verify-qa-isolation.cjs
 
 const {spawnSync} = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -42,10 +43,10 @@ function dropScratch(dir) {
   }
 }
 
-function runTarget(args, scratch) {
+function runTarget(args, scratch, env = {}) {
   const result = spawnSync(process.execPath, [TARGET, ...args], {
     cwd: PROJECT,
-    env: {...process.env, TEMP: scratch, TMP: scratch, TMPDIR: scratch},
+    env: {...process.env, TEMP: scratch, TMP: scratch, TMPDIR: scratch, ...env},
     encoding: "utf8",
     timeout: 180000,
     windowsHide: true,
@@ -56,12 +57,12 @@ function runTarget(args, scratch) {
 
 // A guarded run must exit 2 with "REFUSED <code>" and leave the scratch directory
 // holding exactly the entries the case created itself.
-function refusalCase(name, args, {code, entries = [], prepare, extra}) {
+function refusalCase(name, args, {code, entries = [], prepare, extra, env}) {
   const scratch = makeScratch();
   try {
     if (prepare) prepare(scratch);
     const argv = typeof args === "function" ? args(scratch) : args;
-    const result = runTarget(argv, scratch);
+    const result = runTarget(argv, scratch, typeof env === "function" ? env(scratch) : env);
     const seen = fs.readdirSync(scratch).sort();
     const want = [...entries].sort();
     const problems = [];
@@ -139,6 +140,118 @@ function planCase(registry) {
   }
 }
 
+// Listing of a folder that may not exist, for before/after comparisons. Read-only.
+function listing(dir) {
+  if (!fs.existsSync(dir)) return "(absent)";
+  const items = [];
+  const walk = (folder, prefix) => {
+    for (const entry of fs.readdirSync(folder, {withFileTypes: true})) {
+      items.push(prefix + entry.name);
+      if (entry.isDirectory()) walk(path.join(folder, entry.name), prefix + entry.name + "/");
+    }
+  };
+  walk(dir, "");
+  return JSON.stringify(items.sort());
+}
+
+function removeAlias(alias) {
+  try {
+    fs.unlinkSync(alias);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    fs.rmdirSync(alias); // Junction on Windows; never recursive, so the target is not touched.
+  }
+}
+
+function aliasGone(alias) {
+  try { fs.lstatSync(alias); return false; } catch (error) { return error.code === "ENOENT"; }
+}
+
+// (e)/(f): a disposable mock LOCALAPPDATA in the runner's temp folder, holding the launcher
+// root the registry describes, plus a directory junction aliasing it. Child runs get
+// LOCALAPPDATA=<mock>, so nothing is created under the real %LOCALAPPDATA%\DT.
+// The junction and the mock are always removed, and the removal is itself a case.
+function mockLauncherCases(registry, realLauncherRoot) {
+  const qaPrefix = registry.qa_profile_prefix;
+  const profileRoot = registry.launcher.profile_root;
+  const created = [];
+  const realBefore = listing(realLauncherRoot);
+  try {
+    if (!/^%LOCALAPPDATA%[\\/]/i.test(profileRoot)) {
+      report("e/f mock launcher root", ["profile_root " + profileRoot + " is not under %LOCALAPPDATA%; cannot mock it"], "");
+      return;
+    }
+    const tag = crypto.randomBytes(4).toString("hex");
+    const mock = fs.mkdtempSync(path.join(os.tmpdir(), "dt-qa-mock-localappdata-"));
+    created.push({kind: "dir", path: mock});
+    const root = path.join(mock, profileRoot.replace(/^%LOCALAPPDATA%[\\/]/i, ""));
+    const mockTemp = path.join(root, "qa-temp");
+    fs.mkdirSync(mockTemp, {recursive: true});
+    const rootAlias = path.join(os.tmpdir(), "dt-qa-alias-root-" + tag);
+    fs.symlinkSync(root, rootAlias, "junction");
+    created.push({kind: "alias", path: rootAlias});
+    const mockAlias = path.join(os.tmpdir(), "dt-qa-alias-localappdata-" + tag);
+    fs.symlinkSync(mock, mockAlias, "junction");
+    created.push({kind: "alias", path: mockAlias});
+
+    const unchanged = (label, dir, before) => () => {
+      const after = listing(dir);
+      return after === before ? [] : [label + " changed: " + before + " -> " + after];
+    };
+
+    // (e1) Explicit profile spelled through the junction; it physically lands in the launcher root.
+    const rootBefore = listing(root);
+    refusalCase("e1 profile via junction into mock launcher root",
+      ["--profile", path.join(rootAlias, qaPrefix + "e1")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock},
+        extra: unchanged("mock launcher root", root, rootBefore),
+      });
+    // (e2) The launcher root itself spelled through a junction (LOCALAPPDATA=alias), profile spelled physically.
+    refusalCase("e2 launcher root via junction, physical profile path",
+      ["--profile", path.join(root, qaPrefix + "e2")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mockAlias},
+        extra: unchanged("mock launcher root", root, rootBefore),
+      });
+
+    // (f1) Safe explicit profile in scratch, but TEMP/TMP inside the mock launcher root.
+    const tempBefore = listing(mockTemp);
+    refusalCase("f1 safe --profile, TEMP inside mock launcher root",
+      scratch => ["--profile", path.join(scratch, qaPrefix + "f1")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock, TEMP: mockTemp, TMP: mockTemp, TMPDIR: mockTemp},
+        extra: unchanged("mock TEMP", mockTemp, tempBefore),
+      });
+    // (f2) Same, with TEMP/TMP reaching the launcher root only through the junction.
+    const aliasTemp = path.join(rootAlias, "qa-temp");
+    refusalCase("f2 safe --profile, TEMP via junction into mock launcher root",
+      scratch => ["--profile", path.join(scratch, qaPrefix + "f2")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock, TEMP: aliasTemp, TMP: aliasTemp, TMPDIR: aliasTemp},
+        extra: unchanged("mock TEMP", mockTemp, tempBefore),
+      });
+  } catch (error) {
+    report("e/f mock launcher setup", ["setup failed: " + error.message], "");
+  } finally {
+    const problems = [];
+    for (const item of [...created].reverse()) {
+      try {
+        if (item.kind === "alias") removeAlias(item.path);
+        else fs.rmSync(item.path, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
+      } catch (error) {
+        problems.push("could not remove " + item.path + ": " + error.message);
+      }
+      if (!aliasGone(item.path)) problems.push("left behind " + item.path);
+    }
+    const realAfter = listing(realLauncherRoot);
+    if (realAfter !== realBefore) problems.push("real launcher root changed: " + realBefore + " -> " + realAfter);
+    report("g cleanup of junctions and mock folders", problems,
+      created.filter(item => item.kind === "alias").length + " junctions and " +
+      created.filter(item => item.kind === "dir").length + " mock folder removed; real launcher root unchanged " + realBefore);
+  }
+}
+
 function loadRegistry() {
   const raw = JSON.parse(fs.readFileSync(REGISTRY_PATH, "utf8"));
   const problems = [];
@@ -208,6 +321,9 @@ function main() {
   for (const port of registry.reserved_ports.filter(item => item !== CUSTOMER_PORT)) {
     refusalCase("d reserved port " + port, ["--port", String(port)], {code: "port_reserved"});
   }
+
+  // (e) Launcher root reached through a directory junction; (f) TEMP/TMP inside the launcher root.
+  mockLauncherCases(registry, launcherRoot);
 
   console.log("");
   console.log((failures === 0 ? "ALL PASS" : failures + " FAILED") + " (" + cases + " cases)");
