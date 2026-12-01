@@ -1,6 +1,6 @@
 # 运行工作台
 
-工作台入口文件为 `tools/dt-client-poster-mvp/launch.py`。Windows 启动器 `Start-DT-Poster.cmd` 也随代码保留。两条开发线共用本地 PSD 引擎。启动时实际做一次合成导出、PSD 回读；缺依赖时启动失败。整个流程使用本机文件。
+在 Windows 双击 `tools/dt-client-poster-mvp/Start-DT-Poster.cmd` 打开 8788 客户工作台。加 `--preview` 可进入 8735 本机预览。也可直接调用 `tools/dt-client-poster-mvp/launch.py` 指定资料目录和端口。两种模式共用本地 PSD 引擎。启动时实际做一次合成导出、PSD 回读；缺依赖时启动失败。整个流程使用本机文件。
 
 ## 先定位本机依赖
 
@@ -8,7 +8,7 @@
 - Node.js 和三个已有模块 `@napi-rs/canvas 0.1.100`、`sharp 0.35.5`、`ag-psd 34.2.1`。优先解析 `tools/psd-engine/node_modules`；模块已装在别处时，设置 `DT_PSD_DEPENDENCIES` 为本机模块目录列表，Windows 用分号分隔。引擎清单在 `tools/psd-engine/package.json`。无需复制缓存或在启动时下载。
 - 浏览器回归可使用本机 Playwright 1.62.1、pngjs 7.0.0 和 Chrome。旧项目中的转写模型、GPU 库、FFmpeg／OpenMontage 及 WinRT OCR 二进制均保持原位置。具体岗位运行前复核 `interface/` 的依赖和本机资料授权。本次商品启动和浏览器检查没有验证这些岗位依赖。
 
-## 默认开发线 · 本机预览
+## 独立工作台 · 本机预览
 
 在仓库根目录 PowerShell 运行。变量由本机填写，路径和端口须使用新建测试目录，不指向正在使用的任务。
 
@@ -26,7 +26,7 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 
 ## 改版工作台 · 模型连接
 
-以 `--foreground-token-plan --customer-model-workspace` 启动新版客户配置。前一个参数是原工作台启动器的模式标记。新版页面和服务端均阻止 Token Plan 直连。预览使用上节独立配置，不能把替身设为本人账号。
+Windows 启动器默认选择新版客户配置。直接调用 `launch.py` 时，使用 `--foreground-token-plan --customer-model-workspace`。新版页面和服务端均阻止 Token Plan 直连。预览使用上节独立配置，不能把替身设为本人账号。
 
 1. 从「设置 → 模型连接」选择供应商和连接方式。内置连接展示已知目录地址。自定义连接先选 OpenAI 兼容或 Anthropic 兼容，再填写服务商提供的公共 HTTPS API 基础地址。
 2. 按「本机输入 API Key」打开 Windows 本机窗口，核对协议和实际目录地址再输入。Key 留在该进程的本次会话内存。取消不查询，关闭连接或重启工作台后需要重新输入。
