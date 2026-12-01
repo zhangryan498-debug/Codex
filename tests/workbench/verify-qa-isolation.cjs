@@ -43,8 +43,8 @@ function dropScratch(dir) {
   }
 }
 
-function runTarget(args, scratch, env = {}) {
-  const result = spawnSync(process.execPath, [TARGET, ...args], {
+function runTarget(args, scratch, env = {}, target = TARGET) {
+  const result = spawnSync(process.execPath, [target, ...args], {
     cwd: PROJECT,
     env: {...process.env, TEMP: scratch, TMP: scratch, TMPDIR: scratch, ...env},
     encoding: "utf8",
@@ -57,12 +57,12 @@ function runTarget(args, scratch, env = {}) {
 
 // A guarded run must exit 2 with "REFUSED <code>" and leave the scratch directory
 // holding exactly the entries the case created itself.
-function refusalCase(name, args, {code, entries = [], prepare, extra, env}) {
+function refusalCase(name, args, {code, entries = [], prepare, extra, env, target}) {
   const scratch = makeScratch();
   try {
     if (prepare) prepare(scratch);
     const argv = typeof args === "function" ? args(scratch) : args;
-    const result = runTarget(argv, scratch, typeof env === "function" ? env(scratch) : env);
+    const result = runTarget(argv, scratch, typeof env === "function" ? env(scratch) : env, target);
     const seen = fs.readdirSync(scratch).sort();
     const want = [...entries].sort();
     const problems = [];
@@ -336,6 +336,91 @@ function sentinelCase() {
     "probe exit 0, e/f/g/h passed against a populated synthetic root, sentinel absent from stdout and stderr");
 }
 
+// (j) A1 round 3: the opt-in customer-mode QA prefix used by verify-customer-journey.cjs.
+// The journey runs customer mode by default; every refusal still fires before anything is written.
+const JOURNEY = path.join(__dirname, "verify-customer-journey.cjs");
+
+function customerCases(registry) {
+  const customerPrefix = registry.qa_customer_profile_prefix;
+  const qaPrefix = registry.qa_profile_prefix;
+
+  // j1 customer --plan-only: exit 0, profile carries the customer QA prefix, profile removed.
+  const scratch = makeScratch();
+  try {
+    const problems = [];
+    const result = runTarget(["--plan-only"], scratch, {}, JOURNEY);
+    if (result.status !== 0) problems.push("exit " + (result.status === null ? "none" : result.status) + " (expected 0)");
+    const line = result.output.split(/\r?\n/).find(item => item.startsWith("QA-ISOLATION "));
+    let proof = null;
+    try { proof = line && JSON.parse(line.slice("QA-ISOLATION ".length)); } catch (error) { problems.push("unparsable QA-ISOLATION JSON"); }
+    if (!proof) problems.push("no QA-ISOLATION line");
+    else {
+      if (typeof proof.profile !== "string" || !proof.profile.startsWith(customerPrefix)) {
+        problems.push("profile " + proof.profile + " lacks the " + customerPrefix + " prefix");
+      }
+      if (proof.mode !== "customer") problems.push("mode " + proof.mode + " (expected customer)");
+      if (!proof.teardown || proof.teardown.profile_removed !== true) problems.push("kept its profile");
+    }
+    if (result.output.includes("A1-REFUSALS")) problems.push("plan-only printed an A1-REFUSALS line");
+    const leftovers = fs.readdirSync(scratch).filter(name => name.startsWith("bava-tokenplan-"));
+    if (leftovers.length) problems.push("scratch kept " + leftovers.join(", "));
+    report("j1 journey customer --plan-only", problems, "exit 0, " + customerPrefix + "<run> profile, removed");
+  } finally {
+    dropScratch(scratch);
+  }
+
+  // j2-j5 refusals through the journey script (customer mode).
+  refusalCase("j2 journey: reserved customer profile bava-tokenplan-new-customer-x",
+    scratch => ["--profile", path.join(scratch, "bava-tokenplan-new-customer-x")],
+    {code: "launcher_profile", target: JOURNEY});
+  refusalCase("j3 journey: preview QA prefix in customer mode",
+    scratch => ["--profile", path.join(scratch, qaPrefix + "j3")],
+    {code: "profile_prefix", target: JOURNEY});
+  refusalCase("j4 journey: --port " + CUSTOMER_PORT, ["--port", String(CUSTOMER_PORT)],
+    {code: "port_reserved", target: JOURNEY});
+  // j5 the preview regression must not accept a customer-prefix profile.
+  refusalCase("j5 verify-workbench: customer QA prefix in preview mode",
+    scratch => ["--profile", path.join(scratch, customerPrefix + "j5")],
+    {code: "profile_prefix"});
+
+  // j6 in-process: a customer prefix that collides with a reserved prefix is rejected.
+  const isolation = require("./qa-isolation.cjs");
+  const temp = makeScratch();
+  try {
+    const problems = [];
+    const raw = JSON.parse(fs.readFileSync(REGISTRY_PATH, "utf8"));
+    const bad = [
+      ["reserved-collision", {...raw, qa_customer_profile_prefix: "bava-tokenplan-new-customer-qa-"}],
+      ["not-test-customer", {...raw, qa_customer_profile_prefix: "bava-tokenplan-new-test-design-qa-c-"}],
+      ["no-dash", {...raw, qa_customer_profile_prefix: "bava-tokenplan-new-test-customer-qa"}],
+    ];
+    for (const [label, data] of bad) {
+      const file = path.join(temp, label + ".json");
+      fs.writeFileSync(file, JSON.stringify(data));
+      try {
+        isolation.loadRegistry(file);
+        problems.push(label + " was accepted");
+      } catch (error) {
+        if (error.code !== "registry_invalid") problems.push(label + " gave " + (error.code || error.message));
+      }
+    }
+    const withoutCustomer = {...raw};
+    delete withoutCustomer.qa_customer_profile_prefix;
+    const file = path.join(temp, "absent.json");
+    fs.writeFileSync(file, JSON.stringify(withoutCustomer));
+    try {
+      isolation.qaPrefixFor(isolation.loadRegistry(file), "customer");
+      problems.push("customer mode allowed without a registered prefix");
+    } catch (error) {
+      if (error.code !== "registry_invalid") problems.push("absent prefix gave " + (error.code || error.message));
+    }
+    report("j6 registry rejects colliding or missing customer prefix", problems,
+      "3 bad prefixes and a missing one all refused as registry_invalid");
+  } finally {
+    dropScratch(temp);
+  }
+}
+
 function main() {
   let registry;
   try {
@@ -407,6 +492,10 @@ function main() {
 
   // (i) The suite never prints what is inside the "real" launcher root.
   sentinelCase();
+
+  // (j) Customer-mode prefix and journey refusals (A1 round 3).
+  if (typeof registry.qa_customer_profile_prefix === "string") customerCases(registry);
+  else report("j customer prefix", ["qa_customer_profile_prefix missing from the registry"], "");
 
   console.log("");
   console.log((failures === 0 ? "ALL PASS" : failures + " FAILED") + " (" + cases + " cases)");

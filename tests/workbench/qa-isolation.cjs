@@ -46,16 +46,24 @@ function loadRegistry(file = REGISTRY_PATH) {
   const ports = raw.reserved_ports;
   const prefixes = raw.reserved_profile_prefixes;
   const qa = raw.qa_profile_prefix;
+  // Optional: QA prefix for opt-in customer-mode runs. The server only accepts customer mode on
+  // names starting with "bava-tokenplan-new-test-customer-" (server.py main()).
+  const customer = raw.qa_customer_profile_prefix;
+  const apart = (a, b) => !a.startsWith(b) && !b.startsWith(a);
   const valid = raw.schema === "dt-workbench-defaults-v1" &&
     Array.isArray(ports) && ports.every(port => Number.isInteger(port) && port > 0 && port <= 65535) &&
     ports.includes(8788) && Object.keys(raw.protected_ports || {}).every(port => ports.includes(Number(port))) &&
     Array.isArray(prefixes) && prefixes.length && prefixes.every(item => typeof item === "string" && item) &&
     typeof qa === "string" && qa.endsWith("-") &&
-    prefixes.every(item => !qa.startsWith(item) && !item.startsWith(qa)) &&
+    prefixes.every(item => apart(qa, item)) &&
+    (customer === undefined || (typeof customer === "string" && customer.endsWith("-") &&
+      customer.startsWith("bava-tokenplan-new-test-customer-") && apart(customer, qa) &&
+      prefixes.every(item => apart(customer, item)))) &&
     typeof raw.launcher?.profile_root === "string" && typeof raw.launcher?.default_profile_name === "string" &&
     prefixes.some(item => raw.launcher.default_profile_name.startsWith(item));
   if (!valid) refuse("registry_invalid", "The reserved workbench registry is incomplete or contradicts itself.");
   return Object.freeze({
+    qaCustomerPrefix: customer === undefined ? null : customer,
     reservedPorts: Object.freeze([...ports]),
     protectedPorts: Object.freeze({...raw.protected_ports}),
     launcherRoot: path.resolve(expandEnv(raw.launcher.profile_root)),
@@ -116,7 +124,15 @@ function checkPort(port, registry) {
   return port;
 }
 
-function checkProfile(dir, registry) {
+// kind "preview" (default) or "customer": which QA prefix this run's profile must carry.
+function qaPrefixFor(registry, kind = "preview") {
+  if (kind === "preview") return registry.qaPrefix;
+  if (kind === "customer" && registry.qaCustomerPrefix) return registry.qaCustomerPrefix;
+  refuse("registry_invalid", "No QA profile prefix is registered for " + kind + " mode. Nothing was written.");
+}
+
+function checkProfile(dir, registry, kind = "preview") {
+  const qaPrefix = qaPrefixFor(registry, kind);
   const full = path.resolve(dir);
   const name = path.basename(full);
   if (touchesLauncher(full, registry)) {
@@ -126,8 +142,8 @@ function checkProfile(dir, registry) {
   if (reserved || same(name, registry.launcherProfile)) {
     refuse("launcher_profile", "Profile name " + name + " is a launcher or customer profile. Nothing was written.");
   }
-  if (!name.startsWith(registry.qaPrefix)) {
-    refuse("profile_prefix", "QA profiles must be named " + registry.qaPrefix + "<run>. Nothing was written.");
+  if (!name.startsWith(qaPrefix)) {
+    refuse("profile_prefix", "QA profiles must be named " + qaPrefix + "<run>. Nothing was written.");
   }
   if (fs.existsSync(full)) {
     refuse("profile_reused", "Profile " + full + " already exists. Each run needs a new profile; nothing was written.");
@@ -168,11 +184,13 @@ function parseArgs(argv) {
 }
 
 // Read-only gate. Returns the checked plan; throws IsolationRefused before anything is written.
-function refuseUnsafe(argv, registryFile) {
+// profileKind "customer" is opt-in (verify-customer-journey.cjs); every other caller stays "preview".
+function refuseUnsafe(argv, registryFile, {profileKind = "preview"} = {}) {
   const registry = loadRegistry(registryFile);
   const options = parseArgs(argv);
   checkPort(options.port, registry);
-  const profile = options.profile === null ? null : checkProfile(options.profile, registry);
+  qaPrefixFor(registry, profileKind);
+  const profile = options.profile === null ? null : checkProfile(options.profile, registry, profileKind);
   // Every run writes its receipt folder (and, without --profile, its profile) under temp,
   // so the physical temp folder is checked whatever --profile says.
   const temp = os.tmpdir();
@@ -180,7 +198,7 @@ function refuseUnsafe(argv, registryFile) {
     refuse("launcher_profile", "The temp folder " + temp + " is inside the launcher profile root " +
       registry.launcherRoot + ". Point TEMP/TMP elsewhere; nothing was written.");
   }
-  return {registry, options, profile};
+  return {registry, options, profile, profileKind};
 }
 
 function createProfile(plan, runTag) {
@@ -190,7 +208,7 @@ function createProfile(plan, runTag) {
     fs.mkdirSync(plan.profile);
     dir = plan.profile;
   } else {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), registry.qaPrefix + runTag + "-"));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), qaPrefixFor(registry, plan.profileKind) + runTag + "-"));
   }
   return {dir, name: path.basename(dir), owned: true};
 }
@@ -224,9 +242,31 @@ function requireServerInputs() {
   return python;
 }
 
-function startServer({python, profile, port, registry}) {
-  const child = spawn(python, ["-B", "-X", "utf8", SERVER_PATH, "--project", PROJECT, "--engine", ENGINE_PATH,
-    "--node", process.execPath, "--profile", profile, "--port", String(port), "--foreground-token-plan"],
+// Loopback stand-in origin for customer mode: exact http://127.0.0.1:<port>, never a reserved port.
+function standInOrigin(value, registry) {
+  let parsed = null;
+  try { parsed = new URL(value); } catch {}
+  if (!parsed || parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || !parsed.port ||
+      parsed.origin !== value.replace(/\/$/, "")) {
+    refuse("stand_in_invalid", "The customer-mode stand-in must be an exact http://127.0.0.1:<port> origin.");
+  }
+  checkPort(Number(parsed.port), registry);
+  return parsed.origin;
+}
+
+// Default: preview mode, unchanged. customer: {catalogFixture} opts into the ordinary customer
+// model workspace with the loopback catalogue stand-in (profile must carry the customer QA prefix).
+function startServer({python, profile, port, registry, customer = null}) {
+  const args = ["-B", "-X", "utf8", SERVER_PATH, "--project", PROJECT, "--engine", ENGINE_PATH,
+    "--node", process.execPath, "--profile", profile, "--port", String(port), "--foreground-token-plan"];
+  if (customer) {
+    const name = path.basename(profile);
+    if (!registry.qaCustomerPrefix || !name.startsWith(registry.qaCustomerPrefix)) {
+      refuse("profile_prefix", "Customer mode needs a " + registry.qaCustomerPrefix + "<run> profile.");
+    }
+    args.push("--customer-model-workspace", "--account-catalog-fixture", standInOrigin(customer.catalogFixture, registry));
+  }
+  const child = spawn(python, args,
   {cwd: path.dirname(SERVER_PATH), stdio: ["ignore", "pipe", "pipe"], windowsHide: true});
   const exited = new Promise(resolve => child.once("exit", code => resolve(code)));
   const ready = new Promise((resolve, reject) => {
@@ -282,6 +322,6 @@ function removeProfile(profile) {
 }
 
 module.exports = {
-  IsolationRefused, REGISTRY_PATH, loadRegistry, checkPort, checkProfile, parseArgs, refuseUnsafe,
+  IsolationRefused, REGISTRY_PATH, loadRegistry, checkPort, checkProfile, parseArgs, refuseUnsafe, qaPrefixFor,
   createProfile, freePort, requireServerInputs, startServer, stopServer, removeProfile, getJson,
 };
