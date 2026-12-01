@@ -20,6 +20,6 @@
 
 ## 客户旅程（A1）
 
-`node tests/workbench/verify-customer-journey.cjs` 只用 Node 内置模块和项目 Python，不用 Playwright、pngjs。它走同一套隔离检查（保留端口与客户 profile 一律拒绝，退出码 `2`），在一次性 profile 上跑完：接入本机替身模型 → 保存商品任务 → 确认 → 出件 → 下载 → 冷重开（结束并重启同一 profile 的一次性服务）。核对下载的任务 ID 与版本、冷重开前后 PNG/PSD/源文件包哈希一致，并逐条检查五类请求被拒（错误任务、错误版本、非模型工具调用、未确认、旧 Token Plan 入口），打印 HTTP 状态和错误码。支持 `--port`、`--profile`、`--plan-only`。PSD 引擎需要 `@napi-rs/canvas`、`sharp`、`ag-psd` 三个固定版本（见 `tools/psd-engine/package.json`）；`DT_PSD_DEPENDENCIES` 用分号列出本机已有的全部 `node_modules` 目录，必须同时覆盖这三个包，只给含 `ag-psd` 的目录会导致导出失败。`DT_POSTER_PYTHON` 指向项目 Python。完整预览回归 `verify-workbench.cjs` 同样需要这两个变量。
+`node tests/workbench/verify-customer-journey.cjs` 只用 Node 内置模块和项目 Python，不用 Playwright、pngjs。它走同一套隔离检查（保留端口与客户 profile 一律拒绝，退出码 `2`），在一次性 profile 上跑完：接入本机替身模型 → 保存商品任务 → 确认 → 出件 → 下载 → 冷重开（结束并重启同一 profile 的一次性服务）。核对下载的任务 ID 与版本、冷重开前后 PNG/PSD/源文件包哈希一致，并逐条检查五类请求被拒（错误任务、错误版本、非模型工具调用、未确认、旧 Token Plan 入口），打印 HTTP 状态和错误码。`verification.json` 里的 `client_requests_outside_origin` 只统计本脚本发出、且不指向本次一次性来源的请求；服务端自身的对外流量不在本脚本的测量范围内。支持 `--port`、`--profile`、`--plan-only`。PSD 引擎需要 `@napi-rs/canvas`、`sharp`、`ag-psd` 三个固定版本（见 `tools/psd-engine/package.json`）；`DT_PSD_DEPENDENCIES` 用分号列出本机已有的全部 `node_modules` 目录，必须同时覆盖这三个包，只给含 `ag-psd` 的目录会导致导出失败。`DT_POSTER_PYTHON` 指向项目 Python。完整预览回归 `verify-workbench.cjs` 同样需要这两个变量。
 
 `DT_QA_NODE_MODULES` 可以指向已有 Playwright、pngjs 目录，`DT_QA_CHROME` 指向本机 Chrome。没有这些依赖时先查看本机运行指引。合成回执和文件放在系统临时目录，脚本打印实际位置。真人验收、网络和模型供应商不在该回归范围。

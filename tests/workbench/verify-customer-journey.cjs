@@ -31,9 +31,11 @@ const runTag = crypto.randomBytes(5).toString("hex");
 const out = fs.mkdtempSync(path.join(os.tmpdir(), "dt-a1-journey-"));
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const mask = text => text.replace(/[a-f0-9]{32}/g, "<id>");
-const proof = {scope: "throwaway_profile_local_stand_in_model_only", network_calls_outside_loopback: 0,
+// Counts only requests this script sends; the server's own outbound traffic is not measured here.
+const proof = {scope: "throwaway_profile_local_stand_in_model_only", client_requests_outside_origin: null,
   real_customer_acceptance: false, pass: false, steps: [], refusals: [], supplementary_refusals: [], requests: []};
 let origin = null;
+const throwawayOrigins = new Set();
 let server = null;
 let profile = null;
 
@@ -97,7 +99,7 @@ function call(method, pathname, body) {
   const headers = {};
   if (data) Object.assign(headers, {"Content-Type": "application/json", "X-DT-Local": "1", "Origin": origin.origin,
     "Content-Length": String(data.length)});
-  proof.requests.push(method + " " + mask(target.pathname));
+  proof.requests.push(mask(target.origin + target.pathname));
   return new Promise((resolve, reject) => {
     const request = http.request(target, {method, headers, timeout: 30000}, res => {
       const chunks = [];
@@ -152,6 +154,7 @@ function attachmentName(res) {
 async function boot(port) {
   server = isolation.startServer({python: plan.python, profile: profile.dir, port, registry});
   origin = await server.ready;
+  throwawayOrigins.add(origin.origin);
   const session = (await ok("GET", "/api/session")).json;
   assert.equal(session.profile, profile.name, "The QA server is not using this run's profile");
   assert(session.profile.startsWith(registry.qaPrefix) && session.model_workspace_preview, "Fresh QA preview profile required");
@@ -322,10 +325,14 @@ const hashes = files => Object.fromEntries(Object.entries(files).map(([kind, val
   try { removed = isolation.removeProfile(profile); } catch (error) { proof.teardownError = String(error.message); }
   if (proof.isolation) proof.isolation.teardown = {server_stopped: stopped, profile_removed: removed};
   if (profile && (!stopped || !removed)) proof.pass = false;
-  proof.network_calls_outside_loopback = proof.requests.filter(line => !/^(GET|POST) \//.test(line)).length;
+  proof.client_requests_outside_origin = proof.requests.filter(line => {
+    try { return !throwawayOrigins.has(new URL(line).origin); } catch { return true; }
+  }).length;
   fs.writeFileSync(path.join(out, "verification.json"), JSON.stringify(proof, null, 2) + "\n", {flag: "wx"});
   if (proof.isolation) console.log("QA-ISOLATION " + JSON.stringify(proof.isolation));
-  console.log("A1-REFUSALS " + proof.refusals.filter(item => item.status >= 400).length + "/5");
+  if (plan.options.mode !== "plan") {
+    console.log("A1-REFUSALS " + proof.refusals.filter(item => item.status >= 400).length + "/5");
+  }
   console.log(path.join(out, "verification.json") + (proof.pass ? " PASS" : " FAIL"));
   process.exitCode = proof.pass ? 0 : 1;
 });
