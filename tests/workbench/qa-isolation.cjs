@@ -71,7 +71,9 @@ function same(a, b) {
 
 function inside(child, parent) {
   const relative = path.relative(caseless ? parent.toLowerCase() : parent, caseless ? child.toLowerCase() : child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  // Whole path components only: "..qa" is a child folder, ".." or "..\x" is outside.
+  return relative === "" ||
+    (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
 }
 
 // Physical spelling of a path that may not exist yet: resolve the nearest existing
