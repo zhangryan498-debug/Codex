@@ -4,24 +4,34 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const isolation = require("./qa-isolation.cjs");
 
-if (!process.argv[2]) throw new Error("Provide the isolated loopback URL of a new QA instance.");
-const origin = new URL(process.argv[2]);
-if (["8735","8769","8772","8775","8778"].includes(origin.port)) throw new Error("Use a new QA port. This workbench port is reserved.");
-if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1" || !origin.port ||
-    origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) {
-  throw new Error("Use the loopback HTTP origin of the isolated QA workbench.");
+// F4: refuse reserved ports (8788 first), launcher/customer and reused profiles before any write.
+let plan;
+try {
+  plan = isolation.refuseUnsafe(process.argv.slice(2));
+  if (plan.options.mode !== "plan") plan.python = isolation.requireServerInputs();
+} catch (error) {
+  if (!(error instanceof isolation.IsolationRefused)) throw error;
+  console.error("REFUSED " + error.code + ": " + error.message);
+  process.exit(2);
 }
+// ---- Nothing above this line writes. ----
 
+const registry = plan.registry;
+const fullRun = plan.options.mode === "full";
 const runtimeNode = process.env.DT_QA_NODE_MODULES || path.join(process.env.USERPROFILE || "",
   ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "node", "node_modules");
-const {chromium} = require(path.join(runtimeNode, "playwright"));
-const {PNG} = require(path.join(runtimeNode, "pngjs"));
+const {chromium} = fullRun ? require(path.join(runtimeNode, "playwright")) : {};
+const {PNG} = fullRun ? require(path.join(runtimeNode, "pngjs")) : {};
 const chrome = process.env.DT_QA_CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const runTag = crypto.randomBytes(5).toString("hex");
 const out = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "dt-workbench-qa-"));
-const proof = {scope:"local_browser_and_offline_customer_model_only", pass:false, checks:[],
+const proof = {scope:"local_browser_and_offline_customer_model_only", mode:plan.options.mode, pass:false, checks:[],
   requests:[], issueCounts:{pageErrors:0,blockedExternal:0,blockedUnexpected:0}};
+let origin;
+let server = null;
+let profile = null;
 const modelPath = "/api/model-workspace";
 const assetKeys = ["mall_main_bundle", "mall_detail_bundle", "mall_combined_receipt"];
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -82,7 +92,7 @@ async function guardedContext() {
   await ctx.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin !== origin.origin) {
+    if (url.origin !== origin.origin || registry.reservedPorts.includes(Number(url.port || 80))) {
       proof.issueCounts.blockedExternal++;
       return route.abort();
     }
@@ -188,7 +198,41 @@ async function take(page, mallTask, kind) {
   return bytes;
 }
 
+async function isolate() {
+  profile = isolation.createProfile(plan, runTag);
+  proof.isolation = {profile:profile.name, reserved_ports:registry.reservedPorts};
+  if (plan.options.mode === "plan") {
+    proof.isolation.port = plan.options.port || await isolation.freePort(registry);
+    proof.checks.push("plan only: reserved ports and profiles refused; fresh profile and free port allocated");
+    return false;
+  }
+  server = isolation.startServer({python:plan.python, profile:profile.dir, port:plan.options.port, registry});
+  origin = await server.ready;
+  proof.isolation.port = Number(origin.port);
+  const session = await isolation.getJson(origin, "/api/session");
+  assert.equal(session.profile, profile.name, "The QA server is not using this run's profile");
+  assert(session.profile.startsWith(registry.qaPrefix) && session.model_workspace_preview,
+    "A fresh QA preview profile is required");
+  const initial = await isolation.getJson(origin, modelPath);
+  assert.equal(initial.prototype, true, "The QA server is not an isolated model-workspace prototype");
+  assert.deepEqual(initial.assignments, {language:null,image:null,video:null}, "The QA profile is not fresh");
+  proof.checks.push("own throwaway server on port " + origin.port + " with fresh profile " + profile.name);
+  return fullRun;
+}
+
+async function teardown() {
+  const stopped = await isolation.stopServer(server);
+  let removed = false;
+  try { removed = isolation.removeProfile(profile); } catch (error) { proof.teardownError = String(error.message); }
+  if (proof.isolation) proof.isolation.teardown = {server_stopped:stopped, profile_removed:removed};
+  if (profile && (!stopped || !removed)) proof.pass = false;
+}
+
 (async () => {
+  if (!await isolate()) {
+    proof.pass = true;
+    return;
+  }
   const source = fixture("synthetic-product.png", 0);
   const evidence = fixture("synthetic-structure.png", 1);
   browser = await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true,
@@ -393,9 +437,12 @@ async function take(page, mallTask, kind) {
   proof.pass = true;
 })().catch(error => {
   proof.error = String(error.stack).replace(/demo-local-(?:ok|empty|denied|failed)/g,"<fixture-scenario>");
+  proof.pass = false;
 }).finally(async () => {
   if (browser) await browser.close();
+  await teardown();
   fs.writeFileSync(path.join(out,"verification.json"),JSON.stringify(proof,null,2)+"\n",{flag:"wx"});
+  if (proof.isolation) console.log("QA-ISOLATION " + JSON.stringify(proof.isolation));
   console.log(path.relative(process.cwd(),path.join(out,"verification.json")) + (proof.pass ? " PASS" : " FAIL"));
   process.exitCode = proof.pass ? 0 : 1;
 });
