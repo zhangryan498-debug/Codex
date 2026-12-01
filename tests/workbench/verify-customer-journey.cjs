@@ -375,6 +375,9 @@ const hashes = files => Object.fromEntries(Object.entries(files).map(([kind, val
   await ok("POST", "/api/tasks/" + bare.id + "/ordinary-visual-chain",
     {...consent, task_version: bare.version, revision: bare.revision}, [202]);
   const blocked = await waitFor(bare.id, "no-tool block", t => t.token_plan_acceptance?.state === "blocked", 120);
+  // Blocked for the right cause only: a fixture mismatch or chain error must not pass as "no tool call".
+  assert.equal(blocked.token_plan_acceptance.reason, "model_did_not_call_tool",
+    "No-tool task blocked for another reason: " + JSON.stringify(blocked.token_plan_acceptance.reason));
   assert.equal(blocked.versions.length, 0, "No-tool reply produced a version");
   assert(!blocked.token_plan_acceptance.mall_task_id, "No-tool reply produced Mall output");
   assert(!blocked.confirmed_copy, "No-tool reply produced copy");
