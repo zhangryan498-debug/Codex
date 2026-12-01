@@ -13,7 +13,7 @@ import stat
 
 _HASH = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
-_KEY_LIKE = re.compile(r"(?:sk-[\\w-]{8,}|akia[0-9a-z]{16}|eyJ[A-Za-z0-9_-]+\\.)", re.I)
+_KEY_LIKE = re.compile(r"(?:\bsk-[\w-]{8,}|akia[0-9a-z]{16}|\beyJ[A-Za-z0-9_-]+\.)", re.I)
 _STATUS_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
 _PURPOSE_MEDIA = {
     "language": {"application/json", "text/plain"},
