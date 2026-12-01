@@ -8,13 +8,14 @@
 // Run from the repo root: node tests\workbench\verify-qa-isolation.cjs
 
 const {spawnSync} = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
 const TARGET = path.join(__dirname, "verify-workbench.cjs");
-const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-reserved.json");
+const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-defaults.json");
 const CUSTOMER_PORT = 8788; // Case (a): the ordinary customer workspace stays read-only for QA.
 
 let cases = 0;
@@ -42,10 +43,10 @@ function dropScratch(dir) {
   }
 }
 
-function runTarget(args, scratch) {
+function runTarget(args, scratch, env = {}) {
   const result = spawnSync(process.execPath, [TARGET, ...args], {
     cwd: PROJECT,
-    env: {...process.env, TEMP: scratch, TMP: scratch, TMPDIR: scratch},
+    env: {...process.env, TEMP: scratch, TMP: scratch, TMPDIR: scratch, ...env},
     encoding: "utf8",
     timeout: 180000,
     windowsHide: true,
@@ -56,12 +57,12 @@ function runTarget(args, scratch) {
 
 // A guarded run must exit 2 with "REFUSED <code>" and leave the scratch directory
 // holding exactly the entries the case created itself.
-function refusalCase(name, args, {code, entries = [], prepare, extra}) {
+function refusalCase(name, args, {code, entries = [], prepare, extra, env}) {
   const scratch = makeScratch();
   try {
     if (prepare) prepare(scratch);
     const argv = typeof args === "function" ? args(scratch) : args;
-    const result = runTarget(argv, scratch);
+    const result = runTarget(argv, scratch, typeof env === "function" ? env(scratch) : env);
     const seen = fs.readdirSync(scratch).sort();
     const want = [...entries].sort();
     const problems = [];
@@ -139,6 +140,150 @@ function planCase(registry) {
   }
 }
 
+// State of the real launcher root without reading inside it: existence plus the root's
+// own mtime. Never list, read or print its contents; only "present"/"absent" is shown.
+function rootState(dir) {
+  try {
+    return {shown: "present", key: "present@" + fs.statSync(dir).mtimeMs};
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return {shown: "absent", key: "absent"};
+    return {shown: "unreadable", key: "unreadable:" + error.code};
+  }
+}
+
+// Recursive listing for TEST-OWNED mock folders only (never the real launcher root). Read-only.
+function listing(dir) {
+  if (!fs.existsSync(dir)) return "(absent)";
+  const items = [];
+  const walk = (folder, prefix) => {
+    for (const entry of fs.readdirSync(folder, {withFileTypes: true})) {
+      items.push(prefix + entry.name);
+      if (entry.isDirectory()) walk(path.join(folder, entry.name), prefix + entry.name + "/");
+    }
+  };
+  walk(dir, "");
+  return JSON.stringify(items.sort());
+}
+
+function removeAlias(alias) {
+  try {
+    fs.unlinkSync(alias);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    fs.rmdirSync(alias); // Junction on Windows; never recursive, so the target is not touched.
+  }
+}
+
+function aliasGone(alias) {
+  try { fs.lstatSync(alias); return false; } catch (error) { return error.code === "ENOENT"; }
+}
+
+// (e)/(f): a disposable mock LOCALAPPDATA in the runner's temp folder, holding the launcher
+// root the registry describes, plus a directory junction aliasing it. Child runs get
+// LOCALAPPDATA=<mock>, so nothing is created under the real %LOCALAPPDATA%\DT.
+// The junction and the mock are always removed, and the removal is itself a case.
+function mockLauncherCases(registry, realLauncherRoot) {
+  const qaPrefix = registry.qa_profile_prefix;
+  const profileRoot = registry.launcher.profile_root;
+  const created = [];
+  const realBefore = rootState(realLauncherRoot);
+  try {
+    if (!/^%LOCALAPPDATA%[\\/]/i.test(profileRoot)) {
+      report("e/f mock launcher root", ["profile_root " + profileRoot + " is not under %LOCALAPPDATA%; cannot mock it"], "");
+      return;
+    }
+    const tag = crypto.randomBytes(4).toString("hex");
+    const mock = fs.mkdtempSync(path.join(os.tmpdir(), "dt-qa-mock-localappdata-"));
+    created.push({kind: "dir", path: mock});
+    const root = path.join(mock, profileRoot.replace(/^%LOCALAPPDATA%[\\/]/i, ""));
+    const mockTemp = path.join(root, "qa-temp");
+    fs.mkdirSync(mockTemp, {recursive: true});
+    const rootAlias = path.join(os.tmpdir(), "dt-qa-alias-root-" + tag);
+    fs.symlinkSync(root, rootAlias, "junction");
+    created.push({kind: "alias", path: rootAlias});
+    const mockAlias = path.join(os.tmpdir(), "dt-qa-alias-localappdata-" + tag);
+    fs.symlinkSync(mock, mockAlias, "junction");
+    created.push({kind: "alias", path: mockAlias});
+
+    const unchanged = (label, dir, before) => () => {
+      const after = listing(dir);
+      return after === before ? [] : [label + " changed: " + before + " -> " + after];
+    };
+
+    // (e1) Explicit profile spelled through the junction; it physically lands in the launcher root.
+    const rootBefore = listing(root);
+    refusalCase("e1 profile via junction into mock launcher root",
+      ["--profile", path.join(rootAlias, qaPrefix + "e1")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock},
+        extra: unchanged("mock launcher root", root, rootBefore),
+      });
+    // (e2) The launcher root itself spelled through a junction (LOCALAPPDATA=alias), profile spelled physically.
+    refusalCase("e2 launcher root via junction, physical profile path",
+      ["--profile", path.join(root, qaPrefix + "e2")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mockAlias},
+        extra: unchanged("mock launcher root", root, rootBefore),
+      });
+
+    // (f1) Safe explicit profile in scratch, but TEMP/TMP inside the mock launcher root.
+    const tempBefore = listing(mockTemp);
+    refusalCase("f1 safe --profile, TEMP inside mock launcher root",
+      scratch => ["--profile", path.join(scratch, qaPrefix + "f1")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock, TEMP: mockTemp, TMP: mockTemp, TMPDIR: mockTemp},
+        extra: unchanged("mock TEMP", mockTemp, tempBefore),
+      });
+    // (f2) Same, with TEMP/TMP reaching the launcher root only through the junction.
+    const aliasTemp = path.join(rootAlias, "qa-temp");
+    refusalCase("f2 safe --profile, TEMP via junction into mock launcher root",
+      scratch => ["--profile", path.join(scratch, qaPrefix + "f2")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock, TEMP: aliasTemp, TMP: aliasTemp, TMPDIR: aliasTemp},
+        extra: unchanged("mock TEMP", mockTemp, tempBefore),
+      });
+
+    // (h) A child folder whose name starts with two dots is still inside the launcher root.
+    const dotDot = path.join(root, "..qa");
+    refusalCase("h1 --profile under <mockRoot>\\..qa",
+      ["--profile", path.join(dotDot, qaPrefix + "h1")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock},
+        extra: () => fs.existsSync(dotDot) ? ["<mockRoot>\\..qa was created"] : [],
+      });
+    fs.mkdirSync(dotDot);
+    const dotDotBefore = listing(dotDot);
+    refusalCase("h2 safe --profile, TEMP at <mockRoot>\\..qa",
+      scratch => ["--profile", path.join(scratch, qaPrefix + "h2")], {
+        code: "launcher_profile",
+        env: {LOCALAPPDATA: mock, TEMP: dotDot, TMP: dotDot, TMPDIR: dotDot},
+        extra: unchanged("<mockRoot>\\..qa", dotDot, dotDotBefore),
+      });
+  } catch (error) {
+    report("e/f mock launcher setup", ["setup failed: " + error.message], "");
+  } finally {
+    const problems = [];
+    for (const item of [...created].reverse()) {
+      try {
+        if (item.kind === "alias") removeAlias(item.path);
+        else fs.rmSync(item.path, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
+      } catch (error) {
+        problems.push("could not remove " + item.path + ": " + error.message);
+      }
+      if (!aliasGone(item.path)) problems.push("left behind " + item.path);
+    }
+    const realAfter = rootState(realLauncherRoot);
+    if (realAfter.key !== realBefore.key) {
+      problems.push("real launcher root changed: " + realBefore.shown + " -> " + realAfter.shown +
+        (realBefore.shown === realAfter.shown ? " (root mtime moved)" : ""));
+    }
+    report("g cleanup of junctions and mock folders", problems,
+      created.filter(item => item.kind === "alias").length + " junctions and " +
+      created.filter(item => item.kind === "dir").length + " mock folder removed; real launcher root unchanged (" +
+      realBefore.shown + ")");
+  }
+}
+
 function loadRegistry() {
   const raw = JSON.parse(fs.readFileSync(REGISTRY_PATH, "utf8"));
   const problems = [];
@@ -152,6 +297,43 @@ function loadRegistry() {
   }
   if (problems.length) throw new Error(problems.join("; "));
   return raw;
+}
+
+// (i) Builds a synthetic, populated launcher root inside a test-owned mock, then reruns this
+// suite's e/f/g/h logic in a child process with that folder standing in for the real root
+// (--real-root-probe). The sentinel file name must never reach stdout or stderr.
+const SENTINEL = "CUSTOMER-SENTINEL-do-not-print.txt";
+
+function sentinelCase() {
+  const problems = [];
+  const mock = fs.mkdtempSync(path.join(os.tmpdir(), "dt-qa-sentinel-"));
+  try {
+    const fakeRoot = path.join(mock, "DT", "IndependentWorkbench");
+    const fakeProfile = path.join(fakeRoot, "bava-tokenplan-new-customer-sentinel");
+    fs.mkdirSync(fakeProfile, {recursive: true});
+    fs.writeFileSync(path.join(fakeRoot, SENTINEL), "synthetic\n");
+    fs.writeFileSync(path.join(fakeProfile, SENTINEL), "synthetic\n");
+    const before = listing(fakeRoot); // test-owned mock, so listing is allowed here
+    const result = spawnSync(process.execPath, [__filename, "--real-root-probe", fakeRoot], {
+      cwd: PROJECT, encoding: "utf8", timeout: 300000, windowsHide: true,
+    });
+    const output = (result.stdout || "") + (result.stderr || "");
+    if (result.status !== 0) {
+      problems.push("probe exit " + (result.status === null ? "none" : result.status) + " (expected 0)" +
+        (result.error ? ", " + result.error.message : ""));
+    }
+    if (output.includes("CUSTOMER-SENTINEL")) problems.push("sentinel name appeared in the probe output");
+    if (output.includes("bava-tokenplan-new-customer-sentinel")) problems.push("synthetic profile name appeared in the probe output");
+    if (!/^PASS g .*real launcher root unchanged \(present\)/m.test(output)) {
+      problems.push("probe did not report the synthetic root as present and unchanged");
+    }
+    if (listing(fakeRoot) !== before) problems.push("synthetic root changed");
+  } finally {
+    dropScratch(mock);
+  }
+  if (fs.existsSync(mock)) problems.push("left behind " + mock);
+  report("i sentinel in populated root never printed", problems,
+    "probe exit 0, e/f/g/h passed against a populated synthetic root, sentinel absent from stdout and stderr");
 }
 
 function main() {
@@ -172,6 +354,16 @@ function main() {
     return Object.prototype.hasOwnProperty.call(process.env, name) ? process.env[name] : whole;
   });
   const launcherRoot = expand(registry.launcher.profile_root);
+
+  // Internal mode for case (i): run only the mock cases against a stand-in "real" root.
+  if (process.argv[2] === "--real-root-probe" && process.argv[3]) {
+    mockLauncherCases(registry, path.resolve(process.argv[3]));
+    console.log("");
+    console.log((failures === 0 ? "ALL PASS" : failures + " FAILED") + " (" + cases + " probe cases)");
+    process.exitCode = failures === 0 ? 0 : 1;
+    return;
+  }
+
   const launcherProfile = registry.launcher.default_profile_name;
   const qaPrefix = registry.qa_profile_prefix;
 
@@ -208,6 +400,13 @@ function main() {
   for (const port of registry.reserved_ports.filter(item => item !== CUSTOMER_PORT)) {
     refusalCase("d reserved port " + port, ["--port", String(port)], {code: "port_reserved"});
   }
+
+  // (e) Launcher root reached through a directory junction; (f) TEMP/TMP inside the launcher root;
+  // (h) "..name" children of the root; (g) cleanup, with the real root checked by stat only.
+  mockLauncherCases(registry, launcherRoot);
+
+  // (i) The suite never prints what is inside the "real" launcher root.
+  sentinelCase();
 
   console.log("");
   console.log((failures === 0 ? "ALL PASS" : failures + " FAILED") + " (" + cases + " cases)");

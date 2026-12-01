@@ -11,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
-const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-reserved.json");
+const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-defaults.json");
 const SERVER_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "server.py");
 const ENGINE_PATH = path.join(PROJECT, "tools", "psd-engine", "engine.cjs");
 const caseless = process.platform === "win32";
@@ -46,7 +46,7 @@ function loadRegistry(file = REGISTRY_PATH) {
   const ports = raw.reserved_ports;
   const prefixes = raw.reserved_profile_prefixes;
   const qa = raw.qa_profile_prefix;
-  const valid = raw.schema === "dt-workbench-reserved-v1" &&
+  const valid = raw.schema === "dt-workbench-defaults-v1" &&
     Array.isArray(ports) && ports.every(port => Number.isInteger(port) && port > 0 && port <= 65535) &&
     ports.includes(8788) && Object.keys(raw.protected_ports || {}).every(port => ports.includes(Number(port))) &&
     Array.isArray(prefixes) && prefixes.length && prefixes.every(item => typeof item === "string" && item) &&
@@ -71,7 +71,39 @@ function same(a, b) {
 
 function inside(child, parent) {
   const relative = path.relative(caseless ? parent.toLowerCase() : parent, caseless ? child.toLowerCase() : child);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  // Whole path components only: "..qa" is a child folder, ".." or "..\x" is outside.
+  return relative === "" ||
+    (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+}
+
+// Physical spelling of a path that may not exist yet: resolve the nearest existing
+// ancestor through junctions, symlinks and subst drives, then re-append the rest.
+// Read-only. Anything other than "does not exist" fails closed.
+function physical(target) {
+  const full = path.resolve(target);
+  const rest = [];
+  let current = full;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...rest);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") {
+        refuse("path_unresolved", "Cannot resolve " + current + " to its physical location (" + error.code + "). Nothing was written.");
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return full;
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+// True when dir, by spelling or by physical location, is the launcher root or inside it
+// (and, with containing, also when dir would contain the root).
+function touchesLauncher(dir, registry, containing = true) {
+  const roots = [registry.launcherRoot, physical(registry.launcherRoot)];
+  const forms = [path.resolve(dir), physical(dir)];
+  return forms.some(form => roots.some(root => inside(form, root) || (containing && inside(root, form))));
 }
 
 function checkPort(port, registry) {
@@ -87,8 +119,8 @@ function checkPort(port, registry) {
 function checkProfile(dir, registry) {
   const full = path.resolve(dir);
   const name = path.basename(full);
-  if (inside(full, registry.launcherRoot) || inside(registry.launcherRoot, full)) {
-    refuse("launcher_profile", "Profiles under " + registry.launcherRoot + " belong to the launcher. Nothing was written.");
+  if (touchesLauncher(full, registry)) {
+    refuse("launcher_profile", "Profiles under " + registry.launcherRoot + " (or an alias of it) belong to the launcher. Nothing was written.");
   }
   const reserved = registry.reservedPrefixes.find(prefix => (caseless ? name.toLowerCase() : name).startsWith(caseless ? prefix.toLowerCase() : prefix));
   if (reserved || same(name, registry.launcherProfile)) {
@@ -141,8 +173,12 @@ function refuseUnsafe(argv, registryFile) {
   const options = parseArgs(argv);
   checkPort(options.port, registry);
   const profile = options.profile === null ? null : checkProfile(options.profile, registry);
-  if (profile === null && (inside(os.tmpdir(), registry.launcherRoot))) {
-    refuse("launcher_profile", "The system temp folder is inside the launcher profile root. Nothing was written.");
+  // Every run writes its receipt folder (and, without --profile, its profile) under temp,
+  // so the physical temp folder is checked whatever --profile says.
+  const temp = os.tmpdir();
+  if (touchesLauncher(temp, registry, false)) {
+    refuse("launcher_profile", "The temp folder " + temp + " is inside the launcher profile root " +
+      registry.launcherRoot + ". Point TEMP/TMP elsewhere; nothing was written.");
   }
   return {registry, options, profile};
 }

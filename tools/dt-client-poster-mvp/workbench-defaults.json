@@ -1,6 +1,6 @@
 {
-  "schema": "dt-workbench-reserved-v1",
-  "about": "Single list of workbench ports and profile names that QA runs must never bind, write to or reuse. Read by tests/workbench/qa-isolation.cjs; shaped so the launcher and the O4 registry can read the same file later.",
+  "schema": "dt-workbench-defaults-v1",
+  "about": "Single registry of workbench ports and profile names that QA runs must never bind, write to or reuse. Read by tests/workbench/qa-isolation.cjs; this is the path O4 uses as the one registry for the customer port 8788, preview defaults and launcher-reserved profile prefixes.",
   "protected_ports": {
     "8788": "ordinary customer workspace; QA may only open it read-only"
   },

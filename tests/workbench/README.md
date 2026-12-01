@@ -12,7 +12,7 @@
 ## 退出码与保留清单
 
 - 退出码 `2`：在写入任何文件之前就被拒绝，标准错误打印 `REFUSED <code>: ...`。常见 code：`port_reserved`（端口在保留清单里）、`launcher_profile`（启动器或客户 profile）、`profile_prefix`（名字不符合 QA 前缀）、`profile_reused`（profile 已存在）、`external_target`（还传了旧的外部 URL）、`runtime_missing`（缺少项目自带 Python 或服务文件）。
-- 保留端口和保留 profile 前缀只维护在 `tools/dt-client-poster-mvp/workbench-reserved.json`，脚本直接读这个文件；要改保留范围只改它，不要改脚本里的常量。
+- 保留端口和保留 profile 前缀只维护在 `tools/dt-client-poster-mvp/workbench-defaults.json`（O4 将以同一路径作为唯一注册表），脚本直接读这个文件；要改保留范围只改它，不要改脚本里的常量。
 
 ## 自检
 
