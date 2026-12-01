@@ -14,7 +14,7 @@ const path = require("node:path");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
 const TARGET = path.join(__dirname, "verify-workbench.cjs");
-const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-reserved.json");
+const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-defaults.json");
 const CUSTOMER_PORT = 8788; // Case (a): the ordinary customer workspace stays read-only for QA.
 
 let cases = 0;

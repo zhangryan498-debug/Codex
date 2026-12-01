@@ -11,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const PROJECT = path.resolve(__dirname, "..", "..");
-const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-reserved.json");
+const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workbench-defaults.json");
 const SERVER_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "server.py");
 const ENGINE_PATH = path.join(PROJECT, "tools", "psd-engine", "engine.cjs");
 const caseless = process.platform === "win32";
@@ -46,7 +46,7 @@ function loadRegistry(file = REGISTRY_PATH) {
   const ports = raw.reserved_ports;
   const prefixes = raw.reserved_profile_prefixes;
   const qa = raw.qa_profile_prefix;
-  const valid = raw.schema === "dt-workbench-reserved-v1" &&
+  const valid = raw.schema === "dt-workbench-defaults-v1" &&
     Array.isArray(ports) && ports.every(port => Number.isInteger(port) && port > 0 && port <= 65535) &&
     ports.includes(8788) && Object.keys(raw.protected_ports || {}).every(port => ports.includes(Number(port))) &&
     Array.isArray(prefixes) && prefixes.length && prefixes.every(item => typeof item === "string" && item) &&
