@@ -85,9 +85,13 @@ def drive(combined, failure=None, model_id="demo-selected-in-settings", *, expec
 
 drive(False, model_id="qwen3.7-plus")
 drive(True, model_id="settings-approved-test-model")
-drive(False, "wrong_version", expected_denial="tool_result_binding")
-drive(True, "local_failed", expected_denial="local_tool_rejected")
-drive(True, "missing_receipt", expected_denial="model_did_not_acknowledge_tools")
+denial_cases = {
+    "wrong_version": (False, "tool_result_binding"),
+    "local_failed": (True, "local_tool_rejected"),
+    "missing_receipt": (True, "model_did_not_acknowledge_tools"),
+}
+for failure, (combined, expected_denial) in denial_cases.items():
+    drive(combined, failure, expected_denial=expected_denial)
 
 model = DemoCustomerModel(base, "settings-approved-test-model")
 tools = runtime.make_tools(base["task_id"])
