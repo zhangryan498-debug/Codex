@@ -26,7 +26,7 @@
     version_unsupported: "版本不受支持：已安装的版本尚未通过兼容验证。请换用已支持的版本后重新检测。",
     not_logged_in: "未登录：请在单独的终端窗口中登录订阅账号，然后重新检测。",
     wrong_auth_method: "登录方式不符：当前不是订阅账号登录。请在单独的终端窗口中改用订阅账号登录后重新检测。",
-    login_unknown: "登录状态未确认：暂时无法确认是否为订阅账号登录。提交前会先说明这一点，由你决定是否继续。",
+    login_unknown: "登录状态未确认：暂时无法确认是否为订阅账号登录。请在单独的终端窗口中检查登录方式，然后点击“重新检测”。",
     session_confirmed: "已确认订阅登录，可用于文案任务。",
     busy: "忙碌中：该命令行工具正在处理另一项任务，请稍后再试。",
     offline: "无法连接：请检查网络后点击“重新检测”。",
@@ -39,7 +39,7 @@
 
   var notices = Object.freeze({
     submission_may_have_started: "请求可能已经发给服务方。即使已经停止，服务方仍可能计入本次用量。",
-    login_unknown_uncertainty: "暂时无法确认当前是否为订阅账号登录。提交后，服务方可能按实际登录方式计入额度或费用。请确认后再提交。"
+    login_unknown_uncertainty: "本次任务只会通过订阅账号运行，但提交前未能确认登录状态和订阅额度。提交后可能消耗本次订阅用量。请确认后再提交。"
   });
 
   var own = Object.prototype.hasOwnProperty;

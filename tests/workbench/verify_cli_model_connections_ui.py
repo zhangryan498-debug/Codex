@@ -178,6 +178,17 @@ def main():
             check(f"{label}.{k} carries no path/@/.exe", isinstance(v, str) and not (DRIVE_PATH.search(v) or HOME_PATH.search(v) or "@" in v or ".exe" in v.lower()))
     check("codes.json has exactly the four sets", sorted(codes) == sorted(["outcomes", "probeStates", "requestErrors", "notices"]))
 
+    # 1b. login_unknown contract (Round-1 remediation): the generic label stays neutral;
+    # the confirmation notice belongs to the subscription-only forcible path and speaks of quota, never fees.
+    label = s["probeStates"].get("login_unknown", "")
+    for phrase in ("决定是否继续", "是否继续", "提交前", "继续提交"):
+        check(f"probeStates.login_unknown offers no continuation ({phrase})", phrase not in label)
+    notice = s["notices"].get("login_unknown_uncertainty", "")
+    check("notices.login_unknown_uncertainty names subscription quota",
+          "订阅" in notice and ("额度" in notice or "用量" in notice))
+    for phrase in ("费用", "扣费", "计费", "按实际登录方式"):
+        check(f"notices.login_unknown_uncertainty has no fee wording ({phrase})", phrase not in notice)
+
     # 2. outcomeText / storedReasonText cases.
     o, f = s["outcomes"], s["outcomes"]["failed"]
     expected_outcome = [o["timeout"], o["cli_language_only"], f, f, f]
