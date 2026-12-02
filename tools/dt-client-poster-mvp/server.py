@@ -3694,6 +3694,9 @@ class Handler(BaseHTTPRequestHandler):
                     result = self.app.provider_tasks.start(ident, data, interactive=True)
                 elif action == "poll":
                     result = self.app.provider_tasks.poll(ident, operation, data)
+                elif action == "stop":
+                    self.as_json(self.app.provider_tasks.stop(ident, operation, data), 200)
+                    return
                 else:
                     raise APIError(405, "method_not_allowed", "请在工作台取回本机产物。")
             except WorkspaceError as error:
