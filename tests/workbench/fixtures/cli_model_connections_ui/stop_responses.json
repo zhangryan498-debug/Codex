@@ -1,0 +1,67 @@
+{
+    "_status":  "frontend-proposed; Backend Lead/Role 1 agreement required before F1 integration",
+    "_shape_source":  "provider_task_routes.py public() and server.py error envelope at b35d1a0",
+    "request_body":  {
+                         "approved":  true
+                     },
+    "already_terminal_cli_language":  {
+                                          "http_status":  200,
+                                          "record_before":  {
+                                                                "id":  "op-fixture-cli-0001",
+                                                                "purpose":  "language",
+                                                                "state":  "failed",
+                                                                "account_id":  "fixture-cli-account-a",
+                                                                "model_id":  "fixture-language-model",
+                                                                "task_version":  1,
+                                                                "revision":  "fixture-revision-1",
+                                                                "job_id":  null,
+                                                                "error":  "cli_cancelled",
+                                                                "fixture":  true
+                                                            },
+                                          "response":  {
+                                                           "id":  "op-fixture-cli-0001",
+                                                           "purpose":  "language",
+                                                           "state":  "failed",
+                                                           "account_id":  "fixture-cli-account-a",
+                                                           "model_id":  "fixture-language-model",
+                                                           "task_version":  1,
+                                                           "revision":  "fixture-revision-1",
+                                                           "job_id":  null,
+                                                           "error":  "cli_cancelled",
+                                                           "fixture":  true
+                                                       }
+                                      },
+    "non_cli_language_operation":  {
+                                       "http_status":  409,
+                                       "record_before":  {
+                                                             "id":  "op-fixture-video-0001",
+                                                             "purpose":  "video",
+                                                             "state":  "pending",
+                                                             "account_id":  "fixture-api-account-b",
+                                                             "model_id":  "fixture-video-model",
+                                                             "task_version":  1,
+                                                             "revision":  "fixture-revision-1",
+                                                             "job_id":  "fixture-job-0001",
+                                                             "error":  null,
+                                                             "fixture":  true
+                                                         },
+                                       "response":  {
+                                                        "error":  {
+                                                                      "code":  "not_cli_language_operation",
+                                                                      "message":  "只有本地命令行订阅的文案任务可以在这里停止，该任务记录保持不变。"
+                                                                  }
+                                                    },
+                                       "record_after":  {
+                                                            "id":  "op-fixture-video-0001",
+                                                            "purpose":  "video",
+                                                            "state":  "pending",
+                                                            "account_id":  "fixture-api-account-b",
+                                                            "model_id":  "fixture-video-model",
+                                                            "task_version":  1,
+                                                            "revision":  "fixture-revision-1",
+                                                            "job_id":  "fixture-job-0001",
+                                                            "error":  null,
+                                                            "fixture":  true
+                                                        }
+                                   }
+}
