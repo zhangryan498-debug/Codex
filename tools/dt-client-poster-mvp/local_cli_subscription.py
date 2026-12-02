@@ -2,6 +2,7 @@
 from contextlib import ExitStack, contextmanager
 from ctypes import Structure, byref, c_size_t, c_ulonglong, sizeof, wintypes
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
@@ -67,6 +68,8 @@ class _TaskControls:
 
 # Populate exact method/version recipes only after isolated compatibility review.
 _PROVEN_VERSIONS = MappingProxyType({})
+# Register status adapters only after proving non-mutating, bounded discovery for that version.
+_STATUS_PROBES = MappingProxyType({})
 
 
 def recovery_message(code):
@@ -203,6 +206,11 @@ class ProbeResult:
     state: str
 
 
+class _StatusUnavailable(Enum):
+    BUSY = "busy"
+    OFFLINE = "offline"
+
+
 def isolated_environment(home):
     if not _local_absolute(Path(home)):
         raise CLIError("failed")
@@ -254,6 +262,24 @@ def _installation_identity(method, argv):
     return tuple(identity)
 
 
+def _probe_session(method, version, argv, identity, private_dir):
+    probe = _STATUS_PROBES.get((method, version))
+    if probe is None:
+        return "login_unknown"
+    try:
+        with _private_launch(private_dir) as (cwd, env):
+            if _installation_identity(method, argv) != identity:
+                return "error"
+            evidence = probe(argv, cwd=cwd, env=env, timeout=STATUS_TIMEOUT)
+            if _installation_identity(method, argv) != identity:
+                return "error"
+    except (OSError, CLIError):
+        return "error"
+    if isinstance(evidence, _StatusUnavailable):
+        return evidence.value
+    return parse_status(method, evidence)
+
+
 class ProbeCache:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
@@ -281,17 +307,20 @@ class ProbeCache:
             except OSError:
                 return ProbeResult(True, None, "error")
             generation = self._generation.get(scope, 0)
-            identity = identity, generation, session_generation
+            cache_key = identity, generation, session_generation
             entry = self._entries.get(scope)
-            if (entry and entry[0] == identity and self._clock() < entry[1]
+            if (entry and entry[0] == cache_key and self._clock() < entry[1]
                     and (not refresh or entry is not previous)):
                 return entry[2]
             self._pending.add(scope)
         try:
             result = probe_installation(method, argv, private_dir)
+            if result.state == "login_unknown":
+                state = _probe_session(method, result.version, argv, identity, private_dir)
+                result = ProbeResult(True, result.version, state)
             with self._changed:
                 if generation == self._generation.get(scope, 0):
-                    self._entries[scope] = (identity, self._clock() + PROBE_TTL, result)
+                    self._entries[scope] = (cache_key, self._clock() + PROBE_TTL, result)
             return result
         finally:
             with self._changed:
