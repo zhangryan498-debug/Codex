@@ -1,4 +1,4 @@
-# A1 task checks · 8788 on F1b · Slice 1 (rendered read-only A1.1 re-check) · round 2
+# A1 task checks · 8788 on F1b · Slice 1 (rendered read-only A1.1 re-check) · round 3
 
 - Owner: Frontend Lead. First review: Framework Builder & Reviewer (Role 2).
 - Target: `http://127.0.0.1:8788/`, listener pid 36084 (python.exe, parent 33956 venv shim), `--profile ...\.local\customer-profiles\bava-tokenplan-new-customer-redesign --foreground-token-plan --customer-model-workspace`.
@@ -12,10 +12,10 @@
 | # | Check | Verdict | Evidence | Command / browser step |
 |---|---|---|---|---|
 | (a) | Sample-load buttons absent or blocked in customer mode | **PASS** | `browser-eval-raw.json` (`views.*.sampleActions`, `views.岗位工具.roleExample`, `session_fixtures`), `screen-05-role-tools.png` | Eval round 2 (2026-12-02T15:25:15Z): clicked each of the 7 nav buttons, waited 800 ms, then counted `.sample-actions` and read `#role-example` state. `session.fixtures` came from `fetch('/api/session')` in the same eval |
-| (b) | Preview/test wording removed except allowed functional phrases | **PASS** (5 visible hits on 3 views, each ruled below) | `browser-eval-raw.json` (7 view keys), `screen-05-role-tools.png`, `screen-06-model-connection.png`, `browser-eval-results.json` (round 1, three named strings) | Same eval. For keywords 预览 测试 演示 样例 示例 本机替身 it collected every visible text node, every visible `placeholder/title/aria-label/value/alt` attribute, input values and the options of visible selects |
+| (b) | Preview/test wording removed except allowed functional phrases | **PASS** (8 text or attribute matches across 3 views, each ruled below) | `browser-eval-raw.json` (7 view keys), `screen-05-role-tools.png`, `screen-06-model-connection.png`, `browser-eval-results.json` (round 1, three named strings) | Same eval. For keywords 预览 测试 演示 样例 示例 本机替身 it collected every visible text node, every visible `placeholder/title/aria-label/value/alt` attribute, input values and the options of visible selects |
 | (c) | Favicon 204 with 0 bytes | **PASS** | `browser-eval-results.json` (`favicon`) | `fetch('/favicon.ico')` in the page: status 204, no content-type, 0 bytes, no `<link rel=icon>` |
 | (d) | `/api/session` customer on, preview off, right profile | **PASS** | `browser-eval-results.json` (`session`), `browser-eval-raw.json` (`session_fixtures`) | `fetch('/api/session')`: 200, profile `bava-tokenplan-new-customer-redesign`, `model_workspace_customer=true`, `model_workspace_preview=false`, `poster_agent_fixture`, `model_workspace_protocol_fixture` and `model_workspace_catalog_fixture` all false, `fixtures = {}` (empty, nothing true), settings mode `demo`, model `offline-demo`, has_key false |
-| (e) | No writes to the profile folder | **PASS** | Round 1: `profile-before.csv`, `profile-after.csv`, `profile-diff.txt`. Round 2: `profile-before-r2.csv`, `profile-after-r2.csv`, `profile-diff-r2.txt` | Recursive `Get-ChildItem -Force` + `Get-FileHash SHA256` before and after each browser session, then `Compare-Object` on Path, Length, LastWriteTimeUtc and SHA256. Both diffs are empty. `.app.lock` can't be hashed (held open by pid 36084), but its size and time are unchanged |
+| (e) | No writes to the profile folder | **PASS** | Round 1: `profile-before.csv`, `profile-after.csv`, `profile-diff.txt`. Round 2: `profile-before-r2.csv`, `profile-after-r2.csv`, `profile-diff-r2.txt` | Recursive `Get-ChildItem -Force` + `Get-FileHash SHA256` before and after each browser session, then `Compare-Object` on Path, Length, LastWriteTimeUtc and SHA256. **Round 1:** one literal difference, in the `.app.lock` row's SHA256 field. `profile-before.csv` has `"\.app.lock","False","1","2026-11-26T16:29:51.2239321Z",` (blank) and `profile-after.csv` has `"\.app.lock","False","1","2026-11-26T16:29:51.2239321Z","LOCKED"`. Both mean the hash was unavailable because pid 36084 holds the file open. Length (1) and LastWriteTimeUtc (2026-11-26T16:29:51.2239321Z) are identical, and the other 4 rows are identical on all four columns. **Round 2:** `profile-before-r2.csv` and `profile-after-r2.csv` are byte-identical, both SHA-256 `ADA78A0737172738076394433B89D7EA5E51821B42115E3B89CA12CEF628D95D` |
 
 ## (a) detail: `#role-example` 「填入示例」 on 岗位工具
 
@@ -28,7 +28,9 @@
 - Ruling: this is an input helper that fills the form and can be undone. It is not a sample-load control under F2, because F2 is about server-side simulated fixtures from `session.fixtures`. **PASS.**
 - Not verified on 8788: the wording of the text the click would insert (no click was made). The F1b test checks it (`tests/workbench/verify-customer-mode-surfaces.cjs:10–11`: "…and the text 填入示例 inserts"; `:596`).
 
-## (b) detail: visible hits per view (from `browser-eval-raw.json`)
+## (b) detail: visible matches per view (from `browser-eval-raw.json`)
+
+Count: **8 text or attribute matches across 3 views**. 商品任务 has 1 「结果预览」 aria-label. 岗位工具 has 1 「填入示例」 button label. 模型连接 has 2 account headings and 4 aria-labels derived from the account labels. That gives 1 + 1 + 2 + 4 = 8, and the other 4 views have 0.
 
 | View | Hit | Where | Ruling |
 |---|---|---|---|
