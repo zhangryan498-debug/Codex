@@ -1,5 +1,6 @@
 """Analyze explicitly synthetic competitor review samples using the D&T keyword engine."""
 
+from customer_wording import say
 from datetime import date, datetime, timezone
 from hashlib import sha256
 from html import escape
@@ -348,7 +349,7 @@ def _display(value):
 def _report(result):
     site = result["site"]
     lines = [
-        f"# 竞品评价样本比较 · {site} · 合成测试",
+        f"# 竞品评价样本比较 · {site}{say(' · 合成测试')}",
         "",
         result["comparison"]["recommendation"],
         COMPARISON_BOUNDARY,

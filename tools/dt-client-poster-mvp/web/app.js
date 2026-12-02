@@ -18,7 +18,8 @@ const longDetailTool = {
   id: "long-product-detail",
   label: "商品长商详",
   description: "按站点和模块提交已有文案、证据编号及配图，生成长页、切片和分层源档。",
-  execution_scope: "本机合成测试。菲律宾文案使用英文，价格使用 PHP。"
+  execution_scope: "本机合成测试。菲律宾文案使用英文，价格使用 PHP。",
+  customer_execution_scope: "仅支持本机离线合成任务。菲律宾文案使用英文，价格使用 PHP。"
 };
 const mainImageSlotLabels = {
   feature: "核心卖点", advantage: "产品优势", benefit: "使用收益", proof: "证据展示", scene: "使用场景"
@@ -728,7 +729,9 @@ function updateRoleControls() {
   el("role-description").textContent = tool?.description ||
     (tool ? "" : context.session ? "此站点暂未开放岗位工具。" : "正在读取可用工具。");
   const scope = el("role-scope");
-  scope.textContent = typeof tool?.execution_scope === "string" ? tool.execution_scope : "";
+  const scopeText = customerModelWorkspace() && typeof tool?.customer_execution_scope === "string"
+    ? tool.customer_execution_scope : tool?.execution_scope;
+  scope.textContent = typeof scopeText === "string" ? scopeText : "";
   scope.hidden = !scope.textContent;
   el("role-example").hidden = !roleExample(tool);
   el("role-example").disabled = busy;

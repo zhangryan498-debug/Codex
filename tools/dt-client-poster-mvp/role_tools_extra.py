@@ -1,5 +1,6 @@
 """Local adapters for D&T role contracts, without running the jobs they describe."""
 
+from customer_wording import say
 from importlib import import_module
 import json
 from pathlib import Path
@@ -106,7 +107,7 @@ def public_tools():
         {
             "id": "live-brand-evidence", "role_suffix": "live-ops", "sites": ["CN", "PH"],
             "label": "直播品牌线索证据检查",
-            "description": "按 D&T 内部测试口径检查模拟的画面与口播线索。证据不足或存在独立风险时保留提醒，提交人工复核。",
+            "description": say("按 D&T 内部测试口径检查模拟的画面与口播线索。证据不足或存在独立风险时保留提醒，提交人工复核。"),
             "input_example": _live_example("CN"),
             "input_examples": {site: _live_example(site) for site in ROUTES},
         },

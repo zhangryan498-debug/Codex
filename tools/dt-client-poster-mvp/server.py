@@ -47,6 +47,7 @@ import mall_agent_worker
 from profile_paths import resolve_profile, verify_profile_path
 from transcription_job import LANGUAGES, MAX_UPLOAD_BYTES, MediaError, run_transcription, validate_upload
 from role_tools import RoleToolError, public_tools, run_role_tool
+import customer_wording
 import long_detail
 import main_images
 import role_tools_extra
@@ -370,6 +371,8 @@ class Workbench:
                                 if customer_model_workspace else None)
         self.ordinary_visual_chain = self.customer_models is not None
         self.customer_page = customer_page() if self.customer_models is not None else None
+        # Same switch as the page: app-authored wording is chosen once, before the role tools are listed.
+        customer_wording.use(self.customer_models is not None)
         if self.customer_models and (self.model_workspace or not self.fresh_foreground):
             raise ValueError("Customer models require the separate native foreground route.")
         self.project = project

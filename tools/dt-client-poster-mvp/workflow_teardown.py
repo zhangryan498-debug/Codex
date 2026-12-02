@@ -1,4 +1,5 @@
 """Make a traceable first-pass short-video teardown from one authorized local MP4."""
+from customer_wording import say
 from datetime import datetime, timezone
 from hashlib import file_digest
 from importlib.util import module_from_spec, spec_from_file_location
@@ -182,7 +183,7 @@ def _report(result):
         f"# {SITES[result['site']][0]}短视频拆解证据",
         "", f"素材 SHA-256：{result['source_sha256']}。"
         f"时长 {result['duration_seconds']:.3f}s，采样帧 {result['frame_count']} 张。",
-        f"素材性质：{'合成测试素材' if result['synthetic_material'] else '用户提供素材'}。"
+        f"素材性质：{say('合成测试素材') if result['synthetic_material'] else '用户提供素材'}。"
         f"原语音状态：{result['audio']['review_message']}",
         "", "## 一、前 3 秒钩子",
         f"对应画面 {hook_frames}。回原片核对第一处主张、动作及听感，机制和台词待复核。",

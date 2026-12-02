@@ -1,4 +1,5 @@
 """Receive one pinned competitor channel report as offline ad research."""
+from customer_wording import say
 from hashlib import sha256
 import json
 import re
@@ -22,9 +23,9 @@ class WorkflowError(ValueError):
 def bind(site, source, fetch):
     check(source, "site scope job_id receiver owner target alignment_task_id source_result_sha256", "竞品分路情报收件")
     if site not in ROUTES or (source["site"], source["scope"], source["receiver"]) != (site, SYNTHETIC, RECEIVERS[site]):
-        raise WorkflowError("请选择与原情报同站的投放测试岗位及合成范围。")
+        raise WorkflowError(say("请选择与原情报同站的投放测试岗位及合成范围。"))
     identify(source["job_id"], "任务标识")
-    identify(source["owner"], "收件测试身份")
+    identify(source["owner"], say("收件测试身份"))
     check(source["target"], IDENTITY, "同口径来源范围")
     task_id(source["alignment_task_id"], "竞品分析任务号")
     digest = source["source_result_sha256"]

@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root.parents[1] / "tools" / "dt-client-poster-mvp"))
@@ -19,7 +18,7 @@ sections = {"fit":"用于平整桌面","quality":"竹制托盘","spec":"26 厘�
 checks = []
 
 
-def drive(combined, failure=None, model_id="demo-selected-in-settings"):
+def drive(combined, failure=None, model_id="demo-selected-in-settings", *, expected_denial=None):
     boot = {**base, "detail_facts": sections} if combined else base
     request = DemoCustomerModel(boot, model_id)
     order = [SELL, LAYOUT, DETAIL, SHOP] if combined else [SELL, LAYOUT, SHOP]
@@ -69,32 +68,30 @@ def drive(combined, failure=None, model_id="demo-selected-in-settings"):
         restored_results.append(result)
         return {"event":"tool_result","session_id":base["session_id"],"call_id":action["call_id"],"result":result}
 
-    with patch.object(runtime, "emit", emit), patch.object(runtime, "read_line", read_line):
-        try:
-            runtime.exchange(boot, request, simulated=True)
-        except Denied as e:
-            expected = {
-                "wrong_version": "tool_result_binding",
-                "local_failed": "local_tool_rejected",
-                "missing_receipt": "model_did_not_acknowledge_tools",
-            }.get(failure)
-            assert str(e) == expected, str(e)
-            assert not any(event == "completed" for event,_ in history)
-            checks.append({"profile":"combined" if combined else "poster_only", "case":failure, "blocked_as":str(e)})
-        else:
-            assert failure is None and history[-1][0] == "completed"
-            assert history[0][1]["simulated"] is True and history[0][1]["model"] == model_id
-            assert len({item["call_id"] for item in tool_calls}) == len(order)
-            assert [row["call_id"] for row in history[-1][1]["result_refs"]] == [item["call_id"] for item in tool_calls]
-            checks.append({"profile":"combined" if combined else "poster_only","status":"completed",
-                           "tools":order, "turns":history[-1][1]["turns"], "any_selected_model_label_preserved":True})
+    try:
+        runtime.exchange(boot, request, simulated=True, send_event=emit, receive_result=read_line)
+    except Denied as e:
+        assert str(e) == expected_denial, str(e)
+        assert not any(event == "completed" for event,_ in history)
+        checks.append({"profile":"combined" if combined else "poster_only", "case":failure, "blocked_as":str(e)})
+    else:
+        assert failure is None and history[-1][0] == "completed"
+        assert history[0][1]["simulated"] is True and history[0][1]["model"] == model_id
+        assert len({item["call_id"] for item in tool_calls}) == len(order)
+        assert [row["call_id"] for row in history[-1][1]["result_refs"]] == [item["call_id"] for item in tool_calls]
+        checks.append({"profile":"combined" if combined else "poster_only","status":"completed",
+                       "tools":order, "turns":history[-1][1]["turns"], "any_selected_model_label_preserved":True})
 
 
 drive(False, model_id="qwen3.7-plus")
 drive(True, model_id="settings-approved-test-model")
-drive(False, "wrong_version")
-drive(True, "local_failed")
-drive(True, "missing_receipt")
+denial_cases = {
+    "wrong_version": (False, "tool_result_binding"),
+    "local_failed": (True, "local_tool_rejected"),
+    "missing_receipt": (True, "model_did_not_acknowledge_tools"),
+}
+for failure, (combined, expected_denial) in denial_cases.items():
+    drive(combined, failure, expected_denial=expected_denial)
 
 model = DemoCustomerModel(base, "settings-approved-test-model")
 tools = runtime.make_tools(base["task_id"])
