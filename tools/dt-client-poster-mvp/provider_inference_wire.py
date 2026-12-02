@@ -15,7 +15,9 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 PROVIDER_METHOD = ("bailian", "workspace-payg")
 TOKEN_PLAN_METHOD = ("bailian", "personal-token-plan")
 TOKEN_PLAN_ORIGIN = "https://token-plan.cn-beijing.maas.aliyuncs.com"
-TOKEN_PLAN_TEXT_MODELS = frozenset({"qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus"})
+TOKEN_PLAN_MEDIA_UNSUPPORTED = "token_plan_media_unsupported"
+TOKEN_PLAN_MEDIA_REASON = "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。"
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
 WORKSPACE_ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOST_SUFFIX = ".cn-beijing.maas.aliyuncs.com"
@@ -55,7 +57,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def supports_route(provider, method, purpose, model_id):
     if (provider, method) == TOKEN_PLAN_METHOD:
-        return purpose == "language" and isinstance(model_id, str) and model_id in TOKEN_PLAN_TEXT_MODELS
+        return (purpose == "language" and isinstance(model_id, str)
+                and bool(MODEL_ID.fullmatch(model_id)) and "://" not in model_id)
     return ((provider, method) == PROVIDER_METHOD and isinstance(purpose, str)
             and model_id in ROUTES.get(purpose, ()))
 
@@ -249,12 +252,14 @@ def dispatch_inference(provider, method, workspace_id, key, operation, model_id,
     if operation not in ("language", "image", "video_submit", "video_status"):
         raise InferenceWireError("unsupported_route")
     purpose = "video" if operation.startswith("video_") else operation
+    if (provider, method) == TOKEN_PLAN_METHOD and purpose != "language":
+        raise InferenceWireError(TOKEN_PLAN_MEDIA_UNSUPPORTED)
     if not supports_route(provider, method, purpose, model_id):
         raise InferenceWireError("unsupported_route")
     if not isinstance(payload, dict):
         raise InferenceWireError("invalid_payload")
     origin = _origin(provider, method, workspace_id, key, fixture)
-    if key and key in json.dumps(payload, ensure_ascii=False):
+    if key and (key in model_id or key in json.dumps(payload, ensure_ascii=False)):
         raise InferenceWireError("protected_input")
     opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
 

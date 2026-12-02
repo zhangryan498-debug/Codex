@@ -147,8 +147,8 @@
                   <p class="muted">三种用途可以来自不同账户。选项保存在本机，只有任务需要时才检查对应模型。</p>
                   <div class="ws-assignments">
                     <div class="field"><label for="mc-v2-assign-language">语言与工具调用</label><select id="mc-v2-assign-language"></select><small id="mc-v2-note-language">支持的语言模型可生成待审卖点文案。</small></div>
-                    <div class="field"><label for="mc-v2-assign-image">图片生成</label><select id="mc-v2-assign-image"></select><small id="mc-v2-note-image">只有生成新图片时需要。</small></div>
-                    <div class="field"><label for="mc-v2-assign-video">视频生成</label><select id="mc-v2-assign-video"></select><small id="mc-v2-note-video">只有生成新镜头时需要。</small></div>
+                    <div class="field"><label for="mc-v2-assign-image">图片生成</label><select id="mc-v2-assign-image" aria-describedby="mc-v2-note-image mc-v2-support-image"></select><small id="mc-v2-note-image">只有生成新图片时需要。</small><p id="mc-v2-support-image" class="notice" role="status" hidden></p><button type="button" class="button outline" id="mc-v2-add-channel-image" hidden>添加图片/视频渠道</button></div>
+                    <div class="field"><label for="mc-v2-assign-video">视频生成</label><select id="mc-v2-assign-video" aria-describedby="mc-v2-note-video mc-v2-support-video"></select><small id="mc-v2-note-video">只有生成新镜头时需要。</small><p id="mc-v2-support-video" class="notice" role="status" hidden></p><button type="button" class="button outline" id="mc-v2-add-channel-video" hidden>添加图片/视频渠道</button></div>
                   </div>
                   <p id="mc-v2-assign-status" class="notice" role="status" hidden></p>
                 </section>

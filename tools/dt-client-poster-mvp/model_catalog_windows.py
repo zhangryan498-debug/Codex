@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 from provider_inference_ipc import worker_operation
-from provider_inference_wire import RESERVED_PLAN_WORKSPACES, TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN, TOKEN_PLAN_TEXT_MODELS
+from provider_inference_wire import MODEL_ID, RESERVED_PLAN_WORKSPACES, TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 
@@ -26,13 +26,27 @@ OPENAI_MODELS = "https://api.openai.com/v1/models"
 BAILIAN_SUFFIX = ".cn-beijing.maas.aliyuncs.com"
 BAILIAN_PATH = "/api/v1/models"
 WORKSPACE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]|[a-z0-9]")
-MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}")
 CREDENTIAL = re.compile(r"[A-Za-z0-9_.~+/=-]{8,512}")
 ANTHROPIC_VERSION = "2023-06-01"
 CUSTOM_PATH = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)*")
 SUBSCRIPTION_ENDPOINT = re.compile(r"(?:token[-_.]?plan|coding[-_.]?plan|claude[-_.]?code|(?:^|[./-])coding(?:[./-]|$))")
 NAT64_PREFIXES = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 BAILIAN_CAPABILITIES = {"TG": "language", "VU": "vision", "IG": "image", "VG": "video"}
+COMPATIBLE_CAPABILITIES = {
+    **{key.lower(): value for key, value in BAILIAN_CAPABILITIES.items()},
+    "language": "language", "text": "language", "chat": "language", "text-generation": "language",
+    "vision": "vision", "tools": "tools", "function-calling": "tools",
+    "image": "image", "image-generation": "image",
+    "video": "video", "video-generation": "video",
+}
+NON_CHAT_TYPES = {
+    "embedding", "embeddings", "text-embedding", "rerank", "reranker", "reranking",
+    "audio", "audio-only", "audio-generation", "audio-transcription", "speech", "speech-recognition",
+    "speech-to-text", "text-to-speech", "transcription", "asr", "tts",
+}
+VIDEO_ID = re.compile(r"(?:^|[/:._-])(?:video|[tior]2v)(?=$|[/:._-])")
+IMAGE_ID = re.compile(r"(?:^|[/:._-])(?:image|[ti]2i|wanx[0-9]*|flux[0-9]*|sdxl)(?=$|[/:._-])")
+NON_CHAT_ID = re.compile(r"(?:^|[/:._-])(?:embed(?:dings?)?|rerank(?:er)?|audio|tts|asr|speech|realtime)(?=$|[/:._-])")
 MAX_IPC_INPUT = 32768
 MAX_HTTP_RESPONSE = 2 * 1024 * 1024
 MAX_ROWS = 600
@@ -403,6 +417,18 @@ def anthropic_rows(endpoint, key, deadline, *, custom):
     raise CatalogError("query_limit")
 
 
+def infer_token_plan_purpose(model_id):
+    # The compatible catalogue can return only an ID. Check known media and non-chat IDs first.
+    name = model_id.lower()
+    if NON_CHAT_ID.search(name):
+        return None
+    if VIDEO_ID.search(name):
+        return "video"
+    if IMAGE_ID.search(name):
+        return "image"
+    return "language"
+
+
 def normalize_model(provider, method, row, key):
     if not isinstance(row, dict):
         raise CatalogError("bad_response")
@@ -411,8 +437,17 @@ def normalize_model(provider, method, row, key):
     if not isinstance(name, str) or not MODEL_ID.fullmatch(name) or (key and key in name):
         raise CatalogError("bad_response")
     capabilities = set()
-    if token_plan and name in TOKEN_PLAN_TEXT_MODELS:
-        capabilities.add("language")
+    capability_source = "provider_metadata"
+    if token_plan:
+        raw = row.get("capabilities")
+        labels = [*raw, row.get("type")] if isinstance(raw, list) else [row.get("type")]
+        labels = {label.lower().replace("_", "-") for label in labels if isinstance(label, str)}
+        capabilities.update(COMPATIBLE_CAPABILITIES[label] for label in labels if label in COMPATIBLE_CAPABILITIES)
+        if not labels.intersection(NON_CHAT_TYPES) and not capabilities.intersection(("language", "image", "video")):
+            purpose = infer_token_plan_purpose(name)
+            if purpose:
+                capabilities.add(purpose)
+                capability_source = "catalog_inferred"
     if provider == "bailian" and not token_plan:
         raw = row.get("capabilities", [])
         features = row.get("features", [])
@@ -430,7 +465,7 @@ def normalize_model(provider, method, row, key):
     return {
         "id": name,
         "capabilities": sorted(capabilities),
-        "capability_source": ("official_reference" if token_plan else "provider_metadata") if capabilities else "unknown",
+        "capability_source": capability_source if capabilities else "unknown",
         "permission": "unverified",
     }
 

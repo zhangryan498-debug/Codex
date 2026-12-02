@@ -13,10 +13,13 @@ from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from model_catalog_windows import CatalogError, catalog_endpoint
+from model_catalog_windows import CatalogError, catalog_endpoint, infer_token_plan_purpose
 from model_route_fixture import FixtureRouteError, dispatch_fixture
 from provider_inference_ipc import read_media
-from provider_inference_wire import InferenceWireError, TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN, supports_route
+from provider_inference_wire import (
+    InferenceWireError, MODEL_ID, PROVIDER_METHOD, TOKEN_PLAN_MEDIA_REASON, TOKEN_PLAN_MEDIA_UNSUPPORTED,
+    TOKEN_PLAN_METHOD, TOKEN_PLAN_ORIGIN, supports_route,
+)
 from prototype_models import WorkspaceError
 
 
@@ -83,8 +86,9 @@ def checked_endpoint(provider, mode, workspace, base):
         raise WorkspaceError("invalid_catalog_endpoint", "请核对 HTTPS 基础地址或业务空间编号。") from None
 
 
-def usable_id(value):
-    return isinstance(value, str) and bool(ID.fullmatch(value)) and not KEY_LIKE.search(value) and "://" not in value
+def usable_id(value, *, token_plan=False):
+    pattern = MODEL_ID if token_plan else ID
+    return isinstance(value, str) and bool(pattern.fullmatch(value)) and not KEY_LIKE.search(value) and "://" not in value
 
 
 def fixture_url(value):
@@ -118,6 +122,7 @@ class CatalogueChild:
         self.window_state = "opening" if fixture is None else "closed"
         self.opening_since = monotonic()
         self.catalog_state = "not_requested"
+        self.token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
         self.catalog_source = None
         self.models = []
         self.code = None
@@ -167,7 +172,7 @@ class CatalogueChild:
             elif self.credential == "ready" and self.catalog_state == "loading" and kind in {"listed", "empty"}:
                 source = frame.get("source")
                 self.catalog_source = {"workspace_catalog": "workspace", "fixture": "fixture"}.get(source, "account")
-                self.models = clean_models(frame.get("models"), self.catalog_source)
+                self.models = clean_models(frame.get("models"), self.catalog_source, token_plan=self.token_plan)
                 self.catalog_state = "listed" if self.models else "empty"
             elif kind == "error":
                 code = frame.get("code")
@@ -245,25 +250,31 @@ class CatalogueChild:
                 self.proc.kill()
             with suppress(OSError, subprocess.TimeoutExpired):
                 self.proc.wait(timeout=2)
+        if self.proc.poll() is not None:
+            with suppress(OSError):
+                self.proc.stdout.close()
         with suppress(OSError):
             self.scratch.cleanup()
 
 
-def clean_models(raw, source):
+def clean_models(raw, source, *, token_plan=False):
     result = []
     seen = set()
     if not isinstance(raw, list):
         return result
     for row in raw:
-        if not isinstance(row, dict) or not usable_id(row.get("id")) or row["id"] in seen:
+        if not isinstance(row, dict) or not usable_id(row.get("id"), token_plan=token_plan) or row["id"] in seen:
             continue
         caps = row.get("capabilities")
         caps = sorted({c for c in caps if isinstance(c, str) and c in (*PURPOSES, "vision", "tools")}) if isinstance(caps, list) else []
+        capability_source = row.get("capability_source")
+        if not caps:
+            capability_source = "unknown"
+        elif capability_source not in ("official_reference", "catalog_inferred"):
+            capability_source = "provider_metadata"
         seen.add(row["id"])
         result.append({"id": row["id"], "source": "workspace" if source == "workspace" else "account",
-                       "capabilities": caps, "permission": "unverified",
-                       "capability_source": "official_reference" if caps and row.get("capability_source") == "official_reference" else
-                       "provider_metadata" if caps else "unknown"})
+                       "capabilities": caps, "permission": "unverified", "capability_source": capability_source})
     return result
 
 
@@ -293,12 +304,15 @@ class ProviderModelWorkspace:
 
     def public_account(self, account):
         provider, mode = account["provider"], account["method"]
+        token_plan = (provider, mode) == TOKEN_PLAN_METHOD
         configured = METHODS[provider, mode]
         child = self.children.get(account["id"])
         if child:
             child.refresh()
         models = {m["id"]: m.copy() for m in child.models} if child else {}
         for ident, caps in account["manual"].items():
+            if token_plan and (ident in models or infer_token_plan_purpose(ident) != "language"):
+                continue
             if ident not in models:
                 models[ident] = {"id": ident, "capabilities": [], "source": "manual", "permission": "unverified",
                                  "capability_source": "manual"}
@@ -310,7 +324,17 @@ class ProviderModelWorkspace:
                 endpoint = checked_endpoint(provider, mode, account["workspace_id"], account["base_url"])
             except WorkspaceError as error:
                 endpoint, problem = None, error.code
+        generation_reason = None
+        if token_plan:
+            generation_reason = TOKEN_PLAN_MEDIA_REASON
+        elif (provider, mode) != PROVIDER_METHOD:
+            generation_reason = "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"
         return {**{k: v for k, v in account.items() if k != "manual"}, "models": list(models.values()),
+                "models_by_purpose": {p: [m["id"] for m in models.values()
+                                          if p in m["capabilities"] or p in m.get("manual_purposes", [])]
+                                      for p in PURPOSES},
+                "generation_capabilities": {p: {"supported": generation_reason is None, "reason": generation_reason}
+                                            for p in ("image", "video")},
                 "endpoint": endpoint,
                 "credential": "failed" if problem else child.credential if child else "not_connected",
                 "window_state": child.window_state if child and not problem else "closed",
@@ -330,7 +354,9 @@ class ProviderModelWorkspace:
         token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
         supported = supports_route(account["provider"], account["method"], purpose, pick["model_id"])
         if token_plan:
-            ready = model is not None and supported and account["credential"] == "ready"
+            manual_language = (model and model["source"] == "manual" and "language" in model["manual_purposes"]
+                               and infer_token_plan_purpose(model["id"]) == "language")
+            ready = supported and account["credential"] == "ready" and ("language" in caps or manual_language)
             return {**pick, "provider": account["provider"], "method": account["method"], "label": account["label"],
                     "state": "ready" if ready else "credential_required" if account["credential"] != "ready" else
                     "capability_unverified", "source": model["source"] if model else pick.get("source", "manual"),
@@ -449,13 +475,20 @@ class ProviderModelWorkspace:
             self.save()
             return
         account = self.account(payload["account_id"])
-        if not usable_id(ident):
+        token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
+        if token_plan and purpose != "language":
+            raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
+        if not usable_id(ident, token_plan=token_plan):
             raise WorkspaceError("invalid_model_id", "请填写准确模型 ID，勿填写地址或密钥。")
         rows = self.public_account(account)["models"]
         row = next((m for m in rows if m["id"] == ident), None)
-        if ((account["provider"], account["method"]) == TOKEN_PLAN_METHOD
-                and not supports_route(account["provider"], account["method"], purpose, ident)):
-            raise WorkspaceError("unsupported_route", "北京 Token Plan 在此页仅支持商品任务使用的已适配语言模型。")
+        if token_plan:
+            if row and row["source"] != "manual":
+                is_language = "language" in row["capabilities"]
+            else:
+                is_language = infer_token_plan_purpose(ident) == "language"
+            if not is_language:
+                raise WorkspaceError("model_purpose_unknown", "请选择目录中的语言模型，或手动记录准确的对话模型 ID。")
         if action == "manual":
             options = account["manual"].setdefault(ident, [])
             if purpose not in options:
@@ -471,6 +504,8 @@ class ProviderModelWorkspace:
         with self.lock:
             account = self.account(account_id)
             token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
+            if token_plan and purpose in {"image", "video"}:
+                raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
             if token_plan and (not visual_session or continuation):
                 raise WorkspaceError("token_plan_interactive_only", "请在商品任务中本人确认开始，套餐仅用于本次交互。")
             if not supports_route(account["provider"], account["method"], purpose, model_id):

@@ -1,7 +1,10 @@
 """Exercise the official wire shapes using an in-process loopback test double."""
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from tempfile import TemporaryDirectory
 from threading import Thread
+from time import monotonic, sleep
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -13,8 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'dt-clien
 from model_catalog_windows import CatalogError, prompt_credential, read_setup, validate_credential
 from provider_inference_wire import (
     CHAT_PATH, IMAGE_PATH, TASK_PATH, VIDEO_PATH, InferenceWireError, dispatch_inference,
-    supports_route,
+    TOKEN_PLAN_MEDIA_REASON, TOKEN_PLAN_MEDIA_UNSUPPORTED, supports_route,
 )
+from provider_model_workspace import ProviderModelWorkspace
+from prototype_models import WorkspaceError
 
 
 PNG = bytes.fromhex("89504e470d0a1a0a") + b"synthetic-png-bytes"
@@ -121,6 +126,18 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._record()
+        if self.path == "/compatible-mode/v1/models":
+            if self.server.catalog is None:
+                self._reply(404, {})
+            else:
+                self._reply(200, {"object": "list", "data": self.server.catalog})
+            return
+        if self.path == "/api/v1/models?page_no=1&page_size=20":
+            rows = [{"model": "wan2.6-t2i", "capabilities": ["IG"]},
+                    {"model": "wan2.7-t2v", "capabilities": ["VG"]}]
+            self._reply(200, {"success": True, "output": {
+                "models": rows, "total": len(rows), "page_no": 1, "page_size": 20}})
+            return
         if self.path.startswith(TASK_PATH):
             requested = self.path.removeprefix(TASK_PATH)
             output = dict(task_id=requested, task_status="SUCCEEDED", video_url=self.server.origin + "/synthetic.mp4")
@@ -159,7 +176,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
 class WireTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+        port = int(os.environ.get("DT_WIRE_FIXTURE_PORT", "0"))
+        cls.server = ThreadingHTTPServer(("127.0.0.1", port), FixtureHandler)
         cls.server.origin = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.thread = Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -172,10 +190,177 @@ class WireTests(unittest.TestCase):
 
     def setUp(self):
         self.server.requests = []
+        self.server.catalog = []
 
     def invoke(self, operation, ident, payload, *, method="workspace-payg"):
         return dispatch_inference("bailian", method, "fixture-workspace", None, operation, ident, payload,
                                   fixture=self.server.origin)
+
+    def connect_workspace(self, method="personal-token-plan"):
+        profile = TemporaryDirectory(prefix="dt-workspace-fixture-")
+        self.addCleanup(profile.cleanup)
+        workspace = ProviderModelWorkspace(Path(profile.name), self.server.origin)
+        self.addCleanup(workspace.close)
+        options = {"workspace_id": "fixture-workspace"} if method == "workspace-payg" else {}
+        account = workspace.mutate("open", {"provider": "bailian", "method": method, **options})["accounts"][0]
+
+        self.assertEqual(self.wait_for_account(workspace, "credential", "pending")["credential"], "ready")
+        workspace.mutate("catalog", {"account_id": account["id"]})
+        return workspace, self.wait_for_account(workspace, "catalog_state", "loading")
+
+    def wait_for_account(self, workspace, field, pending):
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            current = workspace.snapshot()["accounts"][0]
+            if current[field] != pending:
+                return current
+            sleep(0.01)
+        self.fail(f"Fixture account did not complete {field}")
+
+    def test_token_plan_catalog_honors_explicit_non_chat_metadata(self):
+        self.server.catalog = [
+            {"id": "opaque-model", "type": "embedding"},
+            {"id": "opaque-signal", "capabilities": ["text_to_speech"]},
+            {"id": "new-provider-chat", "type": "chat"},
+        ]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["models_by_purpose"]["language"], ["new-provider-chat"])
+        pick = {"account_id": account["id"], "model_id": "new-provider-chat", "purpose": "language"}
+        workspace.mutate("assign", pick)
+        child = workspace.operation_child("language", account["id"], pick["model_id"], visual_session=True)
+        result = child.operate("language", pick["model_id"], {
+            "messages": [{"role": "user", "content": "Approved synthetic item facts"}], "tools": [TOOL],
+        })
+        self.assertEqual(result["message"]["tool_calls"], [CALL])
+        self.assertEqual(self.server.requests[-1][3]["model"], pick["model_id"])
+
+    def test_token_plan_excludes_audio_id_in_catalog_and_manual_fallback(self):
+        model_id = "qwen-audio-turbo"
+        self.server.catalog = [{"id": model_id}]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["models_by_purpose"]["language"], [])
+        self.server.catalog = None
+        workspace.mutate("catalog", {"account_id": account["id"]})
+        current = self.wait_for_account(workspace, "catalog_state", "loading")
+        self.assertEqual(current["catalog_state"], "unsupported")
+        selection = {"account_id": account["id"], "model_id": model_id, "purpose": "language"}
+        with self.assertRaises(WorkspaceError) as rejected:
+            workspace.mutate("manual", selection)
+        self.assertEqual(rejected.exception.code, "model_purpose_unknown")
+        # A profile can contain a manual entry saved before the audio filter existed.
+        workspace.account(account["id"])["manual"][model_id] = ["language"]
+        workspace.save()
+        self.assertEqual(workspace.snapshot()["accounts"][0]["models_by_purpose"]["language"], [])
+
+    def test_token_plan_refreshed_catalog_supersedes_saved_manual_purpose(self):
+        self.server.catalog = None
+        workspace, account = self.connect_workspace()
+        selection = {"account_id": account["id"], "model_id": "render-x", "purpose": "language"}
+        workspace.mutate("manual", selection)
+        assigned = workspace.mutate("assign", selection)
+        self.assertEqual(assigned["accounts"][0]["models_by_purpose"]["language"], ["render-x"])
+        self.assertEqual(assigned["assignments"]["language"]["execution"], "token_plan_visual_fixture")
+
+        self.server.catalog = [{"id": "render-x", "capabilities": ["IG"]}]
+        workspace.mutate("catalog", {"account_id": account["id"]})
+        current = self.wait_for_account(workspace, "catalog_state", "loading")
+        self.assertEqual(current["models_by_purpose"], {"language": [], "image": ["render-x"], "video": []})
+        self.assertNotIn("manual_purposes", current["models"][0])
+        self.assertEqual(workspace.snapshot()["assignments"]["language"]["execution"], "not_wired")
+        with self.assertRaises(WorkspaceError) as rejected:
+            workspace.mutate("assign", selection)
+        self.assertEqual(rejected.exception.code, "model_purpose_unknown")
+
+    def test_token_plan_catalog_and_selected_chat_model_reach_worker(self):
+        language = ["qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus",
+                    "deepseek-v3.2", "namespace/new-chat:latest"]
+        self.server.catalog = [
+            *[{"id": ident} for ident in language],
+            {"id": "qwen-image-edit-plus"},
+            {"id": "wan2.6-i2v-flash"},
+            {"id": "render-kit-01", "capabilities": ["IG"]},
+            {"id": "render-kit-02", "type": "video_generation"},
+            {"id": "text-embedding-v4"},
+        ]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["catalog_state"], "listed")
+        self.assertEqual(account["models_by_purpose"], {
+            "language": language, "image": ["qwen-image-edit-plus", "render-kit-01"],
+            "video": ["wan2.6-i2v-flash", "render-kit-02"],
+        })
+        self.assertFalse(account["generation_capabilities"]["image"]["supported"])
+        self.assertFalse(account["generation_capabilities"]["video"]["supported"])
+        models = {model["id"]: model for model in account["models"]}
+        self.assertEqual(models["render-kit-02"]["capability_source"], "provider_metadata")
+        self.assertEqual(models["deepseek-v3.2"]["capability_source"], "catalog_inferred")
+        self.assertEqual(models["text-embedding-v4"]["capabilities"], [])
+        for model_id in ("qwen-image-edit-plus", "text-embedding-v4"):
+            with self.subTest(model_id=model_id), self.assertRaises(WorkspaceError) as rejected:
+                workspace.mutate("manual", {"account_id": account["id"], "model_id": model_id,
+                                            "purpose": "language"})
+            self.assertEqual(rejected.exception.code, "model_purpose_unknown")
+
+        model_id = language[-1]
+        selection = {"account_id": account["id"], "model_id": model_id, "purpose": "language"}
+        assigned = workspace.mutate("assign", selection)["assignments"]["language"]
+        self.assertEqual(assigned["execution"], "token_plan_visual_fixture")
+        with self.assertRaises(WorkspaceError) as rejected:
+            workspace.operation_child("language", account["id"], model_id)
+        self.assertEqual(rejected.exception.code, "token_plan_interactive_only")
+        child = workspace.operation_child("language", account["id"], model_id, visual_session=True)
+        result = child.operate("language", model_id, {
+            "messages": [{"role": "user", "content": "Approved synthetic item facts"}], "tools": [TOOL],
+        })
+        self.assertEqual(result["message"]["tool_calls"], [CALL])
+        self.assertEqual([request[:2] for request in self.server.requests],
+                         [("GET", "/compatible-mode/v1/models"), ("POST", CHAT_PATH)])
+        self.assertEqual(self.server.requests[-1][3]["model"], model_id)
+
+    def test_text_only_token_plan_rejects_media_locally_with_capability_reason(self):
+        self.server.catalog = [{"id": "new-text-model", "capabilities": ["TG"]}]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["models_by_purpose"], {"language": ["new-text-model"], "image": [], "video": []})
+        for purpose, model_id in (("image", "wan2.6-t2i"), ("video", "wan2.7-t2v")):
+            with self.subTest(purpose=purpose):
+                self.assertEqual(account["generation_capabilities"][purpose],
+                                 {"supported": False, "reason": TOKEN_PLAN_MEDIA_REASON})
+                for action in ("assign", "manual"):
+                    with self.assertRaises(WorkspaceError) as rejected:
+                        workspace.mutate(action, {"account_id": account["id"], "model_id": model_id,
+                                                  "purpose": purpose})
+                    self.assertEqual((rejected.exception.code, rejected.exception.message),
+                                     (TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON))
+                with self.assertRaises(WorkspaceError) as rejected:
+                    workspace.operation_child(purpose, account["id"], model_id, continuation=purpose == "video")
+                self.assertEqual((rejected.exception.code, rejected.exception.message),
+                                 (TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON))
+        for operation in ("image", "video_submit", "video_status"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(
+                    InferenceWireError, f"^{TOKEN_PLAN_MEDIA_UNSUPPORTED}$"):
+                dispatch_inference("bailian", "personal-token-plan", None, None, operation,
+                                   "new-text-model", {}, fixture=self.server.origin)
+        self.assertEqual([request[:2] for request in self.server.requests],
+                         [("GET", "/compatible-mode/v1/models")])
+
+    def test_token_plan_manual_language_fallback_when_catalog_is_unsupported(self):
+        self.server.catalog = None
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["catalog_state"], "unsupported")
+        selection = {"account_id": account["id"], "model_id": "new-chat-model", "purpose": "language"}
+        workspace.mutate("manual", selection)
+        selected = workspace.mutate("assign", selection)["assignments"]["language"]
+        self.assertEqual((selected["source"], selected["execution"]), ("manual", "token_plan_visual_fixture"))
+
+    def test_payg_catalog_media_models_remain_selectable(self):
+        workspace, account = self.connect_workspace("workspace-payg")
+        self.assertEqual(account["models_by_purpose"],
+                         {"language": [], "image": ["wan2.6-t2i"], "video": ["wan2.7-t2v"]})
+        for purpose, model_id in (("image", "wan2.6-t2i"), ("video", "wan2.7-t2v")):
+            with self.subTest(purpose=purpose):
+                self.assertEqual(account["generation_capabilities"][purpose], {"supported": True, "reason": None})
+                selected = workspace.mutate("assign", {"account_id": account["id"], "model_id": model_id,
+                                                       "purpose": purpose})["assignments"][purpose]
+                self.assertEqual(selected["execution"], "provider_fixture_ready")
 
     def test_route_identity_and_fixture_never_accepts_key(self):
         self.assertTrue(supports_route("bailian", "workspace-payg", "language", "qwen-plus"))
