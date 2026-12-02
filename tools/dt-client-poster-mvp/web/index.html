@@ -347,11 +347,16 @@
               <p id="planned-status" class="notice" role="status" hidden></p>
             </section>
             <div id="preview-area" class="preview-area">
+              <div id="preview-toggle" class="preview-toggle" role="group" aria-label="预览方式" hidden>
+                <button type="button" class="preview-seg" data-preview-mode="png" aria-pressed="true" aria-controls="poster-preview">成品预览</button>
+                <button type="button" class="preview-seg" data-preview-mode="review" aria-pressed="false" aria-controls="poster-review-preview">编号对照</button>
+              </div>
               <div class="empty" id="preview-empty">
                 <span class="preview-icon image-icon" aria-hidden="true"></span>
                 <p id="preview-empty-text">提交商品信息后在这里查看海报</p>
               </div>
               <img id="poster-preview" alt="" hidden>
+              <img id="poster-review-preview" alt="" hidden>
             </div>
             <div id="output-tools" class="output-tools" hidden>
               <div class="version-picker">

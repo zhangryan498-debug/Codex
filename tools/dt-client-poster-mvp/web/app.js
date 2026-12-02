@@ -1823,8 +1823,32 @@ function renderResult() {
   el("result-usage").hidden = !usage;
   if (preview && img.getAttribute("src") !== preview) img.setAttribute("src", preview);
   if (!preview) img.removeAttribute("src");
-  img.hidden = !preview;
   img.alt = preview ? (task.title || "商品海报") + " v" + version.version : "";
+  // C6-1 (F-11, FA-3): inline 成品预览 | 编号对照 toggle. Shown only when this version has both png and review;
+  // otherwise reset to png. Switching only swaps the two images, so #edit-form / #element-select keep focus and state.
+  // #download-review in #output-tools stays as the keyboard / new-tab path.
+  const reviewImg = el("poster-review-preview");
+  const review = localFile(version?.files?.review);
+  const toggle = el("preview-toggle");
+  const both = Boolean(preview && review);
+  if (!both) context.previewMode = "png";
+  toggle.hidden = !both;
+  if (review && reviewImg.getAttribute("src") !== review) reviewImg.setAttribute("src", review);
+  if (!review) reviewImg.removeAttribute("src");
+  reviewImg.alt = review ? (task?.title || "商品海报") + " v" + version.version + " 编号对照" : "";
+  const applyPreviewMode = () => {
+    const mode = both && context.previewMode === "review" ? "review" : "png";
+    img.hidden = !preview || mode !== "png";
+    reviewImg.hidden = mode !== "review";
+    toggle.querySelectorAll("[data-preview-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.previewMode === mode)));
+  };
+  toggle.onclick = (event) => {
+    const button = event.target.closest("[data-preview-mode]");
+    if (!button) return;
+    context.previewMode = button.dataset.previewMode;
+    applyPreviewMode();
+  };
+  applyPreviewMode();
   el("preview-empty").hidden = Boolean(preview);
   el("preview-empty-text").textContent = task && activeStates.has(task.status) ? "正在生成海报" :
     task && ["failed", "interrupted"].includes(task.status) ? "本次任务没有可预览的成品" : "提交商品信息后在这里查看海报";
