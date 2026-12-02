@@ -49,6 +49,16 @@
   --motion-feedback: 125ms;
   --motion-enter: 145ms;
   --motion-out: cubic-bezier(.2,.75,.25,1);
+  /* Type tokens (C5-2, AD-C3 / F-14 / V-04, proposal a.2). Theme-independent: defined once in the base :root. */
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+  --text-topbar: 1.133rem;
+  --text-display: clamp(20px, 2vw, 24px);
+  --text-h2: 18px;
+  --text-h3: 15px;
+  --text-body: 15px;
+  --text-sm: 13px;
+  --text-xs: 12px;
   /* Legacy names (FA-1): aliases of the canonical tokens per proposal :71-:72; existing var() uses stay unchanged.
      --brand-tint and --focus-ring are canonical tokens themselves (defined above). --danger keeps
      --status-danger-fg: the proposal's --status-danger-ink is not defined in this sheet. */
@@ -74,7 +84,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; }
+body { margin: 0; font-family: var(--font-sans); }
 input, select, textarea, button { font: inherit; }
 button { cursor: pointer; }
 a { color: var(--brand-dark); }
@@ -103,7 +113,7 @@ a[href] { text-decoration: none; }
   color: var(--navy);
   min-height: 72px;
   padding: 0 7px;
-  font-weight: 750;
+  font-weight: 700;
   white-space: nowrap;
 }
 .brand strong { font-size: 27px; letter-spacing: -.10em; }
@@ -165,8 +175,8 @@ a[href] { text-decoration: none; }
 #profile-name { display: block; width: 100%; overflow-wrap: anywhere; padding-left: 26px; }
 main { min-width: 0; }
 .topbar {
-  min-height: 72px;
-  padding: 11px 25px;
+  min-height: 56px;
+  padding: 8px 24px;
   border-bottom: 1px solid var(--line);
   background: var(--color-topbar-bg);
   display: flex;
@@ -176,9 +186,11 @@ main { min-width: 0; }
   justify-content: space-between;
 }
 .page-heading, .panel-heading { display: flex; gap: 12px; align-items: center; }
-h1, h2 { margin: 0; line-height: 1.32; color: var(--ink-strong); }
-h1 { font-size: 30px; font-weight: 780; }
-h2 { font-size: 20px; font-weight: 760; }
+h1, h2 { margin: 0; color: var(--ink-strong); }
+/* C5-1 (AD-C3, V-04): compact topbar title + panel/dialog h2 + card/section h3 and legend on the a.2 type scale. */
+h1, #page-title { font-size: var(--text-topbar); line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: var(--text-h2); line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+h3, legend { font-size: var(--text-h3); line-height: 1.40; font-weight: 600; }
 .mode {
   font-size: 13px;
   font-weight: 700;
@@ -206,7 +218,7 @@ h2 { font-size: 20px; font-weight: 760; }
 .information, .result { display: flex; flex-direction: column; }
 .information h2 { margin-bottom: 23px; }
 .field { display: grid; gap: 7px; margin-bottom: 19px; }
-.field label { font-weight: 650; }
+.field label { font-weight: 600; }
 .field :is(input, textarea, select), .version-picker select {
   color: var(--ink);
   min-width: 0;
@@ -239,7 +251,7 @@ h2 { font-size: 20px; font-weight: 760; }
   padding: 8px 12px;
   border-radius: 6px;
   border: 1px solid transparent;
-  font-weight: 650;
+  font-weight: 600;
   background: white;
   color: var(--ink);
   line-height: 1.3;
@@ -269,10 +281,10 @@ h2 { font-size: 20px; font-weight: 760; }
   overflow-wrap: anywhere;
 }
 .task-summary p { width: 100%; margin: 2px 0 0; color: var(--subtle); font-size: 13px; }
-#result-state { color: var(--brand-dark); font-size: 13px; font-weight: 650; }
+#result-state { color: var(--brand-dark); font-size: 13px; font-weight: 600; }
 .execution-note { margin: -13px 0 18px; }
 .workflow-result { min-width: 0; }
-.workflow-state { color: var(--brand-dark); font-size: 13px; font-weight: 650; }
+.workflow-state { color: var(--brand-dark); font-size: 13px; font-weight: 600; }
 .workflow-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0; }
 .workflow-result details {
   padding: 10px 12px;
@@ -280,7 +292,7 @@ h2 { font-size: 20px; font-weight: 760; }
   border-radius: 6px;
   background: var(--bg-inset);
 }
-.workflow-result summary { cursor: pointer; color: var(--brand-dark); font-weight: 650; }
+.workflow-result summary { cursor: pointer; color: var(--brand-dark); font-weight: 600; }
 .workflow-result pre {
   margin: 10px 0 0;
   max-height: 60vh;
@@ -357,3 +369,16 @@ td:first-child { overflow-wrap: anywhere; }
 #poster-task-detail-form { margin-top: 10px; }
 
 .model-access-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+
+/* C5-2 (AD-C3 / F-14 / V-04): dedicated mono stack for JSON inputs, pre output and transcript previews. */
+#role-input,
+#planned-submission,
+#planned-summary,
+.workflow-result .transcript-preview,
+.transcript-preview,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* C5-3 review fix (V-04): pin <strong>/<b> to 700 so UA 'bolder' under 600/700 parents (e.g. .brand) never computes to 900. */
+strong, b { font-weight: 700; }

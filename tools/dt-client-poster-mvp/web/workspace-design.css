@@ -19,17 +19,18 @@
 .link-icon::before,.link-icon::after { content:""; position:absolute; width:12px; height:7px; border:1.5px solid; border-radius:7px; transform:rotate(-42deg); }
 .link-icon::before { left:0; bottom:2px; }
 .link-icon::after { top:2px; right:0; }
-.topbar { min-height:63px; padding-inline:32px; background:var(--color-topbar-bg); }
+.topbar { min-height:56px; padding:8px 24px; background:var(--color-topbar-bg); }
+@media (min-width:1280px) { .topbar { padding-inline:32px; } }
 .text-button { padding:7px 12px; border:1px solid var(--color-border-strong); border-radius:7px; }
 .content { width:100%; max-width:1550px; margin:0 auto; padding:34px 32px 40px; }
 .ws-stack { display:grid; gap:19px; }
-.ws-intro h2 { font-size:clamp(1.8rem,3.25vw,3rem); line-height:1.13; letter-spacing:-.035em; margin:0; }
+.ws-intro h2 { font-size:var(--text-display); line-height:1.25; font-weight:700; letter-spacing:-.02em; margin:0; }
 .ws-intro p { margin:10px 0 0; color:var(--subtle); font-size:1.08rem; }
 .ws-intro-row,.ws-connect-actions { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
 .ws-start-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
 .ws-start { padding:27px 24px; border-radius:13px; background:var(--color-start-bg); display:flex; align-items:flex-start; gap:21px; }
 .ws-start.video-start { background:var(--color-start-video-bg); }
-.ws-start h3,.ws-recent h3 { font-size:1.3rem; margin:0; }
+.ws-start h3,.ws-recent h3 { font-size:var(--text-h3); line-height:1.40; font-weight:600; margin:0; }
 .ws-start p { color:var(--subtle); margin:7px 0 16px; }
 .ws-tile-icon { position:relative; display:inline-block; width:46px; height:38px; margin:5px 4px; color:var(--color-icon-accent); flex:0 0 auto; border-width:2px; }
 .ws-tile-icon.video-icon::after { right:-11px; width:10px; height:22px; top:6px; border-width:2px; }
@@ -59,7 +60,7 @@
 .ws-requirements { background:var(--color-requirements-bg); border:1px solid var(--color-requirements-border); padding:16px; margin:0 0 17px; border-radius:9px; }
 .ws-requirements dl { margin:7px 0 14px; }
 .ws-requirements dl div { display:flex; justify-content:space-between; align-items:baseline; gap:10px; border-bottom:1px solid var(--color-requirements-divider); padding:8px 0; }
-.ws-requirements dt { font-weight:650; }
+.ws-requirements dt { font-weight:600; }
 .ws-requirements dd { text-align:right; margin:0; color:var(--subtle); }
 .ws-requirements p { margin:10px 0 0; }
 .ws-model-fields,.ws-assignments { display:grid; gap:0 14px; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:15px; }
@@ -105,13 +106,13 @@
   .ws-assignments { grid-template-columns:minmax(0,1fr); gap:9px; }
   .ws-tile-icon { display:none; }
   #poster-preview { max-height:67vh; }
-  h1 { font-size:25px; }
+  h1 { font-size:var(--text-topbar); }
 }
 
 .outline { border-color:var(--color-border-strong); }
 .outline:hover:not(:disabled) { background:var(--color-help-bg); }
 .ws-direct-copy { border:1px solid var(--line); border-radius:7px; margin-bottom:15px; padding:10px 13px; }
-.ws-direct-copy summary { cursor:pointer; color:var(--brand-dark); font-weight:650; }
+.ws-direct-copy summary { cursor:pointer; color:var(--brand-dark); font-weight:600; }
 .ws-direct-copy .field { margin-top:12px; margin-bottom:3px; }
 .ws-source-preview { width:128px; height:112px; object-fit:contain; border:1px solid var(--line); border-radius:7px; background:var(--color-source-bg); }
 #poster-view.ws-saved-product .result { grid-column:1 / -1; }
@@ -154,6 +155,14 @@ html { scrollbar-gutter:stable; }
 :is(.button,.nav button,.text-button)[aria-busy="true"] { cursor:progress; }
 :is(#result-state,.workflow-state,.version-picker,.ws-chip,.ws-steps span,table,input[type="number"]) {
   font-variant-numeric:tabular-nums;
+}
+/* C5-2 (AD-C3 / V-04, proposal a.2): explicit tabular figures for version selectors, data tables and task timestamps. */
+#version-select,
+.version-picker select,
+#task-table-wrap td,
+#task-table-wrap th,
+.ws-task-row {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes workspace-feedback-in {
@@ -498,10 +507,10 @@ label:has(input[type="checkbox"], input[type="radio"]) {
   .content { padding:16px 12px 28px; }
   .ws-start-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
   .ws-task-row { grid-template-columns:minmax(0,1fr) max-content; gap:6px; }
-  .ws-chip { grid-row:2; font-size:.73rem; }
+  .ws-chip { grid-row:2; font-size:12px; }
   .ws-task-row button { grid-column:2; grid-row:1 / 3; }
   .ws-model-fields { grid-template-columns:minmax(0,1fr); }
-  .ws-steps li { min-width:0; gap:3px; font-size:.79rem; overflow-wrap:anywhere; }
+  .ws-steps li { min-width:0; gap:3px; font-size:12px; overflow-wrap:anywhere; }
   .ws-steps span { width:20px; height:20px; }
   .ws-steps li:not(:last-child)::after { min-width:0; margin:0 2px; }
   :is(.button,.text-button) { min-height:44px; }
@@ -569,3 +578,8 @@ label:has(input[type="checkbox"], input[type="radio"]) {
   min-height: 47px;
 }
 /* C4-2 danger end */
+/* C5-3 (AD-C3, Role 2 option (a)): at >=1024px the product form's action row stays pinned to the viewport bottom so #make-poster is above the fold at 1366x768; scroll-padding keeps Tab focus clear of it (UX-16). */
+@media (min-width:1024px) {
+  html { scroll-padding-bottom:140px; }
+  #poster-form > .form-bottom { position:sticky; bottom:0; z-index:2; background:var(--surface); border-top:1px solid var(--line); padding-block:12px; }
+}
