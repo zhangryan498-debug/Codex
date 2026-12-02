@@ -60,7 +60,7 @@ process.stdin.on('end', () => {
   const src = fs.readFileSync(req.js, 'utf8');
   const a = src.indexOf('// cli-sub-gating:start'), b = src.indexOf('// cli-sub-gating:end');
   if (a < 0 || b < a) throw new Error('gating block missing');
-  const api = vm.runInContext(src.slice(a, b) + ';({cliView, cliPurposeAccounts, cliModelSource, cliStoredReason, cliProbeCurrent, cliTaskGate, cliTaskRunnable})', sandbox);
+  const api = vm.runInContext(src.slice(a, b) + ';({cliView, cliPurposeAccounts, cliModelSource, cliStoredReason, cliProbeCurrent, cliTaskGate, cliTaskRunnable, cliLanguageRecord, cliStopEligible, cliSubmissionNotice, cliStopPath, cliStopBody, cliStopRecord, cliStopApply, cliStopErrorText})', sandbox);
   const S = sandbox.window.DTCliSubscriptionStrings;
   const out = {views: req.views.map(([account, picked]) => api.cliView(account, picked, S)),
     purposes: Object.fromEntries(['language', 'image', 'video'].map(p => [p, api.cliPurposeAccounts(req.accounts, p).map(x => x.id)])),
@@ -73,6 +73,20 @@ process.stdin.on('end', () => {
   out.stale = {first, superseded, userChanged};
   const supported = new Set(['provider_ready', 'provider_fixture_ready']);
   out.tasks = req.tasks.map(([purpose, a]) => ({gate: api.cliTaskGate(a), runnable: api.cliTaskRunnable(purpose, a, supported)}));
+  const st = req.stop;
+  out.stop = {
+    path: api.cliStopPath(st.taskId, st.opId),
+    body: api.cliStopBody(),
+    eligible: st.ops.map(([name, op]) => [name, api.cliStopEligible(op), api.cliLanguageRecord(op)]),
+    notice: st.notice.map(([name, op]) => [name, api.cliSubmissionNotice(op)]),
+    accepted: api.cliStopRecord(st.response, st.operation),
+    wrapped: api.cliStopRecord({operation: st.response}, st.operation),
+    mismatch: api.cliStopRecord(Object.assign({}, st.response, {model_id: 'other'}), st.operation),
+    applied: api.cliStopApply(st.applyOps, st.response),
+    errors: st.errors.map(code => api.cliStopErrorText(code, S)),
+    fallback: api.cliStopErrorText('__unknown_code__', S),
+    stringError: api.cliStopErrorText('not_cli_language_operation', S)
+  };
   process.stdout.write(JSON.stringify(out));
 });
 """
@@ -203,7 +217,16 @@ def main():
     # 1. Closed key sets, strings file and codes.json.
     reasons = [row["reason"] for row in stored["reasons"]]
     outcome_cases = ["timeout", "cli_language_only", "nonsense", "", "__proto__"]
-    reason_cases = ["cli_cli_language_only", "cli_timeout", "timeout", "cli_nonsense", "cli_", "CLI_timeout"] + reasons
+    fixture_reasons = []
+    for case in stop["cases"]:
+        if case["record_kind"] != "cli_language":
+            continue
+        for label in ("response", "record_after"):
+            record = case[label]
+            if record["state"] == "failed" and record["error"] not in fixture_reasons:
+                fixture_reasons.append(record["error"])
+    reason_cases = (["cli_cli_language_only", "cli_timeout", "timeout", "cli_nonsense", "cli_", "CLI_timeout"]
+                    + reasons + fixture_reasons)
     s = load_strings(outcome_cases, reason_cases)
     check("strings file loads under vm with stub window", s["loaded"])
     check("exported object and its maps are frozen", s["frozen"])
@@ -234,26 +257,137 @@ def main():
     expected_outcome = [o["timeout"], o["cli_language_only"], f, f, f]
     for case, got, want in zip(outcome_cases, s["outcomeText"], expected_outcome):
         check(f"outcomeText({case!r})", got == want)
-    expected_reason = [o["cli_language_only"], o["timeout"], f, f, f, f] + [o[row["outcome"]] for row in stored["reasons"]]
+    expected_reason = ([o["cli_language_only"], o["timeout"], f, f, f, f]
+                       + [o[row["outcome"]] for row in stored["reasons"]]
+                       + [o[reason[4:]] for reason in fixture_reasons])
     for case, got, want in zip(reason_cases, s["storedReasonText"], expected_reason):
         check(f"storedReasonText({case!r})", got == want)
     check("stored_reasons covers each outcome once as cli_+code",
           [row["outcome"] for row in stored["reasons"]] == OUTCOMES and all(r["reason"] == "cli_" + r["outcome"] for r in stored["reasons"]))
     check("stored_reasons includes literal cli_cli_language_only", "cli_cli_language_only" in reasons)
 
-    # 3. Stop response fixture shape (frontend-proposed).
-    check("stop_responses carries _status marker", stop.get("_status") == "frontend-proposed; Backend Lead/Role 1 agreement required before F1 integration")
-    check("stop request body is exactly {approved: true}", stop.get("request_body") == {"approved": True})
-    term = stop["already_terminal_cli_language"]
-    check("terminal stop returns 200 with unchanged terminal language record",
-          term["http_status"] == 200 and term["response"] == term["record_before"] and term["response"]["purpose"] == "language"
-          and term["response"]["state"] == "failed" and str(term["response"]["error"]).startswith("cli_")
-          and term["response"]["error"][4:] in OUTCOMES)
-    rej = stop["non_cli_language_operation"]
-    check("non-CLI stop returns 409 not_cli_language_operation with record unchanged",
-          rej["http_status"] == 409 and rej["response"]["error"]["code"] == "not_cli_language_operation"
-          and rej["record_after"] == rej["record_before"])
-    check("409 message equals requestErrors string", rej["response"]["error"]["message"] == s["requestErrors"]["not_cli_language_operation"])
+    # 3. Stop fixture against the LOCKED stop contract (F1 part 2).
+    RECORD_KEYS = {"id", "purpose", "state", "account_id", "model_id", "task_version", "revision",
+                   "job_id", "error", "fixture"}
+    RESULT_KEYS = {"sha256", "output_href", "preview"}
+    stop_cases = {case["name"]: case for case in stop["cases"]}
+    check("stop fixture pins the locked contract hash",
+          stop["contract_sha256"] == "673bc24885b52f8ec791c5de199eb476f44bad2d6e2404b6bda79b70c0dc52c9")
+    check("stop fixture request is POST with body exactly {approved: true}",
+          stop["request"]["method"] == "POST" and stop["request"]["body"] == {"approved": True})
+    check("stop fixture covers the locked case set",
+          set(stop_cases) == {"cancelled_before_stdin", "failed_after_pre_stdin_flag", "succeeded_race",
+                              "already_terminal_cli_language", "non_cli_language_operation"}, sorted(stop_cases))
+    check("stop fixture uses 32-hex task and 64-hex operation identifiers",
+          re.fullmatch(r"[0-9a-f]{32}", stop["task_id"]) is not None
+          and all(re.fullmatch(r"[0-9a-f]{64}", case["record_before"]["id"]) for case in stop["cases"]))
+    for name in sorted(stop_cases):
+        case = stop_cases[name]
+        kind = case["record_kind"]
+        check(f"stop {name}: record_kind names the CLI discriminator", kind in ("cli_language", "non_cli"))
+        records = [("before", case["record_before"]), ("after", case["record_after"])]
+        if case["http_status"] == 200:
+            records.append(("response", case["response"]))
+        else:
+            check(f"stop {name}: 409 envelope is exactly the contract error",
+                  case["response"] == {"error": {"code": "not_cli_language_operation",
+                                                 "message": "\u53ea\u6709\u672c\u5730\u547d\u4ee4\u884c\u8ba2\u9605\u7684\u6587\u6848\u4efb\u52a1\u53ef\u4ee5\u5728\u8fd9\u91cc\u505c\u6b62\uff0c\u8be5\u4efb\u52a1\u8bb0\u5f55\u4fdd\u6301\u4e0d\u53d8\u3002"}})
+        for label, record in records:
+            keys = set(record)
+            extra = keys - RECORD_KEYS
+            allowed = set()
+            if kind == "cli_language":
+                allowed.add("submission_may_have_started")
+            if record.get("purpose") == "language" and record.get("state") == "succeeded":
+                allowed |= RESULT_KEYS
+            check(f"stop {name}.{label}: public() keys present", RECORD_KEYS <= keys, sorted(RECORD_KEYS - keys))
+            check(f"stop {name}.{label}: extra keys stay inside the contract", extra <= allowed, sorted(extra - allowed))
+            check(f"stop {name}.{label}: no message or submission_notice field",
+                  not ({"message", "submission_notice"} & keys))
+            check(f"stop {name}.{label}: submission_may_have_started boolean iff CLI language record",
+                  isinstance(record.get("submission_may_have_started"), bool) == (kind == "cli_language"))
+            if kind == "cli_language":
+                check(f"stop {name}.{label}: language purpose with fixture marker",
+                      record["purpose"] == "language" and record["fixture"] is True)
+            else:
+                check(f"stop {name}.{label}: non-CLI record omits the CLI discriminator",
+                      "submission_may_have_started" not in record)
+    cancelled = stop_cases["cancelled_before_stdin"]
+    failed = stop_cases["failed_after_pre_stdin_flag"]
+    race_case = stop_cases["succeeded_race"]
+    terminal = stop_cases["already_terminal_cli_language"]
+    rej = stop_cases["non_cli_language_operation"]
+    check("stop cancelled-before-stdin case never started a submission",
+          cancelled["record_before"]["state"] == "submitting"
+          and cancelled["record_before"]["submission_may_have_started"] is False
+          and cancelled["response"]["state"] == "failed"
+          and cancelled["response"]["submission_may_have_started"] is False
+          and cancelled["record_after"] == cancelled["response"])
+    check("stop failed-after-flag case keeps the pre-stdin flag",
+          failed["response"]["state"] == "failed" and failed["response"]["error"] == "cli_interrupted"
+          and failed["response"]["submission_may_have_started"] is True
+          and failed["record_after"] == failed["response"])
+    race_record = race_case["response"]
+    check("stop succeeded race returns a successful record with sha256, output_href and preview",
+          race_record["state"] == "succeeded" and RESULT_KEYS <= set(race_record)
+          and re.fullmatch(r"[0-9a-f]{64}", race_record["sha256"]) is not None
+          and race_record["output_href"].startswith("/api/tasks/")
+          and bool(race_record["preview"]) and race_case["record_after"] == race_record)
+    check("stop already-terminal CLI language record is returned unchanged",
+          terminal["record_before"] == terminal["response"] == terminal["record_after"]
+          and terminal["response"]["submission_may_have_started"] is True)
+    check("stop 409 not_cli_language_operation leaves the record unchanged",
+          rej["http_status"] == 409 and rej["record_after"] == rej["record_before"]
+          and rej["response"]["error"]["code"] == "not_cli_language_operation")
+    check("stop 409 message equals requestErrors.not_cli_language_operation",
+          rej["response"]["error"]["message"] == s["requestErrors"]["not_cli_language_operation"])
+    cli_cases = {name: case for name, case in stop_cases.items() if case["record_kind"] == "cli_language"}
+    check("stop CLI responses end in succeeded or failed",
+          all(case["response"]["state"] in ("succeeded", "failed")
+              and case["record_after"]["state"] in ("succeeded", "failed") for case in cli_cases.values()))
+    failed_texts = s["storedReasonText"][-len(fixture_reasons):] if fixture_reasons else []
+    check("stop failed CLI reasons map to specific stored-reason text",
+          len(failed_texts) == len(fixture_reasons) >= 3
+          and all(item and item != f and item == o[reason[4:]] for item, reason in zip(failed_texts, fixture_reasons))
+          and len(set(failed_texts)) == len(failed_texts))
+    check("stop CLI record_before is the active submitting state",
+          all(case["record_before"]["state"] == "submitting"
+              for name, case in cli_cases.items() if name != "already_terminal_cli_language"))
+
+    open_cli = cancelled["record_before"]
+    orphan = {"id": "2" * 64, "purpose": "language", "state": "submitting", "account_id": "fixture-cli-account-gone",
+              "model_id": "fixture-language-model", "task_version": 1, "revision": "fixture-revision-6",
+              "job_id": None, "error": None, "fixture": True, "submission_may_have_started": False}
+    api_key = {"id": "1" * 64, "purpose": "language", "state": "submitting", "account_id": "fixture-api-account-b",
+               "model_id": "fixture-api-model", "task_version": 1, "revision": "fixture-revision-7",
+               "job_id": None, "error": None, "fixture": True}
+    token_plan = {"id": "3" * 64, "purpose": "language", "state": "pending", "account_id": "fixture-token-account-c",
+                  "model_id": "fixture-token-model", "task_version": 1, "revision": "fixture-revision-8",
+                  "job_id": None, "error": None, "fixture": True}
+    cli_image = {"id": "4" * 64, "purpose": "image", "state": "submitting", "account_id": "fixture-cli-account-a",
+                 "model_id": "fixture-image-model", "task_version": 1, "revision": "fixture-revision-9",
+                 "job_id": None, "error": None, "fixture": True, "submission_may_have_started": True}
+    cli_video = {"id": "5" * 64, "purpose": "video", "state": "pending", "account_id": "fixture-cli-account-a",
+                 "model_id": "fixture-video-model", "task_version": 1, "revision": "fixture-revision-10",
+                 "job_id": "fixture-job-0002", "error": None, "fixture": True, "submission_may_have_started": False}
+    stop_payload = {
+        "taskId": stop["task_id"], "opId": race_record["id"],
+        "ops": [["active_cli_language", open_cli], ["cli_language_unknown_account_absent", orphan],
+                ["api_key_language", api_key], ["token_plan_language", token_plan],
+                ["cli_image", cli_image], ["cli_video", cli_video],
+                ["terminal_cli_language", terminal["record_after"]]],
+        "notice": [["failed_flag_true", failed["record_after"]],
+                   ["failed_flag_false", dict(failed["record_after"], submission_may_have_started=False)],
+                   ["succeeded_flag_true", race_record],
+                   ["submitting_flag_true", dict(open_cli, submission_may_have_started=True)],
+                   ["non_cli_record", rej["record_before"]],
+                   ["fixture_cancelled_before_stdin", cancelled["response"]],
+                   ["fixture_failed_after_pre_stdin_flag", failed["response"]]],
+        "operation": race_record, "response": dict(race_record),
+        "applyOps": [api_key, dict(race_record), cli_video],
+        "errors": ["invalid_payload", "approval_required", "missing_task", "missing_operation",
+                   "method_not_allowed", "not_found", "LOCAL_UNREACHABLE"],
+    }
 
     # 4. Forbidden fixture content.
     for path in sorted(fixtures.glob("*.json")):
@@ -282,17 +416,12 @@ def main():
     check("appended CSS has a prefers-color-scheme:dark block", any(re.search(r"prefers-color-scheme\s*:\s*dark", a) for a in at_rules))
     check("appended CSS adds no hard-coded colours", not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.sub(r"/\*.*?\*/", "", appended, flags=re.S)))
 
-    # 6. Branch touches only allowed frontend files; stop fixture stays as slice 1 left it (F1 part 2).
+    # 6. Branch touches only allowed frontend files (Stop fixture and verifier included); fixtures carry no CR bytes.
     names = {n.strip() for n in git("diff", "--name-only", f"{BASE}..HEAD").splitlines() if n.strip()}
     stray = sorted(n for n in names if n not in EXPECTED_FILES and not n.startswith(FIXTURES + "/"))
     check("branch diff stays inside allowed frontend files", not stray, stray)
     check("branch diff includes F1 wiring files", {JS, HTML, STRINGS} <= names)
     check("no backend .py touched", not any(n.startswith("tools/dt-client-poster-mvp/") and n.endswith(".py") for n in names))
-    stop_path = f"{FIXTURES}/stop_responses.json"
-    stop_then = git("show", f"{SLICE1}:{stop_path}")
-    stop_now = (ROOT / stop_path).read_bytes().decode("utf-8")
-    check("stop_responses.json parsed JSON equals slice 1 (F1 part 2 owns changes)", json.loads(stop_now) == json.loads(stop_then))
-    check("stop_responses.json differs from slice 1 only in line endings", stop_now.replace("\r\n", "\n") == stop_then.replace("\r\n", "\n"))
     check("fixtures carry no CR characters", not any(b"\r" in p.read_bytes() for p in fixtures.glob("*.json")))
 
     # 7. F1 part 1 wiring: static structure.
@@ -324,10 +453,72 @@ def main():
     node = shutil.which("node")
     done = subprocess.run([node, "-e", NODE_GATING], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                           input=json.dumps({"strings": str(ROOT / STRINGS), "js": str(ROOT / JS), "views": views + extra,
-                                            "accounts": accounts, "stored": stored_cases, "tasks": TASK_CASES}))
+                                            "accounts": accounts, "stored": stored_cases, "tasks": TASK_CASES, "stop": stop_payload}))
     if done.returncode != 0:
         raise RuntimeError(f"node gating failed: {done.stderr.strip()[:300]}")
     g = json.loads(done.stdout)
+    # 9. F1 part 2 behaviour: Stop helpers from the shipped gating block.
+    st = g["stop"]
+    check("cliStopPath builds the stop route with encoded identifiers",
+          st["path"] == f"/api/tasks/{stop['task_id']}/provider-operations/{race_record['id']}/stop"
+          and st["path"].endswith("/stop"))
+    check("cliStopBody returns exactly {approved: true}", st["body"] == {"approved": True})
+    eligible = {name: (lang, allowed) for name, allowed, lang in st["eligible"]}
+    check("cliStopEligible true for an active CLI language operation", eligible["active_cli_language"] == (True, True))
+    check("cliStopEligible true when the CLI account is absent from the snapshot",
+          eligible["cli_language_unknown_account_absent"] == (True, True))
+    for name in ("api_key_language", "token_plan_language", "cli_image", "cli_video"):
+        check(f"cliStopEligible false for {name}", eligible[name] == (False, False))
+    check("cliStopEligible false for a terminal CLI language record", eligible["terminal_cli_language"] == (True, False))
+    notice = dict(st["notice"])
+    check("cliSubmissionNotice true for failed with the pre-stdin flag", notice["failed_flag_true"] is True)
+    check("cliSubmissionNotice false for failed without the flag", notice["failed_flag_false"] is False)
+    check("cliSubmissionNotice false for succeeded with the flag", notice["succeeded_flag_true"] is False)
+    check("cliSubmissionNotice false for submitting with the flag", notice["submitting_flag_true"] is False)
+    check("cliSubmissionNotice false for a non-CLI record", notice["non_cli_record"] is False)
+    check("stop cancelled-before-stdin shows no usage notice",
+          notice["fixture_cancelled_before_stdin"] is False and notice["fixture_failed_after_pre_stdin_flag"] is True)
+    check("cliStopRecord accepts the bare unwrapped 200 record", st["accepted"] == race_record)
+    check("cliStopRecord preserves sha256, output_href and preview",
+          isinstance(st["accepted"], dict) and all(st["accepted"].get(key) == race_record[key] for key in RESULT_KEYS))
+    check("cliStopRecord rejects a wrapped {operation: record} body", st["wrapped"] is None)
+    check("cliStopRecord rejects an identity mismatch", st["mismatch"] is None)
+    check("cliStopApply replaces in place, keeping index and length",
+          len(st["applied"]) == 3 and st["applied"][1] == race_record
+          and [row["id"] for row in st["applied"]] == [api_key["id"], race_record["id"], cli_video["id"]])
+    stop_errors = st["errors"]
+    check("cliStopErrorText gives 7 distinct non-empty Chinese texts for the inherited codes",
+          len(stop_errors) == 7 and len(set(stop_errors)) == 7
+          and all(isinstance(item, str) and item.strip() and CJK.search(item) for item in stop_errors))
+    check("cliStopErrorText not_cli_language_operation returns the shared requestErrors copy",
+          st["stringError"] == s["requestErrors"]["not_cli_language_operation"]
+          and st["stringError"] == rej["response"]["error"]["message"])
+    check("cliStopErrorText falls back to non-empty Chinese distinct from every known text",
+          isinstance(st["fallback"], str) and bool(st["fallback"].strip()) and CJK.search(st["fallback"])
+          and st["fallback"] not in stop_errors and st["fallback"] != st["stringError"])
+
+    # 10. Stop source wiring.
+    match = re.search(r"function\s+stopTaskOperation\s*\([^)]*\)\s*\{", js)
+    fn_body = ""
+    if match:
+        depth, pos = 0, match.end() - 1
+        while pos < len(js):
+            if js[pos] == "{":
+                depth += 1
+            elif js[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    fn_body = js[match.start():pos + 1]
+                    break
+            pos += 1
+    check("stopTaskOperation is defined in workspace-design.js", bool(fn_body))
+    check("stopTaskOperation posts through request(cliStopPath(...), cliStopBody())",
+          "request(cliStopPath(" in fn_body and "cliStopBody()" in fn_body)
+    check("stopTaskOperation never resets taskOperationList on error", "taskOperationList = null" not in fn_body)
+    for needle in ("dataset.workspaceTaskStop", "cliSubmissionNotice(operation)",
+                   "cliStoredReason(operation.error, cliStrings())",
+                   "requestErrors: {not_cli_language_operation: cliMissingText}"):
+        check(f"workspace-design.js wires {needle}", needle in js)
     for (account, _), view in zip(views, g["views"]):
         state = account["probe"]["state"]
         tag = f"{account['method']}/{state}"
@@ -366,6 +557,10 @@ def main():
     check("stale probe guard: current accepted, superseded and user-changed rejected",
           g["stale"] == {"first": True, "superseded": False, "userChanged": False})
 
+    print("Stop checks:")
+    for name, ok, _ in results:
+        if name.startswith(("stop ", "cliStop")):
+            print(f"  {'PASS' if ok else 'FAIL'} {name}")
 
 if __name__ == "__main__":
     try:
