@@ -197,7 +197,7 @@ class TestClosedOutcomes(Env):
         self.assertEqual(mod.METHODS, ("codex", "claude", "gemini"))
 
     def test_no_adapter_version_is_proven(self):
-        self.assertEqual(mod._PROVEN_VERSIONS, frozenset())
+        self.assertFalse(mod._PROVEN_VERSIONS)
         self.assertFalse(mod.version_supported("codex", "9.9.9"))
 
 
@@ -775,6 +775,248 @@ class TestParseResult(Env):
             mod.codex_catalog([{"data": [], "nextCursor": "dangling"}])
         with self.assertRaises(mod.CLIError):
             mod.codex_catalog([{"data": [], "nextCursor": "c1"}, {"data": [], "nextCursor": "c1"}])
+
+
+class TestCodexNonzeroExit(Env):
+    def test_failed_turn_keeps_usage_and_429_at_exit_zero_and_one(self):
+        cases = [
+            ({"code": "usageLimitExceeded"}, "subscription_limit"),
+            ({"codexErrorInfo": "usage_limit_exceeded"}, "subscription_limit"),
+            ({"status": 429}, "rate_limited"),
+            ({"code": 429}, "rate_limited"),
+        ]
+        for error, code in cases:
+            raw = codex_stream([], {"id": "u1", "status": "failed", "error": error})
+            for returncode in (0, 1):
+                with self.assertRaises(mod.CLIError) as caught:
+                    mod.parse_result("codex", raw, MODEL, returncode=returncode,
+                                     thread_id="t1", turn_id="u1")
+                self.assertEqual(caught.exception.code, code, (error, returncode))
+
+    def test_nonzero_exit_success_malformed_unrelated_all_failed(self):
+        streams = [
+            codex_ok(),
+            b"not json",
+            b"x" * (mod.OUTPUT_LIMIT + 1),
+            json.dumps({"error": {"type": "authentication_error"}}).encode(),
+            json.dumps({"error": {"code": "usageLimitExceeded"}}).encode(),
+            codex_stream([], {"id": "elsewhere", "status": "failed", "error": {"status": 429}}),
+            codex_stream([], {"id": "u1", "status": "failed", "error": {"code": "usageLimitExceeded"}})
+            .replace(b'"t1"', b'"other-thread"'),
+            codex_stream([], {"id": "u1", "status": "failed", "error": {"code": "unmatched"}}),
+        ]
+        for raw in streams:
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.parse_result("codex", raw, MODEL, returncode=1, thread_id="t1", turn_id="u1")
+            self.assertEqual(caught.exception.code, "failed", raw[:40])
+        with self.assertRaises(mod.CLIError) as caught:
+            mod.parse_result("codex", b"not json", MODEL, thread_id="t1", turn_id="u1")
+        self.assertEqual(caught.exception.code, "bad_response")
+
+
+class TestSelectionSnapshot(Env):
+    def test_select_installation_snapshot_from_trusted_roots(self):
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [self.codex_root], priv, NODE)
+        self.assertIsInstance(sel, mod.InstallationSelection)
+        self.assertEqual((sel.method, sel.version), ("codex", "9.9.9"))
+        self.assertEqual(sel.roots, (self.codex_root,))
+        self.assertEqual(sel.node, Path(NODE))
+        argv = mod.resolve_installation("codex", [self.codex_root], NODE)
+        self.assertEqual(sel.identity, mod._installation_identity("codex", argv))
+        self.assertTrue(sel.identity)
+
+    def test_select_installation_rejects_missing_silent_and_untrusted(self):
+        priv = self.fresh("priv")
+        with self.assertRaises(mod.CLIError) as caught:
+            mod.select_installation("codex", [self.fresh("empty")], priv, NODE)
+        self.assertEqual(caught.exception.code, "not_installed")
+        silent = self.fresh("silent")
+        make_pkg(silent, "@openai/codex", "bin/codex.js")
+        with self.assertRaises(mod.CLIError) as caught:
+            mod.select_installation("codex", [silent], priv, NODE)
+        self.assertEqual(caught.exception.code, "version_unsupported")
+        with self.assertRaises(mod.CLIError) as caught:
+            mod.select_installation("codex", [ROOT / "tools"], priv, NODE)
+        self.assertEqual(caught.exception.code, "not_installed")
+        with self.assertRaises(mod.CLIError) as caught:
+            mod.select_installation("codex", [self.codex_root], priv, None)
+        self.assertEqual(caught.exception.code, "not_installed")
+
+
+class TestLanguageTaskGuards(Env):
+    RECIPE_ARGV = ("--model", "{model}", "--no-tools", "--ephemeral")
+
+    def sel_root(self, label):
+        return materialize(self.fresh(label)) / "codex"
+
+    def markers(self, codex_root):
+        return codex_root / "node_modules" / "@openai" / "codex" / "bin" / "task-markers"
+
+    def payload(self):
+        return model_input({"title": "P", "facts": "F", "images": ["media-canary"]},
+                           "language", "synthetic note")
+
+    def recipe(self, verified=None):
+        return {("codex", "9.9.9"): mod._TaskControls(
+            self.RECIPE_ARGV, mod._REQUIRED_TASK_CONTROLS if verified is None else verified)}
+
+    def stdin_spy(self):
+        fdopen = os.fdopen
+        writers = []
+
+        def observe_stdin(fd, mode, **options):
+            stream = fdopen(fd, mode, **options)
+            if mode != "wb":
+                return stream
+            writer = mock.MagicMock(wraps=stream)
+            writer.__enter__.return_value = writer
+            writer.__exit__.side_effect = stream.__exit__
+            writers.append(writer)
+            return writer
+
+        return mock.patch.object(mod.os, "fdopen", side_effect=observe_stdin), writers
+
+    def assert_no_launch(self, markers, writers):
+        self.assertFalse((markers / "started").exists())
+        self.assertFalse((markers / "count").exists())
+        self.assertFalse((markers / "stdin.bin").exists())
+        for writer in writers:
+            writer.write.assert_not_called()
+
+    def test_unapproved_version_zero_launch_zero_bytes(self):
+        root = self.sel_root("unapproved")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        spy, writers = self.stdin_spy()
+        with spy:
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel, private_dir=priv)
+        self.assertEqual(caught.exception.code, "version_unsupported")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertFalse(writers)
+        self.assertFalse(mod._PROVEN_VERSIONS)
+
+    def test_partial_control_evidence_zero_launch_zero_bytes(self):
+        root = self.sel_root("partial")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        partial = frozenset({"exact_model", "tools_disabled"})
+        spy, writers = self.stdin_spy()
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe(partial)):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel, private_dir=priv)
+        self.assertEqual(caught.exception.code, "version_unsupported")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertFalse(writers)
+
+    def test_non_language_purpose_zero_launch_zero_bytes(self):
+        root = self.sel_root("purpose")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        spy, writers = self.stdin_spy()
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe()):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel,
+                                      private_dir=priv, purpose="image")
+        self.assertEqual(caught.exception.code, "cli_language_only")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertFalse(writers)
+
+    def test_selection_changed_since_selection_zero_launch(self):
+        root = self.sel_root("drift-pre")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        manifest = root / "node_modules" / "@openai" / "codex" / "package.json"
+        manifest.write_text(manifest.read_text(encoding="utf-8") + " ", encoding="utf-8")
+        spy, writers = self.stdin_spy()
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe()):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel, private_dir=priv)
+        self.assertEqual(caught.exception.code, "selection_changed")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertFalse(writers)
+
+    def test_drift_in_before_write_sends_zero_prompt_bytes(self):
+        root = self.sel_root("drift-live")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        manifest = root / "node_modules" / "@openai" / "codex" / "package.json"
+
+        markers = self.markers(root)
+
+        def drift():
+            if not wait_file(markers / "started"):
+                raise AssertionError("synthetic task did not start before stdin")
+            manifest.write_text(manifest.read_text(encoding="utf-8") + " ", encoding="utf-8")
+
+        spy, writers = self.stdin_spy()
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe()):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel,
+                                      private_dir=priv, before_write=drift)
+        self.assertEqual(caught.exception.code, "selection_changed")
+        self.assertTrue((markers / "started").exists())
+        self.assertEqual(len(writers), 2)
+        for writer in writers:
+            writer.write.assert_not_called()
+        captured = markers / "stdin.bin"
+        if captured.exists():
+            self.assertEqual(captured.read_bytes(), b"")
+
+    def test_fresh_version_recheck_rejects_unapproved_and_changed(self):
+        root = self.sel_root("fresh")
+        entry = root / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
+        guard = root.parent / "scripts" / "guard.js"
+        entry.write_text("require(" + json.dumps(str(guard)) + ");\n"
+                         "const fs = require('fs'), path = require('path');\n"
+                         "if (process.argv.includes('--version')) { console.log('codex-cli ' + "
+                         "fs.readFileSync(path.join(__dirname, 'version.txt'), 'utf8').trim()); }\n"
+                         "process.exit(0);\n", encoding="utf-8", newline="\n")
+        (entry.parent / "version.txt").write_text("9.9.9", encoding="utf-8")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        (entry.parent / "version.txt").write_text("9.9.8", encoding="utf-8")
+        spy, writers = self.stdin_spy()
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe()):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel, private_dir=priv)
+        self.assertEqual(caught.exception.code, "version_unsupported")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertEqual(len(writers), 1)
+        both = dict(self.recipe())
+        both[("codex", "9.9.8")] = mod._TaskControls(self.RECIPE_ARGV, mod._REQUIRED_TASK_CONTROLS)
+        with spy, mock.patch.object(mod, "_PROVEN_VERSIONS", both):
+            with self.assertRaises(mod.CLIError) as caught:
+                mod.run_language_task("codex", MODEL, self.payload(), sel, private_dir=priv)
+        self.assertEqual(caught.exception.code, "selection_changed")
+        self.assert_no_launch(self.markers(root), writers)
+        self.assertEqual(len(writers), 2)
+
+    def test_approved_recipe_launches_synthetic_node_exact_argv_language_stdin(self):
+        root = self.sel_root("launch")
+        priv = self.fresh("priv")
+        sel = mod.select_installation("codex", [root], priv, NODE)
+        payload = self.payload()
+        with mock.patch.object(mod, "_PROVEN_VERSIONS", self.recipe()):
+            result = mod.run_language_task("codex", MODEL, payload, sel, private_dir=priv)
+        self.assertIsInstance(result, mod.RunResult)
+        self.assertEqual((result.returncode, result.stdout), (0, b"stub-task-done"))
+        markers = self.markers(root)
+        argv = json.loads((markers / "argv.json").read_text(encoding="utf-8"))
+        self.assertEqual(argv, ["--model", MODEL, "--no-tools", "--ephemeral"])
+        self.assertEqual(argv.count(MODEL), 1)
+        self.assertNotIn("{model}", argv)
+        joined = " ".join(argv).casefold()
+        for word in ("codex", "claude", "gemini", "product", "title", "subtitle"):
+            self.assertNotIn(word, joined)
+        stdin = (markers / "stdin.bin").read_bytes()
+        self.assertEqual(stdin, mod.language_stdin("language", payload))
+        self.assertIn(b"synthetic note", stdin)
+        self.assertNotIn(b"media-canary", stdin)
+        self.assertNotIn(b"Call the supplied function", stdin)
+        self.assertEqual((markers / "count").read_text(), str(len(stdin)))
+        self.assertFalse(mod._PROVEN_VERSIONS)
 
 
 if __name__ == "__main__":
