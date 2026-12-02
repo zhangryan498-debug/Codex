@@ -204,6 +204,21 @@ def probe_installation(method, argv, private_dir):
                        else "version_unsupported")
 
 
+def _installation_identity(method, argv):
+    paths = [Path(name) for name in argv or ()]
+    if paths:
+        scope, package = PACKAGES[method][0].split("/")
+        for folder in paths[-1].parents:
+            if (folder.parent.name, folder.name) == (scope, package):
+                paths.append(folder / "package.json")
+                break
+    identity = []
+    for path in paths:
+        info = path.lstat()
+        identity.append((path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+    return tuple(identity)
+
+
 class ProbeCache:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
@@ -227,8 +242,7 @@ class ProbeCache:
                 self._changed.wait()
             argv = resolve_installation(method, roots, node)
             try:
-                identity = tuple((name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
-                                 for name in argv or () for stat in (Path(name).stat(),))
+                identity = _installation_identity(method, argv)
             except OSError:
                 return ProbeResult(True, None, "error")
             generation = self._generation.get(scope, 0)
