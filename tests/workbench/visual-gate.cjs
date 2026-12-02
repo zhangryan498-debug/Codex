@@ -7,7 +7,8 @@
 // Uses Node built-ins and the local Chrome only: no Playwright, no pngjs, no new package.
 //
 // Usage: node tests/workbench/visual-gate.cjs [--port N] [--profile DIR] [--only V-01,V-02,...] [--css-dir DIR]
-// Exit codes: 0 all selected checks PASS, 1 any FAIL, 2 refused before any write, 3 harness error.
+//        [--inject-css FILE]   (test-only: forced-FAIL fixtures; never used for a real run)
+// Exit codes: 0 all selected checks PASS, 1 any FAIL, 2 refused before any write, 3 harness or teardown error.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -22,9 +23,10 @@ const CHROME = process.env.DT_QA_CHROME || "C:/Program Files/Google/Chrome/Appli
 const VIEWPORTS = [[1366, 900], [800, 900], [390, 844]];
 const SCHEMES = ["light", "dark"];
 const ORDER = ["V-01", "V-02 Light", "V-02 Dark", "V-03 Light", "V-03 Dark", "V-04", "V-06", "V-09"];
+const CHECK_IDS = [...new Set(ORDER.map(id => id.split(" ")[0]))];
 const TH = {
   "V-01": "0 raw colour literals outside :root / dark :root / html[data-theme] (rgb(0 0 0 / 8%) allowed)",
-  "V-02": ">= 4.5:1 for all visible text and placeholders",
+  "V-02": ">= 4.5:1 for all visible text and placeholders; 0 unmeasured",
   "V-03": ">= 3.0:1 for control boundaries and focus rings vs adjacent surface",
   "V-04": "weights in {400,500,600,700}; font-size >= 12px; inputs >= 16px at <= 680px; .ws-intro h2 <= 24px; .topbar h1 <= 18px",
   "V-06": ">= 44px target height at 1366x900, 800x900, 390x844 (36px allowed only on desktop secondary inline toolbars with >= 8px gap)",
@@ -32,13 +34,24 @@ const TH = {
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// Every argument problem is collected here and refused (exit 2) before anything is written.
 function splitArgs(argv) {
-  const own = {only: null, cssDir: WEB};
+  const own = {only: null, cssDir: WEB, injectCss: null, errors: []};
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--only") own.only = new Set(String(argv[++i] || "").split(",").map(s => s.trim()));
-    else if (argv[i] === "--css-dir") own.cssDir = path.resolve(String(argv[++i] || ""));
-    else rest.push(argv[i]);
+    const flag = argv[i];
+    if (flag !== "--only" && flag !== "--css-dir" && flag !== "--inject-css") { rest.push(flag); continue; }
+    const v = argv[i + 1];
+    if (v === undefined || v.trim() === "" || v.startsWith("--")) { own.errors.push(flag + " needs a value"); continue; }
+    i++;
+    if (flag === "--only") {
+      const ids = v.split(",").map(s => s.trim());
+      const unknown = ids.filter(s => !CHECK_IDS.includes(s));
+      if (unknown.length) own.errors.push("--only has unknown or empty ID(s) " + unknown.map(s => JSON.stringify(s)).join(", ") +
+        " (known: " + CHECK_IDS.join(", ") + ")");
+      else own.only = new Set(ids);
+    } else if (flag === "--css-dir") own.cssDir = path.resolve(v);
+    else own.injectCss = path.resolve(v);
   }
   return {own, rest};
 }
@@ -46,10 +59,11 @@ function splitArgs(argv) {
 // ---- V-01: static scan, no browser ----
 const TOKEN_BLOCK = /^(:root|html\[data-theme[^\]]*\])$/;
 const COLOUR = /#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/g;
+const CSS_FILES = ["app.css", "workspace-design.css"];
 
 function v01(dir) {
   const offenders = [];
-  for (const name of ["app.css", "workspace-design.css"]) {
+  for (const name of CSS_FILES) {
     const text = fs.readFileSync(path.join(dir, name), "utf8");
     const stack = [];
     let buf = "";
@@ -58,7 +72,8 @@ function v01(dir) {
     const flush = () => {
       const colon = buf.indexOf(":");
       const inner = stack[stack.length - 1] || "";
-      if (colon > 0 && !inner.startsWith("@") && !inner.split(",").some(s => TOKEN_BLOCK.test(s.trim()))) {
+      // A declaration is exempt only when EVERY selector of its rule is a token block (":root, .card" is not).
+      if (colon > 0 && !inner.startsWith("@") && !inner.split(",").every(s => TOKEN_BLOCK.test(s.trim()))) {
         const value = buf.slice(colon + 1).replace(/rgb\(0 0 0 \/ 8%\)/g, "");
         for (const m of value.matchAll(COLOUR)) offenders.push(name + ":" + declLine + " " + m[0].replace(/\($/, "()"));
       }
@@ -199,11 +214,12 @@ function installHelpers() {
     return row.length > 0 && row.every(s => (s.left >= r.right ? s.left - r.right : r.left - s.right) >= 8);
   };
   const textLike = "input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]),textarea,select";
+  const openButton = id => [...document.querySelectorAll("#task-rows button[data-task-id]")].find(b => b.dataset.taskId === id);
   window.__gate = {
     nat: [],
     measure() {
       const out = {text: [], control: [], native: [], weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [],
-        unparsed: 0, skipped: 0};
+        unparsed: 0, skipped: 0, unmeasured: []};
       this.nat = [];
       for (const el of document.querySelectorAll("body *")) {
         if (!visible(el)) continue;
@@ -216,14 +232,17 @@ function installHelpers() {
           if (size < 12) out.size.push([size, sel(el)]);
           if (!disabled) {
             const fg = parse(cs.color), b = bgOf(el);
-            if (!fg) out.unparsed++;
-            else if (b.image) out.skipped++;
+            if (!fg) { out.unparsed++; out.unmeasured.push("unparsed " + sel(el)); }
+            else if (b.image) { out.skipped++; out.unmeasured.push("background image " + sel(el)); }
             else out.text.push([ratio(over(fg, b.c), b.c), sel(el)]);
           }
         }
         if (el.matches("input,textarea") && el.placeholder && !el.value && !disabled) {
+          // Placeholders that cannot be measured are counted as unmeasured, never dropped (V-02 then FAILs).
           const fg = parse(getComputedStyle(el, "::placeholder").color), b = bgOf(el);
-          if (fg && !b.image) out.text.push([ratio(over(fg, b.c), b.c), sel(el) + "::placeholder"]);
+          if (!fg) { out.unparsed++; out.unmeasured.push("unparsed " + sel(el) + "::placeholder"); }
+          else if (b.image) { out.skipped++; out.unmeasured.push("background image " + sel(el) + "::placeholder"); }
+          else out.text.push([ratio(over(fg, b.c), b.c), sel(el) + "::placeholder"]);
         }
         if (el.matches(textLike + ",input[type=checkbox],input[type=radio]")) {
           if (innerWidth <= 680 && el.matches(textLike) && parseFloat(cs.fontSize) < 16) {
@@ -255,16 +274,45 @@ function installHelpers() {
       for (const el of document.querySelectorAll(".ws-intro h2")) if (visible(el)) out.h2.push([parseFloat(getComputedStyle(el).fontSize), sel(el)]);
       for (const el of document.querySelectorAll(".topbar h1")) if (visible(el)) out.h1.push([parseFloat(getComputedStyle(el).fontSize), sel(el)]);
       out.overflow = document.documentElement.scrollWidth - innerWidth;
-      const wrap = document.getElementById("task-table-wrap");
-      const rows = [...document.querySelectorAll("#task-rows tr")].filter(visible);
-      const edge = wrap ? Math.min(innerWidth, wrap.getBoundingClientRect().right) : innerWidth;
-      out.tasks = {rows: rows.length, reachable: rows.filter(row => {
-        const b = row.querySelector("button");
-        if (!b) return false;
-        const r = b.getBoundingClientRect();
-        return r.left >= 0 && r.right <= edge + 0.5;
-      }).length};
       return out;
+    },
+    // V-09: one entry per visible saved-task row; null when the row has no OPEN action.
+    taskIds() {
+      return [...document.querySelectorAll("#task-rows tr")].filter(visible).map(row => {
+        const b = row.querySelector("button[data-task-id]");
+        return b ? b.dataset.taskId : null;
+      });
+    },
+    // Geometry of a task's OPEN action at the current viewport. The page is scrolled vertically only; nothing is
+    // scrolled horizontally (window scrollX is pinned at 0 and the table wrap's scrollLeft is reported as found).
+    taskProbe(id) {
+      const b = openButton(id);
+      if (!b) return {id, found: false};
+      const wrap = document.getElementById("task-table-wrap");
+      let r = b.getBoundingClientRect();
+      window.scrollTo(0, Math.max(0, scrollY + r.top - innerHeight / 2));
+      r = b.getBoundingClientRect();
+      const wr = wrap ? wrap.getBoundingClientRect() : null;
+      const edge = wr ? Math.min(innerWidth, wr.right) : innerWidth;
+      const start = wr ? Math.max(0, wr.left) : 0;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      const round = v => Math.round(v * 10) / 10;
+      return {id, found: true, label: b.getAttribute("aria-label") || b.textContent.trim(), left: round(r.left), right: round(r.right),
+        visible_start: round(start), edge: round(edge), viewport: innerWidth,
+        enabled: !b.disabled && !b.closest("[disabled],[aria-disabled='true']") && getComputedStyle(b).pointerEvents !== "none" && visible(b),
+        inside: r.left >= start - 0.5 && r.right <= edge + 0.5 && cy >= 0 && cy <= innerHeight,
+        hit: !!hit && (hit === b || b.contains(hit)), cx, cy, scrollX, wrapScrollLeft: wrap ? wrap.scrollLeft : 0};
+    },
+    // True when the task's ID or title is shown somewhere outside the task table (the opened task view).
+    taskShown(id, title) {
+      for (const el of document.querySelectorAll("body *")) {
+        if (!visible(el) || el.closest("#task-table-wrap")) continue;
+        const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(" ");
+        const value = el.matches("input,textarea") ? el.value : "";
+        for (const t of [own, value]) if ((id && t.includes(id)) || (title && t.includes(title))) return sel(el);
+      }
+      return null;
     },
     shotRect(i) {
       const el = this.nat[i];
@@ -312,23 +360,31 @@ async function connect(url) {
   return {send, on: fn => listeners.push(fn), close: () => ws.close()};
 }
 
+// The Chrome child is killed on every failure path (spawn error, reserved port, start timeout) before the throw.
 async function launchChrome(dir, registry) {
   const child = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run",
     "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions",
     "--disable-component-update", "about:blank"], {stdio: "ignore", windowsHide: true});
-  const file = path.join(dir, "DevToolsActivePort");
-  for (let i = 0; i < 200; i++) {
-    if (fs.existsSync(file)) {
-      const [port, wsPath] = fs.readFileSync(file, "utf8").split(/\r?\n/);
-      if (port && wsPath) {
-        if (registry.reservedPorts.includes(Number(port))) throw new Error("Chrome took a reserved port " + port);
-        return {child, url: "ws://127.0.0.1:" + port + wsPath};
+  let spawnError = null;
+  child.on("error", error => { spawnError = error; });
+  try {
+    const file = path.join(dir, "DevToolsActivePort");
+    for (let i = 0; i < 200; i++) {
+      if (spawnError) throw new Error("Chrome failed to start: " + spawnError.message);
+      if (fs.existsSync(file)) {
+        const [port, wsPath] = fs.readFileSync(file, "utf8").split(/\r?\n/);
+        if (port && wsPath) {
+          if (registry.reservedPorts.includes(Number(port))) throw new Error("Chrome took a reserved port " + port);
+          return {child, url: "ws://127.0.0.1:" + port + wsPath};
+        }
       }
+      await sleep(100);
     }
-    await sleep(100);
+    throw new Error("Chrome did not start within 20 s");
+  } catch (error) {
+    try { child.kill(); } catch {}
+    throw error;
   }
-  child.kill();
-  throw new Error("Chrome did not start within 20 s");
 }
 
 function judge(list, min, unit = ":1") {
@@ -347,21 +403,46 @@ function seedTask(profileDir, runTag) {
   const dir = path.join(profileDir, "tasks", id);
   fs.mkdirSync(dir, {recursive: true});
   const now = new Date().toISOString();
-  const task = {id, kind: "transcription", title: "QA synthetic task " + runTag, site: "CN", status: "ready", message: "",
+  const title = "QA synthetic task " + runTag;
+  const task = {id, kind: "transcription", title, site: "CN", status: "ready", message: "",
     source: {kind: "local_media", file: "input.wav", language: "zh", sha256: "0".repeat(64), media_uploaded: false},
     result: {}, created_at: now, updated_at: now, request_id: "qa-visual-gate-" + runTag, request_hash: "0".repeat(64),
     local_files: {}};
   fs.writeFileSync(path.join(dir, "task.json"), JSON.stringify(task), {flag: "wx"});
-  return {id, dir};
+  return {id, dir, title};
 }
 
 (async () => {
   const {own, rest} = splitArgs(process.argv.slice(2));
   const want = id => !own.only || own.only.has(id.split(" ")[0]);
+  // ---- Every refusal happens before any write (no receipt folder, no profile, no browser). ----
+  const refuse = (codeName, message) => { console.error("REFUSED " + codeName + ": " + message); process.exit(2); };
+  if (own.errors.length) refuse("bad_args", own.errors.join("; "));
+  if (want("V-01")) for (const name of CSS_FILES) {
+    if (!fs.existsSync(path.join(own.cssDir, name))) refuse("css_dir", "missing " + path.join(own.cssDir, name));
+  }
+  let injectCss = null;
+  if (own.injectCss) {
+    try { injectCss = fs.readFileSync(own.injectCss, "utf8"); } catch { refuse("inject_css", "cannot read " + own.injectCss); }
+  }
+  const browser = ORDER.slice(1).some(want);
+  let plan = null;
+  if (browser) {
+    try {
+      plan = isolation.refuseUnsafe(rest);
+      plan.python = isolation.requireServerInputs();
+    } catch (error) {
+      if (!(error instanceof isolation.IsolationRefused)) throw error;
+      refuse(error.code, error.message);
+    }
+  }
+  // ---- Nothing above this line writes. ----
   const results = new Map();
   const runTag = crypto.randomBytes(5).toString("hex");
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-"));
-  const receipt = {gate: "ws1-c1-visual-regression-gate", started: new Date().toISOString(), argv: process.argv.slice(2)};
+  const receipt = {gate: "ws1-c1-visual-regression-gate", started: new Date().toISOString(), argv: process.argv.slice(2),
+    inject_css: own.injectCss};
+  if (injectCss !== null) console.log("FIXTURE inject-css=" + own.injectCss + " (test-only forced-FAIL run, not a real gate run)");
   let code = 0;
   let server = null, profile = null, chrome = null, chromeDir = null, cdp = null, seed = null;
 
@@ -372,17 +453,7 @@ function seedTask(profileDir, runTag) {
       (off.length > 4 ? ", ..." : "") + ")" : "")});
   }
 
-  if (ORDER.slice(1).some(want)) {
-    let plan;
-    try {
-      plan = isolation.refuseUnsafe(rest);
-      plan.python = isolation.requireServerInputs();
-    } catch (error) {
-      if (!(error instanceof isolation.IsolationRefused)) throw error;
-      console.error("REFUSED " + error.code + ": " + error.message);
-      process.exit(2);
-    }
-    // ---- Nothing above this line writes, except the receipt temp folder. ----
+  if (browser) {
     try {
       profile = isolation.createProfile(plan, runTag);
       seed = seedTask(profile.dir, runTag);
@@ -395,7 +466,7 @@ function seedTask(profileDir, runTag) {
       receipt.isolation = {port: Number(origin.port), profile: profile.dir, reserved_ports: plan.registry.reservedPorts};
       console.log("ISOLATION port=" + origin.port + " profile=" + profile.dir);
       const listed = ((await isolation.getJson(origin, "/api/tasks")).tasks || []).map(t => t.id);
-      receipt.seed = {id: seed.id, path: seed.dir, listed_by_server: listed.includes(seed.id), tasks_listed: listed.length};
+      receipt.seed = {id: seed.id, title: seed.title, path: seed.dir, listed_by_server: listed.includes(seed.id), tasks_listed: listed.length};
       console.log("SEED task=" + seed.id + " listed_by_server=" + receipt.seed.listed_by_server + " tasks_listed=" + listed.length);
 
       chromeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-chrome-"));
@@ -424,11 +495,26 @@ function seedTask(profileDir, runTag) {
         }
         await sleep(700);
         await ev("(" + installHelpers.toString() + ")()");
+        // Test-only fixture CSS, added after each navigation and before anything is measured. A constructed
+        // stylesheet is used because the workbench's content policy blocks inline <style>; if the sheet does not
+        // apply (0 rules adopted) the run stops as a harness error instead of measuring an un-injected page.
+        if (injectCss !== null) {
+          const rules = await ev("(() => { const s = new CSSStyleSheet(); s.replaceSync(" + JSON.stringify(injectCss) +
+            "); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; " +
+            "return document.adoptedStyleSheets.includes(s) ? s.cssRules.length : 0; })()");
+          if (!(rules > 0)) throw new Error("--inject-css did not apply (0 rules adopted)");
+          receipt.inject_rules = rules;
+          await sleep(150);
+        }
       };
       const tab = async () => {
         for (const type of ["keyDown", "keyUp"]) {
           await cdp.send("Input.dispatchKeyEvent", {type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9}, sid);
         }
+      };
+      const showView = async view => {
+        await ev("document.querySelector('.nav button[data-view=\"" + view + "\"]').click(), true");
+        await sleep(300);
       };
       // V-03 rule for a native radio/checkbox: the highest WCAG contrast of any rendered pixel inside the
       // control's own box against the composited background of its parent (same "around" as other controls).
@@ -443,9 +529,40 @@ function seedTask(profileDir, runTag) {
         }
         return best;
       };
+      // V-09: a saved task is reachable only if its OPEN action is enabled, inside the visible table edge with no
+      // horizontal scroll, receives a real pointer click at its centre, and the click shows that task outside the
+      // table (its ID or title) where it was not shown before. Anything ambiguous counts as NOT reachable.
+      const probeTasks = async views => {
+        const list = [];
+        if (!views.includes("tasks")) return list;
+        await showView("tasks");
+        const ids = await ev("window.__gate.taskIds()");
+        for (const id of ids) {
+          if (!id) { list.push({id: null, found: false, reachable: false, reason: "row has no open action"}); continue; }
+          const title = seed && id === seed.id ? seed.title : null;
+          const p = await ev("window.__gate.taskProbe(" + JSON.stringify(id) + ")");
+          const clickable = p.found && p.enabled && p.inside && p.hit && p.scrollX === 0 && p.wrapScrollLeft === 0;
+          const entry = {...p, clickable, shown_before: null, shown_after: null, opened: false};
+          if (clickable) {
+            entry.shown_before = await ev("window.__gate.taskShown(" + JSON.stringify(id) + "," + JSON.stringify(title) + ")");
+            for (const type of ["mousePressed", "mouseReleased"]) {
+              await cdp.send("Input.dispatchMouseEvent", {type, x: p.cx, y: p.cy, button: "left", clickCount: 1}, sid);
+            }
+            await sleep(900);
+            entry.shown_after = await ev("window.__gate.taskShown(" + JSON.stringify(id) + "," + JSON.stringify(title) + ")");
+            entry.opened = !entry.shown_before && !!entry.shown_after;
+            await showView("tasks");
+          }
+          entry.reachable = clickable && entry.opened;
+          list.push(entry);
+        }
+        await ev("(window.scrollTo(0, 0), true)");
+        return list;
+      };
 
-      const agg = {light: {text: [], control: [], native: []}, dark: {text: [], control: [], native: []},
-        geo: {weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [], overflow: [], tasks: []}, unparsed: 0, skipped: 0};
+      const blank = () => ({text: [], control: [], native: [], unparsed: 0, skipped: 0, unmeasured: []});
+      const agg = {light: blank(), dark: blank(),
+        geo: {weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [], overflow: []}, tasks: []};
       for (const scheme of SCHEMES) {
         await cdp.send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme},
           {name: "prefers-reduced-motion", value: "reduce"}]}, sid);
@@ -455,8 +572,7 @@ function seedTask(profileDir, runTag) {
           await ready();
           const views = await ev("[...document.querySelectorAll('.nav button[data-view]')].map(b => b.dataset.view)");
           for (const view of views) {
-            await ev("document.querySelector('.nav button[data-view=\"" + view + "\"]').click(), true");
-            await sleep(300);
+            await showView(view);
             const m = await ev("window.__gate.measure()");
             const at = view + "@" + w + ": ";
             const tagged = list => list.map(([v, s, ...more]) => [v, at + s, ...more]);
@@ -468,13 +584,13 @@ function seedTask(profileDir, runTag) {
               agg[scheme].native.push({sel: at + n.sel, old: n.old, now});
             }
             if (m.native.length) await ev("(window.scrollTo(0, 0), true)");
-            agg.unparsed += m.unparsed;
-            agg.skipped += m.skipped;
+            agg[scheme].unparsed += m.unparsed;
+            agg[scheme].skipped += m.skipped;
+            agg[scheme].unmeasured.push(...m.unmeasured.map(s => at + s));
             for (const k of ["weight", "size", "mobileInput", "h2", "h1"]) agg.geo[k].push(...tagged(m[k]));
             if (scheme === "light") {
               agg.geo.target.push(...tagged(m.target));
               agg.geo.overflow.push([m.overflow, at + "document"]);
-              if (w === 390 && view === "tasks") agg.geo.tasks.push(m.tasks);
             }
             if (w === 1366) {
               await ev("(document.activeElement && document.activeElement.blur(), true)");
@@ -489,18 +605,25 @@ function seedTask(profileDir, runTag) {
               }
             }
           }
+          // Opening a task changes page state, so it runs after every view at this viewport was measured.
+          if (scheme === "light" && w === 390 && want("V-09")) agg.tasks = await probeTasks(views);
         }
       }
       receipt.blockedExternal = blocked;
-      receipt.unparsedColours = agg.unparsed;
-      receipt.skippedOnBackgroundImage = agg.skipped;
       receipt.nativeControls = {};
+      receipt.v02Unmeasured = {};
       for (const scheme of SCHEMES) {
         const label = scheme === "light" ? "Light" : "Dark";
-        const t = judge(agg[scheme].text, 4.5), c = judge(agg[scheme].control, 3.0);
-        const nat = agg[scheme].native;
+        const a = agg[scheme];
+        const t = judge(a.text, 4.5), c = judge(a.control, 3.0);
+        const unmeasured = a.unparsed + a.skipped;
+        if (unmeasured > 0) t.pass = false;
+        t.measured += "; " + unmeasured + " unmeasured (unparsed colour " + a.unparsed + ", on background image " + a.skipped + ")" +
+          (unmeasured ? "; e.g. " + a.unmeasured.slice(0, 2).join(" | ") : "");
+        receipt.v02Unmeasured[label] = {unparsed: a.unparsed, backgroundImage: a.skipped, items: a.unmeasured.slice(0, 80)};
+        const nat = a.native;
         const oldBad = nat.filter(n => n.old + 1e-9 < 3).length, nowBad = nat.filter(n => n.now + 1e-9 < 3).length;
-        const minNow = nat.reduce((a, n) => Math.min(a, n.now), Infinity);
+        const minNow = nat.reduce((acc, n) => Math.min(acc, n.now), Infinity);
         c.measured += " | native radio/checkbox read from pixels: " + nat.length + " (computed-style rule failed " + oldBad +
           ", pixel rule fails " + nowBad + (nat.length ? ", min " + minNow.toFixed(2) + ":1" : "") + ")";
         receipt.nativeControls[label] = {count: nat.length, oldRuleBelow3: oldBad, pixelRuleBelow3: nowBad, items: nat};
@@ -526,13 +649,18 @@ function seedTask(profileDir, runTag) {
       receipt.v06 = {targets: g.target.length, belowWithout: strict.bad.length, belowWith: badWith.length,
         allowanceApplied: strict.bad.filter(allowed).map(([v, s]) => [v, s])};
       const overflow = maxOf(g.overflow);
-      const tasks = g.tasks.reduce((a, t) => ({rows: a.rows + t.rows, reachable: a.reachable + t.reachable}), {rows: 0, reachable: 0});
-      const taskOk = tasks.rows > 0 && tasks.reachable === tasks.rows;
+      const tasks = agg.tasks;
+      const reachable = tasks.filter(t => t.reachable).length;
+      const taskOk = tasks.length > 0 && reachable === tasks.length;
+      const s0 = tasks.find(t => seed && t.id === seed.id) || tasks[0];
+      const geom = s0 ? " (" + (s0.id === (seed && seed.id) ? "seed" : "row") + " open action left " + s0.left + "px right " + s0.right +
+        "px, visible edge " + s0.edge + "px, enabled " + s0.enabled + ", hit " + s0.hit + ", opened " + s0.opened + ")" : "";
       results.set("V-09", {pass: overflow <= 0 && taskOk, measured: "max overflow " + overflow + "px (" +
         g.overflow.filter(([v]) => v > 0).map(([v, s]) => s + " " + v + "px").slice(0, 3).join(", ") + "); tasks at 390px " +
-        (tasks.rows ? tasks.reachable + "/" + tasks.rows + " reachable" : "unmeasured: 0 saved tasks in throwaway profile")});
+        (tasks.length ? reachable + "/" + tasks.length + " reachable via open action" + geom : "unmeasured: 0 saved tasks listed")});
+      receipt.v09 = {tasks_at_390: tasks, reachable, rows: tasks.length};
       receipt.detail = {geo: {weight: g.weight.slice(0, 50), size: g.size.slice(0, 50), mobileInput: g.mobileInput.slice(0, 50),
-        h2: g.h2, h1: g.h1, overflow: g.overflow, tasks}, below: Object.fromEntries([...results].filter(([, r]) => r.bad)
+        h2: g.h2, h1: g.h1, overflow: g.overflow}, below: Object.fromEntries([...results].filter(([, r]) => r.bad)
         .map(([k, r]) => [k, r.bad.slice(0, 80)]))};
     } catch (error) {
       console.error("ERROR " + (error && error.stack || error));
@@ -540,15 +668,19 @@ function seedTask(profileDir, runTag) {
     } finally {
       if (cdp) { try { await cdp.send("Browser.close"); } catch {} cdp.close(); }
       if (chrome) { await sleep(500); try { chrome.child.kill(); } catch {} }
-      if (chromeDir) { try { fs.rmSync(chromeDir, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch {} }
+      let rmError = null;
+      if (chromeDir) {
+        try { fs.rmSync(chromeDir, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch (error) { rmError = error.message; }
+      }
       const stopped = await isolation.stopServer(server);
       let removed = false;
       try { removed = isolation.removeProfile(profile); } catch {}
       receipt.teardown = {server_stopped: stopped, profile_removed: removed, chrome_dir_removed: !chromeDir || !fs.existsSync(chromeDir),
-        seed_removed: !seed || !fs.existsSync(seed.dir)};
+        seed_removed: !seed || !fs.existsSync(seed.dir), chrome_dir_error: rmError};
       console.log("TEARDOWN server_stopped=" + stopped + " profile_removed=" + removed + " chrome_dir_removed=" +
-        receipt.teardown.chrome_dir_removed + " seed_removed=" + receipt.teardown.seed_removed);
-      if (profile && (!stopped || !removed || !receipt.teardown.seed_removed) && code === 0) code = 3;
+        receipt.teardown.chrome_dir_removed + " seed_removed=" + receipt.teardown.seed_removed + (rmError ? " chrome_dir_error=" + rmError : ""));
+      const dirty = (profile && (!stopped || !removed || !receipt.teardown.seed_removed)) || !receipt.teardown.chrome_dir_removed;
+      if (dirty && code === 0) code = 3;
     }
   }
 
