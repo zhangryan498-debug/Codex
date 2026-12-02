@@ -1,0 +1,440 @@
+"use strict";
+
+// WS1 C-1 (FL-C4) visual regression gate.
+// Measures V-01 (static scan), V-02 and V-03 (contrast, Light and Dark), V-04, V-06 and V-09 with the
+// thresholds of the WS1 proposal's V-table. Browser checks run only on this run's own throwaway
+// workbench (qa-isolation.cjs refuses 8788, reserved ports and reserved/customer profiles).
+// Uses Node built-ins and the local Chrome only: no Playwright, no pngjs, no new package.
+//
+// Usage: node tests/workbench/visual-gate.cjs [--port N] [--profile DIR] [--only V-01,V-02,...] [--css-dir DIR]
+// Exit codes: 0 all selected checks PASS, 1 any FAIL, 2 refused before any write, 3 harness error.
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {spawn} = require("node:child_process");
+const isolation = require("./qa-isolation.cjs");
+
+const WEB = path.join(__dirname, "..", "..", "tools", "dt-client-poster-mvp", "web");
+const CHROME = process.env.DT_QA_CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const VIEWPORTS = [[1366, 900], [800, 900], [390, 844]];
+const SCHEMES = ["light", "dark"];
+const ORDER = ["V-01", "V-02 Light", "V-02 Dark", "V-03 Light", "V-03 Dark", "V-04", "V-06", "V-09"];
+const TH = {
+  "V-01": "0 raw colour literals outside :root / dark :root / html[data-theme] (rgb(0 0 0 / 8%) allowed)",
+  "V-02": ">= 4.5:1 for all visible text and placeholders",
+  "V-03": ">= 3.0:1 for control boundaries and focus rings vs adjacent surface",
+  "V-04": "weights in {400,500,600,700}; font-size >= 12px; inputs >= 16px at <= 680px; .ws-intro h2 <= 24px; .topbar h1 <= 18px",
+  "V-06": ">= 44px target height at 1366x900, 800x900, 390x844",
+  "V-09": "0px document overflow at 3 viewports; 100% of saved tasks openable at 390px with 0px horizontal scroll",
+};
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function splitArgs(argv) {
+  const own = {only: null, cssDir: WEB};
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--only") own.only = new Set(String(argv[++i] || "").split(",").map(s => s.trim()));
+    else if (argv[i] === "--css-dir") own.cssDir = path.resolve(String(argv[++i] || ""));
+    else rest.push(argv[i]);
+  }
+  return {own, rest};
+}
+
+// ---- V-01: static scan, no browser ----
+const TOKEN_BLOCK = /^(:root|html\[data-theme[^\]]*\])$/;
+const COLOUR = /#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/g;
+
+function v01(dir) {
+  const offenders = [];
+  for (const name of ["app.css", "workspace-design.css"]) {
+    const text = fs.readFileSync(path.join(dir, name), "utf8");
+    const stack = [];
+    let buf = "";
+    let line = 1;
+    let declLine = 1;
+    const flush = () => {
+      const colon = buf.indexOf(":");
+      const inner = stack[stack.length - 1] || "";
+      if (colon > 0 && !inner.startsWith("@") && !inner.split(",").some(s => TOKEN_BLOCK.test(s.trim()))) {
+        const value = buf.slice(colon + 1).replace(/rgb\(0 0 0 \/ 8%\)/g, "");
+        for (const m of value.matchAll(COLOUR)) offenders.push(name + ":" + declLine + " " + m[0].replace(/\($/, "()"));
+      }
+      buf = "";
+    };
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === "/" && text[i + 1] === "*") {
+        const end = text.indexOf("*/", i + 2);
+        const stop = end < 0 ? text.length : end + 2;
+        line += (text.slice(i, stop).match(/\n/g) || []).length;
+        i = stop - 1;
+        continue;
+      }
+      if (c === "{") { stack.push(buf.trim()); buf = ""; continue; }
+      if (c === ";" || c === "}") { flush(); if (c === "}") stack.pop(); if (c === "\n") line++; continue; }
+      if (!buf.trim() && !/\s/.test(c)) declLine = line;
+      if (c === "\n") line++;
+      buf += c;
+    }
+  }
+  return offenders;
+}
+
+// ---- In-page helpers (installed after each navigation) ----
+function installHelpers() {
+  const parse = s => {
+    let m = /^rgba?\(([^)]+)\)$/.exec(s);
+    if (m) {
+      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(v => v.endsWith("%") ? parseFloat(v) / 100 : Number(v));
+      return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+    }
+    m = /^color\(srgb ([^)]+)\)$/.exec(s);
+    if (m) {
+      const p = m[1].split(/[\s/]+/).filter(Boolean).map(Number);
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1];
+    }
+    return null;
+  };
+  const over = (top, under) => {
+    const a = top[3];
+    return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1];
+  };
+  const lum = c => {
+    const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const canvas = [255, 255, 255, 1];
+  const bgOf = el => {
+    const layers = [];
+    let image = false;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.backgroundImage !== "none") image = true;
+      const c = parse(cs.backgroundColor);
+      if (c && c[3] > 0) layers.push(c);
+      if (c && c[3] >= 1) break;
+    }
+    let c = canvas;
+    for (let i = layers.length - 1; i >= 0; i--) c = over(layers[i], c);
+    return {c, image};
+  };
+  const visible = el => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    if (el.checkVisibility && !el.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
+    // Visually-hidden helpers (skip link, label-wrapped file inputs) are not on-screen targets or boundaries;
+    // the skip link is still measured as a focus ring when Tab reveals it.
+    const cs = getComputedStyle(el);
+    if ((r.width <= 1 && r.height <= 1) || cs.clip === "rect(0px, 0px, 0px, 0px)" || /inset\(50%\)/.test(cs.clipPath)) return false;
+    return !el.closest("[aria-hidden='true']");
+  };
+  const sel = el => {
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += "#" + el.id;
+    else if (el.classList.length) s += "." + [...el.classList].slice(0, 2).join(".");
+    const t = (el.textContent || el.placeholder || "").trim().replace(/\s+/g, " ").slice(0, 12);
+    return t ? s + ' "' + t + '"' : s;
+  };
+  const textLike = "input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]),textarea,select";
+  window.__gate = {
+    measure() {
+      const out = {text: [], control: [], weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [],
+        unparsed: 0, skipped: 0};
+      for (const el of document.querySelectorAll("body *")) {
+        if (!visible(el)) continue;
+        const cs = getComputedStyle(el);
+        const disabled = !!el.closest("[disabled],[aria-disabled='true']");
+        const ownText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+        if (ownText) {
+          const w = Number(cs.fontWeight), size = parseFloat(cs.fontSize);
+          if (![400, 500, 600, 700].includes(w)) out.weight.push([w, sel(el)]);
+          if (size < 12) out.size.push([size, sel(el)]);
+          if (!disabled) {
+            const fg = parse(cs.color), b = bgOf(el);
+            if (!fg) out.unparsed++;
+            else if (b.image) out.skipped++;
+            else out.text.push([ratio(over(fg, b.c), b.c), sel(el)]);
+          }
+        }
+        if (el.matches("input,textarea") && el.placeholder && !el.value && !disabled) {
+          const fg = parse(getComputedStyle(el, "::placeholder").color), b = bgOf(el);
+          if (fg && !b.image) out.text.push([ratio(over(fg, b.c), b.c), sel(el) + "::placeholder"]);
+        }
+        if (el.matches(textLike + ",input[type=checkbox],input[type=radio]")) {
+          if (innerWidth <= 680 && el.matches(textLike) && parseFloat(cs.fontSize) < 16) {
+            out.mobileInput.push([parseFloat(cs.fontSize), sel(el)]);
+          }
+          if (!disabled) {
+            const around = bgOf(el.parentElement).c;
+            let r = 1;
+            const bc = parse(cs.borderTopColor);
+            if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none" && bc) r = ratio(over(bc, around), around);
+            r = Math.max(r, ratio(bgOf(el).c, around));
+            out.control.push([r, sel(el)]);
+          }
+        }
+        if (el.matches("button,a[href],input:not([type=hidden]),select,textarea,[role=tab],[role=button]")) {
+          let h = el.getBoundingClientRect().height;
+          if (el.matches("input[type=checkbox],input[type=radio]")) {
+            const label = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+            if (label) h = Math.max(h, label.getBoundingClientRect().height);
+          }
+          out.target.push([h, sel(el)]);
+        }
+      }
+      for (const el of document.querySelectorAll(".ws-intro h2")) if (visible(el)) out.h2.push([parseFloat(getComputedStyle(el).fontSize), sel(el)]);
+      for (const el of document.querySelectorAll(".topbar h1")) if (visible(el)) out.h1.push([parseFloat(getComputedStyle(el).fontSize), sel(el)]);
+      out.overflow = document.documentElement.scrollWidth - innerWidth;
+      const wrap = document.getElementById("task-table-wrap");
+      const rows = [...document.querySelectorAll("#task-rows tr")].filter(visible);
+      const edge = wrap ? Math.min(innerWidth, wrap.getBoundingClientRect().right) : innerWidth;
+      out.tasks = {rows: rows.length, reachable: rows.filter(row => {
+        const b = row.querySelector("button");
+        if (!b) return false;
+        const r = b.getBoundingClientRect();
+        return r.left >= 0 && r.right <= edge + 0.5;
+      }).length};
+      return out;
+    },
+    focus() {
+      const el = document.activeElement;
+      if (!el || el === document.body || el === document.documentElement) return null;
+      const cs = getComputedStyle(el);
+      let col = null;
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) col = parse(cs.outlineColor);
+      if (!col || col[3] === 0) {
+        const m = /(rgba?\([^)]*\)|color\(srgb[^)]*\))/.exec(cs.boxShadow);
+        col = m ? parse(m[1]) : null;
+      }
+      const around = bgOf(el.parentElement || el).c;
+      return {sel: sel(el), ratio: col && col[3] > 0 ? ratio(over(col, around), around) : 1};
+    },
+  };
+  return true;
+}
+
+// ---- Minimal Chrome remote-protocol client over Node's built-in WebSocket ----
+async function connect(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error("browser socket failed")); });
+  let next = 0;
+  const pending = new Map();
+  const listeners = [];
+  ws.onmessage = event => {
+    const msg = JSON.parse(String(event.data));
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+    } else if (msg.method) listeners.forEach(fn => fn(msg));
+  };
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++next;
+    pending.set(id, {resolve, reject});
+    ws.send(JSON.stringify({id, method, params, sessionId}));
+  });
+  return {send, on: fn => listeners.push(fn), close: () => ws.close()};
+}
+
+async function launchChrome(dir, registry) {
+  const child = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run",
+    "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions",
+    "--disable-component-update", "about:blank"], {stdio: "ignore", windowsHide: true});
+  const file = path.join(dir, "DevToolsActivePort");
+  for (let i = 0; i < 200; i++) {
+    if (fs.existsSync(file)) {
+      const [port, wsPath] = fs.readFileSync(file, "utf8").split(/\r?\n/);
+      if (port && wsPath) {
+        if (registry.reservedPorts.includes(Number(port))) throw new Error("Chrome took a reserved port " + port);
+        return {child, url: "ws://127.0.0.1:" + port + wsPath};
+      }
+    }
+    await sleep(100);
+  }
+  child.kill();
+  throw new Error("Chrome did not start within 20 s");
+}
+
+function judge(list, min, unit = ":1") {
+  const bad = list.filter(([v]) => v + 1e-9 < min).sort((a, b) => a[0] - b[0]);
+  const low = list.reduce((a, [v]) => Math.min(a, v), Infinity);
+  const examples = [...new Map(bad.map(([v, s]) => [s, v])).entries()].slice(0, 3).map(([s, v]) => v.toFixed(2) + unit + " " + s);
+  return {pass: list.length > 0 && bad.length === 0, bad,
+    measured: list.length ? "min " + low.toFixed(2) + unit + ", " + bad.length + "/" + list.length + " below" +
+      (examples.length ? "; e.g. " + examples.join(" | ") : "") : "0 samples (unmeasured)"};
+}
+
+(async () => {
+  const {own, rest} = splitArgs(process.argv.slice(2));
+  const want = id => !own.only || own.only.has(id.split(" ")[0]);
+  const results = new Map();
+  const runTag = crypto.randomBytes(5).toString("hex");
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-"));
+  const receipt = {gate: "ws1-c1-visual-regression-gate", started: new Date().toISOString(), argv: process.argv.slice(2)};
+  let code = 0;
+  let server = null, profile = null, chrome = null, chromeDir = null, cdp = null;
+
+  if (want("V-01")) {
+    const off = v01(own.cssDir);
+    receipt.v01 = off;
+    results.set("V-01", {pass: off.length === 0, measured: off.length + (off.length ? " (" + off.slice(0, 4).join(", ") +
+      (off.length > 4 ? ", ..." : "") + ")" : "")});
+  }
+
+  if (ORDER.slice(1).some(want)) {
+    let plan;
+    try {
+      plan = isolation.refuseUnsafe(rest);
+      plan.python = isolation.requireServerInputs();
+    } catch (error) {
+      if (!(error instanceof isolation.IsolationRefused)) throw error;
+      console.error("REFUSED " + error.code + ": " + error.message);
+      process.exit(2);
+    }
+    // ---- Nothing above this line writes, except the receipt temp folder. ----
+    try {
+      profile = isolation.createProfile(plan, runTag);
+      server = isolation.startServer({python: plan.python, profile: profile.dir, port: plan.options.port, registry: plan.registry});
+      const origin = await server.ready;
+      const session = await isolation.getJson(origin, "/api/session");
+      if (session.profile !== profile.name || !session.profile.startsWith(plan.registry.qaPrefix)) {
+        throw new Error("The QA server is not on this run's throwaway profile");
+      }
+      receipt.isolation = {port: Number(origin.port), profile: profile.dir, reserved_ports: plan.registry.reservedPorts};
+      console.log("ISOLATION port=" + origin.port + " profile=" + profile.dir);
+
+      chromeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-chrome-"));
+      chrome = await launchChrome(chromeDir, plan.registry);
+      cdp = await connect(chrome.url);
+      const {targetId} = await cdp.send("Target.createTarget", {url: "about:blank"});
+      const {sessionId: sid} = await cdp.send("Target.attachToTarget", {targetId, flatten: true});
+      let blocked = 0;
+      cdp.on(msg => {
+        if (msg.method !== "Fetch.requestPaused" || msg.sessionId !== sid) return;
+        const url = msg.params.request.url;
+        const local = url.startsWith("data:") || url.startsWith("blob:") || new URL(url).origin === origin.origin;
+        if (local) cdp.send("Fetch.continueRequest", {requestId: msg.params.requestId}, sid).catch(() => {});
+        else { blocked++; cdp.send("Fetch.failRequest", {requestId: msg.params.requestId, errorReason: "BlockedByClient"}, sid).catch(() => {}); }
+      });
+      await cdp.send("Fetch.enable", {patterns: [{urlPattern: "*"}]}, sid);
+      const ev = async expression => {
+        const r = await cdp.send("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true}, sid);
+        if (r.exceptionDetails) throw new Error("page: " + ((r.exceptionDetails.exception || {}).description || r.exceptionDetails.text));
+        return r.result.value;
+      };
+      const ready = async () => {
+        for (let i = 0; i < 150; i++) {
+          try { if (await ev("document.readyState === 'complete' && !!document.querySelector('.nav button[data-view]')")) break; } catch {}
+          await sleep(100);
+        }
+        await sleep(700);
+        await ev("(" + installHelpers.toString() + ")()");
+      };
+      const tab = async () => {
+        for (const type of ["keyDown", "keyUp"]) {
+          await cdp.send("Input.dispatchKeyEvent", {type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9}, sid);
+        }
+      };
+
+      const agg = {light: {text: [], control: []}, dark: {text: [], control: []},
+        geo: {weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [], overflow: [], tasks: []}, unparsed: 0, skipped: 0};
+      for (const scheme of SCHEMES) {
+        await cdp.send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme},
+          {name: "prefers-reduced-motion", value: "reduce"}]}, sid);
+        for (const [w, h] of VIEWPORTS) {
+          await cdp.send("Emulation.setDeviceMetricsOverride", {width: w, height: h, deviceScaleFactor: 1, mobile: w <= 480}, sid);
+          await cdp.send("Page.navigate", {url: origin.href}, sid);
+          await ready();
+          const views = await ev("[...document.querySelectorAll('.nav button[data-view]')].map(b => b.dataset.view)");
+          for (const view of views) {
+            await ev("document.querySelector('.nav button[data-view=\"" + view + "\"]').click(), true");
+            await sleep(300);
+            const m = await ev("window.__gate.measure()");
+            const at = view + "@" + w + ": ";
+            const tagged = list => list.map(([v, s]) => [v, at + s]);
+            agg[scheme].text.push(...tagged(m.text));
+            agg[scheme].control.push(...tagged(m.control));
+            agg.unparsed += m.unparsed;
+            agg.skipped += m.skipped;
+            for (const k of ["weight", "size", "mobileInput", "h2", "h1"]) agg.geo[k].push(...tagged(m[k]));
+            if (scheme === "light") {
+              agg.geo.target.push(...tagged(m.target));
+              agg.geo.overflow.push([m.overflow, at + "document"]);
+              if (w === 390 && view === "tasks") agg.geo.tasks.push(m.tasks);
+            }
+            if (w === 1366) {
+              await ev("(document.activeElement && document.activeElement.blur(), true)");
+              const seen = new Set();
+              for (let i = 0; i < 25; i++) {
+                await tab();
+                const f = await ev("window.__gate.focus()");
+                if (!f) continue;
+                if (seen.has(f.sel)) break;
+                seen.add(f.sel);
+                agg[scheme].control.push([f.ratio, at + "focus ring " + f.sel]);
+              }
+            }
+          }
+        }
+      }
+      receipt.blockedExternal = blocked;
+      receipt.unparsedColours = agg.unparsed;
+      receipt.skippedOnBackgroundImage = agg.skipped;
+      for (const scheme of SCHEMES) {
+        const label = scheme === "light" ? "Light" : "Dark";
+        const t = judge(agg[scheme].text, 4.5), c = judge(agg[scheme].control, 3.0);
+        results.set("V-02 " + label, t);
+        results.set("V-03 " + label, c);
+      }
+      const g = agg.geo;
+      const maxOf = list => list.reduce((a, [v]) => Math.max(a, v), 0);
+      const v04bad = g.weight.length + g.size.length + g.mobileInput.length + g.h2.filter(([v]) => v > 24).length +
+        g.h1.filter(([v]) => v > 18).length;
+      const ex = list => list.length ? " e.g. " + list[0][1] + "=" + list[0][0] : "";
+      results.set("V-04", {pass: v04bad === 0 && g.h2.length > 0 && g.h1.length > 0, measured: v04bad + " violations (weights " +
+        g.weight.length + ex(g.weight) + "; <12px " + g.size.length + "; mobile inputs <16px " + g.mobileInput.length +
+        ex(g.mobileInput) + "; .ws-intro h2 max " + maxOf(g.h2) + "px; .topbar h1 max " + maxOf(g.h1) + "px)"});
+      results.set("V-06", judge(g.target, 44, "px"));
+      const overflow = maxOf(g.overflow);
+      const tasks = g.tasks.reduce((a, t) => ({rows: a.rows + t.rows, reachable: a.reachable + t.reachable}), {rows: 0, reachable: 0});
+      const taskOk = tasks.rows > 0 && tasks.reachable === tasks.rows;
+      results.set("V-09", {pass: overflow <= 0 && taskOk, measured: "max overflow " + overflow + "px (" +
+        g.overflow.filter(([v]) => v > 0).map(([v, s]) => s + " " + v + "px").slice(0, 3).join(", ") + "); tasks at 390px " +
+        (tasks.rows ? tasks.reachable + "/" + tasks.rows + " reachable" : "unmeasured: 0 saved tasks in throwaway profile")});
+      receipt.detail = {geo: {weight: g.weight.slice(0, 50), size: g.size.slice(0, 50), mobileInput: g.mobileInput.slice(0, 50),
+        h2: g.h2, h1: g.h1, overflow: g.overflow, tasks}, below: Object.fromEntries([...results].filter(([, r]) => r.bad)
+        .map(([k, r]) => [k, r.bad.slice(0, 80)]))};
+    } catch (error) {
+      console.error("ERROR " + (error && error.stack || error));
+      code = 3;
+    } finally {
+      if (cdp) { try { await cdp.send("Browser.close"); } catch {} cdp.close(); }
+      if (chrome) { await sleep(500); try { chrome.child.kill(); } catch {} }
+      if (chromeDir) { try { fs.rmSync(chromeDir, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch {} }
+      const stopped = await isolation.stopServer(server);
+      let removed = false;
+      try { removed = isolation.removeProfile(profile); } catch {}
+      receipt.teardown = {server_stopped: stopped, profile_removed: removed, chrome_dir_removed: !chromeDir || !fs.existsSync(chromeDir)};
+      console.log("TEARDOWN server_stopped=" + stopped + " profile_removed=" + removed + " chrome_dir_removed=" + receipt.teardown.chrome_dir_removed);
+      if (profile && (!stopped || !removed) && code === 0) code = 3;
+    }
+  }
+
+  for (const id of ORDER) {
+    if (!want(id)) continue;
+    const r = results.get(id);
+    const th = TH[id.split(" ")[0]];
+    if (!r) { console.log("FAIL " + id + " | threshold: " + th + " | measured: not measured (harness error)"); code = code || 1; continue; }
+    console.log((r.pass ? "PASS " : "FAIL ") + id + " | threshold: " + th + " | measured: " + r.measured);
+    if (!r.pass && code === 0) code = 1;
+  }
+  receipt.results = Object.fromEntries([...results].map(([k, r]) => [k, {pass: r.pass, measured: r.measured}]));
+  receipt.exit = code;
+  fs.writeFileSync(path.join(out, "gate-result.json"), JSON.stringify(receipt, null, 2));
+  console.log("RECEIPT " + path.join(out, "gate-result.json"));
+  console.log("EXIT " + code);
+  process.exit(code);
+})().catch(error => { console.error("ERROR " + (error && error.stack || error)); process.exit(3); });
