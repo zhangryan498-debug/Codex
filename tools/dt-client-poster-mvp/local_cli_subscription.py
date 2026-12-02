@@ -1,10 +1,11 @@
 """Local CLI compatibility checks and bounded Windows subprocess execution."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from ctypes import Structure, byref, c_size_t, c_ulonglong, sizeof, wintypes
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
+from types import MappingProxyType
 import json
 import os
 import re
@@ -52,8 +53,20 @@ RECOVERY = {
     "failed": "任务执行失败，请检查连接后手动重试。",
 }
 KNOWN_OUTCOMES = frozenset(RECOVERY)
-# Add an exact method/version only with isolated evidence of billing and tool controls.
-_PROVEN_VERSIONS = frozenset()
+_REQUIRED_TASK_CONTROLS = frozenset({
+    "first_party_subscription", "exact_model", "tools_disabled",
+    "settings_cannot_override", "noninteractive_ephemeral",
+})
+
+
+@dataclass(frozen=True)
+class _TaskControls:
+    argv: tuple[str, ...]
+    verified: frozenset[str]
+
+
+# Populate exact method/version recipes only after isolated compatibility review.
+_PROVEN_VERSIONS = MappingProxyType({})
 
 
 def recovery_message(code):
@@ -66,8 +79,20 @@ class CLIError(Exception):
         super().__init__(self.code)
 
 
+def _approved_controls(method, version):
+    controls = _PROVEN_VERSIONS.get((method, version))
+    if (isinstance(controls, _TaskControls)
+            and isinstance(controls.verified, frozenset)
+            and _REQUIRED_TASK_CONTROLS <= controls.verified
+            and isinstance(controls.argv, tuple)
+            and all(isinstance(arg, str) and "\0" not in arg for arg in controls.argv)
+            and controls.argv.count("{model}") == 1):
+        return controls
+    return None
+
+
 def version_supported(method, version):
-    return (method, version) in _PROVEN_VERSIONS
+    return _approved_controls(method, version) is not None
 
 
 def parse_version(method, raw_bytes):
@@ -184,20 +209,30 @@ def isolated_environment(home):
     return dict.fromkeys(HOME_VARIABLES, str(home))
 
 
+@contextmanager
+def _private_launch(private_dir):
+    with TemporaryDirectory(prefix="cli-", dir=private_dir) as folder:
+        cwd = Path(folder) / "cwd"
+        home = Path(folder) / "home"
+        cwd.mkdir()
+        home.mkdir()
+        yield cwd, isolated_environment(home)
+
+
+def _read_version(method, argv, private_dir, cancel=None):
+    with _private_launch(private_dir) as (cwd, env):
+        result = run_bounded((*argv, "--version"), b"", cwd=cwd, env=env,
+                             timeout=VERSION_TIMEOUT, cancel=cancel)
+    return parse_version(method, result.stdout) if result.returncode == 0 else None
+
+
 def probe_installation(method, argv, private_dir):
     if argv is None:
         return ProbeResult(False, None, "not_installed")
     try:
-        with TemporaryDirectory(prefix="cli-probe-", dir=private_dir) as folder:
-            cwd = Path(folder) / "cwd"
-            home = Path(folder) / "home"
-            cwd.mkdir()
-            home.mkdir()
-            result = run_bounded((*argv, "--version"), b"", cwd=cwd,
-                                 env=isolated_environment(home), timeout=VERSION_TIMEOUT)
+        version = _read_version(method, argv, private_dir)
     except (OSError, CLIError):
         return ProbeResult(True, None, "error")
-    version = parse_version(method, result.stdout) if result.returncode == 0 else None
     if version is None:
         return ProbeResult(True, None, "error")
     return ProbeResult(True, version, "login_unknown" if version_supported(method, version)
@@ -381,7 +416,7 @@ def language_stdin(purpose, payload):
         raise CLIError("bad_response") from None
 
 
-def _codex_terminal(raw, thread_id, turn_id):
+def _codex_terminal(raw, thread_id, turn_id, returncode):
     if not thread_id or not turn_id:
         raise CLIError("bad_response")
     answers = []
@@ -389,18 +424,22 @@ def _codex_terminal(raw, thread_id, turn_id):
     for line in raw.splitlines():
         event = _object(line)
         method = event.get("method")
-        if "id" in event and (method or "error" in event):
-            raise CLIError("bad_response")
+        if "id" in event and "method" not in event and "result" in event and "error" not in event:
+            continue
         params = event.get("params")
-        if not isinstance(params, dict) or params.get("threadId") != thread_id:
+        if "id" in event or not isinstance(method, str) or not isinstance(params, dict):
+            raise CLIError("bad_response")
+        if params.get("threadId") != thread_id:
             continue
         if method == "item/completed" and params.get("turnId") == turn_id:
             item = params.get("item")
             if terminal is not None or not isinstance(item, dict):
                 raise CLIError("bad_response")
             if item.get("type") == "agentMessage":
+                if not isinstance(item.get("text"), str):
+                    raise CLIError("bad_response")
                 if item.get("phase") in (None, "final_answer"):
-                    answers.append(item.get("text"))
+                    answers.append(item["text"])
             elif item.get("type") not in ("userMessage", "reasoning"):
                 raise CLIError("bad_response")
         if method == "turn/completed":
@@ -416,6 +455,8 @@ def _codex_terminal(raw, thread_id, turn_id):
         raise CLIError("interrupted")
     if status == "failed":
         raise CLIError(classify_exit(1, terminal))
+    if returncode:
+        raise CLIError("failed")
     if status != "completed" or len(answers) != 1:
         raise CLIError("bad_response")
     return answers[0]
@@ -426,12 +467,15 @@ def parse_result(method, stdout, selected_model, *, returncode=0,
     """Validate one complete provider result and retain allowlisted metadata."""
     manual_candidate(selected_model)
     if not isinstance(stdout, bytes) or len(stdout) > OUTPUT_LIMIT:
-        raise CLIError("bad_response")
+        raise CLIError("failed" if method == "codex" and returncode else "bad_response")
     usage = {}
     if method == "codex":
-        if returncode:
-            raise CLIError("failed")
-        text = _codex_terminal(stdout, thread_id, turn_id)
+        try:
+            text = _codex_terminal(stdout, thread_id, turn_id, returncode)
+        except CLIError as error:
+            if returncode and error.code == "bad_response":
+                raise CLIError("failed") from None
+            raise
     elif method in ("claude", "gemini"):
         try:
             response = _object(stdout)
@@ -632,6 +676,7 @@ def _run_windows(argv, stdin, cwd, env, timeout, cancel, before_write):
         buffers = [bytearray(), bytearray()]
         capture_lock = Lock()
         overflow, read_error, write_error, written, stopping = (Event() for _ in range(5))
+        rejected = []
 
         def drain(stream, index):
             try:
@@ -651,7 +696,11 @@ def _run_windows(argv, stdin, cwd, env, timeout, cancel, before_write):
                     if not stdin or stopping.is_set() or cancel.cancelled():
                         return
                     if before_write is not None:
-                        before_write()
+                        try:
+                            before_write()
+                        except CLIError as error:
+                            rejected.append(error.code)
+                            return
                     with cancel._lock:
                         if stopping.is_set() or cancel.cancelled():
                             return
@@ -686,6 +735,8 @@ def _run_windows(argv, stdin, cwd, env, timeout, cancel, before_write):
                     reason = "cancelled"
                 elif overflow.is_set():
                     reason = "bad_response"
+                elif rejected:
+                    reason = rejected[0]
                 elif read_error.is_set():
                     reason = "failed"
                 elif time.monotonic() >= deadline:
@@ -705,6 +756,8 @@ def _run_windows(argv, stdin, cwd, env, timeout, cancel, before_write):
             raise CLIError(reason or "cancelled")
         if overflow.is_set():
             raise CLIError("bad_response")
+        if rejected:
+            raise CLIError(rejected[0])
         if read_error.is_set() or any(worker.is_alive() for worker in workers):
             raise CLIError("failed")
         returncode = api.GetExitCodeProcess(process)
@@ -728,4 +781,83 @@ def run_bounded(argv, stdin, *, cwd, env, timeout=TASK_TIMEOUT, cancel=None, bef
             raise CLIError("failed")
         return _run_windows(tuple(map(str, argv)), stdin, cwd, env, timeout, cancel, before_write)
     except (OSError, ValueError):
+        raise CLIError("failed") from None
+
+
+@dataclass(frozen=True, repr=False)
+class InstallationSelection:
+    method: str
+    version: str
+    roots: tuple[Path, ...]
+    node: Path | None
+    identity: tuple
+
+
+def _current_installation(method, roots, node):
+    argv = resolve_installation(method, roots, node)
+    try:
+        return argv, _installation_identity(method, argv)
+    except OSError:
+        raise CLIError("selection_changed") from None
+
+
+def select_installation(method, roots, private_dir, node=None):
+    """Capture an in-memory selection from server-trusted local roots."""
+    roots = tuple(Path(root) for root in roots)
+    node = Path(node) if node is not None else None
+    argv, identity = _current_installation(method, roots, node)
+    if not argv:
+        raise CLIError("not_installed")
+    version = probe_installation(method, argv, private_dir).version
+    if not version:
+        raise CLIError("version_unsupported")
+    if _current_installation(method, roots, node) != (argv, identity):
+        raise CLIError("selection_changed")
+    return InstallationSelection(method, version, roots, node, identity)
+
+
+def _selected_argv(selection):
+    argv, identity = _current_installation(selection.method, selection.roots, selection.node)
+    if not argv or identity != selection.identity:
+        raise CLIError("selection_changed")
+    return argv
+
+
+def run_language_task(method, model_id, payload, selection, *, private_dir,
+                      purpose="language", cancel=None, before_write=None):
+    """Launch only a previously selected, version-approved language installation."""
+    manual_candidate(model_id, purpose)
+    if not isinstance(selection, InstallationSelection) or selection.method != method:
+        raise CLIError("selection_changed")
+    cancel = cancel if cancel is not None else Cancellation()
+    if cancel.cancelled():
+        raise CLIError("cancelled")
+    deadline = time.monotonic() + TASK_TIMEOUT
+    argv = _selected_argv(selection)
+    controls = _approved_controls(method, selection.version)
+    if controls is None:
+        raise CLIError("version_unsupported")
+    try:
+        fresh_version = _read_version(method, argv, private_dir, cancel)
+        if not fresh_version or not version_supported(method, fresh_version):
+            raise CLIError("version_unsupported")
+        if fresh_version != selection.version:
+            raise CLIError("selection_changed")
+        args = tuple(model_id if arg == "{model}" else arg for arg in controls.argv)
+        stdin = language_stdin(purpose, payload)
+
+        def confirm_submission():
+            _selected_argv(selection)
+            if before_write is not None:
+                before_write()
+                _selected_argv(selection)
+
+        with _private_launch(private_dir) as (cwd, env):
+            argv = _selected_argv(selection)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CLIError("timeout")
+            return run_bounded((*argv, *args), stdin, cwd=cwd, env=env, timeout=remaining,
+                               cancel=cancel, before_write=confirm_submission)
+    except OSError:
         raise CLIError("failed") from None
