@@ -4,7 +4,10 @@
 // footer, Escape and focus return, FA-9 pre-flight fact sheet, F-03 .button.danger separation, #profile-name hidden.
 // It starts its own throwaway servers through qa-isolation.cjs (port refusal, profile, teardown) and never targets
 // an existing server. qa-isolation.cjs, visual-gate.cjs and verify-workbench.cjs are not modified.
-// Usage: node tests/workbench/visual-gate-c4.cjs [--json <file>]
+// Usage: node tests/workbench/visual-gate-c4.cjs
+// It takes no options. The receipt goes to a run-owned temp folder (os.tmpdir()/dt-visual-gate-c4-*/gate-result.json),
+// printed as "RECEIPT <path>". Test-only: --qa-fault <seed|port|start>:<preview|customer> throws at that startup stage
+// to prove partial-startup teardown. Arguments are validated before anything is written.
 // Exit codes: 0 all PASS, 1 any FAIL, 2 refused before any write, 3 harness or teardown error.
 
 // qa-isolation.startServer has a fixed argv. Customer mode needs one extra server flag, so spawn is wrapped
@@ -234,15 +237,48 @@ async function pageSource() {
     nextText: next?.textContent.trim(), dangerInJs: (js.match(/"button danger"/g) || []).length, fill};
 }
 
+// Whitelists only the test-only --qa-fault flag; everything else goes on to qa-isolation's read-only checks.
+const FAULT_STAGES = ["seed", "port", "start"];
+const FAULT_MODES = ["preview", "customer"];
+function parseGateArgs(argv) {
+  const rest = [];
+  let fault = null;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== "--qa-fault") { rest.push(argv[i]); continue; }
+    const parts = typeof argv[i + 1] === "string" ? argv[i + 1].split(":") : [];
+    if (fault || parts.length !== 2 || !FAULT_STAGES.includes(parts[0]) || !FAULT_MODES.includes(parts[1])) {
+      throw new isolation.IsolationRefused("bad_args", "--qa-fault needs exactly one value <seed|port|start>:<preview|customer>.");
+    }
+    fault = {stage: parts[0], mode: parts[1]};
+    i++;
+  }
+  return {rest, fault};
+}
+
 // ---------------- main ----------------
 (async () => {
   const refuse = (c, m) => { console.error("REFUSED " + c + ": " + m); process.exit(2); };
-  const jsonAt = process.argv.indexOf("--json");
-  const jsonOut = jsonAt > 0 ? process.argv[jsonAt + 1] : null;
-  let plan;
-  try { plan = isolation.refuseUnsafe([]); plan.python = isolation.requireServerInputs(); }
-  catch (error) { if (!(error instanceof isolation.IsolationRefused)) throw error; refuse(error.code, error.message); }
+  const argv = process.argv.slice(2);
+  let plan, fault = null;
+  try {
+    const args = parseGateArgs(argv);
+    fault = args.fault;
+    plan = isolation.refuseUnsafe(args.rest);
+    if (args.rest.length) {
+      throw new isolation.IsolationRefused("bad_args", "This gate takes no options (only the test-only --qa-fault); got: " + args.rest.join(" "));
+    }
+    plan.python = isolation.requireServerInputs();
+  } catch (error) {
+    if (!(error instanceof isolation.IsolationRefused)) throw error;
+    const argIssue = error.code === "bad_args" || (argv.length > 0 && !["runtime_missing", "registry_invalid"].includes(error.code));
+    refuse(argIssue ? "bad_args" : error.code, (argIssue && error.code !== "bad_args" ? error.code + ": " : "") + error.message);
+  }
   if (!fs.existsSync(CHROME)) refuse("chrome_missing", CHROME);
+  // Every refusal has passed: from here on the run owns what it writes, starting with its receipt folder.
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-c4-"));
+  const injectFault = (stage, mode) => {
+    if (fault && fault.stage === stage && fault.mode === mode) throw new Error("QA_FAULT injected at " + stage + " (" + mode + ")");
+  };
 
   const runTag = crypto.randomBytes(5).toString("hex");
   const receipt = {gate: "ws1-c4-companion-gate", started: new Date().toISOString(), modes: {}, teardown: {}};
@@ -289,12 +325,22 @@ async function pageSource() {
       const profile = mode === "preview" ? isolation.createProfile(plan, runTag)
         : {dir: fs.mkdtempSync(path.join(os.tmpdir(), "bava-tokenplan-new-test-customer-qa-c4-" + runTag + "-")), owned: true};
       profile.name = path.basename(profile.dir);
+      // Registered at once, so a throw in seeding, port allocation or start-up still removes it in teardown.
+      const entry = {mode, server: null, profile};
+      servers.push(entry);
+      console.log("PROFILE_CREATED mode=" + mode + " dir=" + profile.dir);
       seedTask(profile.dir, runTag);
+      injectFault("seed", mode);
+      injectFault("port", mode);
       const port = await isolation.freePort(plan.registry);
-      extraServerArgs = mode === "customer" ? ["--customer-model-workspace"] : [];
-      const server = isolation.startServer({python: plan.python, profile: profile.dir, port, registry: plan.registry});
-      extraServerArgs = [];
-      servers.push({mode, server, profile});
+      try {
+        extraServerArgs = mode === "customer" ? ["--customer-model-workspace"] : [];
+        injectFault("start", mode);
+        entry.server = isolation.startServer({python: plan.python, profile: profile.dir, port, registry: plan.registry});
+      } finally {
+        extraServerArgs = [];
+      }
+      const server = entry.server;
       origin = await server.ready;
       const session = await isolation.getJson(origin, "/api/session");
       const flag = mode === "preview" ? session.model_workspace_preview : session.model_workspace_customer;
@@ -359,26 +405,34 @@ async function pageSource() {
     console.error("HARNESS " + (error && error.stack || error));
     code = 3;
   } finally {
-    try { cdp && cdp.close(); } catch {}
-    try { chrome && chrome.child.kill(); } catch {}
+    if (cdp) {
+      try { await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(3000)]); } catch {}
+      try { cdp.close(); } catch {}
+    }
+    try { if (chrome && chrome.child.exitCode === null) chrome.child.kill(); } catch {}
     await sleep(800);
     let rmError = null;
     if (chromeDir) { try { fs.rmSync(chromeDir, {recursive: true, force: true, maxRetries: 10, retryDelay: 300}); } catch (e) { rmError = e.message; } }
     for (const s of servers) {
-      const stopped = await isolation.stopServer(s.server);
-      const removed = isolation.removeProfile(s.profile);
-      receipt.teardown[s.mode] = {server_stopped: stopped, profile_removed: removed};
+      let stopped = false, removed = false;
+      try { stopped = s.server ? await isolation.stopServer(s.server) : true; } catch {}
+      try { removed = isolation.removeProfile(s.profile) && !fs.existsSync(s.profile.dir); } catch {}
+      receipt.teardown[s.mode] = {server_started: s.server !== null, server_stopped: stopped, profile_removed: removed};
       if ((!stopped || !removed) && code === 0) code = 3;
     }
     receipt.teardown.chrome_dir_removed = !chromeDir || !fs.existsSync(chromeDir);
-    if (!receipt.teardown.chrome_dir_removed && code === 0) code = 3;
+    receipt.teardown.extra_server_args_reset = extraServerArgs.length === 0;
+    if ((!receipt.teardown.chrome_dir_removed || !receipt.teardown.extra_server_args_reset) && code === 0) code = 3;
     console.log("TEARDOWN " + JSON.stringify(receipt.teardown) + (rmError ? " chrome_dir_error=" + rmError : ""));
   }
   if (pageErrors.length) fails.push("pageErrors " + pageErrors.length + ": " + pageErrors.slice(0, 3).join(" | "));
+  receipt.fault = fault;
   receipt.fails = fails;
   receipt.page_errors = pageErrors;
   receipt.finished = new Date().toISOString();
-  if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(receipt, null, 1));
+  const receiptFile = path.join(out, "gate-result.json");
+  fs.writeFileSync(receiptFile, JSON.stringify(receipt, null, 1), {flag: "wx"});
+  console.log("RECEIPT " + receiptFile);
   for (const f of fails) console.log("FAIL " + f);
   if (code === 0 && fails.length) code = 1;
   console.log("RESULT " + (code === 0 ? "PASS" : code === 1 ? "FAIL (" + fails.length + ")" : "HARNESS ERROR") + " exit=" + code);
