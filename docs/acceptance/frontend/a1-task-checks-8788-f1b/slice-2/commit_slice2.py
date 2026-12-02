@@ -37,10 +37,25 @@ def main():
     root = insert(ptree, PREFIX + [FOLDER], leaf)  # asserts slice-2 does not exist yet
     ts = f"{int(time.time())} +0700"
     commit = write_obj("commit", f"tree {root}\nparent {PARENT}\nauthor {IDENT} {ts}\ncommitter {IDENT} {ts}\n\n{MSG}".encode())
-    tmp = ref_path + ".tmp"
-    with open(tmp, "w", encoding="ascii", newline="\n") as fh:
-        fh.write(commit + "\n")
-    os.replace(tmp, ref_path)
+    # compare-and-swap via git's lock protocol: exclusive <ref>.lock, re-check under the lock, rename
+    lock = ref_path + ".lock"
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    except FileExistsError:
+        sys.exit(f"REFUSED: {lock} exists (another writer holds the ref)")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            if not os.path.isfile(ref_path):
+                sys.exit(f"REFUSED: {REF} is not a loose ref file")
+            now = open(ref_path, encoding="ascii").read().strip()
+            if now != PARENT:
+                sys.exit(f"REFUSED: ref moved to {now}, expected {PARENT}")
+            fh.write((commit + "\n").encode("ascii"))
+        os.replace(lock, ref_path)
+    except BaseException:
+        if os.path.exists(lock):
+            os.remove(lock)
+        raise
 
     # ---- read-back verification ----
     rep = {"commit": commit, "tree": root, "parent": PARENT, "parent_tree": ptree,
