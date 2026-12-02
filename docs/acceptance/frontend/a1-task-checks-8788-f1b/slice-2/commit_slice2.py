@@ -37,10 +37,34 @@ def main():
     root = insert(ptree, PREFIX + [FOLDER], leaf)  # asserts slice-2 does not exist yet
     ts = f"{int(time.time())} +0700"
     commit = write_obj("commit", f"tree {root}\nparent {PARENT}\nauthor {IDENT} {ts}\ncommitter {IDENT} {ts}\n\n{MSG}".encode())
-    tmp = ref_path + ".tmp"
-    with open(tmp, "w", encoding="ascii", newline="\n") as fh:
-        fh.write(commit + "\n")
-    os.replace(tmp, ref_path)
+    # compare-and-swap via git's lock protocol: exclusive <ref>.lock, re-check under the lock, rename
+    lock = ref_path + ".lock"
+    try:
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    except FileExistsError:
+        sys.exit(f"REFUSED: {lock} exists (another writer holds the ref)")
+    # Phase 1 (pre-publication): the lock is ours until the rename is attempted, so any failure or
+    # interrupt here (refusal, write error, Ctrl-C) removes it.
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            if not os.path.isfile(ref_path):
+                sys.exit(f"REFUSED: {REF} is not a loose ref file")
+            now = open(ref_path, encoding="ascii").read().strip()
+            if now != PARENT:
+                sys.exit(f"REFUSED: ref moved to {now}, expected {PARENT}")
+            fh.write((commit + "\n").encode("ascii"))
+    except BaseException:
+        os.remove(lock)
+        raise
+    # Phase 2 (publication): only an OSError proves the rename did not happen, so only then is the
+    # lock still ours to remove. An interrupt during or after the rename never deletes by pathname:
+    # the lock may already be gone and <ref>.lock may belong to a later writer. At worst a stale
+    # lock is left behind, which blocks writers (like git) instead of breaking another one.
+    try:
+        os.replace(lock, ref_path)
+    except OSError:
+        os.remove(lock)
+        raise
 
     # ---- read-back verification ----
     rep = {"commit": commit, "tree": root, "parent": PARENT, "parent_tree": ptree,
