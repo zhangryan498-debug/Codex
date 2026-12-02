@@ -13,6 +13,10 @@
 // wording, including the server-owned role-tool strings that customer mode rewords.
 // F1b r2: a source inventory covers every 预览/测试 line under tools/dt-client-poster-mvp (tests excluded), and a
 // role-tool error is probed in both modes to prove server replies are reworded only for customers.
+// F1b r3: replies are no longer rewritten. Customer wording is chosen where the app writes its own text
+// (customer_wording.say), so customer-submitted text comes back byte-identical: a confirmed-copy poster and a
+// role-tool task carry table phrases in customer fields, and the reply, readback, stored report, download and receipt
+// hashes agree while the app's own wording around them is the customer wording (preview keeps the original).
 // Node built-ins, project Python and an installed browser only. Never touches 8788.
 
 const assert = require("node:assert/strict");
@@ -98,6 +102,12 @@ const SERVER_REWORDED = [
 const ENV_PROBE = {status: 400, code: "invalid_environment_review",
   preview: "比较项须有基线、候选、单位、测试金额和币种，未知金额用 null。",
   customer: "比较项须有基线、候选、单位、金额和币种，未知金额用 null。"};
+// F1b r3 fidelity probes: customer-submitted values that contain table phrases. They must never be reworded.
+const FIDELITY_COPY = {title: "A 测试金额 B", subtitle: "C 测试岗位 D"};
+const FIDELITY_SPEC = "竞品测试角色 甲 " + runTag;
+const COMPETITOR_TOOL = "competitor-review-evidence";
+// App-authored report heading of that tool (workflow_competitor.py), per mode.
+const COMPETITOR_HEADING = {preview: "# 竞品评价样本比较 · CN · 合成测试", customer: "# 竞品评价样本比较 · CN · 合成样本"};
 // Customer-reachable web wording removed by F1b, and its customer replacement.
 const LONG_DETAIL_SCOPE = {preview: "本机合成测试。菲律宾文案使用英文，价格使用 PHP。",
   customer: "仅支持本机离线合成任务。菲律宾文案使用英文，价格使用 PHP。"};
@@ -117,14 +127,15 @@ const PREVIEW_VISIBLE = [
 // F1b r2 inventory: every line under tools/dt-client-poster-mvp that matches 预览/测试. Each line must match an entry
 // (substring in has, or the regex re; has null = the whole file) and each entry must match a line.
 // Actions:
-//  customer-reply  reaches a customer page in a JSON reply (role tool label/description, task message, error);
-//                  server.py CUSTOMER_TEXT_EDITS rewords it for customers only, preview keeps the original.
+//  at-source       app-authored text that reaches a customer page (role tool label/description, field label, error,
+//                  report or receipt line): the literal is wrapped in customer_wording.say() on that line (or at the
+//                  use site named in via), so customers get customer_wording.EDITS wording and preview the original.
 //  customer-page   F123 page table (server.py CUSTOMER_PAGE_EDITS) replaces it in the customer page.
 //  allowed         reaches a customer page; only CUSTOMER_ALLOWED phrases carry the wording.
 //  not-in-customer the code path cannot run in a customer workspace (reason given).
 //  not-a-page      never sent to a browser page.
 //  table           the rewording tables themselves (original phrases for matching, never sent as such).
-const CUSTOMER_REPLY = "yes: JSON reply (role tool catalogue, task message or error) rendered in the role view";
+const CUSTOMER_REPLY = "yes: app-authored text in a JSON reply (role tool catalogue, task message, error) or report";
 const SETTINGS_HIDDEN = "no: #settings-form is hidden in customer mode and the server refuses settings (409 model_settings_managed)";
 const PREVIEW_MODELS = "no: preview model workspace (model_workspace_preview) only; customer uses customer_models";
 const FIXTURE_ONLY = "no: v2Snapshot.fixture is set only for test-customer fixture profiles";
@@ -136,7 +147,7 @@ const INVENTORY = [
     reach: "no: native Tk window label for the protocol fixture, not a browser page"},
   {file: "resume_cn_draft.py", has: ["测试|回归"], action: "not-a-page", reach: "no: regular expression that detects fixture titles"},
   {file: "prototype_models.py", has: ["本机测试凭据", "不能用于此预览"], action: "not-in-customer", reach: PREVIEW_MODELS},
-  {file: "role_tools_extra.py", has: ["按 D&T 内部测试口径"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "role_tools_extra.py", has: ["按 D&T 内部测试口径"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "web/app.js", has: ["本机合成测试。"], action: "not-in-customer",
     reach: "no: customer mode shows customer_execution_scope (checked by customer long-detail scope)"},
   {file: "web/app.js", has: ['"隔离预览"'], action: "not-in-customer", reach: "no: model_workspace_preview branch only"},
@@ -156,43 +167,44 @@ const INVENTORY = [
     action: "not-in-customer", reach: PREVIEW_MODELS},
   {file: "web/workspace-design.js", has: ["可在本机测试路由", "本机预检使用测试接口", "只使用本机测试接口"],
     action: "not-in-customer", reach: FIXTURE_ONLY},
-  {file: "workflow_ad_channel_intake.py", has: ["投放测试岗位", "收件测试身份"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_ad_creative_custody.py", has: ["同站测试岗位"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_channel_intake.py", has: ["投放测试岗位", "收件测试身份"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_creative_custody.py", has: ["同站测试岗位"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_ad_experiment.py", has: ["不同测试值"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_ad_lead_plan.py", has: ["负责人测试角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_ad_mode_readback.py", has: ["测试收件人"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_cn_sales_plans.py", has: ["不在测试词库", "测试收件人"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_competitor.py", has: [" · 合成测试"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_competitor_compare_readiness.py", has: ["竞品分析测试角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_lead_plan.py", has: ["负责人测试角色"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_mode_readback.py", has: ["测试收件人"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_cn_sales_plans.py", has: ["不在测试词库", "测试收件人"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_competitor.py", has: [" · 合成测试"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_competitor_compare_readiness.py", has: ["竞品分析测试角色"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_competitor_handoff.py", has: ["测试假设"], action: "allowed", reach: CUSTOMER_REPLY},
   {file: "workflow_director_preflight.py", has: ["单变量测试"], action: "allowed", reach: CUSTOMER_REPLY},
   {file: "workflow_director_teardown_methods.py", has: ["测试许可"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_lead_delivery.py", has: ["接收经营证据（本机测试）"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_lead_environment.py", has: ["测试金额"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_live_offline.py", has: ["需替换成真实测试回执"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_live_team.py", has: ["姓名或测试编号"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_lead_delivery.py", has: ["接收经营证据（本机测试）"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_lead_environment.py", has: ["测试金额"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_live_offline.py", has: ["需替换成真实测试回执"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_live_team.py", has: ["姓名或测试编号"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_offline_planning.py", has: ["本地制作测试"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_offline_review.py", has: ["冻结测试的七日窗"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_ph_cert_intake.py", has: ["投放测试岗位", "投放测试身份"], action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_ph_competitor_cod.py", has: ["竞品测试角色", "商城测试角色", "核对独立测试角色"], action: "customer-reply",
+  {file: "workflow_offline_review.py", has: ["冻结测试的七日窗"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_cert_intake.py", has: ["投放测试岗位", "投放测试身份"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_competitor_cod.py", has: ["竞品测试角色", "商城测试角色", "核对独立测试角色"], action: "at-source",
     reach: CUSTOMER_REPLY},
-  {file: "workflow_ph_stock_readback.py", has: ["商城测试角色", "商城测试收件角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_stock_readback.py", has: ["商城测试角色", "商城测试收件角色"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_portfolio_handoff.py", has: ["Manila 预览"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_poster_delivery.py", has: ["未在本次打包测试复测", "测试收件岗位", "商城测试岗领取"], action: "customer-reply",
+  {file: "workflow_poster_delivery.py", has: ["未在本次打包测试复测", "测试收件岗位", "商城测试岗领取"], action: "at-source",
     reach: CUSTOMER_REPLY},
   {file: "workflow_selection_trial.py", has: ["测试组"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_shoot_handoff.py", has: ["现场测试岗｜领取拍摄清单", "现场测试岗｜按镜号回交", "当前测试岗位须匹配"],
-    action: "customer-reply", reach: CUSTOMER_REPLY},
-  {file: "workflow_shop_stock_handoff.py", has: ["测试岗位身份", "合成离线测试。", "测试岗位 "], action: "customer-reply",
+  {file: "workflow_shoot_handoff.py", has: ["现场测试岗｜领取拍摄清单", "现场测试岗｜按镜号回交"], action: "at-source",
+    via: '"label": say(label)', reach: CUSTOMER_REPLY + " (LABELS constants, worded where public_tools() uses them)"},
+  {file: "workflow_shoot_handoff.py", has: ["当前测试岗位须匹配"], action: "at-source", reach: CUSTOMER_REPLY},
+  {file: "workflow_shop_stock_handoff.py", has: ["测试岗位身份", "合成离线测试。", "测试岗位 "], action: "at-source",
     reach: CUSTOMER_REPLY},
-  {file: "workflow_teardown.py", has: ["合成测试素材"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown.py", has: ["合成测试素材"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown.py", has: ["可复用测试"], action: "allowed", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown_library.py", has: ["可比测试口径"], action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "workflow_teardown_report.py", has: ["合成测试素材", "本机测试角色回执"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown_report.py", has: ["合成测试素材", "本机测试角色回执"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown_report.py", has: ["测试物料", "测试的对照组", "测试草案", "测试未执行", "测试情绪假设"],
     action: "allowed", reach: CUSTOMER_REPLY},
-  {file: "server.py", re: /^\s*\(\(?"/, action: "table", reach: "no: rewording table rows (CUSTOMER_PAGE_EDITS, CUSTOMER_TEXT_EDITS)"},
-  {file: "server.py", has: ['if "测试" in value'], action: "not-a-page", reach: "no: code in customer_reply"},
+  {file: "server.py", re: /^\s*\(\(?"/, action: "table", reach: "no: page rewording table rows (CUSTOMER_PAGE_EDITS)"},
+  {file: "customer_wording.py", re: /^\s*\(\("/, action: "table", reach: "no: customer wording table rows (EDITS)"},
   {file: "server.py", has: ["当前为本地模板预览"], action: "allowed", reach: "yes: user_copy task message (confirmed copy, app.js)"},
   {file: "server.py", has: ["poster_test_copy_source", "poster_cloud_mock_source", "隔离文案测试队列", "隔离测试回执",
     "isolated_copy_test_only"], action: "not-in-customer", reach: ISOLATED_COPY},
@@ -201,17 +213,19 @@ const INVENTORY = [
 const TOOL_DIR = path.join(__dirname, "..", "..", "tools", "dt-client-poster-mvp");
 const TEXT_FILE = /\.(py|js|cjs|mjs|html|css|md|json|txt|cs|cmd|ps1)$/i;
 
-// Reads the server's own customer reply table (and its drift guard) with the project Python in isolated mode.
-function serverTextEdits() {
-  const code = "import sys,json; sys.path.insert(0, sys.argv[1]); import server; print(json.dumps(server.customer_text_edits()))";
+// Reads the app's customer wording table (and its drift guard) with the project Python in isolated mode.
+function customerWordingEdits() {
+  const code = "import sys,json; sys.path.insert(0, sys.argv[1]); import customer_wording; print(json.dumps(customer_wording.edits()))";
   const run = spawnSync(plan.python, ["-I", "-c", code, TOOL_DIR], {cwd: os.tmpdir(), encoding: "utf8", windowsHide: true,
     timeout: 60000});
-  assert.equal(run.status, 0, "inventory: server.customer_text_edits() failed: " + (run.stderr || "").trim().split("\n").pop());
+  assert.equal(run.status, 0, "inventory: customer_wording.edits() failed: " + (run.stderr || "").trim().split("\n").pop());
   return JSON.parse(run.stdout.trim().split("\n").pop());
 }
 
+const sourceOf = rel => fs.readFileSync(path.join(TOOL_DIR, rel), "utf8");
+
 function sourceInventory() {
-  const edits = serverTextEdits();
+  const edits = customerWordingEdits();
   const reword = text => text.includes("测试") ? edits.reduce((left, [old, next]) => left.split(old).join(next), text) : text;
   const lines = [];
   (function walk(relative) {
@@ -235,10 +249,13 @@ function sourceInventory() {
     if (index < 0) { problems.push("not in inventory: " + row.file + ":" + row.line + " " + row.text); continue; }
     used.add(index);
     const entry = INVENTORY[index];
-    if (entry.action === "customer-reply" && reword(row.text) === row.text) {
+    if (entry.action === "at-source" && reword(row.text) === row.text) {
       problems.push("no customer rewording: " + row.file + ":" + row.line + " " + row.text);
     }
-    if (["customer-reply", "allowed"].includes(entry.action) && WORDING.test(residue(reword(row.text)))) {
+    if (entry.action === "at-source" && !(entry.via ? sourceOf(row.file).includes(entry.via) : /\bsay\(/.test(row.text))) {
+      problems.push("not worded at source: " + row.file + ":" + row.line + " " + row.text);
+    }
+    if (["at-source", "allowed"].includes(entry.action) && WORDING.test(residue(reword(row.text)))) {
       problems.push("wording left for customers: " + row.file + ":" + row.line + " " + residue(reword(row.text)));
     }
     rows.push({at: row.file + ":" + row.line, action: entry.action, reach: entry.reach});
@@ -254,7 +271,7 @@ function sourceInventory() {
   const counts = {};
   for (const row of rows) counts[row.action] = (counts[row.action] || 0) + 1;
   pass("source inventory complete", {lines: rows.length, files: new Set(rows.map(row => row.at.split(":")[0])).size,
-    entries: INVENTORY.length, server_text_edits: edits.length, by_action: counts});
+    entries: INVENTORY.length, customer_wording_edits: edits.length, by_action: counts});
 }
 
 let browser = null;
@@ -627,6 +644,94 @@ async function environmentProbe(kind, origin) {
   pass(kind + " server error wording", got);
 }
 
+// ---- F1b r3: customer-submitted text is returned exactly as submitted ----
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const stringsIn = value => typeof value === "string" ? [value]
+  : value && typeof value === "object" ? Object.values(value).flatMap(stringsIn) : [];
+
+async function readback(origin, id) {
+  const res = await call(origin, "GET", "/api/tasks/" + id);
+  assert.equal(res.status, 200, "GET /api/tasks/" + id + " returned " + res.status);
+  return res.json.task ?? res.json;
+}
+
+// A confirmed-copy poster whose title and copy contain table phrases: create response and readback are exact.
+async function confirmedCopyFidelity(origin) {
+  const manifest = JSON.parse(sourceOf("fixtures/manifest.json"));
+  const image = {data: fs.readFileSync(path.join(TOOL_DIR, "fixtures", manifest.CN.file)).toString("base64")};
+  const body = {site: "CN", title: FIDELITY_COPY.title, facts: "QA F1b r3：测试金额与测试岗位 原样保留",
+    request_id: "qa-f1b-copy-" + crypto.randomUUID(), image, confirmed_copy: {...FIDELITY_COPY}};
+  const res = await call(origin, "POST", "/api/tasks/poster", body);
+  assert([200, 202].includes(res.status), "customer copy fidelity: create returned " + res.status + " "
+    + JSON.stringify(res.json?.error || null));
+  const created = res.json.task;
+  const stored = await readback(origin, created.id);
+  for (const [where, task] of [["create response", created], ["readback", stored]]) {
+    assert.equal(task.title, body.title, "customer copy fidelity: " + where + " title " + JSON.stringify(task.title)
+      + " is not the submitted " + JSON.stringify(body.title));
+    assert.deepEqual(task.confirmed_copy, FIDELITY_COPY, "customer copy fidelity: " + where + " confirmed copy "
+      + JSON.stringify(task.confirmed_copy) + " is not the submitted " + JSON.stringify(FIDELITY_COPY));
+    assert.equal(task.facts, body.facts, "customer copy fidelity: " + where + " facts " + JSON.stringify(task.facts)
+      + " are not the submitted " + JSON.stringify(body.facts));
+  }
+  pass("customer confirmed copy unchanged", {request: "POST /api/tasks/poster", status: res.status,
+    readback: "GET /api/tasks/" + created.id, title: stored.title, confirmed_copy: stored.confirmed_copy});
+}
+
+// A role-tool task whose submitted SKU specification contains a table phrase. The value comes back unchanged in the
+// page result, the stored files and the downloads; the app's own report heading is the mode's wording; the download
+// equals the stored file and the receipt hashes are over those stored bytes.
+async function roleToolFidelity(kind, origin, session, profile) {
+  const tool = session.role_tools.find(row => row.id === COMPETITOR_TOOL);
+  assert(tool, kind + " role fidelity: " + COMPETITOR_TOOL + " is not offered");
+  const input = structuredClone(tool.input_examples.CN);
+  input.products[0].skus[0].specification = FIDELITY_SPEC;
+  const res = await call(origin, "POST", "/api/tasks/role", {tool_id: COMPETITOR_TOOL, site: "CN", input, media: [],
+    request_id: "qa-f1b-role-" + crypto.randomUUID()});
+  assert([200, 202].includes(res.status), kind + " role fidelity: create returned " + res.status + " "
+    + JSON.stringify(res.json?.error || null));
+  const id = res.json.task.id;
+  let task = res.json.task;
+  const deadline = Date.now() + 120000;
+  while (task.status !== "ready" && !/fail|error|interrupt/.test(task.status) && Date.now() < deadline) {
+    await sleep(250);
+    task = await readback(origin, id);
+  }
+  assert.equal(task.status, "ready", kind + " role fidelity: task " + id + " is " + task.status + ": " + task.message);
+  const names = {report: "report.md", json: "result.json", receipt: "receipt.json"};
+  const files = {};
+  for (const [fileKind, name] of Object.entries(names)) {
+    const stored = fs.readFileSync(path.join(profile.dir, "tasks", id, name));
+    const got = await call(origin, "GET", task.artifacts[fileKind]);
+    assert.equal(got.status, 200, kind + " role fidelity: download " + fileKind + " returned " + got.status);
+    assert(got.buffer.equals(stored), kind + " role fidelity: download " + fileKind + " differs from the stored " + name);
+    files[fileKind] = stored;
+  }
+  const receipt = JSON.parse(files.receipt);
+  assert.equal(receipt.report_sha256, sha(files.report), kind + " role fidelity: receipt report_sha256 is not over the stored report");
+  assert.equal(receipt.result_sha256, sha(files.json), kind + " role fidelity: receipt result_sha256 is not over the stored result");
+  const saved = JSON.parse(files.json);
+  assert.deepEqual(saved.source_input, input, kind + " role fidelity: stored input differs from the submitted input");
+  const {source_input: ignored, ...savedResult} = saved;
+  assert.deepEqual(task.result, savedResult, kind + " role fidelity: the page's result differs from the stored result");
+  const echoed = stringsIn(task.result).filter(text => text.includes(runTag));
+  assert(echoed.length > 0 && echoed.every(text => text === FIDELITY_SPEC), kind + " role fidelity: page result shows "
+    + JSON.stringify(echoed) + " for the submitted " + JSON.stringify(FIDELITY_SPEC));
+  const report = files.report.toString("utf8");
+  assert.equal(report.split("\n")[0], COMPETITOR_HEADING[kind], kind + " role fidelity: app-authored report heading");
+  assert(report.includes("规格 " + FIDELITY_SPEC + "，"), kind + " role fidelity: report does not show the submitted "
+    + JSON.stringify(FIDELITY_SPEC));
+  if (kind === "customer") {
+    const left = residue(report.split(FIDELITY_SPEC).join(""));
+    assert(!WORDING.test(left), "customer role fidelity: unlisted wording in the app's report text: "
+      + (left.match(/.{0,20}(预览|测试).{0,20}/) || [""])[0]);
+  }
+  pass(kind + " role-tool input unchanged", {request: "POST /api/tasks/role " + COMPETITOR_TOOL, task: id,
+    specification: FIDELITY_SPEC, heading: COMPETITOR_HEADING[kind], report_sha256: receipt.report_sha256,
+    download_equals_stored: Object.keys(names), result_matches_page: true});
+}
+
 async function previewBrowserChecks(origin) {
   const sweep = await browserSweep("preview", origin);
   const keys = new Set(sweep.rows.map(([kind, text]) => kind + "|" + text));
@@ -701,6 +806,9 @@ async function customerRun() {
 
   pass("browser launched", await launchBrowser());
   await customerBrowserChecks(origin, scripts);
+  // After the sweep, so the customer's own entries are not read as app wording.
+  await confirmedCopyFidelity(origin);
+  await roleToolFidelity("customer", origin, session, profile);
 }
 
 async function previewRun() {
@@ -718,6 +826,7 @@ async function previewRun() {
   // Before the sample load below, so the empty task list still shows its preview wording.
   await previewBrowserChecks(origin);
   await environmentProbe("preview", origin);
+  await roleToolFidelity("preview", origin, session, profile);
 
   const res =await call(origin, "POST", "/api/tasks", sampleBody("CN"));
   assert.equal(res.status, 202, "preview: sample load returned " + res.status + " " + JSON.stringify(res.json?.error || null));

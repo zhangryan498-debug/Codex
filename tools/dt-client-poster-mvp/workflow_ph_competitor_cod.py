@@ -1,5 +1,6 @@
 """PH competitor COD handoff for a sealed offline rehearsal."""
 
+from customer_wording import say
 from hashlib import sha256
 import json
 from fractions import Fraction
@@ -34,12 +35,12 @@ def bind(site, tool, payload, fetch):
     identify(payload["handoff_id"], "交接编号")
     amount(payload["version"], "证据版次", 1, 10**6, False)
     if tool == SOURCE:
-        term(payload["author"], "具名竞品测试角色")
+        term(payload["author"], say("具名竞品测试角色"))
         if fixture_hash(payload["archived_fixture"]) != CASE_SHA256:
             raise WorkflowError("离线演练只接收已封存的 PH-ECO-05 合成原件。")
         return {"case_sha256": CASE_SHA256}, None
 
-    term(payload["receiver"], "具名商城测试角色")
+    term(payload["receiver"], say("具名商城测试角色"))
     task_id(payload["source_task_id"], "竞品证据任务")
     identify(payload["source_result_sha256"], "竞品产物哈希", r"[a-f0-9]{64}")
     original, pin = fetch(payload["source_task_id"], site, SOURCE)
@@ -118,13 +119,13 @@ def run_workflow(project, site, tool, payload, folder, assets, progress, *, link
                       cohort_window=body["cohort_window"], as_of=body["as_of"],
                       fixture_definitions=body["fixed_test_definitions"],
                       cohorts=[_cohort(row) for row in body["shop_rows"]])
-        actor = f"竞品测试角色 {result['author']}"
+        actor = f"{say('竞品测试角色')} {result['author']}"
     else:
         keys = ("author", "cohort_window", "as_of", "fixture_definitions", "cohorts")
         result.update({key: original[key] for key in keys})
         result.update(state="SYNTHETIC_COD_RECEIVED", receiver=payload["receiver"],
                       source_task_id=original["task_id"])
-        actor = f"商城测试角色 {result['receiver']}，接收竞品 {result['author']} 的任务 {result['source_task_id']}"
+        actor = f"{say('商城测试角色')} {result['receiver']}，接收竞品 {result['author']} 的任务 {result['source_task_id']}"
     lines = [f"# 菲律宾 COD 成熟队列合成交接 | {result['handoff_id']} v{result['version']}", "",
              actor, "", "范围：PH-ECO-05 封存合成。真实回款、退款、拒收、待决、佣金和成熟窗均待核。",
              "仅供本机研究留档。平台动作授权及真人签收均未确认。", "",
@@ -159,7 +160,7 @@ def public_tools():
          "input_example": {"site": "PH", "scope": SYNTHETIC, "currency": "PHP", "handoff_id": "PH-C11-QA",
                            "version": 1, "author": "PH-COMP-QA", "archived_fixture": None}},
         {"id": INTAKE, "sites": ["PH"], "role_suffix": "shop-ops",
-         "label": "菲律宾商城 COD 证据收件", "description": "核对独立测试角色、竞品任务、版次和结果哈希后收件。",
+         "label": "菲律宾商城 COD 证据收件", "description": say("核对独立测试角色、竞品任务、版次和结果哈希后收件。"),
          "input_example": {"site": "PH", "scope": SYNTHETIC, "currency": "PHP", "handoff_id": "PH-C11-QA",
                            "version": 1, "receiver": "PH-MALL-QA", "source_task_id": None, "source_result_sha256": None}},
     ]

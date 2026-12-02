@@ -1,4 +1,5 @@
 """Deliver reviewer-authored eight-section reports bound to existing local video tasks."""
+from customer_wording import say
 from hashlib import sha256
 import json
 import re
@@ -288,7 +289,7 @@ def ph_details(p, lines):
                              for category, item in localization.items())
     lines["conversion"].extend(("COD 条件 · 未知；仅列待核 " + "、".join(COD_RISKS[risk] for risk in risks),
                                 "菲律宾本地语言独立签核 · 未完成。"))
-    lines["archive"].append("该原片明确为合成测试素材，未验证发布、母语、商品、商业许可或转化。")
+    lines["archive"].append(say("该原片明确为合成测试素材，未验证发布、母语、商品、商业许可或转化。"))
     return {"revision": p["revision"], "localization": localization, "cod_risks": risks,
             "cod_eligibility": None, "cod_conditions": None, "native_review_verified": False,
             "synthetic_material": True}
@@ -332,5 +333,5 @@ def render_ph_intake(result):
                f"{PH_CULTURE[result['localization'][key]['cultural_precondition']]}。"
                for key, method in result["methods"].items()), "",
              "COD 待核 · " + "、".join(COD_RISKS[risk] for risk in result["cod_risks"]),
-             "本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。"]
+             say("本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。")]
     return ("\n".join(lines) + "\n").encode("utf-8")

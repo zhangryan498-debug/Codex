@@ -1,4 +1,5 @@
 """Model-free review of versioned teardown evidence and synthetic CN product cards."""
+from customer_wording import say
 from collections import defaultdict
 from datetime import datetime, time, timedelta
 from hashlib import sha256
@@ -93,7 +94,7 @@ def _observation(o, p, elements):
         identify(cod["cohort_id"], "COD 队列编号")
         cohort_age = seen - stamp(cod["opened_at"])
         if cohort_age < timedelta(0) or cod["mature"] != (cohort_age >= timedelta(days=7)):
-            raise WorkflowError("COD 队列须按冻结测试的七日窗独立核算成熟度。")
+            raise WorkflowError(say("COD 队列须按冻结测试的七日窗独立核算成熟度。"))
         for key in ("assigned", "signed", "final_failed", "in_transit"):
             number(cod[key], key)
     return seen

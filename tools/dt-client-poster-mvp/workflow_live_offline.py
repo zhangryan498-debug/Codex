@@ -1,4 +1,5 @@
 """Versioned offline live SOP updates and short-video referral custody."""
+from customer_wording import say
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -354,7 +355,7 @@ def public_tools():
                 "affiliate":{"creator_ref":"SYN-CREATOR","host_ref":"SYN-HOST","clip_destination":"仅本机草稿",
                              "viewing_check":"将内容观看与直播入场分开核对"} if site=="PH" else None}
     return [{"id":tool,"role_suffix":INTAKES.get(tool,"live-ops"),"sites":list(ROUTES),"label":label,
-             "description":"使用同站已完成的本机任务号；下方编号是示例，需替换成真实测试回执。",
+             "description":say("使用同站已完成的本机任务号；下方编号是示例，需替换成真实测试回执。"),
              "input_examples":{site:example(site,tool) for site in ROUTES},"max_media_files":0}
             for tool,label in ((SOP,"直播 SOP 与话术版本"),(PLAN,"短视频与直播导流离线计划"),
                                (DIRECTOR,"编导接收直播导流草案"),(LEAD,"负责人接收直播导流草案"))]

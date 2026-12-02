@@ -1,4 +1,5 @@
 """Lead intake of a pinned synthetic ad admission receipt for offline planning."""
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -56,7 +57,7 @@ def cod_observation(site, prior, at, start, end):
 def bind(site, tool, p, artifact):
     check(p, BASE + " " + DETAIL, "负责人广告计划接件")
     require((p["site"], p["scope"], p["currency"], p["actor"]) ==
-            (site, SYNTHETIC, ROUTES[site][1], actor_for(site)), "负责人测试角色、站点、货币与范围须对应。")
+            (site, SYNTHETIC, ROUTES[site][1], actor_for(site)), say("负责人测试角色、站点、货币与范围须对应。"))
     identify(p["job_id"], "计划编号")
     task_id(p["admission_task_id"], "准入任务")
     identify(p["admission_receipt_sha256"], "准入回执校验值", r"[a-f0-9]{64}")

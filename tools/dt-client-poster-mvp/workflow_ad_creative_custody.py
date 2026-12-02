@@ -1,4 +1,5 @@
 """Offline custody of a verified test creative and its canonical fixture anchor."""
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -51,7 +52,7 @@ def request_key(p):
 def bind(site, tool, p, artifact):
     check(p, BASE + " " + SOURCE + " " + EXTRA[tool], "广告素材证据交接")
     require((p["site"], p["scope"], p["actor"]) == (site, SYNTHETIC, actor_for(site, tool)),
-            "须选择本机同站测试岗位。")
+            say("须选择本机同站测试岗位。"))
     for name in ("job_id", "pack_id", "account_id", "sku_id"):
         identify(p[name], name)
     for name in ("version", "sku_revision"):

@@ -47,6 +47,7 @@ import mall_agent_worker
 from profile_paths import resolve_profile, verify_profile_path
 from transcription_job import LANGUAGES, MAX_UPLOAD_BYTES, MediaError, run_transcription, validate_upload
 from role_tools import RoleToolError, public_tools, run_role_tool
+import customer_wording
 import long_detail
 import main_images
 import role_tools_extra
@@ -223,64 +224,6 @@ def customer_page():
     return page.encode("utf-8")
 
 
-# A customer workspace also gets every JSON reply (tool names, descriptions, task messages and errors) without
-# test-role wording. Only the reply is reworded: stored tasks, downloaded files and their hashes keep the original
-# text, and a preview workspace is unchanged. Each phrase must still appear in its source file.
-CUSTOMER_TEXT_EDITS = (
-    (("workflow_lead_delivery.py",), "负责人：接收经营证据（本机测试）", "负责人：接收经营证据（本机）"),
-    (("workflow_shoot_handoff.py",), "现场测试岗｜领取拍摄清单", "现场岗｜领取拍摄清单"),
-    (("workflow_shoot_handoff.py",), "现场测试岗｜按镜号回交", "现场岗｜按镜号回交"),
-    (("workflow_shoot_handoff.py",), "当前测试岗位须匹配", "当前岗位须匹配"),
-    (("role_tools_extra.py",), "按 D&T 内部测试口径", "按 D&T 内部口径"),
-    (("workflow_live_offline.py",), "需替换成真实测试回执", "需替换成真实回执"),
-    (("workflow_poster_delivery.py",), "商城测试岗领取", "商城岗领取"),
-    (("workflow_poster_delivery.py",), "测试收件岗位", "收件岗位"),
-    (("workflow_poster_delivery.py",), "未在本次打包测试复测", "未在本次打包时复测"),
-    (("workflow_ph_competitor_cod.py",), "核对独立测试角色", "核对独立角色"),
-    (("workflow_competitor_compare_readiness.py",), "竞品分析测试角色", "竞品分析角色"),
-    (("workflow_ph_competitor_cod.py",), "竞品测试角色", "竞品角色"),
-    (("workflow_ph_stock_readback.py",), "商城测试收件角色", "商城收件角色"),
-    (("workflow_ph_competitor_cod.py", "workflow_ph_stock_readback.py"), "商城测试角色", "商城角色"),
-    (("workflow_ad_lead_plan.py",), "负责人测试角色", "负责人角色"),
-    (("workflow_teardown_report.py",), "本机测试角色回执", "本机角色回执"),
-    (("workflow_ad_channel_intake.py", "workflow_ph_cert_intake.py"), "投放测试岗位", "投放岗位"),
-    (("workflow_ad_channel_intake.py",), "收件测试身份", "收件身份"),
-    (("workflow_ph_cert_intake.py",), "投放测试身份", "投放身份"),
-    (("workflow_ad_creative_custody.py",), "同站测试岗位", "同站岗位"),
-    (("workflow_shop_stock_handoff.py",), "测试岗位身份", "岗位身份"),
-    (("workflow_shop_stock_handoff.py",), "测试岗位 ", "岗位 "),
-    (("workflow_shop_stock_handoff.py",), "合成离线测试。", "合成离线流程。"),
-    (("workflow_ad_mode_readback.py", "workflow_cn_sales_plans.py"), "测试收件人", "收件人"),
-    (("workflow_cn_sales_plans.py",), "不在测试词库", "不在可用词库"),
-    (("workflow_live_team.py",), "姓名或测试编号", "姓名或编号"),
-    (("workflow_lead_environment.py",), "测试金额", "金额"),
-    (("workflow_offline_review.py",), "冻结测试的七日窗", "冻结口径的七日窗"),
-    (("workflow_competitor.py",), " · 合成测试", " · 合成样本"),
-    (("workflow_teardown.py", "workflow_teardown_report.py"), "合成测试素材", "合成素材"),
-)
-
-
-def customer_text_edits():
-    for files, old, new in CUSTOMER_TEXT_EDITS:
-        for name in files:
-            if old not in (APP / name).read_text(encoding="utf-8"):
-                raise ValueError("Customer reply wording no longer matches " + name + ".")
-    return tuple((old, new) for _, old, new in CUSTOMER_TEXT_EDITS)
-
-
-def customer_reply(value, edits):
-    if isinstance(value, str):
-        if "测试" in value:
-            for old, new in edits:
-                value = value.replace(old, new)
-        return value
-    if isinstance(value, dict):
-        return {key: customer_reply(item, edits) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [customer_reply(item, edits) for item in value]
-    return value
-
-
 class APIError(Exception):
     def __init__(self, status, code, message):
         super().__init__(message)
@@ -428,7 +371,8 @@ class Workbench:
                                 if customer_model_workspace else None)
         self.ordinary_visual_chain = self.customer_models is not None
         self.customer_page = customer_page() if self.customer_models is not None else None
-        self.customer_text = customer_text_edits() if self.customer_models is not None else None
+        # Same switch as the page: app-authored wording is chosen once, before the role tools are listed.
+        customer_wording.use(self.customer_models is not None)
         if self.customer_models and (self.model_workspace or not self.fresh_foreground):
             raise ValueError("Customer models require the separate native foreground route.")
         self.project = project
@@ -3618,8 +3562,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def as_json(self, body, status=200):
-        if self.app.customer_text is not None:
-            body = customer_reply(body, self.app.customer_text)
         self.send_bytes(json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
 
     def payload(self, limit=MAX_BODY):
