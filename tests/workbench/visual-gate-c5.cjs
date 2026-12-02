@@ -28,7 +28,9 @@ const isolation = require("./qa-isolation.cjs");
 const CHROME = process.env.DT_QA_CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const W = 1366, H = 768;
 const SCHEMES = ["light", "dark"];
-const CTAS = [["home", "workspace-new-product"], ["poster", "make-poster"], ["video", "workspace-video-edit"]];
+// [nav data-view, view section id, exact primary CTA id]: no fallback (R1-1).
+const CTAS = [["home", "home-view", "workspace-new-product"], ["poster", "poster-view", "make-poster"],
+  ["video", "video-view", "workspace-video-edit"]];
 const MONO = ["#role-input", "#planned-submission", "#planned-summary", ".transcript-preview", "pre"];
 const TABULAR = ["#version-select", "#task-table-wrap td", "#task-table-wrap th"];
 const TABULAR_OPTIONAL = [".version-picker select", ".ws-steps span", ".ws-task-row", "#result-state", ".ws-chip"];
@@ -91,30 +93,33 @@ function seedTask(profileDir, runTag) {
 }
 
 // ---------------- page-side probes (stringified, run inside the workbench page) ----------------
-async function pageCta(view, id) {
+async function pageCta(view, sectionId, id) {
   const vis = e => {
     if (!e || !e.getClientRects().length) return false;
     const s = getComputedStyle(e);
     return s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) !== 0 && !e.closest("[hidden],[inert]");
   };
+  // R1-1: no fallback. The CTA must be found by its exact id, inside the expected view section, with that view's
+  // nav button marked current; anything else is reported as a failure by the caller.
   const nav = document.querySelector('.nav button[data-view="' + view + '"]');
-  if (!nav) return {view, id, error: "nav button missing"};
+  if (!nav) return {view, section: sectionId, id, error: "nav button missing"};
   nav.click();
   await new Promise(r => setTimeout(r, 600));
-  let target = document.getElementById(id), via = "id";
-  if (!vis(target)) {
-    const prim = [...document.querySelectorAll(".button.primary")].filter(e => !e.closest("dialog") && vis(e));
-    target = prim[0] || null;
-    via = target ? "visible-primary" : "none";
-  }
+  const section = document.getElementById(sectionId);
+  const target = document.getElementById(id), via = "id";
+  const current = nav.getAttribute("aria-current");
+  const checks = {navCurrent: current === "page", sectionExists: !!section,
+    sectionVisible: !!section && !section.hidden && vis(section), sectionContainsTarget: !!section && !!target && section.contains(target),
+    targetExists: !!target, targetVisible: vis(target)};
+  const failed = Object.keys(checks).filter(k => !checks[k]);
   const scrollYBefore = window.scrollY;
   window.scrollTo(0, 0);
   for (let p = target && target.parentElement; p; p = p.parentElement) if (p.scrollTop) p.scrollTop = 0;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const r = target ? target.getBoundingClientRect() : null;
-  return {view, id, via, found: target ? "#" + (target.id || "") + ":" + target.textContent.trim().slice(0, 12) : null,
-    scrollYBefore, scrollY: window.scrollY, innerHeight, top: r ? Math.round(r.top * 10) / 10 : null,
-    bottom: r ? Math.round(r.bottom * 10) / 10 : null, current: nav.getAttribute("aria-current")};
+  return {view, section: sectionId, id, via, found: target ? "#" + (target.id || "") + ":" + target.textContent.trim().slice(0, 12) : null,
+    checks, failed, scrollYBefore, scrollY: window.scrollY, innerHeight, top: r ? Math.round(r.top * 10) / 10 : null,
+    bottom: r ? Math.round(r.bottom * 10) / 10 : null, current};
 }
 
 function pageType(mono, tabular, optional) {
@@ -275,10 +280,11 @@ function parseGateArgs(argv) {
         await ready();
         const tag = mode + " " + scheme + " " + W + "x" + H;
         const combo = {scheme, ctas: [], type: null};
-        for (const [view, id] of CTAS) {
-          const c = await call(pageCta, view, id);
+        for (const [view, sectionId, id] of CTAS) {
+          const c = await call(pageCta, view, sectionId, id);
           combo.ctas.push(c);
-          if (c.error || !c.found) fails.push("CTA " + tag + " " + view + " no primary CTA rendered " + JSON.stringify(c));
+          if (c.error) fails.push("CTA " + tag + " " + view + " " + c.error + " " + JSON.stringify(c));
+          else if (c.failed.length) fails.push("CTA " + tag + " " + view + " failed " + c.failed.join(",") + " " + JSON.stringify(c));
           else if (c.scrollY !== 0 || c.innerHeight !== H || !(c.top >= 0 && c.bottom <= H)) {
             fails.push("CTA " + tag + " " + view + " below the fold " + JSON.stringify(c));
           }
