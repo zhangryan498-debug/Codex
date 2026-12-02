@@ -15,5 +15,6 @@
     "bava-tokenplan-new-test-design-workspace",
     "bava-tokenplan-new-customer-"
   ],
-  "qa_profile_prefix": "bava-tokenplan-new-test-design-qa-"
+  "qa_profile_prefix": "bava-tokenplan-new-test-design-qa-",
+  "qa_customer_profile_prefix": "bava-tokenplan-new-test-customer-qa-"
 }
