@@ -1,16 +1,54 @@
+/* Token sheet (C-2). The single Light sheet for app.css + workspace-design.css. HEX is what
+   renders; OKLCH appears only in docs (FA-6). Dark block: workspace-design.css
+   @media (prefers-color-scheme:dark), mirrored there by html[data-theme] (test hook, no UI). */
 :root {
   color-scheme: light;
-  --ink: #151e34;
-  --navy: #0f244b;
-  --subtle: #516078;
-  --line: #d5ddea;
-  --rail: #e7eef9;
-  --surface: #fff;
-  --shell: #f4f7fc;
-  --brand: #104fd0;
-  --brand-dark: #083da7;
-  --brand-tint: #e7f0ff;
-  --danger: #a12b3f;
+  /* Surfaces and text */
+  --color-text: #152432;
+  --color-text-strong: #122333;
+  --color-text-muted: #4c5b62;
+  --color-border: #dedfd8;
+  --color-border-strong: #88aaa0;
+  --color-surface: #ffffff;
+  --color-surface-sunken: #f3f2ee;
+  --color-surface-page: #f7f6f2;
+  --color-surface-inset: #fafbf9;
+  --color-surface-hover: #e8ebe4;
+  /* Accent */
+  --color-accent: #087866;
+  --color-accent-strong: #075e51;
+  --color-accent-tint: #e4f0eb;
+  --color-accent-solid: #075e51;
+  --color-on-accent: #ffffff;
+  --color-focus: #0b8170;
+  --color-backdrop: rgb(13 28 37 / 47%);
+  /* Status ramps: bg / border / fg */
+  --status-info-bg: #eef4ff; --status-info-border: #dbe8fc; --status-info-fg: #233d66;
+  --status-success-bg: #e4f0eb; --status-success-border: #a9cdbf; --status-success-fg: #075e51;
+  --status-warning-bg: #fbf1dc; --status-warning-border: #e3c88a; --status-warning-fg: #6b4a05;
+  --status-danger-bg: #fff2f4; --status-danger-border: #f0c9d1; --status-danger-fg: #982e2a;
+  /* Motion */
+  --motion-press: 85ms;
+  --motion-feedback: 125ms;
+  --motion-enter: 145ms;
+  --motion-out: cubic-bezier(.2,.75,.25,1);
+  /* Legacy names (FA-1): aliases of the semantic tokens; existing var() uses stay unchanged. */
+  --ink: var(--color-text);
+  --navy: var(--color-text-strong);
+  --subtle: var(--color-text-muted);
+  --line: var(--color-border);
+  --rail: var(--color-surface-sunken);
+  --surface: var(--color-surface);
+  --shell: var(--color-surface-page);
+  --brand: var(--color-accent);
+  --brand-dark: var(--color-accent-strong);
+  --brand-tint: var(--color-accent-tint);
+  --danger: var(--status-danger-fg);
+  --focus-ring: var(--color-focus);
+  --dialog-shade: var(--color-backdrop);
+  --dark-inset: var(--color-surface-inset);
+  --dark-highlight: var(--color-surface-hover);
+  --dark-action: var(--color-accent-solid);
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
   font-size: 15px;
   color: var(--ink);

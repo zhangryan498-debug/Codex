@@ -1,9 +1,4 @@
-
-:root {
-  --ink:#152432; --navy:#122333; --subtle:#4c5b62; --line:#dedfd8;
-  --rail:#f3f2ee; --surface:#fff; --shell:#f7f6f2; --brand:#087866;
-  --brand-dark:#075e51; --brand-tint:#e4f0eb; --danger:#982e2a;
-}
+/* Light tokens live in the single sheet at the top of app.css (C-2). */
 :focus-visible { outline:3px solid #0b8170; }
 .shell { grid-template-columns:222px minmax(0,1fr); }
 .rail { padding-inline:13px; }
@@ -153,15 +148,8 @@
 #workspace-task-operation-cards button { justify-self:start; }
 #workspace-task-operation-cards li + li { margin-block-start:10px; }
 
-/* Shared feedback follows state changes without delaying any action. */
-:root {
-  --motion-press: 85ms;
-  --motion-feedback: 125ms;
-  --motion-enter: 145ms;
-  --motion-out: cubic-bezier(.2,.75,.25,1);
-  --focus-ring:#0b8170;
-  --dialog-shade:rgb(13 28 37 / 47%);
-}
+/* Shared feedback follows state changes without delaying any action.
+   Motion, focus and backdrop tokens live in the app.css token sheet (C-2). */
 
 html { scrollbar-gutter:stable; }
 :focus-visible { outline:3px solid var(--focus-ring); outline-offset:3px; }
@@ -236,16 +224,46 @@ dialog h2 { margin-block:0 .5em; }
   .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
 }
 
+/* Test-only theme hook (AD-C1): no UI toggle sets this. html[data-theme] (0,1,1) outranks :root,
+   so it pins token values either way. Keep both blocks in sync with app.css :root and the Dark block below. */
+html[data-theme="light"] {
+  color-scheme:light;
+  --color-text:#152432; --color-text-strong:#122333; --color-text-muted:#4c5b62; --color-border:#dedfd8;
+  --color-border-strong:#88aaa0; --color-surface:#ffffff; --color-surface-sunken:#f3f2ee; --color-surface-page:#f7f6f2;
+  --color-surface-inset:#fafbf9; --color-surface-hover:#e8ebe4;
+  --color-accent:#087866; --color-accent-strong:#075e51; --color-accent-tint:#e4f0eb; --color-accent-solid:#075e51;
+  --color-on-accent:#ffffff; --color-focus:#0b8170;
+  --status-info-bg:#eef4ff; --status-info-border:#dbe8fc; --status-info-fg:#233d66;
+  --status-success-bg:#e4f0eb; --status-success-border:#a9cdbf; --status-success-fg:#075e51;
+  --status-warning-bg:#fbf1dc; --status-warning-border:#e3c88a; --status-warning-fg:#6b4a05;
+  --status-danger-bg:#fff2f4; --status-danger-border:#f0c9d1; --status-danger-fg:#982e2a;
+}
+html[data-theme="dark"] {
+  color-scheme:dark;
+  --color-text:#edf3ef; --color-text-strong:#e5eeea; --color-text-muted:#b6c4bd; --color-border:#46584f;
+  --color-border-strong:#608e80; --color-surface:#202a26; --color-surface-sunken:#1a2421; --color-surface-page:#151d1a;
+  --color-surface-inset:#182320; --color-surface-hover:#283d35;
+  --color-accent:#78d5bc; --color-accent-strong:#a4e7d4; --color-accent-tint:#28483e; --color-accent-solid:#087866;
+  --color-on-accent:#ffffff; --color-focus:#88dac5;
+  --status-info-bg:#223d3d; --status-info-border:#547779; --status-info-fg:#d4ebeb;
+  --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
+  --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
+  --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
+}
+
 @media (prefers-color-scheme:dark) {
+  /* Dark block: same semantic tokens as app.css :root; legacy aliases follow automatically. */
   :root {
     color-scheme:dark;
-    --ink:#edf3ef; --navy:#e5eeea; --subtle:#b6c4bd; --line:#46584f;
-    --rail:#1a2421; --surface:#202a26; --shell:#151d1a; --brand:#78d5bc;
-    --brand-dark:#a4e7d4; --brand-tint:#28483e; --danger:#ffb4ae;
-    --focus-ring:#88dac5;
-    --dark-inset:#182320;
-    --dark-highlight:#283d35;
-    --dark-action:#087866;
+    --color-text:#edf3ef; --color-text-strong:#e5eeea; --color-text-muted:#b6c4bd; --color-border:#46584f;
+    --color-border-strong:#608e80; --color-surface:#202a26; --color-surface-sunken:#1a2421; --color-surface-page:#151d1a;
+    --color-surface-inset:#182320; --color-surface-hover:#283d35;
+    --color-accent:#78d5bc; --color-accent-strong:#a4e7d4; --color-accent-tint:#28483e; --color-accent-solid:#087866;
+    --color-on-accent:#ffffff; --color-focus:#88dac5;
+    --status-info-bg:#223d3d; --status-info-border:#547779; --status-info-fg:#d4ebeb;
+    --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
+    --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
+    --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
   }
   h1,h2 { color:var(--navy); }
   :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
