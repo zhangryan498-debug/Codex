@@ -240,6 +240,8 @@ class IntakeTests(unittest.TestCase):
         self.assertFalse(result["model_called"])
         self.assertEqual(result["price_preflight_rejected"],0)
     def test_validate_only_powershell_price_paths(self):
+        if not (entry.ROOT / ".venv/Scripts/python.exe").is_file():
+            self.skipTest("PowerShell wrapper requires project .venv/Scripts/python.exe")
         command=["powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",
             str(Path(entry.__file__).with_suffix(".ps1").resolve()),"-Role","douyin-shop-ops",
             "-TaskFile",str(self.taskfile),"-PriceHandoffFile",str(self.file),

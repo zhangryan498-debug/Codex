@@ -1,14 +1,19 @@
 """Synthetic v1.4 tests only; no model calls or private material."""
 import copy,json,unittest
 import shop_review_policy_v14 as p
-from test_shop_review_policy_v13 import Tests as Fixtures
+from test_shop_review_policy_v13 import Tests as Fixtures, archived_shop_review_policy
 from run_codex_role import validate_report
 
 class Tests(unittest.TestCase):
  def setUp(self):
   Fixtures.setUp(self);self.report['schema_version']='1.4';self.report['target_assessments']=self.report.pop('target_results')
  def ctx(self,previous=None):return p.prepare(self.goals,self.images,self.bundle,previous)
- def errors(self,ctx=None):return p.validate(self.report,self.images,ctx or self.ctx(),validate_report)
+ def errors(self,ctx=None):
+  with archived_shop_review_policy(self):
+   return p.validate(self.report,self.images,ctx or self.ctx(),validate_report)
+ def prompt(self):
+  with archived_shop_review_policy(self):
+   return p.prompt(self.ctx())
  def issue(self):
   self.report['target_results']=self.report['target_assessments'];row=Fixtures.issue(self);self.report.pop('target_results');self.report['target_assessments'][0]['status']='contradicted';return row
  def history(self,status='open',fact='unverified'):
@@ -59,11 +64,11 @@ class Tests(unittest.TestCase):
  def test_issue_priority_and_ids(self):
   previous,row=self.history('unknown');new=self.issue();self.report['target_assessments'][0]['status']='uncertain';ctx=self.ctx(previous);self.assertEqual(self.errors(ctx),[]);roll=p.target_rollups(self.report,ctx)[0];self.assertEqual(roll,{'target_id':'T','status':'issue','new_issue_ids':['I'],'previous_issue_ids':['OLD']})
  def test_prompt_separates_layers(self):
-  text=p.prompt(self.ctx());self.assertIn('MODEL',text);self.assertNotIn('Use target_results once',text)
+  text=self.prompt();self.assertIn('MODEL',text);self.assertNotIn('Use target_results once',text)
  def test_prompt_calibrates_consequence_not_emphasis(self):
-  text=p.prompt(self.ctx());self.assertIn('Ordinary performance, durability, insulation duration',text);self.assertIn('Missing tests, mandatory evidence, numerical precision',text);self.assertIn('Do not downgrade explicit electrical, fire, medical',text)
+  text=self.prompt();self.assertIn('Ordinary performance, durability, insulation duration',text);self.assertIn('Missing tests, mandatory evidence, numerical precision',text);self.assertIn('Do not downgrade explicit electrical, fire, medical',text)
  def test_prompt_preserves_frozen_scope_and_uncertainty(self):
-  text=p.prompt(self.ctx());self.assertIn('never change a frozen scope',text);self.assertIn('Unreadable product data does not establish its actual value',text);self.assertIn('do not force unknown or closed',text)
+  text=self.prompt();self.assertIn('never change a frozen scope',text);self.assertIn('Unreadable product data does not establish its actual value',text);self.assertIn('do not force unknown or closed',text)
  def test_presentation_image_fact_not_applicable_still_rejected(self):
   self.target.update(fact_scope='image_content',assessment_mode='image_only',source_refs=[],fact_refs=[])
   row=self.issue();row.update(finding_type='presentation_defect',impact='material_information',claim_present=False,severity='P1',severity_basis='presentation_defect:material_information:claim_absent',fact_verification_status='not_applicable',fact_evidence_type='direct_image')
