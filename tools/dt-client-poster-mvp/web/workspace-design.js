@@ -681,6 +681,44 @@
     if (assignment?.provider === cliProvider) return purpose === "language" && cliTaskGate(assignment).allowed;
     return Boolean(assignment) && supported.has(assignment.execution);
   }
+  const cliStopOpenStates = ["submitting", "submitted", "pending", "unknown"];
+  function cliLanguageRecord(operation) {
+    return operation?.purpose === "language" && typeof operation.submission_may_have_started === "boolean";
+  }
+  function cliStopEligible(operation) {
+    return cliLanguageRecord(operation) && cliStopOpenStates.includes(operation.state);
+  }
+  function cliSubmissionNotice(operation) {
+    return operation?.state === "failed" && operation.submission_may_have_started === true;
+  }
+  function cliStopPath(taskId, operationId) {
+    return "/api/tasks/" + encodeURIComponent(taskId) + "/provider-operations/" + encodeURIComponent(operationId) + "/stop";
+  }
+  function cliStopBody() {
+    return {approved: true};
+  }
+  function cliStopRecord(response, operation) {
+    if (!response || typeof response !== "object" || Array.isArray(response) || !operation) return null;
+    return response.id === operation.id && response.purpose === "language" && response.account_id === operation.account_id &&
+      response.model_id === operation.model_id && typeof response.state === "string" ? response : null;
+  }
+  function cliStopApply(operations, record) {
+    return operations.map((entry) => entry.id === record.id ? record : entry);
+  }
+  const cliStopErrors = {
+    invalid_payload: "本机未接受这次停止请求，任务记录未改动。请刷新本机回执后再试。",
+    approval_required: "停止请求缺少确认，任务记录未改动。请刷新本机回执后再试。",
+    missing_task: "本机找不到这个任务，可能已被移除。请返回任务列表后重新打开。",
+    missing_operation: "本机找不到这条请求记录。请刷新本机回执，核对最新状态。",
+    method_not_allowed: "本机不接受这种停止方式，任务记录未改动。请刷新页面后再试。",
+    not_found: "当前本机服务还不能停止这条请求。请刷新页面后再试。",
+    LOCAL_UNREACHABLE: "暂未收到本机响应，无法确认是否已停止。请刷新本机回执核对状态。"
+  };
+  const cliStopFallback = "未能确认是否已停止。请刷新本机回执核对状态，避免重复提交。";
+  function cliStopErrorText(code, strings) {
+    if (code === "not_cli_language_operation") return strings.requestErrors.not_cli_language_operation;
+    return Object.prototype.hasOwnProperty.call(cliStopErrors, code) ? cliStopErrors[code] : cliStopFallback;
+  }
   // cli-sub-gating:end
 
   function cliAttemptId() {
@@ -696,6 +734,7 @@
     probeStates: Object.fromEntries(["not_installed", "version_unsupported", "not_logged_in", "wrong_auth_method", "login_unknown",
       "session_confirmed", "busy", "offline", "error"].map((key) => [key, cliMissingText])),
     notices: {login_unknown_uncertainty: cliMissingText, submission_may_have_started: cliMissingText},
+    requestErrors: {not_cli_language_operation: cliMissingText},
     outcomeText: () => cliMissingText, storedReasonText: () => cliMissingText
   };
 
@@ -1444,6 +1483,18 @@
     if (operation.state === "failed" && operation.error) {
       item.append(node("p", cliStoredReason(operation.error, cliStrings()) || "可核对账户、模型权限及输入内容。", "muted"));
     }
+    if (cliSubmissionNotice(operation)) {
+      item.append(node("p", cliStrings().notices.submission_may_have_started, "muted"));
+    }
+    if (cliStopEligible(operation)) {
+      const stop = control("停止这次文案生成", (event) => {
+        if (event.isTrusted) stopTaskOperation(operation);
+      });
+      stop.dataset.workspaceTaskStop = operation.id;
+      stop.disabled = taskOperationBusy;
+      stop.setAttribute("aria-busy", taskOperationBusy ? "true" : "false");
+      item.append(stop);
+    }
     if (purpose === "video" && operation.job_id && ["submitted", "pending"].includes(operation.state)) {
       if (operation.error) {
         item.append(node("p", "暂时未能从供应商取到结果。可用原账户继续查询这条视频。", "muted"));
@@ -1593,6 +1644,37 @@
     } finally {
       taskOperationBusy = false;
       drawTaskOperationControls();
+      if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
+    }
+  }
+
+  async function stopTaskOperation(operation) {
+    const task = context.task;
+    if (!task || context.page !== "poster" || taskOperationBusy || taskOperationList?.task_id !== task.id ||
+        !cliStopEligible(operation)) return;
+    const taskId = task.id;
+    taskOperationBusy = true;
+    drawTaskOperationControls();
+    notice("workspace-task-operation-status", "正在停止这次文案生成…");
+    try {
+      const record = cliStopRecord(await request(cliStopPath(taskId, operation.id), cliStopBody()), operation);
+      if (!record) throw new Error("operation_mismatch");
+      if (taskOperationTaskId === taskId && taskOperationList?.task_id === taskId) {
+        taskOperationList.operations = cliStopApply(taskOperationList.operations, record);
+        notice("workspace-task-operation-status", record.state === "succeeded"
+          ? "文案已在停止前完成，结果已保留。" : record.state === "failed" ? "已停止这次文案生成。" : "已发送停止请求。请刷新本机回执核对状态。");
+        if (record.state === "succeeded") refreshProductAfterLanguage(taskId);
+      }
+    } catch (error) {
+      if (taskOperationTaskId === taskId) {
+        notice("workspace-task-operation-status", cliStopErrorText(error?.code, cliStrings()), true);
+      }
+    } finally {
+      taskOperationBusy = false;
+      drawTaskOperationControls();
+      if (!document.activeElement || document.activeElement === document.body) {
+        el("workspace-task-operations-refresh").focus();
+      }
       if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
     }
   }
