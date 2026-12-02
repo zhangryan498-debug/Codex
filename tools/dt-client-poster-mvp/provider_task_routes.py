@@ -2,15 +2,15 @@
 from hashlib import sha256
 import json
 import re
-from threading import Thread, current_thread
+from threading import Event, Thread, current_thread
 
 from copy_constraints import copy_schema, model_width_guidance, normalize_copy
-from local_cli_subscription import CLIError, recovery_message
+from local_cli_subscription import CLIError
 from provider_inference_wire import InferenceWireError
 from provider_model_workspace import KEY_LIKE, PURPOSES
 from provider_task_state import OperationSpec, OperationStateError, OperationStore
 
-PATH = re.compile(r"/api/tasks/([0-9a-f]{32})/provider-operations(?:/([0-9a-f]{64})/(poll|output))?")
+PATH = re.compile(r"/api/tasks/([0-9a-f]{32})/provider-operations(?:/([0-9a-f]{64})/(poll|output|stop))?")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NONCE = re.compile(r"[0-9a-f]{32}")
 START_FIELDS = {"approved", "purpose", "account_id", "model_id", "prompt", "task_version", "revision"}
@@ -94,7 +94,7 @@ class TaskModelOperations:
         self.models = models
         self.task_lookup = task_lookup
         self.gate = gate
-        self.active = set()
+        self.active = {}
         self.cli_workers = set()
         self.poll_errors = {}
 
@@ -121,10 +121,6 @@ class TaskModelOperations:
         }
         if spec.cli_attempt is not None:
             result["submission_may_have_started"] = record["submission_may_have_started"]
-            if state == "failed":
-                result["message"] = recovery_message(record["reason_code"].removeprefix("cli_"))
-                if record["submission_may_have_started"]:
-                    result["submission_notice"] = "订阅服务可能已计入本次请求。"
         if state == "done":
             result["sha256"] = record["output_sha256"]
             result["output_href"] = f"/api/tasks/{spec.task_id}/provider-operations/{spec.operation_id}/output"
@@ -204,19 +200,36 @@ class TaskModelOperations:
                 self.launch(spec, child, "video_status", {"task_id": row["job_id"]})
             return self.public(row)
 
+    def stop(self, task_id, ident, payload):
+        if payload != {"approved": True} or payload.get("approved") is not True:
+            raise TaskModelError(400, "approval_required", "请在工作台确认停止。")
+        with self.gate:
+            row, spec = self.find(task_id, ident)
+            if spec.cli_attempt is None or spec.purpose != "language":
+                raise TaskModelError(409, "not_cli_language_operation",
+                                     "只有本地命令行订阅的文案任务可以在这里停止，该任务记录保持不变。")
+            if ident not in self.active:
+                return self.public(row)
+            cancel, completed = self.active[ident]
+            cancel.cancel()
+        completed.wait()
+        with self.gate:
+            return self.public(self.db.get(spec))
+
     def launch(self, spec, child, operation, payload):
         ident = spec.operation_id
-        self.active.add(ident)
+        is_cli = spec.cli_attempt is not None
+        self.active[ident] = (child.cancel, Event()) if is_cli else None
         worker = Thread(target=self.execute, args=(spec, child, operation, payload), daemon=True)
         try:
-            if spec.cli_attempt is not None:
+            if is_cli:
                 self.cli_workers.add(worker)
             worker.start()
         except RuntimeError:
-            self.active.discard(ident)
+            self.active.pop(ident)
             self.cli_workers.discard(worker)
             child.operation_gate.release()
-            if spec.cli_attempt is not None:
+            if is_cli:
                 self.db.failed(spec, "cli_failed")
             elif operation != "video_status":
                 self.db.failed(spec, "worker_start_failed")
@@ -260,24 +273,41 @@ class TaskModelOperations:
                         self.poll_errors[spec.operation_id] = poll_error
                     else:
                         self.poll_errors.pop(spec.operation_id, None)
-                self.active.discard(spec.operation_id)
+                self.active.pop(spec.operation_id)
 
     def execute_cli(self, spec, child, operation, payload):
+        ident = spec.operation_id
+        cancel, completed = self.active[ident]
+
+        def mark_submission():
+            with self.gate:
+                if cancel.cancelled():
+                    raise CLIError("cancelled")
+                self.db.mark_cli_submission(spec)
+
         try:
-            result = child.operate(operation, spec.model, payload,
-                                   before_write=lambda: self.db.mark_cli_submission(spec))
-            self.db.finish(spec, language_candidate(result), media_type="application/json")
-        except CLIError as error:
-            self.db.failed(spec, "cli_" + error.code)
-        except InferenceWireError:
-            self.db.failed(spec, "cli_bad_response")
-        except Exception:
-            self.db.failed(spec, "cli_failed")
+            try:
+                result = child.operate(operation, spec.model, payload, before_write=mark_submission)
+                candidate = language_candidate(result)
+                with self.gate:
+                    if cancel.cancelled():
+                        raise CLIError("cancelled")
+                    self.db.finish(spec, candidate, media_type="application/json")
+                return
+            except CLIError as error:
+                code = "cli_" + error.code
+            except InferenceWireError:
+                code = "cli_bad_response"
+            except Exception:
+                code = "cli_failed"
+            with self.gate:
+                self.db.failed(spec, "cli_cancelled" if cancel.cancelled() else code)
         finally:
             with self.gate:
-                self.active.discard(spec.operation_id)
                 child.operation_gate.release()
+                self.active.pop(ident)
                 self.cli_workers.discard(current_thread())
+                completed.set()
 
     def wait_for_cli_workers(self):
         with self.gate:

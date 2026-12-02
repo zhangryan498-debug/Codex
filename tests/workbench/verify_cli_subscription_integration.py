@@ -1,4 +1,5 @@
 """Isolated workbench CLI task integration. No installed CLI or external connection."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
 import json
@@ -23,7 +24,7 @@ from local_cli_subscription import CLIError, ProbeResult, language_stdin
 from provider_task_routes import TaskModelError, TaskModelOperations, task_binding
 from provider_task_state import OperationSpec, OperationStore
 from prototype_models import WorkspaceError
-from server import Handler
+from server import APIError, Handler
 
 
 TASK_ID = "1" * 32
@@ -36,6 +37,10 @@ TASK = {"id": TASK_ID, "source": {"kind": "local_upload", "sha256": ASSET, "imag
 MODELS = "/api/model-workspace"
 OPERATIONS = f"/api/tasks/{TASK_ID}/provider-operations"
 OPENER = build_opener(ProxyHandler({}))
+APPROVAL = {"approved": True}
+RECEIPT_FIELDS = {"id", "purpose", "state", "account_id", "model_id", "task_version", "revision",
+                  "job_id", "error", "fixture"}
+CLI_RECEIPT_FIELDS = RECEIPT_FIELDS | {"submission_may_have_started"}
 
 
 def restrict_network(event, args):
@@ -50,6 +55,11 @@ sys.addaudithook(restrict_network)
 
 @contextmanager
 def harness(profile, runner, state="session_confirmed", *, probe=None):
+    def lookup(task_id):
+        if task_id != TASK_ID:
+            raise APIError(404, "missing_task", "当前本机工作区没有此任务。")
+        return TASK
+
     assert "customer-profiles" not in profile.parts
     models = workspace.ProviderModelWorkspace(profile)
     installations = profile / "synthetic-installations"
@@ -58,7 +68,7 @@ def harness(profile, runner, state="session_confirmed", *, probe=None):
         (installations / f"{method}.exe").write_bytes(b"synthetic placeholder")
     models.cli_roots = (installations,)
     models.cli_node = None
-    service = TaskModelOperations(profile, models, lambda _: TASK, RLock())
+    service = TaskModelOperations(profile, models, lookup, RLock())
     with ExitStack() as stack:
         detect = stack.enter_context(patch.object(models.cli_probe, "detect", wraps=models.cli_probe.detect))
         stack.enter_context(patch.object(adapter, "probe_installation",
@@ -67,7 +77,8 @@ def harness(profile, runner, state="session_confirmed", *, probe=None):
         run = stack.enter_context(patch.object(workspace, "run_language_task", side_effect=runner))
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
             assert http.server_port != 8788
-            http.workbench = SimpleNamespace(customer_models=models, provider_tasks=service, fresh_foreground=True)
+            http.workbench = SimpleNamespace(customer_models=models, model_workspace=None,
+                                             provider_tasks=service, fresh_foreground=True)
             worker = Thread(target=http.serve_forever, daemon=True)
             worker.start()
             try:
@@ -83,7 +94,9 @@ def http(origin, route, payload=None, *, with_origin=True):
     headers = {'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin', 'X-DT-Local': '1'}
     if with_origin:
         headers["Origin"] = origin
-    req = Request(origin + route, data=json.dumps(payload).encode() if payload is not None else None, headers=headers)
+    if payload is not None and not isinstance(payload, bytes):
+        payload = json.dumps(payload).encode()
+    req = Request(origin + route, data=payload, headers=headers)
     try:
         response = OPENER.open(req, timeout=10)
     except HTTPError as error:
@@ -328,11 +341,147 @@ class Integration(unittest.TestCase):
                 self.assertEqual(service.db.get(api)["state"], "submitting")
                 receipt = http(origin, OPERATIONS)[1]["operations"][0]
                 self.assertTrue(receipt["submission_may_have_started"])
-                self.assertIn("submission_notice", receipt)
-                self.assertNotIn("output_href", receipt)
+                self.assertEqual(set(receipt), CLI_RECEIPT_FIELDS)
+                self.assertEqual(http(origin, f"{OPERATIONS}/{receipt['id']}/stop", APPROVAL), (200, receipt))
                 self.assertEqual(http(origin, OPERATIONS, request)[1]["operation"]["id"], receipt["id"])
                 run.assert_not_called()
                 detect.assert_not_called()
+
+    def test_active_stop_waits_for_cleanup_and_wins_against_uncommitted_success(self):
+        for return_success in (False, True):
+            with self.subTest(return_success=return_success), TemporaryDirectory() as temp:
+                started, cleaned_up, both_signalled = Event(), Event(), Event()
+
+                def running(*args, before_write, **kwargs):
+                    if return_success:
+                        before_write()
+                    started.set()
+                    if not cleaned_up.wait(10):
+                        raise CLIError("timeout")
+                    if return_success:
+                        return synthetic_run(*args, before_write=None, **kwargs)
+                    before_write()
+                    raise CLIError("cancelled")
+
+                with harness(Path(temp), running) as (origin, models, service, run, _):
+                    status, start = http(origin, OPERATIONS, start_body(configure(origin, "claude")))
+                    self.assertEqual(status, 202, start)
+                    receipt = start["operation"]
+                    self.assertEqual(set(receipt), CLI_RECEIPT_FIELDS)
+                    self.assertEqual(receipt["state"], "submitting")
+                    self.assertIs(receipt["submission_may_have_started"], False)
+                    self.assertTrue(started.wait(5))
+                    route = f"{OPERATIONS}/{receipt['id']}/stop"
+                    cancel = run.call_args.kwargs["cancel"]
+                    original_cancel = cancel.cancel
+                    count = 0
+
+                    def signal_cancel():
+                        nonlocal count
+                        original_cancel()
+                        count += 1
+                        if count == 2:
+                            both_signalled.set()
+
+                    with patch.object(cancel, "cancel", side_effect=signal_cancel) as signal, ThreadPoolExecutor(2) as pool:
+                        stops = [pool.submit(http, origin, route, APPROVAL) for _ in range(2)]
+                        try:
+                            self.assertTrue(both_signalled.wait(5))
+                            self.assertTrue(all(not stop.done() for stop in stops))
+                            running_receipt = http(origin, OPERATIONS)[1]["operations"][0]
+                            self.assertEqual(running_receipt["state"], "submitting")
+                            self.assertIs(running_receipt["submission_may_have_started"], return_success)
+                            self.assertTrue(models.cli_gates["claude"].locked())
+                        finally:
+                            cleaned_up.set()
+                        finished = {**running_receipt, "state": "failed", "error": "cli_cancelled"}
+                        for stop in stops:
+                            self.assertEqual(stop.result(timeout=5), (200, finished))
+                        self.assertEqual(http(origin, route, APPROVAL), (200, finished))
+                        self.assertEqual(signal.call_count, 2)
+                    self.assertFalse(models.cli_gates["claude"].locked())
+                    self.assertNotIn(receipt["id"], service.active)
+                    self.assertEqual(http(origin, OPERATIONS)[1]["operations"], [finished])
+
+    def test_stop_preserves_committed_success_and_output(self):
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (origin, _, service, run, _):
+            request = start_body(configure(origin, "gemini"))
+            status, _ = http(origin, OPERATIONS, request)
+            self.assertEqual(status, 202)
+            service.wait_for_cli_workers()
+            receipt = http(origin, OPERATIONS)[1]["operations"][0]
+            self.assertEqual(set(receipt), CLI_RECEIPT_FIELDS | {"sha256", "output_href", "preview"})
+            self.assertEqual(receipt["state"], "succeeded")
+            self.assertIs(receipt["submission_may_have_started"], True)
+            self.assertEqual(receipt["preview"], CANDIDATE["title"] + "\n" + CANDIDATE["subtitle"])
+            route = f"{OPERATIONS}/{receipt['id']}/stop"
+            for _ in range(2):
+                self.assertEqual(http(origin, route, APPROVAL), (200, receipt))
+            self.assertEqual(http(origin, receipt["output_href"]), (200, CANDIDATE))
+            self.assertEqual(run.call_count, 1)
+
+    def test_stop_rejects_non_cli_without_altering_receipts(self):
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (origin, _, service, run, _):
+            for purpose in ("language", "image"):
+                spec = OperationSpec(TASK_ID, 1, "b" * 64, purpose, "api", MODEL, "c" * 64, ASSET)
+                stored, _ = service.db.start(spec)
+                result = http(origin, f"{OPERATIONS}/{spec.operation_id}/stop", APPROVAL)
+                self.assertEqual(result, (409, {"error": {"code": "not_cli_language_operation",
+                    "message": "只有本地命令行订阅的文案任务可以在这里停止，该任务记录保持不变。"}}))
+                self.assertEqual(service.db.get(spec), stored)
+                service.db.failed(spec, "synthetic_failure")
+            for receipt in http(origin, OPERATIONS)[1]["operations"]:
+                self.assertEqual(set(receipt), RECEIPT_FIELDS)
+            run.assert_not_called()
+
+    def test_inactive_submitting_recovers_on_stop_or_summary(self):
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (origin, models, service, run, _):
+            with models.cli_gates["claude"]:
+                for access, submitted in (("stop", True), ("summary", False)):
+                    spec = OperationSpec(TASK_ID, 1, "b" * 64, "language", "disconnected", MODEL,
+                                         "c" * 64, ASSET, uuid4().hex)
+                    service.db.start(spec)
+                    if submitted:
+                        service.db.mark_cli_submission(spec)
+                    route = f"{OPERATIONS}/{spec.operation_id}/stop"
+                    if access == "stop":
+                        status, receipt = http(origin, route, APPROVAL)
+                    else:
+                        status, summary = http(origin, OPERATIONS)
+                        receipt = next(row for row in summary["operations"] if row["id"] == spec.operation_id)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(set(receipt), CLI_RECEIPT_FIELDS)
+                    self.assertEqual((receipt["state"], receipt["error"]), ("failed", "cli_interrupted"))
+                    self.assertIs(receipt["submission_may_have_started"], submitted)
+                    stored = service.db.get(spec)
+                    self.assertEqual((stored["state"], stored["reason_code"]), ("failed", "cli_interrupted"))
+                    self.assertEqual(http(origin, route, APPROVAL), (200, receipt))
+                    self.assertEqual(service.db.get(spec), stored)
+                    self.assertTrue(models.cli_gates["claude"].locked())
+            run.assert_not_called()
+
+    def test_stop_inherits_request_validation_and_task_binding(self):
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (origin, _, service, run, _):
+            spec = OperationSpec("2" * 32, 1, "b" * 64, "language", "disconnected", MODEL,
+                                 "c" * 64, ASSET, uuid4().hex)
+            stored, _ = service.db.start(spec)
+            route = f"{OPERATIONS}/{spec.operation_id}/stop"
+            for payload in (b"{!", []):
+                status, body = http(origin, route, payload)
+                self.assertEqual((status, body["error"]["code"]), (400, "invalid_payload"))
+            for payload in ({}, {"approved": False}, {"approved": 1}, {"approved": True, "extra": True}):
+                status, body = http(origin, route, payload)
+                self.assertEqual((status, body["error"]["code"]), (400, "approval_required"))
+            for path, payload, expected in (
+                (route, None, (405, "method_not_allowed")),
+                (route, APPROVAL, (404, "missing_operation")),
+                (route.replace(TASK_ID, spec.task_id), APPROVAL, (404, "missing_task")),
+                (f"{OPERATIONS}/{'Z' * 64}/stop", APPROVAL, (404, "not_found")),
+            ):
+                status, body = http(origin, path, payload)
+                self.assertEqual((status, body["error"]["code"]), expected)
+            self.assertEqual(service.db.get(spec), stored)
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

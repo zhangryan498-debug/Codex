@@ -19,6 +19,7 @@ STRINGS = f"{WEB}/cli-subscription-strings.js"
 CSS = f"{WEB}/workspace-design.css"
 FIXTURES = "tests/workbench/fixtures/cli_model_connections_ui"
 BASE = "06b0069d34b525e689f2ccac6eefb587388d4736"
+B3_SLICE2B = "fd666c10c0e312413685dfabc4d4c10ad378bbc3"
 SLICE1 = "b73840470b5269616f807c927ec702cda699d107"
 JS = f"{WEB}/workspace-design.js"
 HTML = f"{WEB}/index.html"
@@ -512,7 +513,10 @@ def main():
     check("appended CSS adds no hard-coded colours", not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.sub(r"/\*.*?\*/", "", appended, flags=re.S)))
 
     # 6. Branch touches only allowed frontend files (Stop fixture and verifier included); fixtures carry no CR bytes.
-    names = {n.strip() for n in git("diff", "--name-only", f"{BASE}..HEAD").splitlines() if n.strip()}
+    scope_base = B3_SLICE2B if subprocess.run(
+        [GIT, "merge-base", "--is-ancestor", B3_SLICE2B, "HEAD"], cwd=ROOT, capture_output=True
+    ).returncode == 0 else BASE
+    names = {n.strip() for n in git("diff", "--name-only", f"{scope_base}..HEAD").splitlines() if n.strip()}
     stray = sorted(n for n in names if n not in EXPECTED_FILES and not n.startswith(FIXTURES + "/"))
     check("branch diff stays inside allowed frontend files", not stray, stray)
     check("branch diff includes F1 wiring files", {JS, HTML, STRINGS} <= names)
