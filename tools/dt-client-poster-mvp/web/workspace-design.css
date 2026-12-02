@@ -1,6 +1,6 @@
 /* Light tokens live in the single sheet at the top of app.css (C-2). */
 :focus-visible { outline:3px solid var(--color-focus); }
-.shell { grid-template-columns:222px minmax(0,1fr); }
+.shell { grid-template-columns:220px minmax(0,1fr); }
 .rail { padding-inline:13px; }
 .brand { flex-direction:column; align-items:flex-start; justify-content:center; gap:4px; min-height:94px; padding:0 13px; }
 .brand strong { font-size:23px; letter-spacing:-.045em; }
@@ -88,35 +88,24 @@
 #workspace-video-local h3,#workspace-video-cloud h3 { margin:0; }
 #workspace-video-local,#workspace-video-cloud { gap:13px; }
 #settings-model-link { margin-top:8px; }
-@media (max-width:1100px) {
+/* Viewport tiers (a.9): Desktop >=1024 is the base; Narrow 681-1023 keeps the rail; Mobile <=680 stacks. */
+@media (max-width:1023px) {
+  .shell { grid-template-columns:180px minmax(0,1fr); }
   .content { padding:26px 23px 34px; }
-  .shell { grid-template-columns:186px minmax(0,1fr); }
+  .panel { padding:15px; }
   .ws-start { padding:20px; gap:15px; }
   #poster-view { grid-template-columns:minmax(0,1.23fr) minmax(0,1fr); }
+  .poster-grid { grid-template-columns:minmax(300px,41%) minmax(0,1fr); }
 }
 @media (max-width:880px) {
-  #poster-view { grid-template-columns:minmax(0,1fr); }
+  .shell { grid-template-columns:176px minmax(0,1fr); overflow-x:clip; }
+  .content { padding:20px 16px 28px; }
+  :is(#poster-view,#transcription-view,#role-view,.poster-grid) { grid-template-columns:minmax(0,1fr); }
   .ws-model-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ws-assignments { grid-template-columns:minmax(0,1fr); gap:9px; }
   .ws-tile-icon { display:none; }
-}
-@media (max-width:680px) {
-  .shell { display:block; }
-  .brand { min-height:48px; padding:0 5px; align-items:flex-start; }
-  .brand span,.rail-footer,.nav .nav-icon { display:none; }
-  .rail { border-right:0; border-bottom:1px solid var(--line); }
-  .nav { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 6px; }
-  .nav button { width:auto; padding:5px 7px; font-size:.87rem; }
-  .topbar { min-height:51px; padding:7px 14px; }
-  .content { padding:18px 12px 26px; }
-  .ws-start-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
-  .ws-task-row { grid-template-columns:minmax(0,1fr) max-content; gap:6px; }
-  .ws-chip { grid-row:2; font-size:.73rem; }
-  .ws-task-row button { grid-column:2; grid-row:1 / 3; }
-  .ws-model-fields { grid-template-columns:minmax(0,1fr); }
-  .ws-steps li { gap:3px; font-size:.79rem; }
-  .ws-steps span { width:20px; height:20px; }
-  .ws-steps li:not(:last-child)::after { margin:0 2px; }
+  #poster-preview { max-height:67vh; }
+  h1 { font-size:25px; }
 }
 
 .outline { border-color:var(--color-border-strong); }
@@ -207,21 +196,6 @@ dialog h2 { margin-block:0 .5em; }
 .version-picker { flex-wrap:wrap; }
 .version-picker select { max-width:100%; }
 .table-wrap { max-width:100%; }
-
-@media (max-width:680px) {
-  .nav button { min-height:44px; }
-  :is(.button,.text-button) { min-height:44px; }
-  .preview-area { min-height:clamp(210px,48svh,320px); }
-  .ws-start .button { max-width:100%; white-space:normal; }
-  .ws-steps li { min-width:0; overflow-wrap:anywhere; }
-  .ws-steps li:not(:last-child)::after { min-width:0; }
-  .ws-requirements dl div { flex-wrap:wrap; }
-}
-@media (max-width:430px) {
-  .ws-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .ws-steps li::after { display:none; }
-  .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
-}
 
 /* Test-only theme hook (AD-C1): no UI toggle sets this. html[data-theme] (0,1,1) outranks :root,
    so it pins token values either way. Keep both blocks in sync with app.css :root and the Dark block below. */
@@ -382,19 +356,8 @@ html[data-theme="dark"] {
   .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty) { animation:none; }
 }
 
-/* Keep task names legible and the full table inside its local scroll area. */
-@media (max-width:680px) {
-  #task-table-wrap table { min-width:36rem; table-layout:fixed; }
-  #task-table-wrap th:first-child { width:12rem; }
-  #task-table-wrap th:nth-last-child(2) { width:7.5rem; }
-  #task-table-wrap th:last-child { width:4.5rem; }
-  #task-table-wrap td:first-child {
-    overflow:hidden;
-    white-space:nowrap;
-    text-overflow:ellipsis;
-  }
-  #task-table-wrap td:last-child .button { padding-inline:7px; white-space:nowrap; }
-}
+/* The single task open button stays one line at every width (C-3, 800px wrap fix). */
+#task-table-wrap td:last-child .button { white-space:nowrap; }
 
 #poster-view.ws-reviewing #workspace-product-requirements,
 #poster-view.ws-reviewing #workspace-task-provider-operations { display:none; }
@@ -452,13 +415,6 @@ html[data-theme="dark"] {
 .cli-sub-recovery-action:focus-visible,
 .cli-sub-status:focus-visible { outline:3px solid var(--focus-ring); outline-offset:2px; }
 
-@media (max-width:680px) {
-  .cli-sub-running { flex-direction:column; align-items:stretch; }
-  .cli-sub-stop { width:100%; }
-  .cli-sub-recovery-action,
-  .cli-sub-redetect { display:block; margin:.5rem 0 0; }
-}
-
 @media (prefers-color-scheme:dark) {
   .cli-sub-status,
   .cli-sub-recovery,
@@ -474,3 +430,100 @@ html[data-theme="dark"] {
 .cli-sub-ack { display:flex; gap:.5rem; align-items:flex-start; line-height:1.5; cursor:pointer; }
 .cli-sub-ack input { margin-top:.2em; flex:none; }
 .cli-sub-sent { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* C3-2 touch-targets begin */
+/* V-06: every visible interactive target gets a >=44px hit height at 1366x900, 800x900 and 390x844.
+   The gate's 36px desktop-toolbar allowance is left unused where 44px fits without changing type size. */
+.button,
+.text-button,
+[role="button"],
+[role="tab"],
+button:not(.nav button),
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  min-height: 44px;
+}
+/* app.css sizes text fields at 43px via `.field :is(input, select)`; the 44px floor must win later in the sheet. */
+.field :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-height: 44px;
+}
+/* Checkbox/radio rows: the label is the hit box the gate measures (max of input and label). */
+.ws-chooser label,
+label.combined-detail-option,
+#planned-edit-review-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+label:has(input[type="checkbox"], input[type="radio"]) {
+  min-height: 44px;
+}
+/* The native control keeps its normal size inside the enlarged row. */
+:is(.ws-chooser, label.combined-detail-option, #planned-edit-review-label) input[type="checkbox"],
+:is(.ws-chooser, label.combined-detail-option, #planned-edit-review-label) input[type="radio"] {
+  flex: none;
+  min-height: 0;
+}
+/* The off-screen skip link is still a measured link target. */
+.skip { min-height: 44px; }
+/* The models workspace's own 36px control rule must not undercut the 44px floor. */
+#mc-v2-content .ws-manual select { min-height: 44px; }
+
+/* C3-2 touch-targets end */
+
+/* Mobile tier (<=680px, a.9): the single physical <=680px block, placed after the base and C3-2 rules;
+   the <=430px compact sub-tier follows so it still wins by source order. */
+@media (max-width:680px) {
+  .shell { display:block; overflow-x:clip; }
+  .rail { padding:0 12px 8px; border-right:0; border-bottom:1px solid var(--line); }
+  .brand { min-height:48px; padding:0 5px; align-items:flex-start; }
+  .brand span,.rail-footer,.nav .nav-icon { display:none; }
+  .nav { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 6px; }
+  .nav button { width:auto; min-height:44px; gap:7px; padding:5px 10px; font-size:.87rem; }
+  .topbar { min-height:48px; padding:7px 14px; }
+  .content { padding:16px 12px 28px; }
+  .ws-start-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
+  .ws-task-row { grid-template-columns:minmax(0,1fr) max-content; gap:6px; }
+  .ws-chip { grid-row:2; font-size:.73rem; }
+  .ws-task-row button { grid-column:2; grid-row:1 / 3; }
+  .ws-model-fields { grid-template-columns:minmax(0,1fr); }
+  .ws-steps li { min-width:0; gap:3px; font-size:.79rem; overflow-wrap:anywhere; }
+  .ws-steps span { width:20px; height:20px; }
+  .ws-steps li:not(:last-child)::after { min-width:0; margin:0 2px; }
+  :is(.button,.text-button) { min-height:44px; }
+  .preview-area { min-height:clamp(200px,44svh,300px); }
+  .ws-start .button { max-width:100%; white-space:normal; }
+  .ws-requirements dl div { flex-wrap:wrap; }
+  /* Phone task open (FA-2): each saved task is a card; the single open button sits in grid-area open. */
+  #task-table-wrap table { display:block; min-width:0; width:100%; }
+  #task-table-wrap thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  #task-rows { display:block; }
+  #task-rows > tr { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) max-content; grid-template-areas:"title title open" "type site open" "status time open"; gap:2px 10px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); }
+  #task-rows > tr > td { display:block; min-width:0; padding:0; border-bottom:0; overflow-wrap:anywhere; }
+  #task-rows > tr > td:nth-child(1) { grid-area:title; font-weight:600; }
+  #task-rows > tr > td:nth-child(2) { grid-area:type; }
+  #task-rows > tr > td:nth-child(3) { grid-area:site; }
+  #task-rows > tr > td:nth-child(4) { grid-area:status; }
+  #task-rows > tr > td:nth-child(5) { grid-area:time; }
+  #task-rows > tr > td:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5)) { color:var(--subtle); font-size:13px; }
+  #task-rows > tr > td:last-child { grid-area:open; align-self:center; }
+  /* C3-2 mobile input floor (a.9:232): 16px stops mobile zoom; covers file inputs too. */
+  .field :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  /* Local CLI subscription controls (dt-project base) stack on phones; kept inside the single <=680px block. */
+  .cli-sub-running { flex-direction:column; align-items:stretch; }
+  .cli-sub-stop { width:100%; }
+  .cli-sub-recovery-action,
+  .cli-sub-redetect { display:block; margin:.5rem 0 0; }
+}
+@media (max-width:430px) {
+  .ws-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ws-steps li::after { display:none; }
+  .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
+}

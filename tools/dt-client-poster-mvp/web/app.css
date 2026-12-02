@@ -352,32 +352,7 @@ th, td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: le
 th { white-space: nowrap; font-size: 13px; color: var(--subtle); }
 td:first-child { overflow-wrap: anywhere; }
 
-@media (max-width: 1040px) {
-  .shell { grid-template-columns: 170px minmax(0,1fr); }
-  .brand { gap: 7px; padding-left: 1px; }
-  .brand span { font-size: 14px; }
-  .poster-grid { grid-template-columns: minmax(300px, 41%) minmax(0, 1fr); }
-  .panel { padding: 15px; }
-  .topbar { padding-left: 18px; }
-}
-@media (max-width: 810px) {
-  .shell { display: block; }
-  .rail { padding: 0 10px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .brand { min-height: 49px; padding-left: 5px; }
-  .nav { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; }
-  .nav button { width: auto; padding: 7px 9px; gap: 7px; }
-  .rail-footer { display: none; }
-  .topbar { min-height: 64px; }
-  h1 { font-size: 25px; }
-  .poster-grid { grid-template-columns: 1fr; }
-  .preview-area { min-height: 320px; }
-  #poster-preview { max-height: 67vh; }
-}
-@media (max-width: 370px) {
-  .content { padding: 8px; }
-  .nav button { font-size: 13px; }
-  .panel { padding: 12px; }
-}
+/* Viewport tiers (>=1024 / 681-1023 / <=680) live in workspace-design.css (C-3, a.9). */
 
 
 .combined-detail-option { display: flex; align-items: center; gap: 8px; }
