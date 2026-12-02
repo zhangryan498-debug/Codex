@@ -15,6 +15,10 @@
 // outside the run's profile are reported and fail the run; the worktree status and the temp folder are compared before
 // and after. Saved reports: downloads equal the stored bytes, receipts hash those bytes, and a restarted server on the
 // same profile serves the same bytes after re-checking them. Node built-ins and project Python only. Never touches 8788.
+// Self-tests of the fixture's own failure paths (off by default; each must exit non-zero):
+//   PHFX_SELFTEST_FAULT=restart-drop-report   the restarted server's PH report record loses its "report" download
+//   PHFX_SELFTEST_FAULT=standin-exit-timeout  the customer stand-in's exit is not observed before the deadline
+//   PHFX_GIT=<missing file>                   no usable git: refused (exit 2) before any profile or server exists
 
 const guard = require("./fixtures/ph-report/net-guard.cjs");
 const assert = require("node:assert/strict");
@@ -33,8 +37,17 @@ const standIn = require("./customer-stand-in.cjs");
 let customerPlan;
 let previewPlan;
 let python;
+let git;
+const FAULTS = ["restart-drop-report", "standin-exit-timeout"];
+const FAULT = process.env.PHFX_SELFTEST_FAULT || "";
 try {
   if (process.argv.length > 2) throw new isolation.IsolationRefused("usage", "This script takes no options; it picks its own profiles and ports.");
+  if (FAULT && !FAULTS.includes(FAULT)) throw new isolation.IsolationRefused("usage", "PHFX_SELFTEST_FAULT must be unset or one of " + FAULTS.join(", ") + ".");
+  // The worktree comparison is part of the seal, so a usable git is required before anything starts.
+  git = findGit();
+  if (!git) throw new isolation.IsolationRefused("git_missing", "No usable git (PHFX_GIT if set, else git on PATH, else the bundled runtime git); the worktree check cannot be skipped.");
+  const inside = spawnSync(git, ["-C", path.resolve(__dirname, "..", ".."), "rev-parse", "--is-inside-work-tree"], {encoding: "utf8", windowsHide: true});
+  if (inside.status !== 0 || inside.stdout.trim() !== "true") throw new isolation.IsolationRefused("git_missing", "git cannot read the worktree: " + String(inside.stderr || "").trim());
   customerPlan = isolation.refuseUnsafe([], undefined, {profileKind: "customer"});
   previewPlan = isolation.refuseUnsafe([], undefined, {profileKind: "preview"});
   python = isolation.requireServerInputs();
@@ -164,9 +177,10 @@ function guardSelfTest() {
 }
 
 function findGit() {
-  const candidates = [process.env.PHFX_GIT, "git",
+  // An explicit PHFX_GIT is used alone, so a wrong setting is refused instead of silently replaced.
+  const candidates = process.env.PHFX_GIT ? [process.env.PHFX_GIT] : ["git",
     path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "native", "git", "cmd", "git.exe")];
-  for (const file of candidates.filter(Boolean)) {
+  for (const file of candidates) {
     const probe = spawnSync(file, ["--version"], {encoding: "utf8", windowsHide: true});
     if (probe.status === 0) return file;
   }
@@ -409,6 +423,7 @@ async function createRole(label, origin, tool, input) {
 async function artifacts(label, entry, origin, task) {
   const stored = JSON.parse(fs.readFileSync(path.join(entry.profile.dir, "tasks", task.id, "task.json"), "utf8"));
   const files = {};
+  const downloaded = [];
   // A saved poster task has no local_files; its version files are checked on disk only (the role tools read them).
   const named = stored.local_files || Object.fromEntries(Object.entries(stored.versions?.[0]?.files || {})
     .map(([kind, rel]) => ["v1-" + kind, rel]));
@@ -421,6 +436,7 @@ async function artifacts(label, entry, origin, task) {
       assert.equal(got.status, 200, label + ": download " + kind + " (" + round + ") returned " + got.status);
       assert(got.buffer.equals(bytes), label + ": download " + kind + " (" + round + ") differs from the stored " + rel);
     }
+    downloaded.push(kind);
   }
   if (stored.local_files) {
     for (const kind of Object.keys(stored.local_files)) assert(task.artifacts?.[kind], label + ": no download for " + kind);
@@ -429,7 +445,7 @@ async function artifacts(label, entry, origin, task) {
   if ("report_sha256" in receipt) assert.equal(receipt.report_sha256, sha(files.report), label + ": receipt report_sha256");
   if ("result_sha256" in receipt) assert.equal(receipt.result_sha256, sha(files.json), label + ": receipt result_sha256");
   if ("bundle_sha256" in receipt) assert.equal(receipt.bundle_sha256, sha(files.bundle), label + ": receipt bundle_sha256");
-  return {files, localFiles: named, message: stored.message, title: stored.title};
+  return {files, downloaded, localFiles: named, message: stored.message, title: stored.title};
 }
 
 function reportLines(files) {
@@ -542,9 +558,12 @@ async function runMode(kind, ordinal, standOrigin) {
   const hashes = {};
   for (const row of steps) {
     const task = await readback(second.origin, row.id);
+    if (FAULT === "restart-drop-report" && row.step === "ph report" && task.artifacts) delete task.artifacts.report;
     assert.equal(task.status, "ready", label + " restart: " + row.step + " is " + task.status);
-    for (const [fileKind, bytes] of Object.entries(row.files)) {
-      if (!task.artifacts?.[fileKind]) continue;
+    // Every artifact downloaded before the restart must still be offered and serve the same bytes; none is skipped.
+    for (const fileKind of row.downloaded) {
+      const bytes = row.files[fileKind];
+      assert(task.artifacts?.[fileKind], label + " restart: " + row.step + " no longer offers " + fileKind + ", which was downloaded before the restart");
       const got = await call(second.origin, "GET", task.artifacts[fileKind]);
       assert.equal(got.status, 200, label + " restart: " + row.step + " " + fileKind + " returned " + got.status);
       assert(got.buffer.equals(bytes), label + " restart: " + row.step + " " + fileKind + " changed after restart");
@@ -636,9 +655,12 @@ async function teardown() {
   const result = [];
   for (const item of running.reverse()) {
     if (item.stand) {
-      if (item.stand.child.exitCode === null) item.stand.child.kill();
-      await Promise.race([item.stand.exited, sleep(5000)]);
-      result.push({kind: "stand-in", stopped: item.stand.child.exitCode !== null || item.stand.child.killed});
+      if (item.stand.child.exitCode === null && item.stand.child.signalCode === null) item.stand.child.kill();
+      // Only an observed exit counts; a sent signal is not proof. The self-test waits on an exit that never comes.
+      const timeout = FAULT === "standin-exit-timeout";
+      const exit = timeout ? new Promise(() => {}) : item.stand.exited;
+      const exited = await Promise.race([exit.then(() => true), sleep(timeout ? 1000 : 5000).then(() => false)]);
+      result.push({kind: "stand-in", signal_sent: item.stand.child.killed, exited_before_deadline: exited});
       continue;
     }
     let stopped = true;
@@ -652,8 +674,8 @@ async function teardown() {
 (async () => {
   let failed = null;
   let cleanup = [];
-  const git = findGit();
-  const before = git ? worktreeState(git) : null;
+  if (FAULT) console.log("PHFX SELF-TEST FAULT " + FAULT + ": this run must fail");
+  const before = worktreeState(git);
   const tempBefore = tempLeftovers();
   const runs = {};
   try {
@@ -679,20 +701,24 @@ async function teardown() {
   cleanup = await teardown();
   console.log("QA-ISOLATION " + JSON.stringify({run_tag: runTag, reserved_ports: registry.reservedPorts, teardown: cleanup}));
   try {
-    if (cleanup.some(row => row.kind !== "stand-in" && (!row.server_stopped || !row.profile_removed))) throw new Error("Teardown incomplete");
+    const incomplete = cleanup.filter(row => row.kind === "stand-in" ? row.exited_before_deadline !== true
+      : row.server_stopped !== true || row.profile_removed !== true);
+    if (incomplete.length) throw new Error("Teardown incomplete: " + JSON.stringify(incomplete));
     assert.deepEqual(tempLeftovers(), tempBefore, "temp folder still holds entries of this run");
-    if (git) {
+    {
       assert.equal(worktreeState(git), before, "the worktree changed during the run (tracked, untracked or ignored files)");
       pass("sealed: worktree and temp folder unchanged, profiles removed", {worktree_status_entries: before.split("\n").filter(Boolean).length,
         temp_entries_left: 0, profiles_removed: cleanup.filter(row => row.profile_removed).length});
-    } else {
-      console.log("NOT VERIFIED worktree unchanged: git not found (set PHFX_GIT)");
     }
   } catch (error) {
     failed ||= error;
   }
   if (failed) {
-    console.error("FAIL " + (failed.stack || failed.message));
+    console.error("FAIL " + (FAULT ? "[self-test " + FAULT + "] " : "") + (failed.stack || failed.message));
+    process.exit(1);
+  }
+  if (FAULT) {
+    console.error("FAIL self-test fault " + FAULT + " was injected but the run did not fail");
     process.exit(1);
   }
   console.log("PHFX ALL PASS (" + checks + " checks)");
