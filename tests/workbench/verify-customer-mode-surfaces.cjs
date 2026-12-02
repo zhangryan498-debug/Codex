@@ -17,6 +17,8 @@
 // (customer_wording.say), so customer-submitted text comes back byte-identical: a confirmed-copy poster and a
 // role-tool task carry table phrases in customer fields, and the reply, readback, stored report, download and receipt
 // hashes agree while the app's own wording around them is the customer wording (preview keeps the original).
+// F1b r4: verify_saved re-renders saved PH intake reports, so their closing line is stored in the result at creation;
+// render() must give the same bytes in a customer process and a preview process for old and new saved results.
 // Node built-ins, project Python and an installed browser only. Never touches 8788.
 
 const assert = require("node:assert/strict");
@@ -108,6 +110,10 @@ const FIDELITY_SPEC = "竞品测试角色 甲 " + runTag;
 const COMPETITOR_TOOL = "competitor-review-evidence";
 // App-authored report heading of that tool (workflow_competitor.py), per mode.
 const COMPETITOR_HEADING = {preview: "# 竞品评价样本比较 · CN · 合成测试", customer: "# 竞品评价样本比较 · CN · 合成样本"};
+// F1b r4: closing line of a PH intake report (workflow_teardown_report.py): as saved before closing_line existed,
+// and the customer wording a customer workspace now stores in closing_line.
+const PH_INTAKE_CLOSING = {original: "本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。",
+  customer: "本机角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。"};
 // Customer-reachable web wording removed by F1b, and its customer replacement.
 const LONG_DETAIL_SCOPE = {preview: "本机合成测试。菲律宾文案使用英文，价格使用 PHP。",
   customer: "仅支持本机离线合成任务。菲律宾文案使用英文，价格使用 PHP。"};
@@ -135,6 +141,8 @@ const PREVIEW_VISIBLE = [
 //  not-in-customer the code path cannot run in a customer workspace (reason given).
 //  not-a-page      never sent to a browser page.
 //  table           the rewording tables themselves (original phrases for matching, never sent as such).
+//  saved-file      fallback that re-renders a report saved before the wording was stored with it; it must keep the
+//                  original bytes so verify_saved still matches the stored file (checked by PH intake render parity).
 const CUSTOMER_REPLY = "yes: app-authored text in a JSON reply (role tool catalogue, task message, error) or report";
 const SETTINGS_HIDDEN = "no: #settings-form is hidden in customer mode and the server refuses settings (409 model_settings_managed)";
 const PREVIEW_MODELS = "no: preview model workspace (model_workspace_preview) only; customer uses customer_models";
@@ -200,6 +208,9 @@ const INVENTORY = [
   {file: "workflow_teardown.py", has: ["合成测试素材"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown.py", has: ["可复用测试"], action: "allowed", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown_library.py", has: ["可比测试口径"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown_report.py", has: ['result.get("closing_line", "本机测试角色回执'], action: "saved-file",
+    reach: "yes, old data only: closing line of a PH intake report saved before closing_line existed (saved-file " +
+      "compatibility: re-rendered by verify_saved, so it must stay byte-identical to the stored file)"},
   {file: "workflow_teardown_report.py", has: ["合成测试素材", "本机测试角色回执"], action: "at-source", reach: CUSTOMER_REPLY},
   {file: "workflow_teardown_report.py", has: ["测试物料", "测试的对照组", "测试草案", "测试未执行", "测试情绪假设"],
     action: "allowed", reach: CUSTOMER_REPLY},
@@ -272,6 +283,50 @@ function sourceInventory() {
   for (const row of rows) counts[row.action] = (counts[row.action] || 0) + 1;
   pass("source inventory complete", {lines: rows.length, files: new Set(rows.map(row => row.at.split(":")[0])).size,
     entries: INVENTORY.length, customer_wording_edits: edits.length, by_action: counts});
+}
+
+// F1b r4: verify_saved compares a saved PH intake report with render(result). Render the same saved results in two
+// separate processes, one serving a customer workspace and one serving preview, and require identical bytes:
+// (a) a result saved before closing_line existed keeps the original closing line; (b) a result with closing_line
+// stored in the customer wording renders that line in both processes.
+function phIntakeRenderParity() {
+  const code = [
+    "import sys, json, base64",
+    "sys.path.insert(0, sys.argv[1])",
+    "import customer_wording",
+    "customer_wording.use(sys.argv[2] == 'customer')",
+    "import workflow_teardown_report as w",
+    "results = json.loads(sys.stdin.buffer.read().decode('utf-8'))",
+    "print(json.dumps({k: base64.b64encode(w.render({**r, 'tool_id': w.PH_INTAKE})).decode('ascii') for k, r in results.items()}))",
+  ].join("\n");
+  const saved = {tool_id: null, site: "PH",
+    upstream: {report: {task_id: "f1b4" + "0".repeat(28), revision: 1, result_sha256: "a".repeat(64),
+      receipt_sha256: "b".repeat(64)}},
+    methods: {hook: "hook method", cta: "cta method"},
+    localization: {hook: {difficulty: "replace_language", cultural_precondition: "local_wording"},
+      cta: {difficulty: "direct_with_review", cultural_precondition: "none_observed"}},
+    cod_risks: ["eligibility", "returns"]};
+  const results = {old: saved, new: {...saved, closing_line: PH_INTAKE_CLOSING.customer}};
+  const rendered = {};
+  for (const kind of ["customer", "preview"]) {
+    const run = spawnSync(plan.python, ["-I", "-c", code, TOOL_DIR, kind], {cwd: os.tmpdir(), input: JSON.stringify(results),
+      encoding: "utf8", windowsHide: true, timeout: 60000});
+    assert.equal(run.status, 0, "PH intake render (" + kind + " process) failed: " + (run.stderr || "").trim().split("\n").pop());
+    const out = JSON.parse(run.stdout.trim().split("\n").pop());
+    rendered[kind] = Object.fromEntries(Object.entries(out).map(([key, b64]) => [key, Buffer.from(b64, "base64")]));
+  }
+  const lastLine = bytes => bytes.toString("utf8").replace(/\n$/, "").split("\n").pop();
+  const detail = {processes: ["customer", "preview"]};
+  for (const [key, expected] of [["old", PH_INTAKE_CLOSING.original], ["new", PH_INTAKE_CLOSING.customer]]) {
+    const a = rendered.customer[key];
+    const b = rendered.preview[key];
+    assert.ok(a.equals(b), "PH intake " + key + " saved result renders differently: customer process sha256 " +
+      sha(a) + ", preview process sha256 " + sha(b) + " (customer last line " + JSON.stringify(lastLine(a)) +
+      ", preview last line " + JSON.stringify(lastLine(b)) + ")");
+    assert.equal(lastLine(a), expected, "PH intake " + key + " saved result: closing line");
+    detail[key] = {sha256: sha(a), last_line: lastLine(a)};
+  }
+  pass("PH intake report renders the same in both modes", detail);
 }
 
 let browser = null;
@@ -863,6 +918,7 @@ async function teardown() {
   try {
     await customerRun();
     await previewRun();
+    phIntakeRenderParity();
     sourceInventory();
   } catch (error) {
     failed = error;
