@@ -1,0 +1,168 @@
+﻿[
+    {
+        "path":  "/",
+        "status":  200,
+        "content_type":  "text/html; charset=utf-8",
+        "bytes":  45805,
+        "sha256":  "D371E629177840D1602073C04217E2C92A74A00FFD335C8698C0D7BC803C5916",
+        "title":  "D\u0026amp;T 工作台",
+        "error_code":  null
+    },
+    {
+        "path":  "/app.css",
+        "status":  200,
+        "content_type":  "text/css; charset=utf-8",
+        "bytes":  12623,
+        "sha256":  "157A93748AF9848C6D4DF6F7608BF8B22EBCCED9A69FA42133A0C9E4A607138D",
+        "title":  null,
+        "error_code":  null
+    },
+    {
+        "path":  "/workspace-design.css",
+        "status":  200,
+        "content_type":  "text/css; charset=utf-8",
+        "bytes":  17227,
+        "sha256":  "FF5B3D7366FC3D2B9CDB79B28FEE6E8309BA66DFE9D15C1E28B26DF19AE7B81D",
+        "title":  null,
+        "error_code":  null
+    },
+    {
+        "path":  "/app.js",
+        "status":  200,
+        "content_type":  "application/javascript; charset=utf-8",
+        "bytes":  107044,
+        "sha256":  "AE3EB6F90F86DFF6318DA2FB9C2079A2EA48BB045E059E008D1EB5EDF7C4EC2E",
+        "title":  null,
+        "error_code":  null
+    },
+    {
+        "path":  "/workspace-design.js",
+        "status":  200,
+        "content_type":  "application/javascript; charset=utf-8",
+        "bytes":  84473,
+        "sha256":  "477AC627B47C6DBADCB12C439BD8FD9BCBEBA9C5F8F55333B0AC4802AFA2B27B",
+        "title":  null,
+        "error_code":  null
+    },
+    {
+        "path":  "/api/session",
+        "status":  200,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  148437,
+        "sha256":  "3161C88C2A5197FA603BA753702E044FF10DE99D16764E695E18AC0CEE01B458",
+        "title":  null,
+        "error_code":  null,
+        "session":  {
+                        "profile":  "bava-tokenplan-new-customer-redesign",
+                        "model_workspace_customer":  true,
+                        "ordinary_visual_chain":  true,
+                        "model_workspace_preview":  false,
+                        "model_workspace_catalog_fixture":  false,
+                        "fixtures":  {
+                                         "CN":  {
+                                                    "site":  "CN",
+                                                    "title":  "轻便收纳包",
+                                                    "facts":  "随身小物，一包装好",
+                                                    "simulated":  true,
+                                                    "sku":  "SIM-CN-POUCH"
+                                                },
+                                         "PH":  {
+                                                    "site":  "PH",
+                                                    "title":  "Blue travel pouch",
+                                                    "facts":  "Keep small essentials together",
+                                                    "simulated":  true,
+                                                    "sku":  "SIM-PH-POUCH"
+                                                }
+                                     },
+                        "keys":  [
+                                     "profile",
+                                     "settings",
+                                     "copy_limits",
+                                     "poster_copy_capability",
+                                     "poster_agent_fixture",
+                                     "model_workspace_preview",
+                                     "model_workspace_customer",
+                                     "model_workspace_protocol_fixture",
+                                     "model_workspace_v2",
+                                     "ordinary_visual_chain",
+                                     "model_workspace_catalog_fixture",
+                                     "transcription",
+                                     "role_tools",
+                                     "main_images",
+                                     "long_detail",
+                                     "fixtures"
+                                 ]
+                    }
+    },
+    {
+        "path":  "/api/model-workspace",
+        "status":  200,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  4386,
+        "sha256":  "8454F618009676B19533A380737615F8A21FCCD27560B732D4D9B9BFAAEBF148",
+        "title":  null,
+        "error_code":  null,
+        "model_workspace_keys":  [
+                                     "workspace",
+                                     "fixture",
+                                     "providers",
+                                     "accounts",
+                                     "assignments"
+                                 ]
+    },
+    {
+        "path":  "/api/tasks",
+        "status":  200,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  13,
+        "sha256":  "2F057BEF3B56B4458275A4A6AA796C052D309F3316ED28D6767CC5644A9F0B1B",
+        "title":  null,
+        "error_code":  null,
+        "task_count":  0
+    },
+    {
+        "path":  "/api/tasks/\u003crandom-32hex\u003e",
+        "status":  404,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  89,
+        "sha256":  "DD87CD0DC13BD76088B0BB04AC548D82A78FB1BBF7B7E1137AC2C6AF6FFEA406",
+        "title":  null,
+        "error_code":  "missing_task"
+    },
+    {
+        "path":  "/api/tasks/\u003crandom-32hex\u003e/provider-operations",
+        "status":  404,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  89,
+        "sha256":  "DD87CD0DC13BD76088B0BB04AC548D82A78FB1BBF7B7E1137AC2C6AF6FFEA406",
+        "title":  null,
+        "error_code":  "missing_task"
+    },
+    {
+        "path":  "/api/tasks/\u003crandom-32hex\u003e/versions/1/psd",
+        "status":  404,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  89,
+        "sha256":  "DD87CD0DC13BD76088B0BB04AC548D82A78FB1BBF7B7E1137AC2C6AF6FFEA406",
+        "title":  null,
+        "error_code":  "missing_task"
+    },
+    {
+        "path":  "/api/tasks/\u003crandom-32hex\u003e/versions/1/png?download=1",
+        "status":  404,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  89,
+        "sha256":  "DD87CD0DC13BD76088B0BB04AC548D82A78FB1BBF7B7E1137AC2C6AF6FFEA406",
+        "title":  null,
+        "error_code":  "missing_task"
+    },
+    {
+        "path":  "/api/tasks/\u003crandom-32hex\u003e/files/mall_main_bundle",
+        "status":  404,
+        "content_type":  "application/json; charset=utf-8",
+        "bytes":  89,
+        "sha256":  "DD87CD0DC13BD76088B0BB04AC548D82A78FB1BBF7B7E1137AC2C6AF6FFEA406",
+        "title":  null,
+        "error_code":  "missing_task"
+    }
+]

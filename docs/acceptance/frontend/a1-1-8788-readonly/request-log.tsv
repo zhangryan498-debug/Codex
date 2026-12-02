@@ -1,0 +1,30 @@
+﻿# A1.1 request log: every request sent to http://127.0.0.1:8788 during A1.1 (2026-12-02).
+# Part A = probe-get.ps1 (System.Net.HttpWebRequest, Method=GET hard-coded). Part B = my own browser (agent browser), from Performance resource timing + fetch/XHR/sendBeacon wrapper; see note section 4.
+# columns: utc<TAB>source<TAB>method<TAB>url<TAB>status<TAB>how_method_is_known
+# Part A: script
+2026-12-02T11:54:41.144Z	script	GET	http://127.0.0.1:8788/	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.177Z	script	GET	http://127.0.0.1:8788/app.css	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.179Z	script	GET	http://127.0.0.1:8788/workspace-design.css	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.181Z	script	GET	http://127.0.0.1:8788/app.js	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.183Z	script	GET	http://127.0.0.1:8788/workspace-design.js	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.184Z	script	GET	http://127.0.0.1:8788/api/session	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.206Z	script	GET	http://127.0.0.1:8788/api/model-workspace	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.210Z	script	GET	http://127.0.0.1:8788/api/tasks	200	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.211Z	script	GET	http://127.0.0.1:8788/api/tasks/<random-32hex>	404	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.220Z	script	GET	http://127.0.0.1:8788/api/tasks/<random-32hex>/provider-operations	404	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.222Z	script	GET	http://127.0.0.1:8788/api/tasks/<random-32hex>/versions/1/psd	404	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.223Z	script	GET	http://127.0.0.1:8788/api/tasks/<random-32hex>/versions/1/png?download=1	404	HttpWebRequest.Method='GET'
+2026-12-02T11:54:41.225Z	script	GET	http://127.0.0.1:8788/api/tasks/<random-32hex>/files/mall_main_bundle	404	HttpWebRequest.Method='GET'
+# Part B: browser
+2026-12-02T11:55:16.237Z	browser:navigation	GET	http://127.0.0.1:8788/	200	browser navigation (always GET)
+2026-12-02T11:55:16.253Z	browser:link	GET	http://127.0.0.1:8788/app.css	200	stylesheet (GET)
+2026-12-02T11:55:16.253Z	browser:link	GET	http://127.0.0.1:8788/workspace-design.css	200	stylesheet (GET)
+2026-12-02T11:55:16.254Z	browser:script	GET	http://127.0.0.1:8788/workspace-design.js	200	script (GET)
+2026-12-02T11:55:16.254Z	browser:script	GET	http://127.0.0.1:8788/app.js	200	script (GET)
+2026-12-02T11:55:16.333Z	browser:fetch	GET	http://127.0.0.1:8788/api/session	200	app.js initialize() -> request(path) with no body = GET (app.js:53-59, 2155)
+2026-12-02T11:55:16.348Z	browser:other	GET	http://127.0.0.1:8788/favicon.ico	404	browser automatic favicon fetch (GET)
+2026-12-02T11:55:16.350Z	browser:fetch	GET	http://127.0.0.1:8788/api/model-workspace	200	workspace-design.js:77 request(path) no body = GET
+2026-12-02T11:55:16.351Z	browser:fetch	GET	http://127.0.0.1:8788/api/tasks	200	app.js refreshTasks() request(path) no body = GET
+2026-12-02T11:56:02.139Z	browser:fetch	GET	http://127.0.0.1:8788/api/tasks	200	nav click 任务记录; GET confirmed by fetch wrapper
+2026-12-02T11:56:08.934Z	browser:fetch	GET	http://127.0.0.1:8788/api/model-workspace	200	nav click 模型连接; GET confirmed by fetch wrapper
+# totals: 13 script + 11 browser = 24 requests; methods: GET=24, other=0
