@@ -56,7 +56,7 @@
   --danger: var(--status-danger-fg);
   --focus-ring: var(--color-focus);
   --dialog-shade: var(--overlay-backdrop);
-  --dark-inset: var(--color-surface-inset);
+  --dark-inset: var(--bg-inset);
   --dark-highlight: var(--color-surface-hover);
   --dark-action: var(--color-accent-solid);
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;

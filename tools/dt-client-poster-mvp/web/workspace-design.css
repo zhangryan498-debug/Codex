@@ -55,7 +55,7 @@
 .ws-steps li.past span { color:var(--brand-dark); border-color:var(--color-step-border-past); }
 #poster-view { gap:17px; align-items:start; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); }
 #poster-form h2 { margin-bottom:16px; }
-#poster-form #product-file { border-style:dashed; min-height:54px; background:var(--color-surface-inset); }
+#poster-form #product-file { border-style:dashed; min-height:54px; background:var(--bg-inset); }
 .ws-requirements { background:var(--color-requirements-bg); border:1px solid var(--color-requirements-border); padding:16px; margin:0 0 17px; border-radius:9px; }
 .ws-requirements dl { margin:7px 0 14px; }
 .ws-requirements dl div { display:flex; justify-content:space-between; align-items:baseline; gap:10px; border-bottom:1px solid var(--color-requirements-divider); padding:8px 0; }
