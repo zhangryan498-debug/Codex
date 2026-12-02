@@ -16,6 +16,7 @@ MODULES = ("fit", "quality", "spec", "use")
 ASSETS = "foreground-detail-assets"
 PNG = b"\x89PNG\r\n\x1a\n"
 MIB = 1024 * 1024
+WINDOWS_MAX_PATH = 260
 SECRET = re.compile(r"(?i)(?:\bsk-[A-Za-z0-9_-]{10,}|\bBearer\s+\S+|\b(?:api[_ -]?key|password|token|secret)\s*[:=]\s*\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 FIXTURE = re.compile(r"(?i)\b(?:test|fixture|synthetic|demo)\b|测试|回归|合成|预检")
 
@@ -163,6 +164,12 @@ def copy_draft(source, destination, ident, expected_hash, *, apply=False, synthe
     task, images = load_draft(source, ident, expected_hash, synthetic=synthetic)
     final = tasks / ident
 
+    if os.name == "nt":
+        # MAX_PATH counts UTF-16 units, including the terminating NUL.
+        for relative in ("task.json", *images):
+            units = len(str(final / relative).encode("utf-16-le", "surrogatepass")) // 2
+            require(units < WINDOWS_MAX_PATH, "destination_path_too_long")
+
     def require_new():
         try:
             final.lstat()
@@ -209,7 +216,10 @@ def main():
         report = copy_draft(arg.source_profile, arg.destination_profile, arg.task_id, arg.photo_sha256, apply=arg.apply)
     except (OSError, TypeError, KeyError, ValueError) as error:
         code = str(error) if type(error) is ValueError and re.fullmatch("[a-z_]+", str(error)) else type(error).__name__
-        print(json.dumps({"result": "blocked", "reason": code}))
+        report = {"result": "blocked", "reason": code}
+        if code == "destination_path_too_long":
+            report["message"] = "The destination path is too long for Windows. Choose a destination profile in a shorter folder."
+        print(json.dumps(report))
         return 2
     print(json.dumps(report))
     return 0
