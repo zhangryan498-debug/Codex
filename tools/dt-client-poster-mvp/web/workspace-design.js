@@ -663,21 +663,61 @@
       : "已保存。当前工作台尚未启用此用途的真实调用。";
   }
 
+  // v2-purpose-choices:start (pure; tests/workbench/verify-tokenplan-dropdowns.cjs evaluates this block as shipped)
+  function v2PurposeChoices(account, purpose) {
+    const all = Array.isArray(account?.models) ? account.models : [];
+    const listed = account?.models_by_purpose?.[purpose];
+    const models = Array.isArray(listed)
+      ? listed.map((id) => all.find((model) => model.id === id) || {id, capabilities: [], source: "catalog"})
+      : all.filter((model) => (model.capabilities || []).includes(purpose) || (model.manual_purposes || []).includes(purpose));
+    const support = purpose === "language" ? null : account?.generation_capabilities?.[purpose];
+    const disabled = Boolean(support && support.supported === false);
+    return {models, disabled, reason: disabled ? support.reason || "此连接方式不支持该用途。" : ""};
+  }
+  // v2-purpose-choices:end
+
+  function v2FocusProvider() {
+    const provider = el("mc-v2-provider");
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    provider.scrollIntoView({block: "center", behavior: still ? "auto" : "smooth"});
+    provider.focus({preventScroll: true});
+  }
+
   function v2Assignments() {
     for (const purpose of purposes) {
       const select = el("mc-v2-assign-" + purpose);
       const assignment = v2Snapshot?.assignments[purpose];
       const groups = [];
+      const reasons = new Set();
+      let usable = 0;
       for (const account of v2Snapshot?.accounts || []) {
-        const models = account.models.filter((model) => model.capabilities.includes(purpose) || (model.manual_purposes || []).includes(purpose));
+        const {models, disabled, reason} = v2PurposeChoices(account, purpose);
+        if (reason) reasons.add(reason);
         if (!models.length) continue;
         const group = node("optgroup");
-        group.label = account.label;
+        group.label = account.label + (disabled ? " · 此连接不支持" : "");
         for (const model of models) {
-          const declaration = (model.manual_purposes || []).includes(purpose) && !model.capabilities.includes(purpose) ? " · 用途手填，待验证" : "";
-          group.append(new Option(model.id + " · " + v2ModelSource(model) + declaration, v2OptionKey(account.id, model.id)));
+          const capabilities = model.capabilities || [];
+          const declaration = (model.manual_purposes || []).includes(purpose) && !capabilities.includes(purpose) ? " · 用途手填，待验证" : "";
+          const inferred = model.capability_source === "catalog_inferred" ? " · 按编号推断用途" : "";
+          const option = new Option(model.id + " · " + v2ModelSource(model) + inferred + declaration + (disabled ? " · 不可选" : ""),
+            v2OptionKey(account.id, model.id));
+          option.disabled = disabled;
+          if (!disabled) usable += 1;
+          group.append(option);
         }
         groups.push(group);
+      }
+      const support = purpose === "language" ? null : el("mc-v2-support-" + purpose);
+      if (support) {
+        support.textContent = [...reasons].join(" ");
+        support.hidden = !reasons.size;
+        const add = el("mc-v2-add-channel-" + purpose);
+        add.hidden = !reasons.size || usable > 0;
+        if (!add.dataset.wired) {
+          add.dataset.wired = "1";
+          add.addEventListener("click", v2FocusProvider);
+        }
       }
       const selected = assignment ? v2OptionKey(assignment.account_id, assignment.model_id) : "";
       select.replaceChildren(new Option("暂不配置", ""), ...groups);
@@ -722,7 +762,7 @@
       const capabilities = model.capabilities.map((value) => capabilityNames[value]).filter(Boolean);
       if (model.vision === true && !capabilities.includes("视觉理解")) capabilities.push("视觉理解");
       const classification = capabilities.length > 1 ? "多能力 · " + capabilities.join("、") : capabilities[0] || "能力未知";
-      const capabilitySource = {official_reference: "官方参考", provider_metadata: "目录标注", manual: "手动标注"}[model.capability_source];
+      const capabilitySource = {official_reference: "官方参考", provider_metadata: "目录标注", catalog_inferred: "按编号推断", manual: "手动标注"}[model.capability_source];
       const row = node("tr");
       row.append(node("td", model.id), node("td", [classification, capabilitySource].filter(Boolean).join(" · ")),
         node("td", v2ModelSource(model)), node("td", model.capabilities.includes("language") ? "调用权限及工具调用未验证" : "调用权限未验证"));
@@ -751,10 +791,27 @@
     const submit = node("button", "记录未验证模型", "button outline");
     submit.type = "submit";
     submit.disabled = Boolean(v2Request);
-    form.append(field, purpose, submit);
+    const guard = node("p", "", "notice");
+    guard.id = "mc-v2-manual-guard-" + account.id;
+    guard.setAttribute("role", "status");
+    guard.hidden = true;
+    purpose.setAttribute("aria-describedby", guard.id);
+    const blockedReason = () => purpose.value && purpose.value !== "language" ? v2PurposeChoices(account, purpose.value).reason : "";
+    form.v2Guard = () => {
+      const reason = blockedReason();
+      guard.textContent = reason;
+      guard.hidden = !reason;
+    };
+    purpose.addEventListener("change", form.v2Guard);
+    form.append(field, purpose, submit, guard);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!event.isTrusted || !field.value.trim()) return;
+      form.v2Guard();
+      if (blockedReason()) {
+        purpose.focus();
+        return;
+      }
       v2Change("manual", {account_id: account.id, model_id: field.value.trim(), purpose: purpose.value});
     });
     return form;
@@ -850,6 +907,7 @@
         if (oldForm && newForm) {
           newForm.elements.model_id.value = oldForm.elements.model_id.value;
           newForm.elements.purpose.value = oldForm.elements.purpose.value;
+          newForm.v2Guard?.();
         }
         if (old?.querySelector("details[open]") && row.querySelector("details")) row.querySelector("details").open = true;
         return row;
@@ -900,7 +958,8 @@
       const fixes = {catalog_denied: "没有目录读取权限。请核对账号、Key 和工作空间。",
         catalog_unsupported: "该连接方式未支持按账号读取目录。", catalog_failed: "目录查询失败，请核对工作空间或重新输入 Key。",
         invalid_workspace: "工作空间编号无效，请核对后重试。", model_workspace_blocked: "该方式暂不可通过 D&T 接入。",
-        LOCAL_UNREACHABLE: "无法连接本机工作台，请刷新本机状态后重试。"};
+        LOCAL_UNREACHABLE: "无法连接本机工作台，请刷新本机状态后重试。",
+        token_plan_media_unsupported: "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。"};
       notice(target, v2ConnectionIssues[error.code] || fixes[error.code] ||
         "这项操作没有完成，请刷新状态后重试。", true);
       if (action === "open" && !payload?.account_id &&
