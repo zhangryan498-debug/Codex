@@ -1,6 +1,7 @@
 """Exercise the official wire shapes using an in-process loopback test double."""
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
@@ -175,7 +176,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
 class WireTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+        port = int(os.environ.get("DT_WIRE_FIXTURE_PORT", "0"))
+        cls.server = ThreadingHTTPServer(("127.0.0.1", port), FixtureHandler)
         cls.server.origin = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.thread = Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -202,18 +204,72 @@ class WireTests(unittest.TestCase):
         options = {"workspace_id": "fixture-workspace"} if method == "workspace-payg" else {}
         account = workspace.mutate("open", {"provider": "bailian", "method": method, **options})["accounts"][0]
 
-        def wait(field, pending):
-            deadline = monotonic() + 5
-            while monotonic() < deadline:
-                current = workspace.snapshot()["accounts"][0]
-                if current[field] != pending:
-                    return current
-                sleep(0.01)
-            self.fail(f"Fixture account did not complete {field}")
-
-        self.assertEqual(wait("credential", "pending")["credential"], "ready")
+        self.assertEqual(self.wait_for_account(workspace, "credential", "pending")["credential"], "ready")
         workspace.mutate("catalog", {"account_id": account["id"]})
-        return workspace, wait("catalog_state", "loading")
+        return workspace, self.wait_for_account(workspace, "catalog_state", "loading")
+
+    def wait_for_account(self, workspace, field, pending):
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            current = workspace.snapshot()["accounts"][0]
+            if current[field] != pending:
+                return current
+            sleep(0.01)
+        self.fail(f"Fixture account did not complete {field}")
+
+    def test_token_plan_catalog_honors_explicit_non_chat_metadata(self):
+        self.server.catalog = [
+            {"id": "opaque-model", "type": "embedding"},
+            {"id": "opaque-signal", "capabilities": ["text_to_speech"]},
+            {"id": "new-provider-chat", "type": "chat"},
+        ]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["models_by_purpose"]["language"], ["new-provider-chat"])
+        pick = {"account_id": account["id"], "model_id": "new-provider-chat", "purpose": "language"}
+        workspace.mutate("assign", pick)
+        child = workspace.operation_child("language", account["id"], pick["model_id"], visual_session=True)
+        result = child.operate("language", pick["model_id"], {
+            "messages": [{"role": "user", "content": "Approved synthetic item facts"}], "tools": [TOOL],
+        })
+        self.assertEqual(result["message"]["tool_calls"], [CALL])
+        self.assertEqual(self.server.requests[-1][3]["model"], pick["model_id"])
+
+    def test_token_plan_excludes_audio_id_in_catalog_and_manual_fallback(self):
+        model_id = "qwen-audio-turbo"
+        self.server.catalog = [{"id": model_id}]
+        workspace, account = self.connect_workspace()
+        self.assertEqual(account["models_by_purpose"]["language"], [])
+        self.server.catalog = None
+        workspace.mutate("catalog", {"account_id": account["id"]})
+        current = self.wait_for_account(workspace, "catalog_state", "loading")
+        self.assertEqual(current["catalog_state"], "unsupported")
+        selection = {"account_id": account["id"], "model_id": model_id, "purpose": "language"}
+        with self.assertRaises(WorkspaceError) as rejected:
+            workspace.mutate("manual", selection)
+        self.assertEqual(rejected.exception.code, "model_purpose_unknown")
+        # A profile can contain a manual entry saved before the audio filter existed.
+        workspace.account(account["id"])["manual"][model_id] = ["language"]
+        workspace.save()
+        self.assertEqual(workspace.snapshot()["accounts"][0]["models_by_purpose"]["language"], [])
+
+    def test_token_plan_refreshed_catalog_supersedes_saved_manual_purpose(self):
+        self.server.catalog = None
+        workspace, account = self.connect_workspace()
+        selection = {"account_id": account["id"], "model_id": "render-x", "purpose": "language"}
+        workspace.mutate("manual", selection)
+        assigned = workspace.mutate("assign", selection)
+        self.assertEqual(assigned["accounts"][0]["models_by_purpose"]["language"], ["render-x"])
+        self.assertEqual(assigned["assignments"]["language"]["execution"], "token_plan_visual_fixture")
+
+        self.server.catalog = [{"id": "render-x", "capabilities": ["IG"]}]
+        workspace.mutate("catalog", {"account_id": account["id"]})
+        current = self.wait_for_account(workspace, "catalog_state", "loading")
+        self.assertEqual(current["models_by_purpose"], {"language": [], "image": ["render-x"], "video": []})
+        self.assertNotIn("manual_purposes", current["models"][0])
+        self.assertEqual(workspace.snapshot()["assignments"]["language"]["execution"], "not_wired")
+        with self.assertRaises(WorkspaceError) as rejected:
+            workspace.mutate("assign", selection)
+        self.assertEqual(rejected.exception.code, "model_purpose_unknown")
 
     def test_token_plan_catalog_and_selected_chat_model_reach_worker(self):
         language = ["qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus",

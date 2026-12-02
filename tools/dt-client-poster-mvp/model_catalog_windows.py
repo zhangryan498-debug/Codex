@@ -39,9 +39,14 @@ COMPATIBLE_CAPABILITIES = {
     "image": "image", "image-generation": "image",
     "video": "video", "video-generation": "video",
 }
+NON_CHAT_TYPES = {
+    "embedding", "embeddings", "text-embedding", "rerank", "reranker", "reranking",
+    "audio", "audio-only", "audio-generation", "audio-transcription", "speech", "speech-recognition",
+    "speech-to-text", "text-to-speech", "transcription", "asr", "tts",
+}
 VIDEO_ID = re.compile(r"(?:^|[/:._-])(?:video|[tior]2v)(?=$|[/:._-])")
 IMAGE_ID = re.compile(r"(?:^|[/:._-])(?:image|[ti]2i|wanx[0-9]*|flux[0-9]*|sdxl)(?=$|[/:._-])")
-NON_CHAT_ID = re.compile(r"(?:^|[/:._-])(?:embed(?:dings?)?|rerank(?:er)?|tts|asr|speech|realtime)(?=$|[/:._-])")
+NON_CHAT_ID = re.compile(r"(?:^|[/:._-])(?:embed(?:dings?)?|rerank(?:er)?|audio|tts|asr|speech|realtime)(?=$|[/:._-])")
 MAX_IPC_INPUT = 32768
 MAX_HTTP_RESPONSE = 2 * 1024 * 1024
 MAX_ROWS = 600
@@ -436,12 +441,9 @@ def normalize_model(provider, method, row, key):
     if token_plan:
         raw = row.get("capabilities")
         labels = [*raw, row.get("type")] if isinstance(raw, list) else [row.get("type")]
-        for label in labels:
-            if isinstance(label, str):
-                capability = COMPATIBLE_CAPABILITIES.get(label.lower().replace("_", "-"))
-                if capability:
-                    capabilities.add(capability)
-        if not capabilities.intersection(("language", "image", "video")):
+        labels = {label.lower().replace("_", "-") for label in labels if isinstance(label, str)}
+        capabilities.update(COMPATIBLE_CAPABILITIES[label] for label in labels if label in COMPATIBLE_CAPABILITIES)
+        if not labels.intersection(NON_CHAT_TYPES) and not capabilities.intersection(("language", "image", "video")):
             purpose = infer_token_plan_purpose(name)
             if purpose:
                 capabilities.add(purpose)

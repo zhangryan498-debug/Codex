@@ -304,12 +304,15 @@ class ProviderModelWorkspace:
 
     def public_account(self, account):
         provider, mode = account["provider"], account["method"]
+        token_plan = (provider, mode) == TOKEN_PLAN_METHOD
         configured = METHODS[provider, mode]
         child = self.children.get(account["id"])
         if child:
             child.refresh()
         models = {m["id"]: m.copy() for m in child.models} if child else {}
         for ident, caps in account["manual"].items():
+            if token_plan and (ident in models or infer_token_plan_purpose(ident) != "language"):
+                continue
             if ident not in models:
                 models[ident] = {"id": ident, "capabilities": [], "source": "manual", "permission": "unverified",
                                  "capability_source": "manual"}
@@ -322,7 +325,7 @@ class ProviderModelWorkspace:
             except WorkspaceError as error:
                 endpoint, problem = None, error.code
         generation_reason = None
-        if (provider, mode) == TOKEN_PLAN_METHOD:
+        if token_plan:
             generation_reason = TOKEN_PLAN_MEDIA_REASON
         elif (provider, mode) != PROVIDER_METHOD:
             generation_reason = "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"
