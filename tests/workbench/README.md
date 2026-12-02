@@ -27,3 +27,30 @@
 `node tests/workbench/verify-customer-mode-surfaces.cjs` 只用 Node 内置模块和项目 Python，不接受参数。它经同一套隔离检查先后启动两个一次性服务：客户模式（`qa_customer_profile_prefix` 一次性 profile，加本机替身目录）和预览模式（`qa_profile_prefix`）。客户模式断言：页面没有 `data-fixture` 样例按钮、会话 `fixtures` 为空；页面与脚本不含「独立预览」「这份预览」；`POST /api/tasks`（CN、PH）和 `POST /api/tasks/poster` 带 `fixture` 时返回 HTTP 403 `samples_unavailable_in_customer_workspace`，且 profile 前后逐个文件的路径、大小、修改时间和 SHA-256 一致。预览模式断言：两个样例按钮和预览文字仍在，样例任务返回 202。两种模式下 `GET /favicon.ico` 均为 204。结束时停止服务并删除两个 profile。
 
 `DT_QA_NODE_MODULES` 可以指向已有 Playwright、pngjs 目录，`DT_QA_CHROME` 指向本机 Chrome。没有这些依赖时先查看本机运行指引。合成回执和文件放在系统临时目录，脚本打印实际位置。真人验收、网络和模型供应商不在该回归范围。
+## Run the workbench suites
+
+Run from the repository root in PowerShell. Use the project virtual environment when it is present or an existing local Python, such as the bundled Codex runtime.
+
+```powershell
+$workbenchPython = if (Test-Path -LiteralPath '.venv\Scripts\python.exe' -PathType Leaf) {
+    '.\.venv\Scripts\python.exe'
+} else {
+    Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
+}
+& $workbenchPython -I -B -X utf8 tests/workbench/run_workbench_tests.py
+```
+
+The runner probes the project virtual environment, the selected Python, Node, `faster_whisper`, Pillow, Playwright, pngjs, and Chrome. It uses the selected Python for the suites and the isolated preview server. `faster_whisper` is reported for local speech readiness. The table lists the covered workbench checks.
+
+| Suite | Timeout | Prerequisites |
+| --- | ---: | --- |
+| Demo customer model, provider wire, and CN draft resume | 30 s each | Existing Python |
+| QA isolation self-test | 300 s | Node, the F4 isolation files, and a system TCP range that excludes the registry's reserved ports |
+| Preview isolation | 60 s | Node, the F4 isolation files, and Pillow |
+| Browser regression | 240 s | Preview prerequisites, Playwright, pngjs, and Chrome |
+
+The browser regression is optional. Add `--browser` for a run that includes the existing browser dependencies. The runner uses the workbench verifier's existing `DT_QA_NODE_MODULES` and `DT_QA_CHROME` settings. It uses already installed dependencies.
+
+The preview uses a fresh temporary profile through F4 and an explicit unreserved loopback port. F4 uses `tools/dt-client-poster-mvp/workbench-defaults.json` to guard the launcher profiles and reserved ports. On a checkout without F4, the Python suites run and the F4 suites report why they are skipped. The provider wire suite uses an isolated loopback fixture with an explicit unreserved port. The F4 self-test uses OS-assigned ports in its plan checks, so the runner skips it when the OS can select a reserved port or the range cannot be verified.
+
+Each suite reports its exit code, timeout, or skip reason. The final `SUMMARY` gives pass, fail, and skip totals, including the F4 registry and temp check when F4 is available. Exit code `1` means at least one failure or timeout. Exit code `0` means every suite that ran passed.
