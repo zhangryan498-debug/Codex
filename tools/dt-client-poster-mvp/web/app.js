@@ -1842,6 +1842,13 @@ function renderResult() {
     reviewImg.hidden = mode !== "review";
     toggle.querySelectorAll("[data-preview-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.previewMode === mode)));
   };
+  // C6 R2: a pointer press on a segment must not pull focus out of an open #edit-form (switch in 1 click without losing
+  // its focus); the click still fires. Keyboard Tab / Enter / Space on .preview-seg are untouched (no mousedown there).
+  toggle.onmousedown = (event) => {
+    if (event.button !== 0 || !event.target.closest("[data-preview-mode]")) return;
+    const editForm = el("edit-form");
+    if (editForm && !editForm.hidden && editForm.contains(document.activeElement)) event.preventDefault();
+  };
   toggle.onclick = (event) => {
     const button = event.target.closest("[data-preview-mode]");
     if (!button) return;

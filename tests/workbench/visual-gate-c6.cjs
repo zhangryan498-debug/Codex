@@ -2,8 +2,11 @@
 "use strict";
 // C-6 companion gate (WS1 P1, AD-C5 / F-11 / FA-3): at 1366x768, preview AND customer mode, Light and Dark:
 //  1) #preview-toggle is hidden with no rendered version, and visible with both png + review; both .preview-seg >= 44px;
-//  2) one click on [data-preview-mode=review] / [data-preview-mode=png] swaps the two images and aria-pressed while the
-//     #edit-form node, #element-select value, the edited text and the focused field stay exactly as they were;
+//  2) one REAL pointer click (CDP Input.dispatchMouseEvent mousePressed + mouseReleased at the segment centre, recorded
+//     with event.isTrusted) on [data-preview-mode=review] / [data-preview-mode=png] swaps the two images and aria-pressed
+//     while the #edit-form node, #element-select value and focus stay put: real CDP typing (Input.insertText) right after
+//     each click must land in the still-focused field (proposal.md:344); Tab reaches the segments with :focus-visible and
+//     Enter / Space switch them (real CDP key events). HTMLElement.click() is never used on a segment;
 //  3) <a id="download-review"> stays in #output-tools with a same-origin /api/tasks/<id>/versions/1/review href;
 //  4) #poster-view, #transcription-view and #role-view compute display:grid with the same 2-column template, gap 20px,
 //     align-items start, and their .result is position:sticky top:16px (full width instead in .ws-saved-product);
@@ -32,6 +35,7 @@ const CHROME = process.env.DT_QA_CHROME || "C:/Program Files/Google/Chrome/Appli
 const W = 1366, H = 768;
 const SCHEMES = ["light", "dark"];
 const MIN_HIT = 44;
+const TYPE_REVIEW = "-r1", TYPE_PNG = "-p2"; // typed with real CDP input right after each pointer click
 const STICKY_TOP = "16px";
 const GRID_GAP = "20px";
 // [nav data-view, exact section id]: no fallback. All three views are required in preview AND customer mode; a view that
@@ -191,11 +195,12 @@ async function pageOpenTask(taskId) {
     previewSrc: (document.getElementById("poster-preview") || {}).getAttribute?.("src") || null};
 }
 
-async function pageToggle(minHit) {
+// Page side of the switch check. Node drives both switches with real CDP pointer events at each segment's centre and
+// real CDP typing / keys; HTMLElement.click() is never used on a segment because it skips the pointer focus transfer.
+async function pageToggleSetup(minHit) {
   const $ = id => document.getElementById(id);
   const vis = e => !!e && !e.hidden && !!e.getClientRects().length && getComputedStyle(e).display !== "none" && !e.closest("[hidden]");
   const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))));
-  const loaded = async img => { for (let i = 0; i < 40 && !(img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50)); return img.naturalWidth; };
   const toggle = $("preview-toggle"), png = $("poster-preview"), review = $("poster-review-preview");
   const segPng = toggle && toggle.querySelector('button.preview-seg[data-preview-mode="png"]');
   const segReview = toggle && toggle.querySelector('button.preview-seg[data-preview-mode="review"]');
@@ -204,9 +209,8 @@ async function pageToggle(minHit) {
     return {present: true, inOutputTools: !!a.closest("#output-tools"), text: a.textContent.trim(), sameOrigin: u.origin === location.origin,
       path: u.pathname, ok: u.origin === location.origin && /^\/api\/tasks\/[0-9a-f]{32}\/versions\/1\/review$/.test(u.pathname)}; };
   const out = {toggleVisible: vis(toggle), primaryInToggle: toggle ? toggle.querySelectorAll(".button,.primary").length : -1,
-    hits: [segPng, segReview].map(b => b ? Math.round(b.getBoundingClientRect().height * 10) / 10 : null), linkBefore: link()};
+    hits: [segPng, segReview].map(b => b ? Math.round(b.getBoundingClientRect().height * 10) / 10 : null), linkBefore: link(), minHit};
   if (!segPng || !segReview || !png || !review) return {...out, error: "toggle buttons or preview images missing"};
-  // Open the edit form through its own control and change its state.
   const editToggle = $("edit-toggle");
   if (!editToggle || editToggle.disabled) return {...out, error: "edit-toggle unavailable"};
   editToggle.click();
@@ -219,24 +223,78 @@ async function pageToggle(minHit) {
   field.value = "QA-C6 state " + Math.random().toString(16).slice(2, 8);
   field.dispatchEvent(new Event("input", {bubbles: true}));
   field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
   form.__qaC6 = true;
-  const state = () => ({formSame: $("edit-form") === form && form.__qaC6 === true, formVisible: !form.hidden, selectValue: select.value,
-    fieldValue: field.value, active: document.activeElement === field});
-  const view = () => ({pngVisible: vis(png), reviewVisible: vis(review), pngPressed: segPng.getAttribute("aria-pressed"),
-    reviewPressed: segReview.getAttribute("aria-pressed"), reviewSrc: review.getAttribute("src") && new URL(review.getAttribute("src"), location.href).pathname});
-  out.before = {state: state(), view: view()};
-  segReview.click();
+  toggle.scrollIntoView({block: "nearest"});
+  window.__qaC6 = {form, select, field, clicks: [], focusLog: []};
+  const desc = n => n && n.tagName ? n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (n.dataset && n.dataset.previewMode ? "[" + n.dataset.previewMode + "]" : "") : String(n);
+  document.addEventListener("focusin", e => window.__qaC6.focusLog.push(desc(e.target)), true);
+  // Records every click the toggle handles with isTrusted, so a scripted click can never stand in for a real one.
+  toggle.addEventListener("click", e => { const b = e.target.closest("[data-preview-mode]");
+    window.__qaC6.clicks.push({mode: b ? b.dataset.previewMode : null, trusted: e.isTrusted}); }, true);
   await frames();
-  out.afterReview = {state: state(), view: view(), reviewNatural: await loaded(review), reviewComplete: review.complete,
-    reviewFetch: await fetch(review.getAttribute("src")).then(r => r.status + " " + r.headers.get("content-type") + " " + r.headers.get("content-length")).catch(e => "error " + e.message)};
-  segPng.click();
-  await frames();
-  out.afterPng = {state: state(), view: view(), pngNatural: await loaded(png)};
-  out.linkAfter = link();
-  out.hitsAfter = [segPng, segReview].map(b => Math.round(b.getBoundingClientRect().height * 10) / 10);
-  $("edit-cancel") && $("edit-cancel").click();
-  out.minHit = minHit;
   return out;
+}
+
+async function pageToggleState(step) {
+  const $ = id => document.getElementById(id);
+  const vis = e => !!e && !e.hidden && !!e.getClientRects().length && getComputedStyle(e).display !== "none" && !e.closest("[hidden]");
+  const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))));
+  const loaded = async img => { for (let i = 0; i < 40 && !(img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50)); return img.naturalWidth; };
+  const q = window.__qaC6;
+  if (!q) return {error: "toggle setup missing"};
+  await frames();
+  const toggle = $("preview-toggle"), png = $("poster-preview"), review = $("poster-review-preview");
+  const segPng = toggle.querySelector('button.preview-seg[data-preview-mode="png"]');
+  const segReview = toggle.querySelector('button.preview-seg[data-preview-mode="review"]');
+  const center = b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const hit = document.elementFromPoint(x, y); return {x, y, hit: !!hit && hit.closest("[data-preview-mode]") === b}; };
+  const a = document.activeElement;
+  const out = {step, state: {formSame: $("edit-form") === q.form && q.form.__qaC6 === true, formVisible: !q.form.hidden,
+      selectValue: q.select.value, fieldValue: q.field.value, active: a === q.field,
+      activeDesc: a ? a.tagName.toLowerCase() + (a.id ? "#" + a.id : "") + (a.dataset && a.dataset.previewMode ? "[" + a.dataset.previewMode + "]" : "") : null},
+    view: {pngVisible: vis(png), reviewVisible: vis(review), pngPressed: segPng.getAttribute("aria-pressed"),
+      reviewPressed: segReview.getAttribute("aria-pressed"), reviewSrc: review.getAttribute("src") && new URL(review.getAttribute("src"), location.href).pathname},
+    points: {png: center(segPng), review: center(segReview)}, clicks: q.clicks.slice(), focusLog: q.focusLog.slice(),
+    activeMode: a && a.dataset ? a.dataset.previewMode || null : null, focusVisible: !!a && a !== document.body && a.matches(":focus-visible")};
+  if (step === "afterReview") {
+    out.reviewNatural = await loaded(review); out.reviewComplete = review.complete;
+    out.reviewFetch = await fetch(review.getAttribute("src")).then(r => r.status + " " + r.headers.get("content-type") + " " + r.headers.get("content-length")).catch(e => "error " + e.message);
+  }
+  if (step === "afterPng") out.pngNatural = await loaded(png);
+  return out;
+}
+
+// Aim before a pointer click: scroll the toggle into view (as a user would; scrolling never moves focus) and return the
+// segment centres, hit-tested, plus the element that owns focus at that moment.
+async function pageAim() {
+  const toggle = document.getElementById("preview-toggle");
+  toggle.scrollIntoView({block: "nearest"});
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))));
+  const pt = b => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const hit = document.elementFromPoint(x, y); return {x, y, hit: !!hit && hit.closest("[data-preview-mode]") === b}; };
+  const a = document.activeElement;
+  return {png: pt(toggle.querySelector('[data-preview-mode="png"]')), review: pt(toggle.querySelector('[data-preview-mode="review"]')),
+    activeIsField: !!window.__qaC6 && a === window.__qaC6.field};
+}
+
+// Keyboard check start point: focus the png segment, then real CDP Tab must reach the review segment.
+function pageKeyboardPrep() {
+  const seg = document.querySelector('#preview-toggle button.preview-seg[data-preview-mode="png"]');
+  if (seg) seg.focus();
+  return {active: !!seg && document.activeElement === seg};
+}
+
+function pageToggleFinish() {
+  const $ = id => document.getElementById(id);
+  const a = $("download-review");
+  let linkAfter = {present: false};
+  if (a) { const u = new URL(a.getAttribute("href") || "", location.href);
+    linkAfter = {present: true, inOutputTools: !!a.closest("#output-tools"), text: a.textContent.trim(), sameOrigin: u.origin === location.origin,
+      path: u.pathname, ok: u.origin === location.origin && /^\/api\/tasks\/[0-9a-f]{32}\/versions\/1\/review$/.test(u.pathname)}; }
+  const hitsAfter = [...document.querySelectorAll("#preview-toggle button.preview-seg")].map(b => Math.round(b.getBoundingClientRect().height * 10) / 10);
+  $("edit-cancel") && $("edit-cancel").click();
+  return {linkAfter, hitsAfter};
 }
 
 const FAULT_STAGES = ["seed", "port", "start"];
@@ -271,12 +329,35 @@ function judgeToggle(t, tag, fails) {
   // Both images must be served (HTTP 200) and decoded at the seeded 400px width, not just referenced.
   if (!/\/versions\/1\/review$/.test(t.afterReview.view.reviewSrc || "") || t.afterReview.reviewNatural !== 400) fails.push("REVIEW-IMG " + tag + " " + JSON.stringify(t.afterReview));
   if (t.afterPng.pngNatural !== 400) fails.push("PNG-IMG " + tag + " " + JSON.stringify(t.afterPng));
-  for (const step of ["afterReview", "afterPng"]) {
+  // Real typing after each real pointer click must land in the still-focused #edit-form field.
+  const typedReview = t.before.state.fieldValue + TYPE_REVIEW, typedPng = typedReview + TYPE_PNG;
+  if (!t.before.state.active) fails.push("STATE " + tag + " before: edit field not focused " + JSON.stringify(t.before.state));
+  for (const [step, expected] of [["afterReview", typedReview], ["afterPng", typedPng]]) {
     const a = t.before.state, b = t[step].state;
-    if (!b.formSame || !b.formVisible || b.selectValue !== a.selectValue || b.fieldValue !== a.fieldValue || !b.active) {
-      fails.push("STATE " + tag + " " + step + " " + JSON.stringify({before: a, after: b}));
+    if (!b.formSame || !b.formVisible || b.selectValue !== a.selectValue || b.fieldValue !== expected || !b.active) {
+      fails.push("STATE " + tag + " " + step + " " + JSON.stringify({before: a, after: b, expectedFieldValue: expected}));
     }
   }
+  if (!t.aimReview.review.hit || !t.aimPng.png.hit || !t.aimReview.activeIsField || !t.aimPng.activeIsField) {
+    fails.push("POINTER " + tag + " aim (segment centre hit-test / field focused before click) " + JSON.stringify({review: t.aimReview, png: t.aimPng}));
+  }
+  // proposal.md:344: focus never leaves #edit-form during a pointer switch - read right after each click, and no
+  // focusin at all may fire between the first pointer press and the last typed character (a bounce-back still fails).
+  const pointerFocus = t.afterPng.focusLog.slice(t.before.focusLog.length);
+  if (t.activeAfterReviewClick !== "field" || t.activeAfterPngClick !== "field" || pointerFocus.length) {
+    fails.push("FOCUS " + tag + " " + JSON.stringify({afterReviewClick: t.activeAfterReviewClick, afterPngClick: t.activeAfterPngClick, focusinDuringPointer: pointerFocus}));
+  }
+  const want = JSON.stringify([{mode: "review", trusted: true}, {mode: "png", trusted: true}]);
+  if (JSON.stringify(t.afterPng.clicks) !== want) fails.push("TRUSTED " + tag + " pointer clicks " + JSON.stringify(t.afterPng.clicks));
+  const kb = [["kbTab", s => t.kbPrep.active && s.activeMode === "review" && s.focusVisible],
+    ["kbEnter", s => s.activeMode === "review" && s.view.reviewVisible && !s.view.pngVisible && s.view.reviewPressed === "true" && s.view.pngPressed === "false"],
+    ["kbShiftTab", s => s.activeMode === "png" && s.focusVisible],
+    ["kbSpace", s => s.activeMode === "png" && s.view.pngVisible && !s.view.reviewVisible && s.view.pngPressed === "true" && s.view.reviewPressed === "false"]];
+  for (const [step, ok] of kb) {
+    if (!t[step] || !ok(t[step])) fails.push("KEYBOARD " + tag + " " + step + " " + JSON.stringify(t[step] ? {activeMode: t[step].activeMode, focusVisible: t[step].focusVisible, view: t[step].view, prep: t.kbPrep} : null));
+  }
+  const kbClicks = ((t.kbSpace && t.kbSpace.clicks) || []).slice(t.afterPng.clicks.length);
+  if (JSON.stringify(kbClicks) !== want) fails.push("KEYBOARD " + tag + " Enter/Space activations " + JSON.stringify(kbClicks));
   for (const [k, l] of [["before", t.linkBefore], ["after", t.linkAfter]]) {
     if (!l.present || !l.inOutputTools || !l.ok || l.text !== "编号图") fails.push("DOWNLOAD-REVIEW " + tag + " " + k + " " + JSON.stringify(l));
   }
@@ -357,6 +438,44 @@ function judgeLayout(rows, mode, tag, fails) {
       return r.result.value;
     };
     const call = (fn, ...args) => ev("(" + fn.toString() + ")(" + args.map(a => JSON.stringify(a)).join(",") + ")");
+    // C6 R2: real browser input. Pointer clicks at a segment's centre and real typing / keys, never HTMLElement.click().
+    const mouseClick = async p => {
+      await cdp.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: p.x, y: p.y}, sid);
+      await cdp.send("Input.dispatchMouseEvent", {type: "mousePressed", x: p.x, y: p.y, button: "left", buttons: 1, clickCount: 1}, sid);
+      await cdp.send("Input.dispatchMouseEvent", {type: "mouseReleased", x: p.x, y: p.y, button: "left", buttons: 0, clickCount: 1}, sid);
+    };
+    const KEYS = {Tab: {key: "Tab", code: "Tab", windowsVirtualKeyCode: 9}, Enter: {key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r"},
+      Space: {key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " "}};
+    const press = async (name, modifiers = 0) => {
+      const k = KEYS[name];
+      await cdp.send("Input.dispatchKeyEvent", {type: k.text ? "keyDown" : "rawKeyDown", modifiers, ...k}, sid);
+      await cdp.send("Input.dispatchKeyEvent", {type: "keyUp", modifiers, key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode}, sid);
+    };
+    const ACTIVE_NOW = "(() => { const a = document.activeElement; return a === window.__qaC6.field ? 'field' : a ? a.tagName.toLowerCase() + (a.id ? '#' + a.id : '') + (a.dataset && a.dataset.previewMode ? '[' + a.dataset.previewMode + ']' : '') : 'none'; })()";
+    const runToggle = async () => {
+      const t = await call(pageToggleSetup, MIN_HIT);
+      if (t.error) return t;
+      const step = async (key, name) => { t[key] = await call(pageToggleState, name); if (t[key].error && !t.error) t.error = key + ": " + t[key].error; };
+      await step("before", "before");
+      if (t.error) return t;
+      t.aimReview = await call(pageAim);
+      await mouseClick(t.aimReview.review);
+      t.activeAfterReviewClick = await ev(ACTIVE_NOW); // read before any typing or frame wait
+      await cdp.send("Input.insertText", {text: TYPE_REVIEW}, sid);
+      await step("afterReview", "afterReview");
+      t.aimPng = await call(pageAim);
+      await mouseClick(t.aimPng.png);
+      t.activeAfterPngClick = await ev(ACTIVE_NOW);
+      await cdp.send("Input.insertText", {text: TYPE_PNG}, sid);
+      await step("afterPng", "afterPng");
+      t.kbPrep = await call(pageKeyboardPrep);
+      await press("Tab"); await step("kbTab", "keyboard");
+      await press("Enter"); await step("kbEnter", "keyboard");
+      await press("Tab", 8); await step("kbShiftTab", "keyboard");
+      await press("Space"); await step("kbSpace", "keyboard");
+      Object.assign(t, await call(pageToggleFinish));
+      return t;
+    };
     const ready = async () => {
       for (let i = 0; i < 150; i++) {
         try { if (await ev("document.readyState === 'complete' && !!document.querySelector('.nav button[data-view]')")) break; } catch {}
@@ -409,7 +528,7 @@ function judgeLayout(rows, mode, tag, fails) {
         if (!combo.open.opened || !combo.open.navCurrent || !combo.open.sectionVisible || !/\/versions\/1\/png$/.test(combo.open.previewSrc || "")) {
           fails.push("OPEN " + tag + " " + JSON.stringify(combo.open));
         } else {
-          combo.toggle = await call(pageToggle, MIN_HIT);
+          combo.toggle = await runToggle();
           judgeToggle(combo.toggle, tag, fails);
           combo.layoutWithTask = await call(pageLayout, "poster", "poster-view");
           judgeLayout([combo.layoutWithTask], mode, tag + " with-task", fails);
@@ -419,6 +538,9 @@ function judgeLayout(rows, mode, tag, fails) {
         console.log("COMBO " + tag + " | layout " + combo.layout.map(r => r.view + (r.offered ? "=" + r.display + "/" + r.position + "/" + r.top + " cols=" + r.columns : "=not offered")).join("; ") +
           " | idle toggle " + combo.idle.display + " | open " + !!combo.open.opened + " | hits " + JSON.stringify(t.hits || null) +
           " | review " + JSON.stringify(t.afterReview ? t.afterReview.view : null) + " | state kept " + (t.afterPng ? t.afterPng.state.formSame && t.afterPng.state.active : null) +
+          " | typed " + (t.afterPng ? JSON.stringify(t.afterPng.state.fieldValue.slice(-6)) + " active=" + t.afterPng.state.activeDesc : null) +
+          " | focus now " + t.activeAfterReviewClick + "/" + t.activeAfterPngClick + " log " + (t.afterPng ? t.afterPng.focusLog.slice(t.before.focusLog.length).join(">") || "none" : null) + " | trusted " + (t.afterPng ? t.afterPng.clicks.map(c => c.mode + ":" + c.trusted).join(",") : null) +
+          " | kb " + (t.kbSpace ? [t.kbTab.activeMode, t.kbEnter.view.reviewPressed, t.kbShiftTab.activeMode, t.kbSpace.view.pngPressed].join("/") : null) +
           " | download-review " + (t.linkAfter ? t.linkAfter.path : null) + " | with-task " + (combo.layoutWithTask ? combo.layoutWithTask.position + (combo.layoutWithTask.saved ? " saved" : "") : null));
       }
       receipt.modes[mode].blocked_external = blocked;
