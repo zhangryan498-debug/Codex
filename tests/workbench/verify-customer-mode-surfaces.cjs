@@ -8,12 +8,15 @@
 // F1b: a headless system browser (Chrome or Edge, fresh throwaway browser profile, driven over the DevTools
 // protocol with Node's built-in WebSocket) opens each workbench, clicks through every navigation view and every
 // role-tool site x tool pair, and collects the 预览/测试 wording a person can actually see (rendered text, options of
-// visible selects, and aria-label/placeholder/title/alt of visible elements). Customer mode may only show the
-// listed functional and server-owned strings; preview mode must still show its preview/test wording.
+// visible selects, aria-label/placeholder/title/alt of visible elements, and the text 填入示例 inserts). Customer
+// mode may only show the named functional phrases in CUSTOMER_ALLOWED; preview mode must still show its preview/test
+// wording, including the server-owned role-tool strings that customer mode rewords.
+// F1b r2: a source inventory covers every 预览/测试 line under tools/dt-client-poster-mvp (tests excluded), and a
+// role-tool error is probed in both modes to prove server replies are reworded only for customers.
 // Node built-ins, project Python and an installed browser only. Never touches 8788.
 
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
+const {spawn, spawnSync} = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -59,23 +62,42 @@ const SAMPLE_REFUSAL = {status: 403, code: "samples_unavailable_in_customer_work
 let checks = 0;
 const running = [];
 
-// F1b. Wording a customer may still see, each with its reason. Anything else matching 预览/测试 fails.
+// F1b. Functional phrases a customer may still see, each with its reason. A visible string fails when 预览/测试
+// remains after these phrases are taken out. "Preview" here means a look at the result; "test" means the customer's
+// own business or creative experiment, never a preview build or a test role.
 const WORDING = /预览|测试/;
+const EXPERIMENT = "functional: the customer's own A/B or creative experiment";
 const CUSTOMER_ALLOWED = new Map([
-  // Functional: names the poster result area, not a preview build.
-  ["aria-label|结果预览", "functional: accessible name of the poster result area"],
+  ["结果预览", "functional: accessible name of the poster result area (index.html)"],
+  ["下载商详预览", "functional: download button for the long-detail preview PNG, a result image (app.js)"],
+  ["转写文本预览", "functional: accessible name of the transcript excerpt shown before download (app.js)"],
+  ["没有可预览的成品", "functional: result area says a failed task has no output image to show (app.js)"],
+  ["模板预览", "functional: confirmed-copy poster laid out on a template, formal design pending (app.js, server.py)"],
+  ["Manila 预览", "functional: the launch-preview date a planner fills in (workflow_portfolio_handoff.py)"],
+  ["不同测试值", EXPERIMENT], ["测试假设", EXPERIMENT], ["单变量测试", EXPERIMENT], ["测试许可", EXPERIMENT],
+  ["本地制作测试", EXPERIMENT], ["测试组", EXPERIMENT], ["可复用测试", EXPERIMENT], ["可比测试口径", EXPERIMENT],
+  ["测试物料", EXPERIMENT], ["测试的对照组", EXPERIMENT], ["测试草案", EXPERIMENT], ["测试未执行", EXPERIMENT],
+  ["测试情绪假设", EXPERIMENT],
 ]);
-// Server-owned role-tool catalogue (session.role_tools from the workflow modules). Out of F1b's web/ scope; listed
-// exactly so a new one fails, and printed as OPEN for a separate decision.
-const SERVER_OWNED_OPEN = new Set([
-  "option|负责人：接收经营证据（本机测试）",
-  "option|现场测试岗｜领取拍摄清单",
-  "option|现场测试岗｜按镜号回交",
-  "description|按 D&T 内部测试口径检查模拟的画面与口播线索。证据不足或存在独立风险时保留提醒，提交人工复核。",
-  "description|使用同站已完成的本机任务号；下方编号是示例，需替换成真实测试回执。",
-  "description|商城测试岗领取已签发的 P02 原 ZIP，并核对海报、交付任务、版本及 PNG／PSD 指纹。",
-  "description|核对独立测试角色、竞品任务、版次和结果哈希后收件。",
-]);
+const residue = text => [...CUSTOMER_ALLOWED.keys()].reduce((left, phrase) => left.split(phrase).join(""), text);
+// Server-owned role-tool strings (session.role_tools from the workflow modules): customer replies carry the
+// reworded text, preview replies the original, byte for byte.
+const SERVER_REWORDED = [
+  ["option", "负责人：接收经营证据（本机测试）", "负责人：接收经营证据（本机）"],
+  ["option", "现场测试岗｜领取拍摄清单", "现场岗｜领取拍摄清单"],
+  ["option", "现场测试岗｜按镜号回交", "现场岗｜按镜号回交"],
+  ["text", "按 D&T 内部测试口径检查模拟的画面与口播线索。证据不足或存在独立风险时保留提醒，提交人工复核。",
+    "按 D&T 内部口径检查模拟的画面与口播线索。证据不足或存在独立风险时保留提醒，提交人工复核。"],
+  ["text", "使用同站已完成的本机任务号；下方编号是示例，需替换成真实测试回执。",
+    "使用同站已完成的本机任务号；下方编号是示例，需替换成真实回执。"],
+  ["text", "商城测试岗领取已签发的 P02 原 ZIP，并核对海报、交付任务、版本及 PNG／PSD 指纹。",
+    "商城岗领取已签发的 P02 原 ZIP，并核对海报、交付任务、版本及 PNG／PSD 指纹。"],
+  ["text", "核对独立测试角色、竞品任务、版次和结果哈希后收件。", "核对独立角色、竞品任务、版次和结果哈希后收件。"],
+];
+// A synchronous role-tool error whose server message contains 测试 (workflow_lead_environment.py).
+const ENV_PROBE = {status: 400, code: "invalid_environment_review",
+  preview: "比较项须有基线、候选、单位、测试金额和币种，未知金额用 null。",
+  customer: "比较项须有基线、候选、单位、金额和币种，未知金额用 null。"};
 // Customer-reachable web wording removed by F1b, and its customer replacement.
 const LONG_DETAIL_SCOPE = {preview: "本机合成测试。菲律宾文案使用英文，价格使用 PHP。",
   customer: "仅支持本机离线合成任务。菲律宾文案使用英文，价格使用 PHP。"};
@@ -89,7 +111,152 @@ const PREVIEW_VISIBLE = [
   "placeholder|仅本机测试凭据",
   "text|本机不保存 API Key。预览尚未启用系统安全保存。删除账户会清除其本机配置和用途分配。",
   "scope|" + LONG_DETAIL_SCOPE.preview,
+  ...SERVER_REWORDED.map(([kind, original]) => kind + "|" + original),
 ];
+
+// F1b r2 inventory: every line under tools/dt-client-poster-mvp that matches 预览/测试. Each line must match an entry
+// (substring in has, or the regex re; has null = the whole file) and each entry must match a line.
+// Actions:
+//  customer-reply  reaches a customer page in a JSON reply (role tool label/description, task message, error);
+//                  server.py CUSTOMER_TEXT_EDITS rewords it for customers only, preview keeps the original.
+//  customer-page   F123 page table (server.py CUSTOMER_PAGE_EDITS) replaces it in the customer page.
+//  allowed         reaches a customer page; only CUSTOMER_ALLOWED phrases carry the wording.
+//  not-in-customer the code path cannot run in a customer workspace (reason given).
+//  not-a-page      never sent to a browser page.
+//  table           the rewording tables themselves (original phrases for matching, never sent as such).
+const CUSTOMER_REPLY = "yes: JSON reply (role tool catalogue, task message or error) rendered in the role view";
+const SETTINGS_HIDDEN = "no: #settings-form is hidden in customer mode and the server refuses settings (409 model_settings_managed)";
+const PREVIEW_MODELS = "no: preview model workspace (model_workspace_preview) only; customer uses customer_models";
+const FIXTURE_ONLY = "no: v2Snapshot.fixture is set only for test-customer fixture profiles";
+const ISOLATED_COPY = "no: isolated copy-test path, ab-test- profiles only; such stored tasks are skipped at load";
+const INVENTORY = [
+  {file: "README.md", has: null, action: "not-a-page", reach: "no: README is not served (STATIC_FILES lists only web files)"},
+  {file: "launch.py", has: ["只做本机测试时"], action: "not-a-page", reach: "no: command-line message of the launcher"},
+  {file: "native_customer_runtime.py", has: ["本机协议测试"], action: "not-a-page",
+    reach: "no: native Tk window label for the protocol fixture, not a browser page"},
+  {file: "resume_cn_draft.py", has: ["测试|回归"], action: "not-a-page", reach: "no: regular expression that detects fixture titles"},
+  {file: "prototype_models.py", has: ["本机测试凭据", "不能用于此预览"], action: "not-in-customer", reach: PREVIEW_MODELS},
+  {file: "role_tools_extra.py", has: ["按 D&T 内部测试口径"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "web/app.js", has: ["本机合成测试。"], action: "not-in-customer",
+    reach: "no: customer mode shows customer_execution_scope (checked by customer long-detail scope)"},
+  {file: "web/app.js", has: ['"隔离预览"'], action: "not-in-customer", reach: "no: model_workspace_preview branch only"},
+  {file: "web/app.js", has: ["确认测试云端连接", "确认并测试", "再测试已保存的连接", "正在测试…", "连接测试未通过", "连接测试未完成"],
+    action: "not-in-customer", reach: SETTINGS_HIDDEN},
+  {file: "web/app.js", has: ["隔离测试。使用模拟模型"], action: "not-in-customer", reach: "no: panel hidden in customer mode"},
+  {file: "web/app.js", has: ["下载商详预览", "转写文本预览", "模板预览", "没有可预览的成品"], action: "allowed",
+    reach: "yes: shown after a long-detail, transcription, confirmed-copy or failed poster task"},
+  {file: "web/index.html", has: ["这份预览暂时没有已保存任务", "当前预览的模型也只在本机运行", "当前为原工作台的独立预览"],
+    action: "customer-page", reach: "yes: replaced by CUSTOMER_PAGE_EDITS in the customer page"},
+  {file: "web/index.html", has: ["仅本机测试凭据", "测试替身返回", "预览尚未启用系统安全保存"], action: "not-in-customer",
+    reach: PREVIEW_MODELS},
+  {file: "web/index.html", has: ['aria-label="结果预览"'], action: "allowed", reach: "yes: poster result area"},
+  {file: "web/index.html", has: ["测试已保存的连接", "云端连接测试会先提示"], action: "not-in-customer", reach: SETTINGS_HIDDEN},
+  {file: "web/workspace-design.js", has: ["本预览用替身", "可在预览中测试工具调用", "预览没有真实生图适配", "预览没有真实视频生成适配",
+    "点击连接会刷新预览目录", "使用下方的测试替身选项", "此预览还无法发起生图", "此预览还无法生成新镜头", "这个预览仅接受本地测试替身"],
+    action: "not-in-customer", reach: PREVIEW_MODELS},
+  {file: "web/workspace-design.js", has: ["可在本机测试路由", "本机预检使用测试接口", "只使用本机测试接口"],
+    action: "not-in-customer", reach: FIXTURE_ONLY},
+  {file: "workflow_ad_channel_intake.py", has: ["投放测试岗位", "收件测试身份"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_creative_custody.py", has: ["同站测试岗位"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_experiment.py", has: ["不同测试值"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_lead_plan.py", has: ["负责人测试角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ad_mode_readback.py", has: ["测试收件人"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_cn_sales_plans.py", has: ["不在测试词库", "测试收件人"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_competitor.py", has: [" · 合成测试"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_competitor_compare_readiness.py", has: ["竞品分析测试角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_competitor_handoff.py", has: ["测试假设"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_director_preflight.py", has: ["单变量测试"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_director_teardown_methods.py", has: ["测试许可"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_lead_delivery.py", has: ["接收经营证据（本机测试）"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_lead_environment.py", has: ["测试金额"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_live_offline.py", has: ["需替换成真实测试回执"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_live_team.py", has: ["姓名或测试编号"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_offline_planning.py", has: ["本地制作测试"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_offline_review.py", has: ["冻结测试的七日窗"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_cert_intake.py", has: ["投放测试岗位", "投放测试身份"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_competitor_cod.py", has: ["竞品测试角色", "商城测试角色", "核对独立测试角色"], action: "customer-reply",
+    reach: CUSTOMER_REPLY},
+  {file: "workflow_ph_stock_readback.py", has: ["商城测试角色", "商城测试收件角色"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_portfolio_handoff.py", has: ["Manila 预览"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_poster_delivery.py", has: ["未在本次打包测试复测", "测试收件岗位", "商城测试岗领取"], action: "customer-reply",
+    reach: CUSTOMER_REPLY},
+  {file: "workflow_selection_trial.py", has: ["测试组"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_shoot_handoff.py", has: ["现场测试岗｜领取拍摄清单", "现场测试岗｜按镜号回交", "当前测试岗位须匹配"],
+    action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_shop_stock_handoff.py", has: ["测试岗位身份", "合成离线测试。", "测试岗位 "], action: "customer-reply",
+    reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown.py", has: ["合成测试素材"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown.py", has: ["可复用测试"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown_library.py", has: ["可比测试口径"], action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown_report.py", has: ["合成测试素材", "本机测试角色回执"], action: "customer-reply", reach: CUSTOMER_REPLY},
+  {file: "workflow_teardown_report.py", has: ["测试物料", "测试的对照组", "测试草案", "测试未执行", "测试情绪假设"],
+    action: "allowed", reach: CUSTOMER_REPLY},
+  {file: "server.py", re: /^\s*\(\(?"/, action: "table", reach: "no: rewording table rows (CUSTOMER_PAGE_EDITS, CUSTOMER_TEXT_EDITS)"},
+  {file: "server.py", has: ['if "测试" in value'], action: "not-a-page", reach: "no: code in customer_reply"},
+  {file: "server.py", has: ["当前为本地模板预览"], action: "allowed", reach: "yes: user_copy task message (confirmed copy, app.js)"},
+  {file: "server.py", has: ["poster_test_copy_source", "poster_cloud_mock_source", "隔离文案测试队列", "隔离测试回执",
+    "isolated_copy_test_only"], action: "not-in-customer", reach: ISOLATED_COPY},
+  {file: "server.py", has: ["prototype_new_task_only"], action: "not-in-customer", reach: PREVIEW_MODELS},
+];
+const TOOL_DIR = path.join(__dirname, "..", "..", "tools", "dt-client-poster-mvp");
+const TEXT_FILE = /\.(py|js|cjs|mjs|html|css|md|json|txt|cs|cmd|ps1)$/i;
+
+// Reads the server's own customer reply table (and its drift guard) with the project Python in isolated mode.
+function serverTextEdits() {
+  const code = "import sys,json; sys.path.insert(0, sys.argv[1]); import server; print(json.dumps(server.customer_text_edits()))";
+  const run = spawnSync(plan.python, ["-I", "-c", code, TOOL_DIR], {cwd: os.tmpdir(), encoding: "utf8", windowsHide: true,
+    timeout: 60000});
+  assert.equal(run.status, 0, "inventory: server.customer_text_edits() failed: " + (run.stderr || "").trim().split("\n").pop());
+  return JSON.parse(run.stdout.trim().split("\n").pop());
+}
+
+function sourceInventory() {
+  const edits = serverTextEdits();
+  const reword = text => text.includes("测试") ? edits.reduce((left, [old, next]) => left.split(old).join(next), text) : text;
+  const lines = [];
+  (function walk(relative) {
+    for (const entry of fs.readdirSync(path.join(TOOL_DIR, relative), {withFileTypes: true})) {
+      const rel = relative ? relative + "/" + entry.name : entry.name;
+      if (entry.isDirectory()) {
+        if (!["node_modules", "__pycache__", "tests"].includes(entry.name)) walk(rel);
+      } else if (TEXT_FILE.test(entry.name)) {
+        fs.readFileSync(path.join(TOOL_DIR, rel), "utf8").split(/\r?\n/).forEach((text, i) => {
+          if (WORDING.test(text)) lines.push({file: rel, line: i + 1, text: text.trim()});
+        });
+      }
+    }
+  })("");
+  const used = new Set();
+  const rows = [];
+  const problems = [];
+  for (const row of lines) {
+    const index = INVENTORY.findIndex(entry => entry.file === row.file && (entry.re ? entry.re.test(row.text)
+      : entry.has === null || entry.has.some(part => row.text.includes(part))));
+    if (index < 0) { problems.push("not in inventory: " + row.file + ":" + row.line + " " + row.text); continue; }
+    used.add(index);
+    const entry = INVENTORY[index];
+    if (entry.action === "customer-reply" && reword(row.text) === row.text) {
+      problems.push("no customer rewording: " + row.file + ":" + row.line + " " + row.text);
+    }
+    if (["customer-reply", "allowed"].includes(entry.action) && WORDING.test(residue(reword(row.text)))) {
+      problems.push("wording left for customers: " + row.file + ":" + row.line + " " + residue(reword(row.text)));
+    }
+    rows.push({at: row.file + ":" + row.line, action: entry.action, reach: entry.reach});
+  }
+  INVENTORY.forEach((entry, i) => { if (!used.has(i)) problems.push("inventory entry matches no line: " + JSON.stringify(entry)); });
+  for (const entry of INVENTORY.filter(item => item.has)) {
+    for (const part of entry.has) {
+      if (!lines.some(row => row.file === entry.file && row.text.includes(part))) problems.push("stale phrase: " + entry.file + " " + part);
+    }
+  }
+  assert.deepEqual(problems, [], "inventory: source wording not covered");
+  for (const row of rows) console.log("INVENTORY " + JSON.stringify(row));
+  const counts = {};
+  for (const row of rows) counts[row.action] = (counts[row.action] || 0) + 1;
+  pass("source inventory complete", {lines: rows.length, files: new Set(rows.map(row => row.at.split(":")[0])).size,
+    entries: INVENTORY.length, server_text_edits: edits.length, by_action: counts});
+}
+
 let browser = null;
 
 function pass(name, detail) {
@@ -353,6 +520,15 @@ async function pageSweep() {
         await sleep(60);
         const where = "role:" + siteValue + "/" + toolValue;
         collect(where, roleView);
+        // The text 填入示例 inserts (then 撤回示例 restores the field).
+        const example = document.getElementById("role-example");
+        if (example && seen(example)) {
+          example.click();
+          await sleep(30);
+          for (const line of document.getElementById("role-input").value.split("\n")) add("example", line, where);
+          example.click();
+          await sleep(30);
+        }
         const scope = document.getElementById("role-scope");
         scopes.push({site: siteValue, tool: toolValue, scope: seen(scope) ? scope.textContent : null});
         views.push({view: where, text: roleView.innerText});
@@ -394,26 +570,33 @@ async function browserSweep(kind, origin) {
 }
 
 const textOf = key => key.slice(key.indexOf("|") + 1);
-const SERVER_OWNED_TEXT = new Set([...SERVER_OWNED_OPEN].map(textOf));
 
 async function customerBrowserChecks(origin, scripts) {
   const sweep = await browserSweep("customer", origin);
   const flagged = sweep.rows.filter(([, text]) => WORDING.test(text));
   const allowed = [];
-  const open = [];
   const violations = [];
   for (const [kind, text, where] of flagged) {
-    if (CUSTOMER_ALLOWED.has(kind + "|" + text)) allowed.push({kind, text, where, reason: CUSTOMER_ALLOWED.get(kind + "|" + text)});
-    else if (SERVER_OWNED_TEXT.has(text)) open.push({kind, text, where});
-    else violations.push({kind, text, where});
+    if (WORDING.test(residue(text))) { violations.push({kind, text, where}); continue; }
+    const phrases = [...CUSTOMER_ALLOWED.keys()].filter(phrase => text.includes(phrase));
+    allowed.push({kind, text, where, reasons: phrases.map(phrase => phrase + ": " + CUSTOMER_ALLOWED.get(phrase))});
   }
   assert.deepEqual(violations, [], "customer: preview/test wording visible in customer mode");
   pass("customer browser sweep", {visible_strings: sweep.rows.length, views: sweep.views.length,
-    role_pairs: sweep.scopes.length, requests_all_same_origin: sweep.requests});
-  pass("customer no unlisted preview/test wording", {matched: flagged.length, allowed_functional: allowed.length,
-    server_owned_open: open.length});
+    role_pairs: sweep.scopes.length, example_lines: sweep.rows.filter(([kind]) => kind === "example").length,
+    requests_all_same_origin: sweep.requests});
+  pass("customer no unlisted preview/test wording", {matched: flagged.length, allowed_functional: allowed.length});
   for (const row of allowed) console.log("ALLOWED " + JSON.stringify(row));
-  for (const row of open) console.log("OPEN " + JSON.stringify(row));
+
+  // Server-owned role-tool strings: reworded for customers, originals absent.
+  const keys = new Set(sweep.rows.map(([kind, text]) => kind + "|" + text));
+  const allText = sweep.views.map(view => view.text.replace(/\s+/g, " ")).join("\n");
+  const shown = (kind, text) => keys.has(kind + "|" + text) || (kind === "text" && allText.includes(text));
+  const stillOriginal = SERVER_REWORDED.filter(([kind, original]) => shown(kind, original)).map(([, original]) => original);
+  assert.deepEqual(stillOriginal, [], "customer: server-owned test wording still shown");
+  const notReworded = SERVER_REWORDED.filter(([kind, , customer]) => !shown(kind, customer)).map(([, , customer]) => customer);
+  assert.deepEqual(notReworded, [], "customer: server-owned customer wording missing");
+  pass("customer server-owned wording", {reworded: SERVER_REWORDED.length, originals_shown: 0});
 
   const longDetail = sweep.scopes.filter(row => row.tool === "long-product-detail");
   assert(longDetail.length > 0, "customer: the long-detail role tool was not reached");
@@ -425,6 +608,23 @@ async function customerBrowserChecks(origin, scripts) {
     scripts.forEach((text, i) => assert(!text.includes(word), "customer: script " + i + " contains " + word));
   }
   pass("customer account fallback wording", {absent: CUSTOMER_ONLY_SCRIPT_WORDS});
+}
+
+// A role-tool request the server refuses synchronously (nothing is queued): its error message is server wording.
+async function environmentProbe(kind, origin) {
+  const site = "CN";
+  const input = {case_id: "QA-F1B-ENV-" + runTag, site, scope: "synthetic_offline", timezone: "Asia/Shanghai",
+    as_of: "2026-11-20T12:00:00+08:00", changes: [{source_id: "QA-F1B-SRC-1", site, topic: "rule", scope_id: "QA-F1B-SCOPE",
+      published_at: "2026-11-01T00:00:00+08:00", effective_at: "2026-11-02T00:00:00+08:00", expires_at: null,
+      evidence: "unverified", statement: "QA F1b wording probe", comparison: {}}]};
+  const res = await call(origin, "POST", "/api/tasks/role", {tool_id: "lead-environment-change-review", site, input, media: [],
+    request_id: "qa-f1b-env-" + crypto.randomUUID()});
+  const got = {request: "POST /api/tasks/role lead-environment-change-review", status: res.status,
+    code: res.json?.error?.code ?? null, message: res.json?.error?.message ?? null};
+  assert.equal(got.status, ENV_PROBE.status, kind + " env probe: " + JSON.stringify(got));
+  assert.equal(got.code, ENV_PROBE.code, kind + " env probe: " + JSON.stringify(got));
+  assert.equal(got.message, ENV_PROBE[kind], kind + " env probe: " + JSON.stringify(got));
+  pass(kind + " server error wording", got);
 }
 
 async function previewBrowserChecks(origin) {
@@ -496,6 +696,7 @@ async function customerRun() {
     listing_sha256: sha(before.join("\n")),
     after_sha256: sha(after.join("\n")), tasks: tasks.length});
 
+  await environmentProbe("customer", origin);
   await favicon("customer", origin);
 
   pass("browser launched", await launchBrowser());
@@ -516,8 +717,9 @@ async function previewRun() {
   pass("preview wording kept", {present: PREVIEW_WORDS});
   // Before the sample load below, so the empty task list still shows its preview wording.
   await previewBrowserChecks(origin);
+  await environmentProbe("preview", origin);
 
-  const res = await call(origin, "POST", "/api/tasks", sampleBody("CN"));
+  const res =await call(origin, "POST", "/api/tasks", sampleBody("CN"));
   assert.equal(res.status, 202, "preview: sample load returned " + res.status + " " + JSON.stringify(res.json?.error || null));
   const created = res.json.task;
   assert.match(created.id, /^[a-f0-9]{32}$/);
@@ -552,6 +754,7 @@ async function teardown() {
   try {
     await customerRun();
     await previewRun();
+    sourceInventory();
   } catch (error) {
     failed = error;
   }
