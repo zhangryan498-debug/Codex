@@ -702,6 +702,12 @@
     return response.id === operation.id && response.purpose === "language" && response.account_id === operation.account_id &&
       response.model_id === operation.model_id && typeof response.state === "string" ? response : null;
   }
+  function cliStopAnnouncement(record, strings) {
+    if (record.state === "succeeded") return "文案已在停止前完成，结果已保留。";
+    if (record.state !== "failed") return "已发送停止请求。请刷新本机回执核对状态。";
+    if (record.error === "cli_cancelled") return "已停止这次文案生成。";
+    return cliStoredReason(record.error, strings) || strings.storedReasonText(record.error);
+  }
   function cliStopApply(operations, record) {
     return operations.map((entry) => entry.id === record.id ? record : entry);
   }
@@ -1661,8 +1667,7 @@
       if (!record) throw new Error("operation_mismatch");
       if (taskOperationTaskId === taskId && taskOperationList?.task_id === taskId) {
         taskOperationList.operations = cliStopApply(taskOperationList.operations, record);
-        notice("workspace-task-operation-status", record.state === "succeeded"
-          ? "文案已在停止前完成，结果已保留。" : record.state === "failed" ? "已停止这次文案生成。" : "已发送停止请求。请刷新本机回执核对状态。");
+        notice("workspace-task-operation-status", cliStopAnnouncement(record, cliStrings()));
         if (record.state === "succeeded") refreshProductAfterLanguage(taskId);
       }
     } catch (error) {

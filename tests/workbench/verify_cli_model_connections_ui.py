@@ -90,6 +90,42 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify(out));
 });
 """
+NODE_STOP = r"""
+const fs = require('fs'), vm = require('vm');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => { input += c; });
+process.stdin.on('end', async () => {
+  const req = JSON.parse(input);
+  const sandbox = { window: {}, document: { activeElement: null, body: {} } };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(req.strings, 'utf8'), sandbox);
+  const src = fs.readFileSync(req.js, 'utf8');
+  const a = src.indexOf('// cli-sub-gating:start'), b = src.indexOf('// cli-sub-gating:end');
+  if (a < 0 || b < a) throw new Error('gating block missing');
+  vm.runInContext(src.slice(a, b), sandbox);
+  vm.runInContext('function cliStrings() { return window.DTCliSubscriptionStrings; }', sandbox);
+  vm.runInContext('async ' + req.fn, sandbox, { filename: 'stopTaskOperation' });
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const out = [];
+  for (const run of req.runs) {
+    const calls = [], notices = [], refreshed = [];
+    Object.assign(sandbox, {
+      context: { task: { id: req.taskId }, page: 'poster' }, taskOperationBusy: false, taskOperationTaskId: req.taskId,
+      taskOperationList: { task_id: req.taskId, operations: clone(run.operations) },
+      request: async (path, body) => { calls.push([path, body]); return clone(run.response); },
+      notice: (id, text, isError) => notices.push([id, text, Boolean(isError)]),
+      refreshProductAfterLanguage: (id) => refreshed.push(id),
+      drawTaskOperationControls: () => {}, loadTaskOperations: () => {}, el: () => ({ focus() {} }),
+      __op: clone(run.operation)
+    });
+    await vm.runInContext('stopTaskOperation(__op)', sandbox);
+    out.push({ name: run.name, calls, notices, refreshed, busy: sandbox.taskOperationBusy,
+      operations: sandbox.taskOperationList.operations });
+  }
+  process.stdout.write(JSON.stringify(out));
+});
+"""
 FORBIDDEN_KEY_WORDS = {"token", "key", "secret", "credential", "credentials", "password", "email", "raw", "path"}
 CJK = re.compile(r"[㐀-鿿]")
 DRIVE_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
@@ -515,6 +551,51 @@ def main():
     check("stopTaskOperation posts through request(cliStopPath(...), cliStopBody())",
           "request(cliStopPath(" in fn_body and "cliStopBody()" in fn_body)
     check("stopTaskOperation never resets taskOperationList on error", "taskOperationList = null" not in fn_body)
+    # 10b. Execute the shipped stopTaskOperation handler in node against the four HTTP 200 winners.
+    by_name = {case["name"]: case for case in stop["cases"]}
+    sibling = {"id": "f" * 64, "purpose": "language", "state": "pending", "account_id": "fixture-api-account-b",
+               "model_id": "fixture-api-model", "error": None, "fixture": True}
+    timed_out = by_name["already_terminal_cli_language"]
+    open_before_timeout = {**timed_out["record_before"], "state": "submitting", "error": None}
+    stop_runs = [{"name": name, "operation": op, "operations": [sibling, op], "response": by_name[case]["response"]}
+                 for name, case, op in (
+                     ("interrupted", "failed_after_pre_stdin_flag", by_name["failed_after_pre_stdin_flag"]["record_before"]),
+                     ("already_timed_out", "already_terminal_cli_language", open_before_timeout),
+                     ("cancelled", "cancelled_before_stdin", by_name["cancelled_before_stdin"]["record_before"]),
+                     ("succeeded", "succeeded_race", by_name["succeeded_race"]["record_before"]),
+                     ("gated_terminal", "already_terminal_cli_language", timed_out["record_before"]))]
+    done = subprocess.run([shutil.which("node"), "-e", NODE_STOP], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          input=json.dumps({"strings": str(ROOT / STRINGS), "js": str(ROOT / JS), "fn": fn_body,
+                                            "taskId": stop["task_id"], "runs": stop_runs}))
+    if done.returncode != 0:
+        raise RuntimeError(f"node stop handler failed: {done.stderr.strip()[:300]}")
+    ran = {item["name"]: item for item in json.loads(done.stdout)}
+    expected = {
+        "interrupted": ("failed_after_pre_stdin_flag", s["outcomes"]["interrupted"]),
+        "already_timed_out": ("already_terminal_cli_language", s["outcomes"]["timeout"]),
+        "cancelled": ("cancelled_before_stdin", "已停止这次文案生成。"),
+        "succeeded": ("succeeded_race", "文案已在停止前完成，结果已保留。"),
+    }
+    for name, (case, announcement) in expected.items():
+        item, after = ran[name], by_name[case]["record_after"]
+        final = item["notices"][-1] if item["notices"] else [None, None, None]
+        check(f"stop handler {name}: one POST to the bound stop route with {{approved: true}}",
+              item["calls"] == [[f"/api/tasks/{stop['task_id']}/provider-operations/{after['id']}/stop", {"approved": True}]])
+        check(f"stop handler {name}: retained record equals record_after, sibling untouched",
+              item["operations"] == [sibling, after])
+        check(f"stop handler {name}: final announcement matches the winning record",
+              final[0] == "workspace-task-operation-status" and final[1] == announcement and final[2] is False, final[1])
+        if name != "cancelled":
+            check(f"stop handler {name}: does not announce cancellation", final[1] != "已停止这次文案生成。")
+        check(f"stop handler {name}: busy flag released", item["busy"] is False)
+    check("stop handler succeeded: preserves sha256, output_href and preview",
+          all(ran["succeeded"]["operations"][1].get(key) == by_name["succeeded_race"]["record_after"][key] for key in RESULT_KEYS))
+    check("stop handler succeeded: refreshes the product for this task", ran["succeeded"]["refreshed"] == [stop["task_id"]])
+    check("stop handler failed winners: no product refresh",
+          all(ran[name]["refreshed"] == [] for name in ("interrupted", "already_timed_out", "cancelled")))
+    gated = ran["gated_terminal"]
+    check("stop handler gated_terminal: terminal record_before never calls request or announces",
+          gated["calls"] == [] and gated["notices"] == [] and gated["operations"] == [sibling, timed_out["record_before"]])
     for needle in ("dataset.workspaceTaskStop", "cliSubmissionNotice(operation)",
                    "cliStoredReason(operation.error, cliStrings())",
                    "requestErrors: {not_cli_language_operation: cliMissingText}"):
