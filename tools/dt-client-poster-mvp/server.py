@@ -200,6 +200,28 @@ STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("ap
                 "/workspace-design.js": ("workspace-design.js", "application/javascript; charset=utf-8"),
                 "/workspace-design.css": ("workspace-design.css", "text/css; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8")}
+# A customer workspace gets the same page without synthetic samples or preview/test wording.
+CUSTOMER_PAGE_EDITS = (
+    ('\n            <div class="sample-actions" aria-label="模拟样例">\n'
+     '              <button class="button outline" type="button" data-fixture="CN" disabled>载入中国模拟样例</button>\n'
+     '              <button class="button outline" type="button" data-fixture="PH" disabled>载入菲律宾模拟样例</button>\n'
+     '            </div>', ''),
+    ("这份预览暂时没有已保存任务。保存商品信息后，可以在这里接着做。",
+     "这里还没有已保存的任务。保存商品信息后，可以在这里接着做。"),
+    ("当前为原工作台的独立预览。任务、账户配置与产物保存到本机测试目录。",
+     "任务、账户配置与产物保存在这台电脑的本机工作区。"),
+    ("商品照片和成品存在本机。当前预览的模型也只在本机运行。", "商品照片和成品保存在本机。"),
+)
+
+
+def customer_page():
+    page = (APP / "web" / "index.html").read_text(encoding="utf-8")
+    for old, new in CUSTOMER_PAGE_EDITS:
+        if page.count(old) != 1:
+            raise ValueError("Customer page wording no longer matches index.html.")
+        page = page.replace(old, new)
+    return page.encode("utf-8")
+
 
 class APIError(Exception):
     def __init__(self, status, code, message):
@@ -347,6 +369,7 @@ class Workbench:
         self.customer_models = (ProviderModelWorkspace(profile, account_catalog_fixture)
                                 if customer_model_workspace else None)
         self.ordinary_visual_chain = self.customer_models is not None
+        self.customer_page = customer_page() if self.customer_models is not None else None
         if self.customer_models and (self.model_workspace or not self.fresh_foreground):
             raise ValueError("Customer models require the separate native foreground route.")
         self.project = project
@@ -535,7 +558,7 @@ class Workbench:
                            for key, fields in modules.items()]
                     for site, modules in (("CN", long_detail.MODULES), ("PH", long_detail.PH_MODULES))
                 }},
-                "fixtures": {
+                "fixtures": {} if self.customer_models is not None else {
             site: {"site": site, "title": self.fixtures[site]["title"],
                    "facts": self.fixtures[site]["subtitle"], "simulated": True,
                    "sku": self.fixtures[site]["sku"]}
@@ -651,6 +674,9 @@ class Workbench:
         return value
 
     def create(self, payload, *, reviewed_flow=False):
+        if self.customer_models is not None and payload.get("fixture") is not None:
+            raise APIError(403, "samples_unavailable_in_customer_workspace",
+                           "客户工作区不提供模拟样例，请上传本机商品原图。")
         key = self.request_id(payload.get("request_id"))
         site = payload.get("site")
         title = payload.get("title")
@@ -3570,7 +3596,14 @@ class Handler(BaseHTTPRequestHandler):
     def get(self):
         url = urlsplit(self.path)
         path = url.path
-        if path in STATIC_FILES:
+        if path == "/" and self.app.customer_page is not None:
+            self.send_bytes(self.app.customer_page, STATIC_FILES["/"][1])
+        elif path == "/favicon.ico":
+            # There is no icon asset; answer empty so the browser does not log a 404.
+            self.send_response(204)
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+        elif path in STATIC_FILES:
             file, mime = STATIC_FILES[path]
             self.send_bytes((APP / "web" / file).read_bytes(), mime)
         elif path == "/api/session":
