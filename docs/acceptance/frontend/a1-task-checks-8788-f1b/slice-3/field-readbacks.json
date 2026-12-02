@@ -1,0 +1,97 @@
+{
+ "task_id": "025ca10a3ce8417d9bb6944a20fbbd67",
+ "session_http_status_after": 200,
+ "note": "only the listed fields are kept; no session or task bodies are committed",
+ "rows": [
+  {
+   "field": "session.profile",
+   "before": "bava-tokenplan-new-customer-redesign",
+   "after": "bava-tokenplan-new-customer-redesign",
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "session.model_workspace_customer",
+   "before": true,
+   "after": true,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "session.model_workspace_preview",
+   "before": false,
+   "after": false,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "tasks.count",
+   "before": 1,
+   "after": 1,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "tasks.ids",
+   "before": [
+    "025ca10a3ce8417d9bb6944a20fbbd67"
+   ],
+   "after": [
+    "025ca10a3ce8417d9bb6944a20fbbd67"
+   ],
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "task.id",
+   "before": "025ca10a3ce8417d9bb6944a20fbbd67",
+   "after": "025ca10a3ce8417d9bb6944a20fbbd67",
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "task.status",
+   "before": "awaiting_selling_points",
+   "after": "awaiting_selling_points",
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "task.versions_length",
+   "before": 0,
+   "after": 0,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "task.detail.ready",
+   "before": true,
+   "after": true,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "task.can_start",
+   "before": true,
+   "after": true,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "binding.version",
+   "before": 1,
+   "after": 1,
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  },
+  {
+   "field": "binding.revision",
+   "before": "afe78cd3ecfc70f8245c4f90289941a9e62c236ed807fc8d2da5c03a77cb0d54",
+   "after": "afe78cd3ecfc70f8245c4f90289941a9e62c236ed807fc8d2da5c03a77cb0d54",
+   "equal": true,
+   "after_json_crosscheck_equal": true
+  }
+ ],
+ "all_equal": true,
+ "crosscheck_ok": true
+}
