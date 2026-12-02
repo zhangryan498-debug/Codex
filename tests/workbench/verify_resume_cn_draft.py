@@ -13,7 +13,8 @@ def test_raises(fn, reason):
         checklist.append(reason)
     else:
         raise AssertionError(reason)
-with tempfile.TemporaryDirectory(dir=staging, prefix="synthetic-") as tmp:
+# Hashed evidence paths can exceed the Windows path limit under a deep checkout.
+with tempfile.TemporaryDirectory(prefix="synthetic-") as tmp:
     work=pathlib.Path(tmp).resolve()
     source,dest=work/"source",work/"destination"
     task_id="1"*32
