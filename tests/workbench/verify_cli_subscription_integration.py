@@ -17,8 +17,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/dt-client-poster-mvp"))
+import local_cli_subscription as adapter
 import provider_model_workspace as workspace
-from local_cli_subscription import CLIError, InstallationSelection, ProbeResult, language_stdin
+from local_cli_subscription import CLIError, ProbeResult, language_stdin
 from provider_task_routes import TaskModelError, TaskModelOperations, task_binding
 from provider_task_state import OperationSpec, OperationStore
 from prototype_models import WorkspaceError
@@ -48,16 +49,21 @@ sys.addaudithook(restrict_network)
 
 
 @contextmanager
-def harness(profile, runner, state="session_confirmed"):
+def harness(profile, runner, state="session_confirmed", *, probe=None):
     assert "customer-profiles" not in profile.parts
     models = workspace.ProviderModelWorkspace(profile)
+    installations = profile / "synthetic-installations"
+    installations.mkdir(exist_ok=True)
+    for method in workspace.CLI_METHODS:
+        (installations / f"{method}.exe").write_bytes(b"synthetic placeholder")
+    models.cli_roots = (installations,)
+    models.cli_node = None
     service = TaskModelOperations(profile, models, lambda _: TASK, RLock())
     with ExitStack() as stack:
-        detect = stack.enter_context(patch.object(models.cli_probe, "detect", return_value=ProbeResult(True, VERSION, state)))
+        detect = stack.enter_context(patch.object(models.cli_probe, "detect", wraps=models.cli_probe.detect))
+        stack.enter_context(patch.object(adapter, "probe_installation",
+                                         side_effect=probe or (lambda *_: ProbeResult(True, VERSION, state))))
         stack.enter_context(patch.object(workspace, "version_supported", side_effect=lambda method, value: value == VERSION))
-        stack.enter_context(patch.object(workspace, "select_installation",
-                                        side_effect=lambda method, *_: InstallationSelection(method, VERSION, (), None, ())))
-        stack.enter_context(patch.object(workspace, "_selected_argv", return_value=("synthetic",)))
         run = stack.enter_context(patch.object(workspace, "run_language_task", side_effect=runner))
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
             assert http.server_port != 8788
@@ -167,6 +173,57 @@ class Integration(unittest.TestCase):
                     saved = json.loads(models.path.read_text(encoding="utf-8"))
                     self.assertEqual(set(saved["accounts"][0]), {"id", "label", "method", "provider", "manual"})
                     self.assertEqual(saved["accounts"][0]["manual"], {MODEL: ["language"]})
+
+    def test_same_version_replacement_during_probe_invalidates_session(self):
+        replace_installation = False
+
+        def probe(method, argv, private_dir):
+            if replace_installation:
+                Path(argv[0]).write_bytes(b"different executable, identical version")
+            return ProbeResult(True, VERSION, "session_confirmed")
+
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run, probe=probe) as (
+                origin, _, service, run, _):
+            original = configure(origin, "claude")
+            self.assertEqual(original["execution"], "cli_session_confirmed")
+            replace_installation = True
+            status, snapshot = http(origin, MODELS + "/cli-detect", {
+                "account_id": original["account_id"], "refresh": True,
+            })
+            self.assertEqual(status, 200)
+            current = snapshot["assignments"]["language"]
+            self.assertEqual(current["execution"], "not_wired")
+            self.assertEqual(snapshot["accounts"][0]["probe"],
+                             {"installed": True, "version": VERSION, "state": "error"})
+            for pick in (original, current):
+                status, error = http(origin, OPERATIONS, start_body(pick))
+                self.assertEqual((status, error["error"]["code"]), (400, "selection_changed"))
+            run.assert_not_called()
+            self.assertEqual(service.db.operations_by_task(TASK_ID), [])
+
+    def test_probe_on_another_identity_is_rejected_if_original_returns(self):
+        with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (
+                origin, models, service, run, detect):
+            original = configure(origin, "claude")
+            alternate = Path(temp) / "alternate" / "claude.exe"
+            alternate.parent.mkdir()
+            alternate.write_bytes(b"alternate installation, identical version")
+
+            def detect_on_alternate(*args, **kwargs):
+                with patch.object(adapter, "resolve_installation", return_value=(str(alternate),)):
+                    return detect(*args, **kwargs)
+
+            with patch.object(models.cli_probe, "detect", side_effect=detect_on_alternate):
+                status, snapshot = http(origin, MODELS + "/cli-detect", {
+                    "account_id": original["account_id"], "refresh": True,
+                })
+            self.assertEqual(status, 200)
+            current = snapshot["assignments"]["language"]
+            self.assertEqual(current["execution"], "not_wired")
+            status, error = http(origin, OPERATIONS, start_body(current))
+            self.assertEqual((status, error["error"]["code"]), (400, "selection_changed"))
+            run.assert_not_called()
+            self.assertEqual(service.db.operations_by_task(TASK_ID), [])
 
     def test_media_blocked_at_data_route_and_child(self):
         with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run) as (origin, models, service, run, _):

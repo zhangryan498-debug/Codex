@@ -16,8 +16,8 @@ from uuid import uuid4
 
 from local_cli_subscription import (
     METHODS as CLI_METHODS, PROBE_TTL, Cancellation, CLIError, InstallationSelection,
-    ProbeCache, ProbeResult, _selected_argv, manual_candidate, parse_result, recovery_message,
-    run_language_task, select_installation, version_supported,
+    ProbeCache, ProbeResult, _current_installation, _selected_argv, manual_candidate, parse_result,
+    recovery_message, run_language_task, version_supported,
 )
 from model_catalog_windows import CatalogError, catalog_endpoint, infer_token_plan_purpose
 from model_route_fixture import FixtureRouteError, dispatch_fixture
@@ -294,6 +294,17 @@ def cli_error(code):
     return WorkspaceError(code, recovery_message(code))
 
 
+class CLIWorkspaceProbe(ProbeCache):
+    def binding_for(self, user, method, probe):
+        # The adapter cache binds the exact result object to installation identity and expiry.
+        with self._changed:
+            entry = self._entries.get((user, method))
+            if entry and entry[2] is probe and self._clock() < entry[1]:
+                (identity, _, _), expires, _ = entry
+                return identity, expires
+        return None
+
+
 @dataclass(frozen=True)
 class CLIConnection:
     probe: ProbeResult
@@ -328,7 +339,7 @@ class ProviderModelWorkspace:
         self.fixture = fixture_url(fixture) if fixture is not None else None
         self.lock = RLock()
         self.children = {}
-        self.cli_probe = ProbeCache()
+        self.cli_probe = CLIWorkspaceProbe()
         self.cli_connections = {}
         self.cli_detections = {}
         self.cli_revisions = {}
@@ -566,21 +577,35 @@ class ProviderModelWorkspace:
                 return self.snapshot()
             detection = object()
             self.cli_detections[account_id] = detection
+        try:
+            _, identity = _current_installation(mode, self.cli_roots, self.cli_node)
+        except CLIError:
+            identity = None
         probe = self.cli_probe.detect(self.path, mode, self.cli_roots, self.cli_root, self.cli_node,
                                       refresh=payload.get("refresh", False))
         selection = None
+        expires = monotonic() + PROBE_TTL
         if probe.state in CLI_EXECUTION and version_supported(mode, probe.version):
-            try:
-                selection = select_installation(mode, self.cli_roots, self.cli_root, self.cli_node)
-            except CLIError:
-                pass
+            binding = self.cli_probe.binding_for(self.path, mode, probe)
+            if identity and binding and binding[0] == identity:
+                candidate = InstallationSelection(mode, probe.version, self.cli_roots, self.cli_node, identity)
+                try:
+                    _selected_argv(candidate)
+                except CLIError:
+                    pass
+                else:
+                    selection = candidate
+                    expires = binding[1]
+            if selection is None:
+                probe = ProbeResult(probe.installed, probe.version, "error")
         with self.lock:
             if (not self.cli_closed and self.cli_revisions.get(account_id) == revision
                     and self.cli_detections.get(account_id) is detection and not self.cli_gates[mode].locked()):
                 previous = self.cli_connections.get(account_id)
                 if (payload.get("refresh", False) or previous is None or monotonic() >= previous.expires
-                        or (previous.probe, previous.selection) != (probe, selection)):
-                    self.cli_connections[account_id] = CLIConnection(probe, selection, monotonic() + PROBE_TTL)
+                        or (previous.probe, previous.selection) != (probe, selection)
+                        or (selection is not None and previous.expires != expires)):
+                    self.cli_connections[account_id] = CLIConnection(probe, selection, expires)
                     self.cli_revisions[account_id] = uuid4().hex
             return self.snapshot()
 
