@@ -198,6 +198,7 @@ class TestClosedOutcomes(Env):
 
     def test_no_adapter_version_is_proven(self):
         self.assertFalse(mod._PROVEN_VERSIONS)
+        self.assertFalse(mod._STATUS_PROBES)
         self.assertFalse(mod.version_supported("codex", "9.9.9"))
 
 
@@ -404,6 +405,92 @@ class TestProbeCache(Env):
 
     def detect(self, **kwargs):
         return self.cache.detect("user-1", "codex", [self.codex_root], self.priv, NODE, **kwargs)
+
+    def approved_stub(self):
+        controls = mod._TaskControls(("--model", "{model}"), mod._REQUIRED_TASK_CONTROLS)
+        return {("codex", "9.9.9"): controls}
+
+    def test_detect_installation_states_skip_status(self):
+        status = mock.Mock()
+        missing = self.fresh("missing")
+        silent = make_pkg(self.fresh("silent"), "@openai/codex", "bin/codex.js")
+        cases = (
+            (missing, mod.ProbeResult(False, None, "not_installed")),
+            (self.codex_root, mod.ProbeResult(True, "9.9.9", "version_unsupported")),
+            (silent, mod.ProbeResult(True, None, "error")),
+        )
+        with mock.patch.object(mod, "_STATUS_PROBES", {("codex", "9.9.9"): status}):
+            for root, expected in cases:
+                with self.subTest(state=expected.state):
+                    self.assertEqual(self.cache.detect("user-1", "codex", [root], self.priv, NODE), expected)
+        status.assert_not_called()
+        self.assertFalse(mod._PROVEN_VERSIONS)
+
+    def test_detect_classifies_readonly_status_evidence(self):
+        self.priv = self.fake_home()
+        before = snapshot_tree(self.priv)
+        resolved = mod.resolve_installation("codex", [self.codex_root], NODE)
+        fake_status = mock.Mock()
+
+        def read_status(argv, *, cwd, env, timeout):
+            self.assertEqual(argv, resolved)
+            self.assertEqual(timeout, 5)
+            probe_home = Path(env["HOME"])
+            self.assertTrue(cwd.is_relative_to(self.priv))
+            self.assertEqual(cwd.parent, probe_home.parent)
+            self.assertEqual(env, mod.isolated_environment(probe_home))
+            self.assertEqual(list(cwd.iterdir()), [])
+            self.assertEqual(list(probe_home.iterdir()), [])
+            return fake_status()
+
+        cases = (
+            ("not_logged_in", {"account": None}),
+            ("wrong_auth_method", {"account": {"type": "apiKey"}}),
+            ("login_unknown", {"state": "offline"}),
+            ("session_confirmed", {"account": {"type": "chatgpt", "email": "canary"}}),
+            ("busy", mod._StatusUnavailable.BUSY),
+            ("offline", mod._StatusUnavailable.OFFLINE),
+        )
+        with mock.patch.multiple(mod, _PROVEN_VERSIONS=self.approved_stub(),
+                                 _STATUS_PROBES={("codex", "9.9.9"): read_status}):
+            for state, evidence in cases:
+                with self.subTest(state=state):
+                    fake_status.return_value = evidence
+                    result = self.detect(refresh=True)
+                    self.assertEqual(result, mod.ProbeResult(True, "9.9.9", state))
+                    self.assertEqual(self.detect(), result)
+        self.assertEqual(fake_status.call_count, len(cases))
+        self.assertEqual(snapshot_tree(self.priv), before)
+
+    def test_detect_without_approved_status_keeps_login_unknown(self):
+        status = mock.Mock()
+        with mock.patch.multiple(mod, _PROVEN_VERSIONS=self.approved_stub(),
+                                 _STATUS_PROBES={("codex", "9.9.8"): status}):
+            self.assertEqual(self.detect(), mod.ProbeResult(True, "9.9.9", "login_unknown"))
+        status.assert_not_called()
+
+    def test_detect_status_timeout_stays_error(self):
+        status = mock.Mock(side_effect=mod.CLIError("timeout"))
+        with mock.patch.multiple(mod, _PROVEN_VERSIONS=self.approved_stub(),
+                                 _STATUS_PROBES={("codex", "9.9.9"): status}):
+            self.assertEqual(self.detect(), mod.ProbeResult(True, "9.9.9", "error"))
+        status.assert_called_once()
+
+    def test_detect_skips_status_if_installation_changes_after_version(self):
+        read_version = mod._read_version
+        manifest = self.codex_entry.parents[1] / "package.json"
+        status = mock.Mock()
+
+        def read_then_change(*args, **kwargs):
+            version = read_version(*args, **kwargs)
+            manifest.write_bytes(manifest.read_bytes() + b" ")
+            return version
+
+        with mock.patch.multiple(mod, _PROVEN_VERSIONS=self.approved_stub(),
+                                 _STATUS_PROBES={("codex", "9.9.9"): status},
+                                 _read_version=read_then_change):
+            self.assertEqual(self.detect(), mod.ProbeResult(True, "9.9.9", "error"))
+        status.assert_not_called()
 
     def test_ttl_invalidate_refresh_identity_and_session_generation(self):
         with mock.patch.object(mod, "probe_installation", wraps=self.real_probe) as probe:
