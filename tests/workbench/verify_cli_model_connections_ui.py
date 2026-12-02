@@ -18,7 +18,10 @@ WEB = "tools/dt-client-poster-mvp/web"
 STRINGS = f"{WEB}/cli-subscription-strings.js"
 CSS = f"{WEB}/workspace-design.css"
 FIXTURES = "tests/workbench/fixtures/cli_model_connections_ui"
-BASE = "origin/dt-project"
+BASE = "06b0069d34b525e689f2ccac6eefb587388d4736"
+SLICE1 = "b73840470b5269616f807c927ec702cda699d107"
+JS = f"{WEB}/workspace-design.js"
+HTML = f"{WEB}/index.html"
 
 OUTCOMES = [
     "not_installed", "version_unsupported", "not_logged_in", "wrong_auth_method", "account_busy",
@@ -32,10 +35,39 @@ PROBE_STATES = [
 REQUEST_ERRORS = ["not_cli_language_operation"]
 NOTICES = ["submission_may_have_started", "login_unknown_uncertainty"]
 EXPECTED_FILES = {
-    STRINGS, CSS,
+    STRINGS, CSS, JS, HTML,
     f"{FIXTURES}/codes.json", f"{FIXTURES}/stored_reasons.json", f"{FIXTURES}/stop_responses.json",
     "tests/workbench/verify_cli_model_connections_ui.py",
 }
+CLI_METHODS = ["codex", "claude", "gemini"]
+
+NODE_GATING = r"""
+const fs = require('fs'), vm = require('vm');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => { input += c; });
+process.stdin.on('end', () => {
+  const req = JSON.parse(input);
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(req.strings, 'utf8'), sandbox);
+  const src = fs.readFileSync(req.js, 'utf8');
+  const a = src.indexOf('// cli-sub-gating:start'), b = src.indexOf('// cli-sub-gating:end');
+  if (a < 0 || b < a) throw new Error('gating block missing');
+  const api = vm.runInContext(src.slice(a, b) + ';({cliView, cliPurposeAccounts, cliModelSource, cliStoredReason, cliProbeCurrent})', sandbox);
+  const S = sandbox.window.DTCliSubscriptionStrings;
+  const out = {views: req.views.map(([account, picked]) => api.cliView(account, picked, S)),
+    purposes: Object.fromEntries(['language', 'image', 'video'].map(p => [p, api.cliPurposeAccounts(req.accounts, p).map(x => x.id)])),
+    sources: ['listed', 'curated', 'manual'].map(s => api.cliModelSource({source: s})),
+    stored: req.stored.map(r => api.cliStoredReason(r, S))};
+  const pending = new Map(), t1 = {generation: 0}, t2 = {generation: 0};
+  pending.set('a', t1); const first = api.cliProbeCurrent(pending, 'a', t1, 0);
+  pending.set('a', t2); const superseded = api.cliProbeCurrent(pending, 'a', t1, 0);
+  const userChanged = api.cliProbeCurrent(pending, 'a', t2, 1);
+  out.stale = {first, superseded, userChanged};
+  process.stdout.write(JSON.stringify(out));
+});
+"""
 FORBIDDEN_KEY_WORDS = {"token", "key", "secret", "credential", "credentials", "password", "email", "raw", "path"}
 CJK = re.compile(r"[㐀-鿿]")
 DRIVE_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
@@ -242,9 +274,70 @@ def main():
     check("appended CSS has a prefers-color-scheme:dark block", any(re.search(r"prefers-color-scheme\s*:\s*dark", a) for a in at_rules))
     check("appended CSS adds no hard-coded colours", not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.sub(r"/\*.*?\*/", "", appended, flags=re.S)))
 
-    # 6. Branch touches only the slice files.
-    names = {n.strip() for n in git("diff", "--name-only", f"{BASE}...HEAD").splitlines() if n.strip()}
-    check("branch diff lists only slice files", names == EXPECTED_FILES, sorted(names ^ EXPECTED_FILES))
+    # 6. Branch touches only allowed frontend files; stop fixture stays as slice 1 left it (F1 part 2).
+    names = {n.strip() for n in git("diff", "--name-only", f"{BASE}..HEAD").splitlines() if n.strip()}
+    stray = sorted(n for n in names if n not in EXPECTED_FILES and not n.startswith(FIXTURES + "/"))
+    check("branch diff stays inside allowed frontend files", not stray, stray)
+    check("branch diff includes F1 wiring files", {JS, HTML, STRINGS} <= names)
+    check("no backend .py touched", not any(n.startswith("tools/dt-client-poster-mvp/") and n.endswith(".py") for n in names))
+    check("stop_responses.json unchanged since slice 1", git("diff", "--name-only", SLICE1, "HEAD", "--", f"{FIXTURES}/stop_responses.json").strip() == "")
+
+    # 7. F1 part 1 wiring: static structure.
+    html = (ROOT / HTML).read_text(encoding="utf-8")
+    js = (ROOT / JS).read_text(encoding="utf-8")
+    tag_s, tag_w = html.find('src="/cli-subscription-strings.js"'), html.find('src="/workspace-design.js"')
+    check("index.html loads strings script before workspace-design.js", 0 <= tag_s < tag_w)
+    for needle in ("window.DTCliSubscriptionStrings", '"/api/model-workspace/cli-detect"', "refresh: true",
+                   '"/api/model-workspace/cli-test"', "cli_revision: picked.cli_revision, approved: true",
+                   "cliGeneration += 1", 'setAttribute("aria-live", "polite")', '"断开本次连接", "close"',
+                   "cliPurposeAccounts(v2Snapshot?.accounts, purpose)", "cliStoredReason(operation.error, cliStrings())",
+                   'account.provider !== cliProvider || key === "language"', "cliAutoDetect();", "未自动替换"):
+        check(f"workspace-design.js wires {needle}", needle in js)
+
+    # 8. F1 part 1 behaviour: evaluate the shipped gating block under node vm.
+    views = []
+    for method in CLI_METHODS:
+        for state in PROBE_STATES:
+            views.append([{"id": method, "provider": "cli-subscription", "method": method,
+                           "probe": {"installed": state != "not_installed", "version": "1.0.0", "state": state}}, None])
+    login = {"id": "codex", "provider": "cli-subscription", "method": "codex",
+             "probe": {"installed": True, "version": "1.0.0", "state": "login_unknown"}}
+    confirmed = {**login, "probe": {**login["probe"], "state": "session_confirmed"}}
+    pick = lambda execution, acct="codex": {"account_id": acct, "provider": "cli-subscription", "model_id": "m", "execution": execution, "cli_revision": "r"}
+    extra = [[login, pick("not_wired")], [login, pick("cli_login_unknown_forcible", "other")], [login, pick("cli_login_unknown_forcible")],
+             [confirmed, pick("cli_session_confirmed")], [{**login, "probe": None}, None]]
+    accounts = [{"id": "api", "provider": "openai"}, {"id": "cli", "provider": "cli-subscription"}]
+    stored_cases = ["cli_cli_language_only", "cli_timeout", "provider_timeout"]
+    node = shutil.which("node")
+    done = subprocess.run([node, "-e", NODE_GATING], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          input=json.dumps({"strings": str(ROOT / STRINGS), "js": str(ROOT / JS), "views": views + extra,
+                                            "accounts": accounts, "stored": stored_cases}))
+    if done.returncode != 0:
+        raise RuntimeError(f"node gating failed: {done.stderr.strip()[:300]}")
+    g = json.loads(done.stdout)
+    for (account, _), view in zip(views, g["views"]):
+        state = account["probe"]["state"]
+        tag = f"{account['method']}/{state}"
+        check(f"{tag}: renders probeStates text", view["state"] == state and view["statusText"] == s["probeStates"][state])
+        check(f"{tag}: no test control or submit without forcible selection", not view["showTest"] and not view["canSubmit"] and not view["uncertainty"])
+        check(f"{tag}: installation line shown", bool(view["installText"]))
+    generic, other, forcible, ready, detecting = g["views"][len(views):]
+    for label, view in (("generic login_unknown (not_wired)", generic), ("login_unknown, forcible on another account", other)):
+        check(f"{label}: neutral text, no cli-test, no submit, no uncertainty notice",
+              view["statusText"] == s["probeStates"]["login_unknown"] and not view["showTest"] and not view["canSubmit"] and view["uncertainty"] == "")
+    check("forcible login_unknown: cli-test + uncertainty notice + confirm-then-submit",
+          forcible["showTest"] and forcible["uncertainty"] == s["notices"]["login_unknown_uncertainty"] and forcible["canSubmit"] and forcible["confirmRequired"])
+    check("session_confirmed selection: submit without forcible confirm or test", ready["canSubmit"] and not ready["confirmRequired"] and not ready["showTest"])
+    check("no probe yet: detecting state", detecting["detecting"] and detecting["state"] is None)
+    check("language picker includes CLI accounts", g["purposes"]["language"] == ["api", "cli"])
+    check("image picker has no CLI option", g["purposes"]["image"] == ["api"])
+    check("video picker has no CLI option", g["purposes"]["video"] == ["api"])
+    check("listed/curated/manual sources have distinct labels", len(set(g["sources"])) == 3 and all(g["sources"]))
+    check("stored cli_cli_language_only -> outcomes.cli_language_only", g["stored"][0] == s["outcomes"]["cli_language_only"])
+    check("stored cli_timeout -> outcomes.timeout", g["stored"][1] == s["outcomes"]["timeout"])
+    check("non-CLI stored reason left to existing copy", g["stored"][2] is None)
+    check("stale probe guard: current accepted, superseded and user-changed rejected",
+          g["stale"] == {"first": True, "superseded": False, "userChanged": False})
 
 
 if __name__ == "__main__":

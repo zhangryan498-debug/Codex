@@ -1,5 +1,5 @@
 /* Fixed Chinese user-facing strings for local CLI subscriptions (baseline rev 2.1, §1 / C1–C3).
- * Plain browser script: no imports. Not loaded by any page yet; wiring is slice F1. */
+ * Plain browser script: no imports. Loaded by index.html before workspace-design.js (slice F1). */
 (function (root) {
   "use strict";
 
