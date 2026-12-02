@@ -4,9 +4,9 @@ A2 source: `59d33bf53ba3dd99e32e12b691f701eaf7992627:docs/acceptance/a2-partial-
 
 ## Evidence locations
 
-- **CN** refers to `C:/Users/Administrator/Documents/Codex/2026-11-07/minimax-code/work/dt-project/docs/provider-evidence/ad-buyer-skill-retest-2026-11-09/douyin/fixture.json`.
-- **ID** refers to the sibling `tiktok/fixture.json` in that retest directory. Its site, currency and time zone are ID, IDR and Asia/Jakarta.
-- **PERIOD** refers to the populated synthetic input in `tools/dt-client-poster-mvp/workflow_ads.py`, function `_example(site)`, lines 32–86 of main at `88b3b1d`. The PH version uses PHP, Asia/Manila and Product GMV Max. The creative custody example is in `tools/dt-client-poster-mvp/workflow_ad_creative_custody.py`, function `public_tools`.
+- **CN** refers to `C:/Users/Administrator/Documents/Codex/2026-11-07/minimax-code/work/dt-project/docs/provider-evidence/ad-buyer-skill-retest-2026-11-09/douyin/fixture.json`. This untracked file is outside the D&T repository. Its site, currency and time zone are CN, CNY and Asia/Shanghai. Its `data_type` declares pure simulation. SHA-256 `ab5247fe906f1a03eb355e1da12b0c31df21a22efa9ea3dda7562827fdc652f0`.
+- **ID** refers to the sibling `tiktok/fixture.json` in that retest directory. Its site, currency and time zone are ID, IDR and Asia/Jakarta. This untracked file is outside the D&T repository. Its `data_type` declares pure simulation. SHA-256 `101cde5668fd8ccd32aa1802a083d64e2c95e494802dbf2bdd7470d7941a6bc4`.
+- **PERIOD** refers to the populated synthetic input in `tools/dt-client-poster-mvp/workflow_ads.py`, function `_example(site)`, lines 32–85 of main at `88b3b1d`. The PH version uses PHP, Asia/Manila and Product GMV Max. The creative custody example is in `tools/dt-client-poster-mvp/workflow_ad_creative_custody.py`, function `public_tools`.
 
 ## Criterion mapping
 
