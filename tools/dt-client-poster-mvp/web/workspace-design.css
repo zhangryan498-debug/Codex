@@ -291,32 +291,67 @@ html[data-theme="dark"] {
     --color-requirements-border:#dce6df; --color-requirements-divider:#dfe6e0;
     --color-help-bg:#eef5f1; --color-help-fg:#294a42; --color-source-bg:#f7f7f3;
   }
-  h1,h2 { color:var(--navy); }
-  :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
+  /* Component overrides: scoped so html[data-theme="light"] pins Light under an OS Dark setting. */
+  :where(:root:not([data-theme="light"])) h1,
+  :where(:root:not([data-theme="light"])) h2 { color:var(--navy); }
+  :where(:root:not([data-theme="light"])) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
     background:var(--dark-inset);
   }
-  .preview-area { border-color:var(--line); }
-  :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
+  :where(:root:not([data-theme="light"])) .preview-area { border-color:var(--line); }
+  :where(:root:not([data-theme="light"])) :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
     background:var(--dark-highlight);
     color:var(--ink);
   }
-  .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
-  .ws-tile-icon { color:var(--brand); }
-  :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
-  .ws-steps li:not(:last-child)::after { background:var(--line); }
-  .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
-  :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
+  :where(:root:not([data-theme="light"])) .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
+  :where(:root:not([data-theme="light"])) .ws-tile-icon { color:var(--brand); }
+  :where(:root:not([data-theme="light"])) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
+  :where(:root:not([data-theme="light"])) .ws-steps li:not(:last-child)::after { background:var(--line); }
+  :where(:root:not([data-theme="light"])) .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
+  :where(:root:not([data-theme="light"])) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
     background:var(--dark-inset);
     border-color:var(--color-border-strong);
     color:var(--ink);
   }
-  .field :is(input,textarea)::placeholder { color:var(--subtle); }
-  .skip,.button,#cloud-consent-dialog { background:var(--surface); }
-  .neutral { border-color:var(--color-border-strong); }
-  .outline:hover:not(:disabled) { background:var(--dark-highlight); }
-  .primary,.primary:hover:not(:disabled) { background:var(--dark-action); color:var(--color-on-accent); }
-  .primary:hover:not(:disabled) { border-color:var(--brand); }
+  :where(:root:not([data-theme="light"])) .field :is(input,textarea)::placeholder { color:var(--subtle); }
+  :where(:root:not([data-theme="light"])) .skip,
+  :where(:root:not([data-theme="light"])) .button,
+  :where(:root:not([data-theme="light"])) #cloud-consent-dialog { background:var(--surface); }
+  :where(:root:not([data-theme="light"])) .neutral { border-color:var(--color-border-strong); }
+  :where(:root:not([data-theme="light"])) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
+  :where(:root:not([data-theme="light"])) .primary,
+  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { background:var(--dark-action); color:var(--color-on-accent); }
+  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { border-color:var(--brand); }
 }
+/* Test hook (AD-C1): the same Dark component overrides, forced by html[data-theme="dark"] whatever the OS. */
+:where(html[data-theme="dark"]) h1,
+:where(html[data-theme="dark"]) h2 { color:var(--navy); }
+:where(html[data-theme="dark"]) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
+  background:var(--dark-inset);
+}
+:where(html[data-theme="dark"]) .preview-area { border-color:var(--line); }
+:where(html[data-theme="dark"]) :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
+  background:var(--dark-highlight);
+  color:var(--ink);
+}
+:where(html[data-theme="dark"]) .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
+:where(html[data-theme="dark"]) .ws-tile-icon { color:var(--brand); }
+:where(html[data-theme="dark"]) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
+:where(html[data-theme="dark"]) .ws-steps li:not(:last-child)::after { background:var(--line); }
+:where(html[data-theme="dark"]) .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
+:where(html[data-theme="dark"]) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
+  background:var(--dark-inset);
+  border-color:var(--color-border-strong);
+  color:var(--ink);
+}
+:where(html[data-theme="dark"]) .field :is(input,textarea)::placeholder { color:var(--subtle); }
+:where(html[data-theme="dark"]) .skip,
+:where(html[data-theme="dark"]) .button,
+:where(html[data-theme="dark"]) #cloud-consent-dialog { background:var(--surface); }
+:where(html[data-theme="dark"]) .neutral { border-color:var(--color-border-strong); }
+:where(html[data-theme="dark"]) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
+:where(html[data-theme="dark"]) .primary,
+:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { background:var(--dark-action); color:var(--color-on-accent); }
+:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { border-color:var(--brand); }
 
 @media (prefers-reduced-motion:reduce) {
   :is(.button,.nav button,.text-button) { transition:none; }
