@@ -1,4 +1,5 @@
 import hashlib
+from importlib.util import find_spec
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,7 +9,12 @@ from fetch_asr_model import check_content_range, valid
 from transcribe_local_video import validate_input, validate_timestamps, normalize_language, supported_languages
 
 
+HAS_FASTER_WHISPER = find_spec("faster_whisper") is not None
+MISSING_FASTER_WHISPER = "Optional dependency faster_whisper is required for language codes"
+
+
 class LocalAsrChecks(unittest.TestCase):
+    @unittest.skipUnless(HAS_FASTER_WHISPER, MISSING_FASTER_WHISPER)
     def test_all_runtime_language_codes(self):
         for code in supported_languages():
             self.assertEqual(normalize_language(code), code)
@@ -40,9 +46,15 @@ class LocalAsrChecks(unittest.TestCase):
             with wave.open(str(path), 'wb') as audio:
                 audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
                 audio.writeframes(b'\0' * 3200)
-            record = {'id': 'case', 'language': 'id', 'audio': str(path)}
+            record = {'id': 'case', 'language': 'auto', 'audio': str(path)}
             self.assertEqual(validate_input(record)['duration_seconds'], 0.1)
-            for change in ({'expected_audio_sha256': '0' * 64}, {'id': '../escape'}, {'language': 'xx-unsupported'}):
+            with self.subTest(check="language"):
+                if not HAS_FASTER_WHISPER:
+                    self.skipTest(MISSING_FASTER_WHISPER)
+                self.assertEqual(validate_input({**record, 'language': 'id'})['duration_seconds'], 0.1)
+                with self.assertRaises(ValueError):
+                    validate_input({**record, 'language': 'xx-unsupported'})
+            for change in ({'expected_audio_sha256': '0' * 64}, {'id': '../escape'}):
                 with self.assertRaises(ValueError):
                     validate_input({**record, **change})
             with wave.open(str(path), 'wb') as audio:

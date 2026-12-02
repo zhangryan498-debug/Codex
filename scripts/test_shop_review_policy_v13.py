@@ -1,10 +1,31 @@
 """Generic synthetic policy tests; no blind material or model execution."""
 import copy,json,tempfile,unittest
+from contextlib import contextmanager
 from pathlib import Path
 import shop_review_policy_v13 as p
 import shop_product_contract as f
 from test_shop_product_contract import sample
 from run_codex_role import validate_report
+
+
+@contextmanager
+def archived_shop_review_policy(test):
+    try:
+        yield
+    except FileNotFoundError as exc:
+        if exc.filename != str(p.POLICY):
+            raise
+        test.skipTest(f"Archive input missing: {p.POLICY.relative_to(p.ROOT).as_posix()}")
+
+
+def require_shop_review_entry_docs(test, version):
+    paths = [p.POLICY, p.ROOT / "docs/shop-review-v13.md"]
+    if version == "1.4":
+        paths.append(p.ROOT / "docs/shop-review-v14.md")
+    missing = [path.relative_to(p.ROOT).as_posix() for path in paths if not path.exists()]
+    if missing:
+        test.skipTest("Archive inputs missing: " + ", ".join(missing))
+
 
 class Tests(unittest.TestCase):
  def setUp(self):
@@ -14,7 +35,12 @@ class Tests(unittest.TestCase):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);path=Path(self.temp.name)/'facts.json';path.write_text(json.dumps(sample()),encoding='utf8');self.bundle=f.make_bundle([path])
   self.report={'schema_version':'1.3','summary':'Synthetic comparison only','release_decision':'not_authorized','images':[{'image_id':'IMAGE-A','image_file':'synthetic.png','read_status':'read','observation':'Printed text','uncertainties':[]}],'issues':[],'previous_report_sha256':None,'rechecks':[],'target_results':[{'target_id':'T','status':'consistent','basis':'Against supplied information only'}],'target_gaps':[],'coverage_status':'complete'}
  def ctx(self):return p.prepare(self.goals,self.images,self.bundle)
- def validate(self):return p.validate(self.report,self.images,self.ctx(),validate_report)
+ def validate(self):
+  with archived_shop_review_policy(self):
+   return p.validate(self.report,self.images,self.ctx(),validate_report)
+ def prompt(self):
+  with archived_shop_review_policy(self):
+   return p.prompt(self.ctx())
  def issue(self):
   r={'issue_id':'I','image_id':'IMAGE-A','image_file':'synthetic.png','original_text':'Synthetic mismatch','basis':'Supplied fact comparison','severity':'P1','action':'Correct copy','repair_copy':'Corrected text','retest_status':'pending','resolution_status':'open','fact_verification_status':'contradicted','fact_basis':'Relative to supplied facts, not physical verification','fact_subject':self.target['subject'],'fact_scope':self.target['fact_scope'],'resolution_basis_type':'other','fact_evidence_type':'user_confirmed','unsupported_claim_present':False,'resolved_parts':[],'unresolved_parts':['copy mismatch'],'target_id':'T','repair_object':'copy_compliance','finding_type':'provided_conflict','claim_present':True,'severity_basis':'provided_conflict:material_information:claim_present','impact':'material_information'}
   self.report['issues']=[r];self.report['target_results'][0]['status']='issue';return r
@@ -82,10 +108,12 @@ class Tests(unittest.TestCase):
  def test_scope_swap(self):self.issue()['fact_scope']='image_content';self.assertTrue(self.validate())
  def test_severity_inflation(self):self.issue()['severity']='P0';self.assertTrue(self.validate())
  def test_severity_table(self):
-  for impact,expected in [('critical_transaction','P0'),('high_risk_claim','P0'),('material_information','P1'),('minor_presentation','P2')]:self.assertEqual(p.severity('provided_conflict',impact,True),expected)
-  self.assertEqual(p.severity('mandatory_evidence_missing','high_risk_claim',True),'P0')
-  self.assertEqual(p.severity('presentation_defect','minor_presentation',False),'P2')
-  with self.assertRaises(ValueError):p.severity('presentation_defect','high_risk_claim',True)
+  with archived_shop_review_policy(self):
+   for impact,expected in [('critical_transaction','P0'),('high_risk_claim','P0'),('material_information','P1'),('minor_presentation','P2')]:
+    self.assertEqual(p.severity('provided_conflict',impact,True),expected)
+   self.assertEqual(p.severity('mandatory_evidence_missing','high_risk_claim',True),'P0')
+   self.assertEqual(p.severity('presentation_defect','minor_presentation',False),'P2')
+   with self.assertRaises(ValueError):p.severity('presentation_defect','high_risk_claim',True)
  def test_raw_metadata_rejected(self):
   self.report['system_metadata']={}
   with self.assertRaises(ValueError):p.decorate(self.report,self.ctx())
@@ -171,9 +199,9 @@ class Tests(unittest.TestCase):
   previous={'sha256':'a'*64,'data':{'schema_version':'1.0','images':[{'image_id':'IMAGE-A'}],'issues':[{'issue_id':x,'image_id':'IMAGE-A'} for x in ('OLD','OLD2')]}}
   ctx=p.prepare(self.goals,self.images,self.bundle,previous);self.assertIn('Target must disclose new/open/partial issues',p.validate(self.report,self.images,ctx,validate_report))
  def test_prompt_distinguishes_truth_and_obligations(self):
-  text=p.prompt(self.ctx());self.assertIn('Status is an obligation summary, NOT fact truth',text);self.assertIn('even when its fact_verification_status is unverified',text)
+  text=self.prompt();self.assertIn('Status is an obligation summary, NOT fact truth',text);self.assertIn('even when its fact_verification_status is unverified',text)
  def test_prompt_exact_target_and_priority(self):
-  text=p.prompt(self.ctx());self.assertIn('never by image_id alone',text);self.assertIn('ONLY if no same-target new/open/partial issue takes priority',text)
+  text=self.prompt();self.assertIn('never by image_id alone',text);self.assertIn('ONLY if no same-target new/open/partial issue takes priority',text)
  def test_schema_target_aggregation_description(self):
   text=json.loads(p.SCHEMA.read_text(encoding='utf8'))['properties']['target_results']['description'];self.assertIn('not fact truth',text);self.assertIn('Do not merge different targets',text)
 

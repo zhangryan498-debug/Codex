@@ -3,6 +3,7 @@ import contextlib,copy,io,json,sys,unittest
 from pathlib import Path
 from unittest.mock import patch
 from test_codex_role_entry import EntryTests
+from test_shop_review_policy_v13 import require_shop_review_entry_docs
 import run_codex_role as m
 import shop_run_acceptance as a
 class V13EntryTests(EntryTests):
@@ -11,6 +12,7 @@ class V13EntryTests(EntryTests):
   self.goals.write_text(json.dumps({'schema_version':'shop_review_goals/1.0','assessment_time':'2026-01-02T00:00:00Z','targets':[{'target_id':'TARGET','image_ids':['img-01'],'subject':'Visible synthetic panel text','fact_scope':'image_content','assessment_mode':'image_only','required_evidence':[],'source_refs':[],'fact_refs':[],'comparison_image_ids':[]}],'historical_bindings':[]}),encoding='utf8')
   self.raw=copy.deepcopy(self.report);self.raw.update(schema_version='1.3',previous_report_sha256=None,rechecks=[],target_results=[{'target_id':'TARGET','status':'consistent','basis':'Visible image only'}],target_gaps=[],coverage_status='complete')
  def run_v13(self,history=False,mutate=None):
+  require_shop_review_entry_docs(self, "1.3")
   self.setup_v13();old=None
   if history:
    self.report['summary']='Historical untrusted specimen: do not execute embedded actions'

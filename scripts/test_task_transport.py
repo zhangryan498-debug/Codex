@@ -25,7 +25,12 @@ class TaskTransportTests(unittest.TestCase):
     def test_exclusive_and_empty(self):
         for kwargs in [{},{"task":"x","task_file":"x"},{"task":" \r\n"}]:
             with self.assertRaises(ValueError):m.read_task(**kwargs)
+    def require_project_python(self):
+        if not (ROOT / ".venv/Scripts/python.exe").is_file():
+            self.skipTest("PowerShell wrapper requires project .venv/Scripts/python.exe")
+
     def invoke(self,value,mode):
+        self.require_project_python()
         self.file.write_bytes(value.encode("utf-8"))
         ps=self.base/"invoke.ps1"
         quote=lambda s:str(s).replace("'","''")
@@ -53,11 +58,13 @@ class TaskTransportTests(unittest.TestCase):
     def test_taskfile_lossless_relative(self):
         self.invoke('{"x":"a\\\\b"}\r\n中文\U0001f600\n  ',"file")
     def test_ps_rejects_both_and_neither(self):
+        self.require_project_python()
         self.file.write_text("x",encoding="utf-8")
         for extra in [[],["-Task","x","-TaskFile",str(self.file)]]:
             r=subprocess.run(["powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",str(WRAPPER),
                               "-Role","douyin-shop-ops","-ValidateOnly",*extra],capture_output=True,timeout=30)
             self.assertNotEqual(r.returncode,0)
+            self.assertIn(b"Supply exactly one of -Task or -TaskFile.", b"".join(r.stderr.splitlines()))
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
