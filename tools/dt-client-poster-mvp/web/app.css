@@ -21,15 +21,16 @@
   --color-accent-solid: #075e51;
   --color-on-accent: #ffffff;
   --color-focus: #0b8170;
-  --color-backdrop: rgb(13 28 37 / 47%);
+  --overlay-backdrop: rgb(13 28 37 / 48%);
+  --color-backdrop: var(--overlay-backdrop);
   /* Status ramps: bg / border / fg */
   --status-info-bg: #ecf4f1; --status-info-border: #bbd3ca; --status-info-fg: #1d443b;
   --status-success-bg: #e4f0eb; --status-success-border: #a9cdbf; --status-success-fg: #075e51;
   --status-warning-bg: #fbf1dc; --status-warning-border: #e3c88a; --status-warning-fg: #6b4a05;
   --status-danger-bg: #fff2f4; --status-danger-border: #f0c9d1; --status-danger-fg: #982e2a;
   /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
-  --color-heading:#111827; --color-placeholder:#68768f;
-  --color-result-bg:#f8faff; --color-preview-border:#e3eaf3;
+  /* Proposal ink/inset tokens (C-2 R-3, proposal :80/:82/:85). */
+  --ink-strong:#111e29; --ink-placeholder:#63737a; --bg-inset:#f4f5f1;
   --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
   --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
   --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
@@ -54,7 +55,7 @@
   --brand-tint: var(--color-accent-tint);
   --danger: var(--status-danger-fg);
   --focus-ring: var(--color-focus);
-  --dialog-shade: var(--color-backdrop);
+  --dialog-shade: var(--overlay-backdrop);
   --dark-inset: var(--color-surface-inset);
   --dark-highlight: var(--color-surface-hover);
   --dark-action: var(--color-accent-solid);
@@ -168,7 +169,7 @@ main { min-width: 0; }
   justify-content: space-between;
 }
 .page-heading, .panel-heading { display: flex; gap: 12px; align-items: center; }
-h1, h2 { margin: 0; line-height: 1.32; color: var(--color-heading); }
+h1, h2 { margin: 0; line-height: 1.32; color: var(--ink-strong); }
 h1 { font-size: 30px; font-weight: 780; }
 h2 { font-size: 20px; font-weight: 760; }
 .mode {
@@ -210,7 +211,7 @@ h2 { font-size: 20px; font-weight: 760; }
 }
 .field :is(input, select) { min-height: 43px; }
 .field textarea { line-height: 1.55; resize: vertical; min-height: 85px; }
-.field input::placeholder, .field textarea::placeholder { color: var(--color-placeholder); opacity: 1; }
+.field input::placeholder, .field textarea::placeholder { color: var(--ink-placeholder); opacity: 1; }
 .field input[type="file"] { padding: 5px 8px; }
 .field input[type="file"]::file-selector-button {
   border: 1px solid var(--color-border-strong);
@@ -270,7 +271,7 @@ h2 { font-size: 20px; font-weight: 760; }
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--color-result-bg);
+  background: var(--bg-inset);
 }
 .workflow-result summary { cursor: pointer; color: var(--brand-dark); font-weight: 650; }
 .workflow-result pre {
@@ -285,7 +286,7 @@ h2 { font-size: 20px; font-weight: 760; }
 .workflow-result .transcript-preview {
   font: inherit;
   line-height: 1.55;
-  background: var(--color-result-bg);
+  background: var(--bg-inset);
   border: 1px solid var(--line);
   border-radius: 6px;
   margin: 0 0 14px;
@@ -296,8 +297,8 @@ h2 { font-size: 20px; font-weight: 760; }
   display: grid;
   place-items: center;
   min-height: 490px;
-  background: var(--color-result-bg);
-  border: 1px solid var(--color-preview-border);
+  background: var(--bg-inset);
+  border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 12px;
 }

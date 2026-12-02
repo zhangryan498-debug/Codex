@@ -40,7 +40,7 @@
 .ws-task-row { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0,1fr) 108px max-content; align-items:center; gap:14px; padding:12px 0; }
 .ws-task-row small { display:block; margin-top:3px; }
 .ws-chip { width:fit-content; border-radius:6px; padding:4px 8px; color:var(--color-chip-fg); background:var(--color-chip-bg); font-size:.86rem; }
-.ws-shortcuts button { min-height:75px; text-align:left; display:flex; align-items:center; gap:13px; }
+.ws-shortcuts button { min-height:75px; text-align:left; display:flex; align-items:center; gap:13px; border-color:var(--color-border-strong); }
 .ws-shortcuts button:hover { border-color:var(--brand); }
 .ws-shortcuts strong,.ws-shortcuts small { display:block; }
 .ws-shortcuts small { margin-top:4px; color:var(--subtle); }
@@ -133,7 +133,7 @@
 #mc-v2-content .ws-assignments select { min-width:0; width:100%; }
 #mc-v2-content .ws-account .ws-help { margin-top:10px; overflow-wrap:anywhere; }
 #mc-v2-content .ws-account .muted { overflow-wrap:anywhere; }
-#mc-v2-content .ws-manual select { max-width:100%; min-height:36px; padding:6px 9px; }
+#mc-v2-content .ws-manual select { max-width:100%; min-height:36px; padding:6px 9px; border:1px solid var(--color-border-strong); border-radius:6px; }
 #mc-v2-content .ws-model-list td:first-child { overflow-wrap:anywhere; }
 #mc-v2-content .ws-assignments small,#workspace-language-need,#workspace-image-summary { overflow-wrap:anywhere; }
 [data-v2-dispatch-wrap]:has(button[hidden]) { display:none; }
@@ -237,8 +237,9 @@ html[data-theme="light"] {
   --status-warning-bg:#fbf1dc; --status-warning-border:#e3c88a; --status-warning-fg:#6b4a05;
   --status-danger-bg:#fff2f4; --status-danger-border:#f0c9d1; --status-danger-fg:#982e2a;
   /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
-  --color-heading:#111827; --color-placeholder:#68768f;
-  --color-result-bg:#f8faff; --color-preview-border:#e3eaf3;
+  /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+  --ink-strong:#111e29; --ink-placeholder:#63737a; --bg-inset:#f4f5f1;
+  --overlay-backdrop:rgb(13 28 37 / 48%);
   --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
   --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
   --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
@@ -258,8 +259,9 @@ html[data-theme="dark"] {
   --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
   --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
   /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
-  --color-heading:#111827; --color-placeholder:#68768f;
-  --color-result-bg:#f8faff; --color-preview-border:#e3eaf3;
+  /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+  --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
+  --overlay-backdrop:rgb(5 12 10 / 64%);
   --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
   --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
   --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
@@ -282,8 +284,9 @@ html[data-theme="dark"] {
     --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
     --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
     /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
-    --color-heading:#111827; --color-placeholder:#68768f;
-    --color-result-bg:#f8faff; --color-preview-border:#e3eaf3;
+    /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+    --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
+    --overlay-backdrop:rgb(5 12 10 / 64%);
     --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
     --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
     --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
@@ -293,7 +296,7 @@ html[data-theme="dark"] {
   }
   /* Component overrides: scoped so html[data-theme="light"] pins Light under an OS Dark setting. */
   :where(:root:not([data-theme="light"])) h1,
-  :where(:root:not([data-theme="light"])) h2 { color:var(--navy); }
+  :where(:root:not([data-theme="light"])) h2 { color:var(--ink-strong); }
   :where(:root:not([data-theme="light"])) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
     background:var(--dark-inset);
   }
@@ -312,7 +315,7 @@ html[data-theme="dark"] {
     border-color:var(--color-border-strong);
     color:var(--ink);
   }
-  :where(:root:not([data-theme="light"])) .field :is(input,textarea)::placeholder { color:var(--subtle); }
+  :where(:root:not([data-theme="light"])) .field :is(input,textarea)::placeholder { color:var(--ink-placeholder); }
   :where(:root:not([data-theme="light"])) .skip,
   :where(:root:not([data-theme="light"])) .button,
   :where(:root:not([data-theme="light"])) #cloud-consent-dialog { background:var(--surface); }
@@ -324,7 +327,7 @@ html[data-theme="dark"] {
 }
 /* Test hook (AD-C1): the same Dark component overrides, forced by html[data-theme="dark"] whatever the OS. */
 :where(html[data-theme="dark"]) h1,
-:where(html[data-theme="dark"]) h2 { color:var(--navy); }
+:where(html[data-theme="dark"]) h2 { color:var(--ink-strong); }
 :where(html[data-theme="dark"]) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
   background:var(--dark-inset);
 }
@@ -343,7 +346,7 @@ html[data-theme="dark"] {
   border-color:var(--color-border-strong);
   color:var(--ink);
 }
-:where(html[data-theme="dark"]) .field :is(input,textarea)::placeholder { color:var(--subtle); }
+:where(html[data-theme="dark"]) .field :is(input,textarea)::placeholder { color:var(--ink-placeholder); }
 :where(html[data-theme="dark"]) .skip,
 :where(html[data-theme="dark"]) .button,
 :where(html[data-theme="dark"]) #cloud-consent-dialog { background:var(--surface); }
