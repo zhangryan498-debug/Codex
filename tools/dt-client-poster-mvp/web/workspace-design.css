@@ -227,16 +227,22 @@ dialog h2 { margin-block:0 .5em; }
    so it pins token values either way. Keep both blocks in sync with app.css :root and the Dark block below. */
 html[data-theme="light"] {
   color-scheme:light;
-  --color-text:#152432; --color-text-strong:#122333; --color-text-muted:#4c5b62; --color-border:#dedfd8;
-  --color-border-strong:#768680; --color-surface:#ffffff; --color-surface-sunken:#f3f2ee; --color-surface-page:#f7f6f2;
-  --color-surface-inset:#fafbf9; --color-surface-hover:#e8ebe4;
-  --color-accent:#087866; --color-accent-strong:#075e51; --color-accent-tint:#e4f0eb; --color-accent-solid:#075e51;
-  --color-on-accent:#ffffff; --color-focus:#0b8170;
+  --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+  --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+  --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+  --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+  --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
   --status-info-bg:#ecf4f1; --status-info-border:#bbd3ca; --status-info-fg:#1d443b;
   --status-success-bg:#e4f0eb; --status-success-border:#a9cdbf; --status-success-fg:#075e51;
   --status-warning-bg:#fbf1dc; --status-warning-border:#e3c88a; --status-warning-fg:#6b4a05;
   --status-danger-bg:#fff2f4; --status-danger-border:#f0c9d1; --status-danger-fg:#982e2a;
   /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+  /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Light. */
+  --bg-shell:#f7f6f2; --bg-rail:#f1f0eb; --bg-surface:#ffffff; --bg-highlight:#e8f1ec;
+  --ink-primary:#172634; --ink-muted:#4a5a61; --border-subtle:#dcddd6; --border-control:#768680;
+  --brand-primary:#087866; --brand-hover:#065e50; --brand-text:#065e50; --brand-tint:#dcece5;
+  --focus-ring:#0b8170;
+  /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
   /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
   --ink-strong:#111e29; --ink-placeholder:#63737a; --bg-inset:#f4f5f1;
   --overlay-backdrop:rgb(13 28 37 / 48%);
@@ -249,16 +255,22 @@ html[data-theme="light"] {
 }
 html[data-theme="dark"] {
   color-scheme:dark;
-  --color-text:#edf3ef; --color-text-strong:#e5eeea; --color-text-muted:#b6c4bd; --color-border:#46584f;
-  --color-border-strong:#608e80; --color-surface:#202a26; --color-surface-sunken:#1a2421; --color-surface-page:#151d1a;
-  --color-surface-inset:#182320; --color-surface-hover:#283d35;
-  --color-accent:#78d5bc; --color-accent-strong:#a4e7d4; --color-accent-tint:#28483e; --color-accent-solid:#087866;
-  --color-on-accent:#ffffff; --color-focus:#88dac5;
+  --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+  --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+  --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+  --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+  --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
   --status-info-bg:#1e3530; --status-info-border:#496e65; --status-info-fg:#d6efe8;
   --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
   --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
   --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
   /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+  /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Dark. */
+  --bg-shell:#141c19; --bg-rail:#192320; --bg-surface:#1f2a26; --bg-highlight:#263b33;
+  --ink-primary:#e5eee9; --ink-muted:#b3c3bc; --border-subtle:#3b4d45; --border-control:#627970;
+  --brand-primary:#0b8470; --brand-hover:#097563; --brand-text:#9be4cf; --brand-tint:#244239;
+  --focus-ring:#88dac5;
+  /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
   /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
   --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
   --overlay-backdrop:rgb(5 12 10 / 64%);
@@ -274,16 +286,22 @@ html[data-theme="dark"] {
   /* Dark block: same semantic tokens as app.css :root; legacy aliases follow automatically. */
   :root {
     color-scheme:dark;
-    --color-text:#edf3ef; --color-text-strong:#e5eeea; --color-text-muted:#b6c4bd; --color-border:#46584f;
-    --color-border-strong:#608e80; --color-surface:#202a26; --color-surface-sunken:#1a2421; --color-surface-page:#151d1a;
-    --color-surface-inset:#182320; --color-surface-hover:#283d35;
-    --color-accent:#78d5bc; --color-accent-strong:#a4e7d4; --color-accent-tint:#28483e; --color-accent-solid:#087866;
-    --color-on-accent:#ffffff; --color-focus:#88dac5;
+    --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+    --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+    --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+    --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+    --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
     --status-info-bg:#1e3530; --status-info-border:#496e65; --status-info-fg:#d6efe8;
     --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
     --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
     --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
     /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+    /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Dark. */
+    --bg-shell:#141c19; --bg-rail:#192320; --bg-surface:#1f2a26; --bg-highlight:#263b33;
+    --ink-primary:#e5eee9; --ink-muted:#b3c3bc; --border-subtle:#3b4d45; --border-control:#627970;
+    --brand-primary:#0b8470; --brand-hover:#097563; --brand-text:#9be4cf; --brand-tint:#244239;
+    --focus-ring:#88dac5;
+    /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
     /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
     --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
     --overlay-backdrop:rgb(5 12 10 / 64%);
@@ -309,7 +327,7 @@ html[data-theme="dark"] {
   :where(:root:not([data-theme="light"])) .ws-tile-icon { color:var(--brand); }
   :where(:root:not([data-theme="light"])) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
   :where(:root:not([data-theme="light"])) .ws-steps li:not(:last-child)::after { background:var(--line); }
-  :where(:root:not([data-theme="light"])) .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
+  :where(:root:not([data-theme="light"])) .ws-steps li[aria-current] span { background:var(--brand-text); border-color:var(--brand-text); color:var(--bg-inset); }
   :where(:root:not([data-theme="light"])) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
     background:var(--dark-inset);
     border-color:var(--color-border-strong);
@@ -321,8 +339,8 @@ html[data-theme="dark"] {
   :where(:root:not([data-theme="light"])) #cloud-consent-dialog { background:var(--surface); }
   :where(:root:not([data-theme="light"])) .neutral { border-color:var(--color-border-strong); }
   :where(:root:not([data-theme="light"])) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
-  :where(:root:not([data-theme="light"])) .primary,
-  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { background:var(--dark-action); color:var(--color-on-accent); }
+  :where(:root:not([data-theme="light"])) .primary { background:var(--brand-primary); color:var(--color-on-accent); }
+  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { background:var(--brand-hover); color:var(--color-on-accent); }
   :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { border-color:var(--brand); }
 }
 /* Test hook (AD-C1): the same Dark component overrides, forced by html[data-theme="dark"] whatever the OS. */
@@ -340,7 +358,7 @@ html[data-theme="dark"] {
 :where(html[data-theme="dark"]) .ws-tile-icon { color:var(--brand); }
 :where(html[data-theme="dark"]) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
 :where(html[data-theme="dark"]) .ws-steps li:not(:last-child)::after { background:var(--line); }
-:where(html[data-theme="dark"]) .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
+:where(html[data-theme="dark"]) .ws-steps li[aria-current] span { background:var(--brand-text); border-color:var(--brand-text); color:var(--bg-inset); }
 :where(html[data-theme="dark"]) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
   background:var(--dark-inset);
   border-color:var(--color-border-strong);
@@ -352,8 +370,8 @@ html[data-theme="dark"] {
 :where(html[data-theme="dark"]) #cloud-consent-dialog { background:var(--surface); }
 :where(html[data-theme="dark"]) .neutral { border-color:var(--color-border-strong); }
 :where(html[data-theme="dark"]) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
-:where(html[data-theme="dark"]) .primary,
-:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { background:var(--dark-action); color:var(--color-on-accent); }
+:where(html[data-theme="dark"]) .primary { background:var(--brand-primary); color:var(--color-on-accent); }
+:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { background:var(--brand-hover); color:var(--color-on-accent); }
 :where(html[data-theme="dark"]) .primary:hover:not(:disabled) { border-color:var(--brand); }
 
 @media (prefers-reduced-motion:reduce) {

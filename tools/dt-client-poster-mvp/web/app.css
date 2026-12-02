@@ -3,24 +3,30 @@
    @media (prefers-color-scheme:dark), mirrored there by html[data-theme] (test hook, no UI). */
 :root {
   color-scheme: light;
+  /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Light. */
+  --bg-shell:#f7f6f2; --bg-rail:#f1f0eb; --bg-surface:#ffffff; --bg-highlight:#e8f1ec;
+  --ink-primary:#172634; --ink-muted:#4a5a61; --border-subtle:#dcddd6; --border-control:#768680;
+  --brand-primary:#087866; --brand-hover:#065e50; --brand-text:#065e50; --brand-tint:#dcece5;
+  --focus-ring:#0b8170;
+  /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
   /* Surfaces and text */
-  --color-text: #152432;
-  --color-text-strong: #122333;
-  --color-text-muted: #4c5b62;
-  --color-border: #dedfd8;
-  --color-border-strong: #768680;
-  --color-surface: #ffffff;
-  --color-surface-sunken: #f3f2ee;
-  --color-surface-page: #f7f6f2;
-  --color-surface-inset: #fafbf9;
-  --color-surface-hover: #e8ebe4;
+  --color-text: var(--ink-primary);
+  --color-text-strong: var(--ink-strong);
+  --color-text-muted: var(--ink-muted);
+  --color-border: var(--border-subtle);
+  --color-border-strong: var(--border-control);
+  --color-surface: var(--bg-surface);
+  --color-surface-sunken: var(--bg-rail);
+  --color-surface-page: var(--bg-shell);
+  --color-surface-inset: var(--bg-inset);
+  --color-surface-hover: var(--bg-highlight);
   /* Accent */
-  --color-accent: #087866;
-  --color-accent-strong: #075e51;
-  --color-accent-tint: #e4f0eb;
-  --color-accent-solid: #075e51;
+  --color-accent: var(--brand-primary);
+  --color-accent-strong: var(--brand-text);
+  --color-accent-tint: var(--brand-tint);
+  --color-accent-solid: var(--brand-primary);
   --color-on-accent: #ffffff;
-  --color-focus: #0b8170;
+  --color-focus: var(--focus-ring);
   --overlay-backdrop: rgb(13 28 37 / 48%);
   --color-backdrop: var(--overlay-backdrop);
   /* Status ramps: bg / border / fg */
@@ -42,23 +48,23 @@
   --motion-feedback: 125ms;
   --motion-enter: 145ms;
   --motion-out: cubic-bezier(.2,.75,.25,1);
-  /* Legacy names (FA-1): aliases of the semantic tokens; existing var() uses stay unchanged. */
-  --ink: var(--color-text);
-  --navy: var(--color-text-strong);
-  --subtle: var(--color-text-muted);
-  --line: var(--color-border);
-  --rail: var(--color-surface-sunken);
-  --surface: var(--color-surface);
-  --shell: var(--color-surface-page);
-  --brand: var(--color-accent);
-  --brand-dark: var(--color-accent-strong);
-  --brand-tint: var(--color-accent-tint);
+  /* Legacy names (FA-1): aliases of the canonical tokens per proposal :71-:72; existing var() uses stay unchanged.
+     --brand-tint and --focus-ring are canonical tokens themselves (defined above). --danger keeps
+     --status-danger-fg: the proposal's --status-danger-ink is not defined in this sheet. */
+  --shell: var(--bg-shell);
+  --rail: var(--bg-rail);
+  --surface: var(--bg-surface);
+  --ink: var(--ink-primary);
+  --navy: var(--ink-strong);
+  --subtle: var(--ink-muted);
+  --line: var(--border-subtle);
+  --brand: var(--brand-primary);
+  --brand-dark: var(--brand-text);
   --danger: var(--status-danger-fg);
-  --focus-ring: var(--color-focus);
   --dialog-shade: var(--overlay-backdrop);
   --dark-inset: var(--bg-inset);
-  --dark-highlight: var(--color-surface-hover);
-  --dark-action: var(--color-accent-solid);
+  --dark-highlight: var(--bg-highlight);
+  --dark-action: var(--brand-primary);
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
   font-size: 15px;
   color: var(--ink);
@@ -238,8 +244,8 @@ h2 { font-size: 20px; font-weight: 760; }
   line-height: 1.3;
   text-align: center;
 }
-.primary { background: var(--brand-dark); color: var(--color-on-accent); }
-.primary:hover:not(:disabled) { background: var(--brand); }
+.primary { background: var(--brand-primary); color: var(--color-on-accent); }
+.primary:hover:not(:disabled) { background: var(--brand-hover); }
 .outline { border-color: var(--color-border-strong); color: var(--brand-dark); }
 .outline:hover:not(:disabled) { background: var(--color-help-bg); }
 .neutral { border-color: var(--color-border-strong); }
