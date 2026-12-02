@@ -439,6 +439,8 @@ async function openOffer(purpose = "image") {
   await waitFor(`${DIALOG}.open`, 8000);
   const r = await nextResp("/media-offer", n0);
   return {r, b: await respBody(r), title: await txt("workspace-task-provider-confirm-title"),
+    account: await txt("workspace-task-provider-confirm-account"),
+    model: await txt("workspace-task-provider-confirm-model"),
     details: await txt("workspace-task-provider-confirm-details"),
     charges: await txt("workspace-task-provider-confirm-charges")};
 }
@@ -509,11 +511,23 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     await waitFor(`${DIALOG}.open`, 8000);
     const kr = await nextResp("/media-offer", k0);
     rec("K2 Enter opens the confirm dialog after a real media-offer 200", kr.status === 200, kr.status);
+    const ROWS = `({account: window.__mc.text("workspace-task-provider-confirm-account"),
+      model: window.__mc.text("workspace-task-provider-confirm-model"),
+      details: window.__mc.text("workspace-task-provider-confirm-details"),
+      charges: window.__mc.text("workspace-task-provider-confirm-charges")})`;
+    const freshImg = await evaluate(ROWS);
+    const kreq = await reqBody(kr);
     await keyPress("Escape");
     await waitFor(`!${DIALOG}.open`, 5000);
     const f2 = await evaluate("document.activeElement.id");
     rec("K3 Escape closes the dialog and focus returns to the launch button", f2 === "workspace-task-start-image", f2);
     rec("K4 Escape submitted nothing", count("/media-confirm") === 0, count("/media-confirm"));
+    // R3-1 (Role 1 Round 2): a fresh Flow Image offer fills all four C-4 fact rows from its own assignment.
+    rec("R3-1 fresh Flow Image offer: account/model/details/charges all its own (label 协议替身, nano2, task version, terms, no charge); 0 confirms",
+      /\S（协议替身）$/.test(freshImg.account || "") && (freshImg.model || "").startsWith("nano2 · ")
+      && freshImg.model.endsWith("任务版本 " + kreq.task_version) && (freshImg.details || "").startsWith("仅使用你填写的生成描述。")
+      && /确认有效至 \d\d:\d\d:\d\d/.test(freshImg.details) && (freshImg.charges || "").includes("协议替身")
+      && freshImg.charges.includes("不产生费用") && count("/media-confirm") === 0, {rows: freshImg, task_version: kreq.task_version});
     // K5 (Role 1 R2 #2): Enter on the launch button while Flow is busy -> real media-offer 409; focus stays on the button.
     await ctl("/__ctl/flow", {busy: true});
     await evaluate(`document.getElementById("workspace-task-start-image").focus(), true`);
@@ -624,11 +638,21 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     await keyPress("Tab");
     const vf1 = await evaluate("document.activeElement.id");
     rec("VK1 Tab from the Video prompt reaches the Video launch button", vf1 === "workspace-task-start-video", vf1);
+    // R3-2 setup: open and dismiss the shared dialog carrying a different provider's account and model
+    // (the A8 image poll dialog already left nano2 there); nothing of it may survive into the Video offer.
+    await evaluate(`(() => { const d = ${DIALOG};
+      document.getElementById("workspace-task-provider-confirm-account").textContent = "STALE-OTHER-ACCOUNT（API 密钥）";
+      document.getElementById("workspace-task-provider-confirm-model").textContent = "stale-other-model · 图片 · 任务版本 0";
+      d.returnValue = ""; d.showModal(); return true; })()`);
+    await keyPress("Escape");
+    await waitFor(`!${DIALOG}.open`, 5000);
     const vk0 = count("/media-offer"), vkc = count("/media-confirm");
+    await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
     await keyPress("Enter");
     await waitFor(`${DIALOG}.open`, 8000);
     const vkr = await nextResp("/media-offer", vk0);
     const vreq = await reqBody(vkr);
+    const vRows = await evaluate(ROWS);
     rec("VK2 Enter opens the Video confirm after media-offer 200 with the exact 056c3db1 payload",
       vkr.status === 200 && vreq.purpose === "video" && vreq.model_id === "veo_lite" && vreq.mode === "t2v" && vreq.aspect === "9:16"
       && vreq.count === 1 && vreq.duration === 8 && Boolean(vreq.project_id) && vreq.task_version != null && vreq.revision != null
@@ -638,6 +662,13 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     const vf2 = await evaluate("document.activeElement.id");
     rec("VK3 Escape closes the Video dialog, focus back on the Video launch button, 0 confirms",
       vf2 === "workspace-task-start-video" && count("/media-confirm") === vkc, vf2);
+    const vJoined = [vRows.account, vRows.model, vRows.details, vRows.charges].join("\n");
+    rec("R3-2 Flow Video offer after dismissing another provider's dialog: all 4 rows its own (veo_lite, task version, terms, no charge), zero stale leakage; 0 confirms",
+      /\S（协议替身）$/.test(vRows.account || "") && vRows.account === freshImg.account && (vRows.model || "").startsWith("veo_lite · ")
+      && vRows.model.endsWith("任务版本 " + vreq.task_version) && (vRows.details || "").startsWith("仅使用你填写的生成描述。")
+      && /确认有效至 \d\d:\d\d:\d\d/.test(vRows.details) && (vRows.charges || "").includes("协议替身") && vRows.charges.includes("不产生费用")
+      && !/STALE-OTHER-ACCOUNT|stale-other-model|nano2|API 密钥/.test(vJoined) && count("/media-confirm") === vkc,
+      {rows: vRows, task_version: vreq.task_version});
     await ctl("/__ctl/flow", {busy: true});
     await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
     const vk4 = count("/media-offer");

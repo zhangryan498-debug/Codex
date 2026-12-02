@@ -2,6 +2,7 @@
    renders; OKLCH appears only in docs (FA-6). Dark block: workspace-design.css
    @media (prefers-color-scheme:dark), mirrored there by html[data-theme] (test hook, no UI). */
 :root {
+  --button-danger-border: #b55d59;
   color-scheme: light;
   /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Light. */
   --bg-shell:#f7f6f2; --bg-rail:#f1f0eb; --bg-surface:#ffffff; --bg-highlight:#e8f1ec;
@@ -336,15 +337,7 @@ h2 { font-size: 20px; font-weight: 760; }
 .settings h2 { margin-bottom: 22px; }
 .checkbox { display: inline-flex; gap: 8px; align-items: center; margin-bottom: 16px; }
 .checkbox input { width: 18px; height: 18px; accent-color: var(--brand); }
-#cloud-consent-dialog {
-  width: min(520px, calc(100% - 32px));
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: clamp(16px, 4vw, 28px);
-  color: inherit;
-  background: white;
-  overflow-wrap: anywhere;
-}
+/* Dialog frame, footer and fact sheet are unified in workspace-design.css (C-4, FL-C2). */
 .consent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .table-wrap { overflow-x: auto; margin-top: 13px; }
 table { border-collapse: collapse; width: 100%; }
@@ -364,5 +357,3 @@ td:first-child { overflow-wrap: anywhere; }
 #poster-task-detail-form { margin-top: 10px; }
 
 .model-access-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
-#model-access-dialog { width: min(30rem, calc(100% - 2rem)); padding: 1.4rem; border: 1px solid var(--line); border-radius: .8rem; color: var(--ink); }
-#model-access-dialog h2 { margin-top: 0; }

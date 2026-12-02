@@ -129,7 +129,7 @@
 [data-v2-dispatch-wrap] { margin-top:10px; }
 [data-v2-dispatch-result]:empty { display:none; }
 
-#workspace-task-provider-confirm { width:min(34rem,calc(100% - 2rem)); padding:1.4rem; border:1px solid var(--line); border-radius:.8rem; color:var(--ink); }
+/* #workspace-task-provider-confirm frame now comes from the shared dialog rule (C-4, FL-C2). */
 #workspace-task-provider-confirm h2 { margin-top:0; }
 #workspace-task-operation-cards > section { border-block-start:1px solid var(--line); padding-block:13px; margin:0; }
 #workspace-task-operation-cards :is(h4,p,ul) { margin-block:0; overflow-wrap:anywhere; }
@@ -170,15 +170,15 @@ html { scrollbar-gutter:stable; }
 }
 
 dialog {
-  width:min(34rem,calc(100% - 2rem));
-  max-height:calc(100dvh - 2rem);
+  width:min(520px,calc(100vw - 32px)); max-width:calc(100vw - 32px);
+  max-height:calc(100dvh - 32px);
   overflow:auto;
   overscroll-behavior:contain;
   color:var(--ink);
   background:var(--surface);
-  border:1px solid var(--line);
-  border-radius:.8rem;
-  padding:clamp(1rem,4vw,1.4rem);
+  border:1px solid var(--border-subtle);
+  border-radius:12px;
+  padding:24px;
   overflow-wrap:anywhere;
 }
 dialog[open] { animation:workspace-dialog-in var(--motion-enter) var(--motion-out); }
@@ -188,6 +188,15 @@ dialog:is(#workspace-task-ordinary-chain-confirm,#workspace-task-provider-confir
 dialog form.field { margin-bottom:0; }
 dialog p { margin-block:0 .6em; }
 dialog h2 { margin-block:0 .5em; }
+/* C4-1 dialogs begin (FL-C2 unified footer, FA-9 pre-flight fact sheet) */
+.dialog-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin-top:20px; }
+.dialog-actions .button { min-height:44px; }
+.dialog-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 16px; margin:0 0 4px; padding:12px 16px; background:var(--bg-inset); border:1px solid var(--border-subtle); border-radius:8px; }
+.dialog-facts dt { color:var(--ink-muted); font-size:14px; line-height:1.5; }
+.dialog-facts dd { margin:0; min-width:0; line-height:1.5; overflow-wrap:anywhere; }
+.dialog-facts dd:empty::before { content:"—"; color:var(--ink-muted); }
+.dialog-provider { margin-block:0 .6em; }
+/* C4-1 dialogs end */
 
 :is(main,.ws-start,.ws-start > div,.ws-task-row > div,.ws-assignments .field, .ws-model-fields .field) { min-width:0; }
 :is(.page-heading,.panel-heading,.ws-task-row > div,.ws-account,.ws-requirements dt,.ws-requirements dd,.task-summary,.workflow-actions,.result-actions) {
@@ -200,6 +209,7 @@ dialog h2 { margin-block:0 .5em; }
 /* Test-only theme hook (AD-C1): no UI toggle sets this. html[data-theme] (0,1,1) outranks :root,
    so it pins token values either way. Keep both blocks in sync with app.css :root and the Dark block below. */
 html[data-theme="light"] {
+  --button-danger-border: #b55d59;
   color-scheme:light;
   --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
   --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
@@ -228,6 +238,7 @@ html[data-theme="light"] {
   --color-help-bg:#eef5f1; --color-help-fg:#294a42; --color-source-bg:#f7f7f3;
 }
 html[data-theme="dark"] {
+  --button-danger-border: #b66e6a;
   color-scheme:dark;
   --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
   --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
@@ -259,6 +270,7 @@ html[data-theme="dark"] {
 @media (prefers-color-scheme:dark) {
   /* Dark block: same semantic tokens as app.css :root; legacy aliases follow automatically. */
   :root {
+  --button-danger-border: #b66e6a;
     color-scheme:dark;
     --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
     --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
@@ -527,3 +539,33 @@ label:has(input[type="checkbox"], input[type="radio"]) {
   .ws-steps li::after { display:none; }
   .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
 }
+
+/* C4-2 danger begin */
+/* Variant only: no box model here, so every future .button.danger keeps 0 margin (R-1). */
+.button.danger {
+  background: transparent;
+  border: 1px solid var(--button-danger-border);
+  color: var(--status-danger-fg);
+  min-height: 44px;
+}
+
+.button.danger:hover:not(:disabled) {
+  background: var(--status-danger-bg);
+}
+
+.button.danger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Context separation (R-1): the container carries the >=12px gap, only where it holds a danger button. */
+.form-bottom:has(> .button.danger),
+.model-access-actions:has(> .button.danger),
+.ws-actions:has(> .button.danger) {
+  gap: 12px;
+}
+/* .form-bottom .button is 47px tall (app.css:258); the danger sibling matches it so stacked edges line up. */
+.form-bottom > .button.danger {
+  min-height: 47px;
+}
+/* C4-2 danger end */

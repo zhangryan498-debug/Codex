@@ -206,6 +206,19 @@ function setSettings(settings) {
   updateModeBadge();
 }
 
+function showDialog(dialog) {
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement : null;
+  dialog.showModal();
+  dialog.addEventListener("close", () => {
+    const active = document.activeElement;
+    if (opener?.isConnected && !dialog.contains(opener) &&
+        (!active || active === document.body || dialog.contains(active))) {
+      opener.focus({preventScroll: true});
+    }
+  }, {once: true});
+}
+
 function confirmCloudAction(settings, action) {
   if (typeof settings.revision !== "string" || !settings.revision) {
     throw new ServiceError("missing_settings_revision", "无法核对已保存的云端配置，请刷新工作台后再试。", 0);
@@ -215,13 +228,19 @@ function confirmCloudAction(settings, action) {
   const posterCopy = action === "poster-copy";
   const fixture = posterCopy && settings.posterCopyScope === "customer_cloud_http_mock";
   el("cloud-consent-title").textContent = testing ? "确认测试云端连接" : "确认使用云端模型生成海报";
-  el("cloud-consent-cost").textContent = fixture
-    ? "此隔离实例只向本机模拟接口发送请求，无实际云端调用或费用。"
-    : "本次会发出一次请求，模型服务商可能依账户套餐收费。";
+  el("cloud-consent-account").textContent = (fixture ? "本机模拟接口 " : "云端接口 ") + settings.base_url;
+  el("cloud-consent-target").textContent = settings.model + " · " +
+    (testing ? "云端连接测试" : fixture ? "海报文案模拟测试" : "生成海报文案");
   el("cloud-consent-detail").textContent = testing
-    ? "本次仅发送一条固定的简短验证提示。商品信息、图片和文件留在本机。"
-    : "本次发送商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。原图、项目文件及海报留在本机。";
-  el("cloud-consent-target").textContent = "发送至 " + settings.base_url + "，模型 " + settings.model + "。";
+    ? "仅发送 1 条固定的简短验证提示。"
+    : fixture
+      ? "仅发往本机模拟接口：商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。"
+      : "发送商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。";
+  el("cloud-consent-cost").textContent = testing
+    ? "商品信息、图片和文件留在本机；发出 1 次请求，模型服务商可能依账户套餐收费。"
+    : fixture
+      ? "原图、项目文件及海报留在本机；此隔离实例只向本机模拟接口发送请求，无实际云端调用或费用。"
+      : "原图、项目文件及海报留在本机；发出 1 次请求，模型服务商可能依账户套餐收费。";
   el("cloud-consent-confirm").textContent = testing ? "确认并测试" : "确认并生成";
   dialog.returnValue = "";
   return new Promise((resolve, reject) => {
@@ -229,7 +248,7 @@ function confirmCloudAction(settings, action) {
       reject(new ServiceError("confirmation_in_progress", "请先完成当前确认。", 0));
       return;
     }
-    dialog.showModal();
+    showDialog(dialog);
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
   });
 }
@@ -1600,7 +1619,7 @@ function showModelAccess(task) {
       el("product-title").focus();
     }
   };
-  if (!modal.open) modal.showModal();
+  if (!modal.open) showDialog(modal);
 }
 
 async function startTokenPlan(event) {

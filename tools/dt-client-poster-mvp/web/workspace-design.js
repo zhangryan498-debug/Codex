@@ -250,7 +250,7 @@
       if (window.confirm("删除本机账户配置并清除相应用途？")) {
         change("remove", {account_id: account.id}, "mc-connect-status", "账户配置已删除。");
       }
-    }, "button neutral");
+    }, "button danger");
     remove.dataset.modelRemove = account.id;
     actions.append(remove);
     heading.append(info, actions);
@@ -1296,12 +1296,12 @@
         actions.append(v2StatusAction("重新输入 Key", "open", {account_id: account.id}, account, "button outline"));
       }
       if (account.credential === "ready") {
-        actions.append(v2StatusAction("移除本次凭据", "close", {account_id: account.id}, account, "button outline"));
+        actions.append(v2StatusAction("移除本次凭据", "close", {account_id: account.id}, account, "button danger"));
       }
     }
     const remove = control("删除账户", (event) => {
       if (event.isTrusted && window.confirm("删除此本机账户，并清除相应用途？")) v2Change("remove", {account_id: account.id});
-    }, "button neutral");
+    }, "button danger");
     remove.dataset.v2Action = "remove";
     remove.dataset.accountId = account.id;
     remove.disabled = Boolean(v2Request) || account.credential === "pending";
@@ -1585,9 +1585,12 @@
       if (!/^[0-9a-f]{32}$/.test(offer?.offer_id || "") || offer.fixture !== true || typeof offer.count !== "number") throw Object.assign(new Error("offer"), {code: "offer_invalid"});
       notice("workspace-task-operation-status");
       el("workspace-task-provider-confirm-title").textContent = (purpose === "video" ? "确认生成视频 · " : "确认生成图片 · ") + flowLabel;
-      el("workspace-task-provider-confirm-details").textContent = (assignment.label || "所选账户") + " · " +
-        assignment.model_id + " · " + taskOperationCopy[purpose].name + "。仅使用你填写的生成描述。" + flowOfferTerms(offer);
-      el("workspace-task-provider-confirm-charges").textContent = flowLabel + "。本次不调用 Google Flow，不产生费用。";
+      // Fill all four C-4 fact rows on every open so no earlier dialog's account or model lingers.
+      el("workspace-task-provider-confirm-account").textContent = (assignment.label || "所选账户") + "（协议替身）";
+      el("workspace-task-provider-confirm-model").textContent = [assignment.model_id, taskOperationCopy[purpose].name,
+        "任务版本 " + body.task_version].join(" · ");
+      el("workspace-task-provider-confirm-details").textContent = "仅使用你填写的生成描述。" + flowOfferTerms(offer);
+      el("workspace-task-provider-confirm-charges").textContent = "原图、其他素材和草稿留在本机；" + flowLabel + "。本次不调用 Google Flow，不产生费用。";
       el("workspace-task-provider-confirm-cli").hidden = true;
       el("workspace-task-provider-confirm-ack-row").hidden = true;
       el("workspace-task-provider-confirm-ack").checked = false;
@@ -1706,20 +1709,24 @@
         taskId: task.id, account_id: selection.account_id, model_id: selection.model_id,
         task_version: snapshot.version, revision: snapshot.revision, execution: selection.execution
       };
-      el("workspace-task-ordinary-chain-target").textContent =
-        [selection.label || "所选账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
-      const fixture = v2Snapshot.fixture;
+      const fixture = Boolean(v2Snapshot.fixture);
       const tokenPlan = selection.provider === "bailian" && selection.method === "personal-token-plan";
+      const accountLabel = selection.label || "当前测试账户";
+      el("workspace-task-ordinary-chain-account").textContent = fixture
+        ? accountLabel + "（本机测试接口）"
+        : tokenPlan ? accountLabel + "（阿里云百炼 · Token Plan）" : accountLabel;
+      el("workspace-task-ordinary-chain-target").textContent =
+        [selection.model_id, fixture ? "商品三件套预检" : "商品三件套制作", "任务版本 " + snapshot.version].join(" · ");
       el("workspace-task-ordinary-chain-scope").textContent = fixture
-        ? "本机预检使用测试接口。商品照片与导出文件留在本机。请核对排版后确认出图，再由商城接收同版。"
-        : "会把商品名称、已保存的商品事实和选用的详情文字、任务与版本标识、卖点 Skill 的工具指令和核对结果摘要发送给所选供应商。图片、PSD 和其他导出文件留在本机。";
+        ? "本机预检使用测试接口，不向真实供应商发送数据；核对排版后确认出图，再由商城接收同版。"
+        : "发送商品名称、已保存的商品事实和选用的详情文字、任务与版本标识、卖点 Skill 的工具指令和核对结果摘要。";
       el("workspace-task-ordinary-chain-cost").textContent = fixture
-        ? "本次预检不调用真实供应商，不产生模型费用。"
+        ? "商品照片与导出文件留在本机；本次预检不调用真实供应商，不产生模型费用。"
         : tokenPlan
-          ? "本次最多发起 7 次语言模型请求，按你所选的北京 Token Plan 套餐结算。海报出图前需要你确认排版。"
-          : "这次制作最多发起 7 次语言模型请求，费用按你所选账号的规则结算。海报出图前需要你确认排版。";
+          ? "图片、PSD 和其他导出文件留在本机；最多发起 7 次语言模型请求，按所选北京 Token Plan 套餐结算，海报出图前需你确认排版。"
+          : "图片、PSD 和其他导出文件留在本机；最多发起 7 次语言模型请求，费用按所选账户规则结算，海报出图前需要你确认排版。";
       dialog.returnValue = "";
-      dialog.showModal();
+      showDialog(dialog);
     } catch {
       if (context.task?.id === task.id) {
         notice("poster-token-plan-error", "暂时读不到任务版本。请刷新执行记录后重试。", true);
@@ -2066,19 +2073,24 @@
     // Inline literals only: the CLI harness runs this function in an isolated VM.
     const opFixture = Boolean(operation && (operation.fixture === true || operation.source === "fixture"));
     const fixture = Boolean(v2Snapshot?.fixture || opFixture);
+    const taskVersion = operation?.task_version ?? taskOperationList?.version;
     const data = operation ? "这次只发送该" + noun + "生成的查询标识。"
-      : purpose === "language" ? "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。"
-      : "将发送你填写的生成描述。原图、其他素材和草稿留在本机。";
+      : purpose === "language" ? "发送此任务已保存的商品文字及完成当前步骤所需的工具消息。"
+      : "仅发送你填写的生成描述。";
+    const kept = operation ? "本机原图、草稿与既有文件保持不变；"
+      : purpose === "language" ? "原图和成品留在本机；" : "原图、其他素材和草稿留在本机；";
     el("workspace-task-provider-confirm-title").textContent = operation
       ? "确认查询" + noun + "进度" + (opFixture ? " · 协议替身 · 不会发起真实调用" : "")
       : "确认调用所选模型";
-    el("workspace-task-provider-confirm-details").textContent =
-      account + " · " + model + " · " + taskOperationCopy[purpose].name + "。" + data;
-    el("workspace-task-provider-confirm-charges").textContent = opFixture
+    el("workspace-task-provider-confirm-account").textContent = fixture ? account + "（本机测试接口）" : account;
+    el("workspace-task-provider-confirm-model").textContent = [model, taskOperationCopy[purpose].name,
+      ...(operation ? ["查询" + noun + "进度"] : []), "任务版本 " + taskVersion].join(" · ");
+    el("workspace-task-provider-confirm-details").textContent = data;
+    el("workspace-task-provider-confirm-charges").textContent = kept + (opFixture
       ? "协议替身 · 不会发起真实调用。本次不调用真实供应商，不产生费用。"
       : fixture
       ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
-      : "费用按该服务商账户规则计算。本次使用你选定的模型。";
+      : "本次使用所选模型，费用按该服务商账户规则计算。");
     el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";
     const gate = operation ? {cli: false} : cliTaskGate(assignment);
     const cliNotice = el("workspace-task-provider-confirm-cli");
@@ -2113,7 +2125,8 @@
       cli_revision: gate.cli ? assignment.cli_revision : null, attempt_id: gate.cli ? cliAttemptId() : null
     };
     dialog.returnValue = "";
-    dialog.showModal();
+    if (typeof showDialog === "function") showDialog(dialog);
+    else dialog.showModal();
   }
 
   async function runTaskOperation(approval) {
