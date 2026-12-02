@@ -2,15 +2,19 @@
 from hashlib import sha256
 import json
 import re
-from threading import Thread
+from threading import Thread, current_thread
 
 from copy_constraints import copy_schema, model_width_guidance, normalize_copy
+from local_cli_subscription import CLIError, recovery_message
 from provider_inference_wire import InferenceWireError
 from provider_model_workspace import KEY_LIKE, PURPOSES
 from provider_task_state import OperationSpec, OperationStateError, OperationStore
 
 PATH = re.compile(r"/api/tasks/([0-9a-f]{32})/provider-operations(?:/([0-9a-f]{64})/(poll|output))?")
 DIGEST = re.compile(r"[0-9a-f]{64}")
+NONCE = re.compile(r"[0-9a-f]{32}")
+START_FIELDS = {"approved", "purpose", "account_id", "model_id", "prompt", "task_version", "revision"}
+CLI_START_FIELDS = {"attempt_id", "cli_revision"}
 LANGUAGE_TOOL = "dt_propose_selling_points"
 BUSY_STATES = {"submitting", "submitted", "pending", "unknown"}
 REJECTIONS = {"provider_permission_denied", "provider_rate_limited", "invalid_payload", "unsupported_route"}
@@ -86,10 +90,12 @@ def language_candidate(result):
 class TaskModelOperations:
     def __init__(self, root, models, task_lookup, gate):
         self.db = OperationStore(root / "provider-task-operations")
+        self.db.recover_cli()
         self.models = models
         self.task_lookup = task_lookup
         self.gate = gate
         self.active = set()
+        self.cli_workers = set()
         self.poll_errors = {}
 
     def summary(self, task_id):
@@ -103,8 +109,9 @@ class TaskModelOperations:
         spec = OperationSpec(**record["binding"])
         state = record["state"]
         if state == "submitting" and spec.operation_id not in self.active:
-            record = self.db.unknown(spec, "operation_interrupted")
-            state = "unknown"
+            record = (self.db.failed(spec, "cli_interrupted") if spec.cli_attempt is not None
+                      else self.db.unknown(spec, "operation_interrupted"))
+            state = record["state"]
         result = {
             "id": spec.operation_id, "purpose": spec.purpose,
             "state": "succeeded" if state == "done" else state, "account_id": spec.provider_account,
@@ -112,6 +119,12 @@ class TaskModelOperations:
             "job_id": record["job_id"], "error": record["reason_code"] or self.poll_errors.get(spec.operation_id),
             "fixture": bool(self.models.fixture),
         }
+        if spec.cli_attempt is not None:
+            result["submission_may_have_started"] = record["submission_may_have_started"]
+            if state == "failed":
+                result["message"] = recovery_message(record["reason_code"].removeprefix("cli_"))
+                if record["submission_may_have_started"]:
+                    result["submission_notice"] = "订阅服务可能已计入本次请求。"
         if state == "done":
             result["sha256"] = record["output_sha256"]
             result["output_href"] = f"/api/tasks/{spec.task_id}/provider-operations/{spec.operation_id}/output"
@@ -121,12 +134,17 @@ class TaskModelOperations:
                 result["preview"] = candidate["title"] + "\n" + candidate["subtitle"]
         return result
 
-    def start(self, task_id, request):
-        if (set(request) != {"approved", "purpose", "account_id", "model_id", "prompt", "task_version", "revision"}
+    def start(self, task_id, request, *, interactive=False):
+        cli_request = set(request) == START_FIELDS | CLI_START_FIELDS
+        if ((not cli_request and set(request) != START_FIELDS)
                 or request["approved"] is not True or type(request["task_version"]) is not int
                 or any(not isinstance(request[k], str) for k in ("purpose", "account_id", "model_id", "prompt", "revision"))
-                or request["purpose"] not in PURPOSES):
+                or request["purpose"] not in PURPOSES
+                or (cli_request and any(not isinstance(request[key], str) or not NONCE.fullmatch(request[key])
+                                        for key in CLI_START_FIELDS))):
             raise TaskModelError(400, "approval_required", "请在当前任务确认调用的账户、模型和版本。")
+        if cli_request and not interactive:
+            raise TaskModelError(400, "cli_interactive_only", "请在工作台确认本次语言模型调用。")
         purpose = request["purpose"]
         with self.gate:
             task = self.task_lookup(task_id)
@@ -138,12 +156,13 @@ class TaskModelOperations:
             version, revision = task_binding(task)
             if (request["task_version"], request["revision"]) != (version, revision):
                 raise TaskModelError(409, "task_changed", "任务内容已有更新，请刷新并确认新版本。")
+            self.models.cli_language_only(purpose, request["account_id"])
             payload = model_input(task, purpose, request["prompt"].strip())
             if KEY_LIKE.search(packed(payload).decode("utf-8")):
                 raise TaskModelError(400, "protected_text", "提交内容疑似含密钥，请移除后再确认。")
             try:
                 spec = OperationSpec(task_id, version, revision, purpose, request["account_id"], request["model_id"],
-                                     sha256(packed(payload)).hexdigest(), asset)
+                                     sha256(packed(payload)).hexdigest(), asset, request.get("attempt_id"))
             except ValueError:
                 raise TaskModelError(400, "invalid_selection", "请重新选择用途模型。") from None
             existing = self.db.get(spec)
@@ -153,7 +172,8 @@ class TaskModelOperations:
                 for record in self.db.operations_by_task(task_id):
                     if record["binding"]["purpose"] == "video" and record["state"] in BUSY_STATES:
                         raise TaskModelError(409, "existing_video", "该任务已有视频提交或提交结果不明，请先核对现有回执。")
-            child = self.models.operation_child(purpose, spec.provider_account, spec.model)
+            child = self.models.operation_child(purpose, spec.provider_account, spec.model,
+                                                cli_revision=request.get("cli_revision"))
             try:
                 record, created = self.db.start(spec)
             except Exception:
@@ -187,16 +207,25 @@ class TaskModelOperations:
     def launch(self, spec, child, operation, payload):
         ident = spec.operation_id
         self.active.add(ident)
+        worker = Thread(target=self.execute, args=(spec, child, operation, payload), daemon=True)
         try:
-            Thread(target=self.execute, args=(spec, child, operation, payload), daemon=True).start()
+            if spec.cli_attempt is not None:
+                self.cli_workers.add(worker)
+            worker.start()
         except RuntimeError:
             self.active.discard(ident)
+            self.cli_workers.discard(worker)
             child.operation_gate.release()
-            if operation != "video_status":
+            if spec.cli_attempt is not None:
+                self.db.failed(spec, "cli_failed")
+            elif operation != "video_status":
                 self.db.failed(spec, "worker_start_failed")
             raise
 
     def execute(self, spec, child, operation, payload):
+        if spec.cli_attempt is not None:
+            self.execute_cli(spec, child, operation, payload)
+            return
         poll_error = None
         try:
             result = child.operate(operation, spec.model, payload)
@@ -232,6 +261,29 @@ class TaskModelOperations:
                     else:
                         self.poll_errors.pop(spec.operation_id, None)
                 self.active.discard(spec.operation_id)
+
+    def execute_cli(self, spec, child, operation, payload):
+        try:
+            result = child.operate(operation, spec.model, payload,
+                                   before_write=lambda: self.db.mark_cli_submission(spec))
+            self.db.finish(spec, language_candidate(result), media_type="application/json")
+        except CLIError as error:
+            self.db.failed(spec, "cli_" + error.code)
+        except InferenceWireError:
+            self.db.failed(spec, "cli_bad_response")
+        except Exception:
+            self.db.failed(spec, "cli_failed")
+        finally:
+            with self.gate:
+                self.active.discard(spec.operation_id)
+                child.operation_gate.release()
+                self.cli_workers.discard(current_thread())
+
+    def wait_for_cli_workers(self):
+        with self.gate:
+            workers = tuple(self.cli_workers)
+        for worker in workers:
+            worker.join()
 
     def update_video(self, spec, result):
         job_id, status = result["task_id"], result["status"]

@@ -3691,7 +3691,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.payload(12288)
             try:
                 if action is None:
-                    result = self.app.provider_tasks.start(ident, data)
+                    result = self.app.provider_tasks.start(ident, data, interactive=True)
                 elif action == "poll":
                     result = self.app.provider_tasks.poll(ident, operation, data)
                 else:
@@ -3703,7 +3703,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.customer_models is not None:
             if path in {"/api/model-workspace/native-connect", "/api/model-workspace/native-disconnect"}:
                 raise APIError(403, "token_plan_direct_disabled", "当前工作台已停用 Token Plan 直连。")
-            model_action = re.fullmatch(r"/api/model-workspace/(open|catalog|manual|assign|close|remove|dispatch-test)", path)
+            model_action = re.fullmatch(r"/api/model-workspace/(open|catalog|manual|assign|close|remove|dispatch-test|cli-detect|cli-test)", path)
             if model_action:
                 if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
                     raise APIError(403, "model_workspace_origin", "请从本机模型连接页面发起。")
@@ -3838,6 +3838,8 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
         finally:
             if app.customer_models is not None:
                 app.customer_models.close()
+            if app.provider_tasks is not None:
+                app.provider_tasks.wait_for_cli_workers()
             app.executor.shutdown(wait=True)
 
 
