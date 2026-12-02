@@ -1,4 +1,5 @@
 """Read a pinned PH selection certification decision into the ad review queue."""
+from customer_wording import say
 from hashlib import sha256
 import json
 import re
@@ -28,7 +29,7 @@ def bind(site, data, fetch):
     check(data, " ".join(("site", "scope", "job_id", "owner", "receiver", "as_of", *SUBJECT, *WINDOW,
                           "certification_task_id", "source_result_sha256")), "认证证据收件")
     if (site, data["site"], data["scope"], data["receiver"]) != ("PH", "PH", SYNTHETIC, RECEIVER):
-        raise WorkflowError("选择菲律宾站及对应投放测试岗位。")
+        raise WorkflowError(say("选择菲律宾站及对应投放测试岗位。"))
     for key in ("job_id", "owner"):
         identify(data[key], key)
     task_id(data["certification_task_id"], "选品认证任务号")
@@ -43,7 +44,7 @@ def bind(site, data, fetch):
             or any(data[key] != original[key] for key in (*SUBJECT, *WINDOW))):
         raise WorkflowError("收件只接受同一 PH 类目、持有人、SKU 修订、计划窗口和认证结果版本。")
     if data["owner"] == original["owner"]:
-        raise WorkflowError("请用独立投放测试身份收件。")
+        raise WorkflowError(say("请用独立投放测试身份收件。"))
     if not stamp(original["as_of"]) <= stamp(data["as_of"]) <= stamp(data["planned_from"]):
         raise WorkflowError("请在选品原评估后及原计划开始前收件。")
     return {"certification": pin}, source

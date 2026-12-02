@@ -1,4 +1,5 @@
 """Offline warehouse evidence handoff to a separate mall draft intake."""
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -56,7 +57,7 @@ def bind(site, tool, data, fetch):
         raise WorkflowError("请选择本次合成库存证据所属的站点。")
     expected = subject(data)
     identify(data["job_id"], "任务标识")
-    identify(data["owner"], "测试岗位身份")
+    identify(data["owner"], say("测试岗位身份"))
     when = stamp(data["as_of"])
     if tool == WAREHOUSE:
         count = record(data["count"], expected, "实盘记录")
@@ -76,7 +77,7 @@ def bind(site, tool, data, fetch):
     if when < stamp(upstream["as_of"]):
         raise WorkflowError("商城收件时间早于仓库交接时间。")
     if upstream["owner"] == data["owner"]:
-        raise WorkflowError("独立收件须使用商城测试岗位身份。")
+        raise WorkflowError(say("独立收件须使用商城测试岗位身份。"))
     return {"warehouse": pin}, upstream
 
 
@@ -123,9 +124,9 @@ def run_workflow(project, site, tool, data, folder, assets, progress, *, linked)
     }
     lines = [
         f"# {data['job_id']} · {'仓库发出' if issue else '商城独立收件'}",
-        "", "合成离线测试。商城正库存仅可形成此流程的本机上架草稿。",
+        "", say("合成离线测试。商城正库存仅可形成此流程的本机上架草稿。"),
         f"站点 {site} · 仓位 {data['warehouse_id']} · SKU {data['sku_id']} · 第 {data['revision']} 版",
-        f"测试岗位 {data['owner']} · {data['as_of']}",
+        f"{say('测试岗位 ')}{data['owner']} · {data['as_of']}",
         f"库存判断：{result['stock_reason']}。可售净量：{units if units is not None else '未知'}。",
     ]
     if not issue:

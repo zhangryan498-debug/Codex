@@ -1,5 +1,6 @@
 """Read-only competitor comparison readiness from frozen archive projections."""
 
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -42,7 +43,7 @@ def bind(site, payload):
         raise WorkflowError("站点、币种与历史观测范围必须一致。")
     identify(payload["job_id"], "比较任务编号")
     stamp(payload["requested_end"])
-    term(payload["analyst"], "竞品分析测试角色")
+    term(payload["analyst"], say("竞品分析测试角色"))
     shops = payload["requested_shops"]
     if not isinstance(shops, list) or len(shops) != 2:
         raise WorkflowError("必须保留两个比较位置。")

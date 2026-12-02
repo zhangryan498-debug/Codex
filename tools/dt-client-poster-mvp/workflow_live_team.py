@@ -1,4 +1,5 @@
 """Offline livestream team plans from a supplied roster and rehearsal facts."""
+from customer_wording import say
 from datetime import date, time
 from hashlib import sha256
 import json
@@ -76,7 +77,7 @@ def _list(items, maximum, label):
 def _person(value):
     fields = {"name", "role", "available_local", "bag_add_allowed"}
     obj = _object(value, fields, fields - {"bag_add_allowed"}, "人员")
-    name = _string(obj["name"], 60, "姓名或测试编号")
+    name = _string(obj["name"], 60, say("姓名或测试编号"))
     role = obj["role"]
     permission = obj.get("bag_add_allowed")
     if not isinstance(role, str) or role not in DUTIES or (permission is not None and type(permission) is not bool):

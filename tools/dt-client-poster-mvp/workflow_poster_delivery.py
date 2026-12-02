@@ -1,4 +1,5 @@
 """Package one existing poster version, retaining its artwork and stable identifiers."""
+from customer_wording import say
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -174,7 +175,7 @@ def run_workflow(project, site, tool, p, folder, assets, progress, *, linked):
     result["bundle_sha256"] = digest(paths["bundle"].read_bytes())
     report = (f"# {site} · {source['piece']} v{source['version']}\n\n"
               "本机源档包含固定版本 PNG、PSD、编号图及编号表、文案、布局和该任务素材。\n"
-              "按清单核对尺寸与哈希。字体二进制文件未包含，Photoshop 应用内兼容性未在本次打包测试复测。\n")
+              f"{say('按清单核对尺寸与哈希。字体二进制文件未包含，Photoshop 应用内兼容性未在本次打包测试复测。')}\n")
     if result.get("evidence_scope") in WORKBENCH_MOCK_KINDS:
         report += "\n本机兼容接口模拟。没有访问云服务或完成原生 Skill，未有人签收。\n"
     files = {"json": encode(result), "report": report.encode(), "bundle": paths["bundle"].read_bytes()}
@@ -259,7 +260,7 @@ def run_shop_takeout(p, folder, linked):
     pins, (source, archive) = linked
     result = {**source, "task_id":folder.name, "tool_id":SHOP_TAKEOUT, "upstream":pins}
     report = (f"# PH P02 v{p['version']}｜商城收件\n\n"
-              f"测试收件岗位 {p['receiver']}，源交付 {p['delivery_task_id']}，原海报 {p['poster_task_id']}。\n"
+              f"{say('测试收件岗位')} {p['receiver']}，源交付 {p['delivery_task_id']}，原海报 {p['poster_task_id']}。\n"
               f"原 ZIP SHA-256 {pins['bundle_sha256']}；原 PNG 和 PSD 随包逐项核验，720×880。\n"
               "沿用原源档。真人签收、商用授权和本轮 Photoshop 复开待独立核实。\n").encode()
     files = {"json":encode(result), "report":report, "bundle":archive}
@@ -274,7 +275,7 @@ def run_shop_takeout(p, folder, linked):
 def shop_public_tool():
     return {"id":SHOP_TAKEOUT, "sites":["PH"], "role_suffix":"shop-ops",
             "label":"菲律宾商城：领取海报源档固定版",
-            "description":"商城测试岗领取已签发的 P02 原 ZIP，并核对海报、交付任务、版本及 PNG／PSD 指纹。",
+            "description":say("商城测试岗领取已签发的 P02 原 ZIP，并核对海报、交付任务、版本及 PNG／PSD 指纹。"),
             "input_example":{"site":"PH", "job_id":"SYN-PH-SHOP-ARCHIVE", "receiver":"SYN-PH-SHOP-REVIEW",
                              "delivery_task_id":"0"*32, "poster_task_id":"0"*32, "piece":"P02", "version":2,
                              "expected_hashes":dict.fromkeys(("bundle_sha256","original_png_sha256","layered_psd_sha256"),"0"*64)},

@@ -1,5 +1,6 @@
 """Site-bound review, return and actual local recipient approval of role deliverables."""
 
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -409,7 +410,7 @@ def operating_receipt(result, raw, report):
 
 def operating_public_tool():
     return {"id":OPERATING_TOOL, "sites":list(ROUTES), "role_suffix":"lead",
-            "label":"负责人：接收经营证据（本机测试）",
+            "label":say("负责人：接收经营证据（本机测试）"),
             "description":"独立领取同站商城漏斗、菲律宾活动复盘候选或 COD 检查原版，保留出处及待核项。",
             "input_example":operating_example("CN"),
             "input_examples":{site:operating_example(site) for site in ROUTES}, "max_media_files":0}

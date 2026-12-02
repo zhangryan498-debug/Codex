@@ -1,4 +1,5 @@
 """Deliver reviewer-authored eight-section reports bound to existing local video tasks."""
+from customer_wording import say
 from hashlib import sha256
 import json
 import re
@@ -288,7 +289,7 @@ def ph_details(p, lines):
                              for category, item in localization.items())
     lines["conversion"].extend(("COD 条件 · 未知；仅列待核 " + "、".join(COD_RISKS[risk] for risk in risks),
                                 "菲律宾本地语言独立签核 · 未完成。"))
-    lines["archive"].append("该原片明确为合成测试素材，未验证发布、母语、商品、商业许可或转化。")
+    lines["archive"].append(say("该原片明确为合成测试素材，未验证发布、母语、商品、商业许可或转化。"))
     return {"revision": p["revision"], "localization": localization, "cod_risks": risks,
             "cod_eligibility": None, "cod_conditions": None, "native_review_verified": False,
             "synthetic_material": True}
@@ -319,10 +320,13 @@ def bind_ph_intake(site, p, load):
         "real_product_anchor": None, "real_metrics": dict.fromkeys(METRICS),
         "native_review_verified": False, "actual_recipient_confirmation": False,
         "source_media_included": False, "commercial_media_reuse_authorized": False,
+        "closing_line": say("本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。"),
     }
 
 
 def render_ph_intake(result):
+    # The closing line is fixed in the saved result at creation (closing_line). A result saved before that field
+    # existed keeps its original line, so verify_saved re-renders the same bytes in any workspace kind.
     pin = result["upstream"]["report"]
     lines = ["# 菲律宾编导 · 八段拆解接件（本机合成）", "",
              f"报告任务 {pin['task_id']}，版本 {pin['revision']}",
@@ -332,5 +336,5 @@ def render_ph_intake(result):
                f"{PH_CULTURE[result['localization'][key]['cultural_precondition']]}。"
                for key, method in result["methods"].items()), "",
              "COD 待核 · " + "、".join(COD_RISKS[risk] for risk in result["cod_risks"]),
-             "本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。"]
+             result.get("closing_line", "本机测试角色回执。原音画、商品关联、实际 COD、成交、母语或发布均未确认。")]
     return ("\n".join(lines) + "\n").encode("utf-8")
