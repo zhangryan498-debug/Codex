@@ -1,5 +1,6 @@
 """Same-revision local talkbooks and the Douyin search matrix."""
 
+from customer_wording import say
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
@@ -218,7 +219,7 @@ def _search(p,at):
         identify(word["id"],"关键词编号")
         term(word["term"],"关键词")
         if len(word["term"])>24 or word["id"] in unique or word["kind"] not in (*KEYWORDS,"fixture_trend"):
-            raise WorkflowError("关键词编号重复、超长或类型不在测试词库。")
+            raise WorkflowError(say("关键词编号重复、超长或类型不在测试词库。"))
         unique.add(word["id"])
         if word["fit"] is not None:
             _fact(word["fit"],p,at)
@@ -470,7 +471,7 @@ def bind_ph_talk_intake(site, p, load, history):
     if (p["session_id"], p["plan_version"]) != (talk["session_id"], talk["plan_version"]):
         raise WorkflowError("话本场次或货盘版本与收件请求不符。")
     if next((s for s in talk["scripts"].values() if p["recipient"] == s["owner"]), None):
-        raise WorkflowError("场控测试收件人须与话本作者区分。")
+        raise WorkflowError(say("场控测试收件人须与话本作者区分。"))
     plan, plan_pin = load(talk["plan_task_id"], site, SAVE)
     intake, intake_pin = load(talk["intake_task_id"], site, INTAKE)
     newest = max((row["version"] for row in history(site, SAVE, p["session_id"])), default=0)

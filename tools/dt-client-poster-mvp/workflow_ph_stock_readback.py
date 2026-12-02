@@ -1,5 +1,6 @@
 """Read a saved PH competitor stock observation at the separate mall role."""
 
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -28,7 +29,7 @@ def bind(site, payload, fetch):
         raise WorkflowError("仅接菲律宾站获准历史观测或明确合成来源。")
     identify(payload["job_id"], "接件编号")
     amount(payload["handoff_version"], "接件版次", 1, 10**6, False)
-    term(payload["receiver"], "商城测试角色")
+    term(payload["receiver"], say("商城测试角色"))
     task_id(payload["source_task_id"], "竞品任务编号")
     for key in ("source_result_sha256", "snapshot_sha256"):
         identify(payload[key], key, r"[a-f0-9]{64}")
@@ -84,7 +85,7 @@ def run_workflow(project, site, tool, payload, folder, assets, progress, *, link
                   marketplace_action_allowed=False, execution_authorized=False, personnel_signoff_verified=False,
                   model_called=False, provider_called=False)
     lines = [f"# 菲律宾商城竞品库存证据接件 | {result['job_id']} v{result['handoff_version']}", "",
-             f"商城测试收件角色 {result['receiver']}。竞品任务 {result['source_task_id']}；快照 {result['snapshot_sha256']}。",
+             f"{say('商城测试收件角色')} {result['receiver']}。竞品任务 {result['source_task_id']}；快照 {result['snapshot_sha256']}。",
              f"商品 {result['product_id']}，SKU {result['sku_id']}。",
              f"来源 {'历史供应商观测（2026-11-16）' if real else '合成竞品视图'}。SKU 明细 {sku['stock_units']}；同源冲突 {len(same_source_conflicts)}。",
              f"仓库状态 {warehouse_state}，合成净量 {synthetic_net if synthetic_net is not None else '未知'}。",

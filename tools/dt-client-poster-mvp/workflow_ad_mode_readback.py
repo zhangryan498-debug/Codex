@@ -1,5 +1,6 @@
 """Read an archived ad report from the Mall or Live role without granting any authority."""
 
+from customer_wording import say
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -44,7 +45,7 @@ def bind(site, tool, payload, load):
     if (payload["site"], payload["currency"], payload["scope"]) != (site, ROUTES[site][1], SYNTHETIC):
         raise WorkflowError("仅接收同站同币种的本地合成原件。")
     identify(payload["job_id"], "收件编号")
-    term(payload["owner"], "测试收件人")
+    term(payload["owner"], say("测试收件人"))
     at = _instant(payload["evaluated_at"])
     expected = payload["expected"]
     check(expected, "mode " + " ".join(IDENTITY + PERIOD), "所需归档范围")

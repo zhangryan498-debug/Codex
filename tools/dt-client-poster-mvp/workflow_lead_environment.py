@@ -1,4 +1,5 @@
 """Site-specific review of frozen synthetic platform-change evidence."""
+from customer_wording import say
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -56,7 +57,7 @@ def _comparison(raw, currency):
     if raw is None:
         return None
     if not isinstance(raw,dict) or set(raw)!={"baseline","candidate","unit","amount_minor","currency"}:
-        raise WorkflowError("比较项须有基线、候选、单位、测试金额和币种，未知金额用 null。")
+        raise WorkflowError(say("比较项须有基线、候选、单位、测试金额和币种，未知金额用 null。"))
     if raw["unit"] not in ("bps","business_days","calendar_days","count"):
         raise WorkflowError("比较单位仅支持基点、工作日、自然日和数量。")
     for side in ("baseline","candidate"):
@@ -68,12 +69,12 @@ def _comparison(raw, currency):
             raise WorkflowError("指标值须为适用的非负整数或 null，并提供可比基准编号。")
     amount=raw["amount_minor"]
     if amount is not None and (type(amount) is not int or not 0 <= amount <= 10**12):
-        raise WorkflowError("测试金额须为非负整数最小货币单位或 null。")
+        raise WorkflowError(say("测试金额须为非负整数最小货币单位或 null。"))
     if raw["unit"]=="bps":
         if raw["currency"] != currency or any((raw[k]["value"] or 0)>10_000 for k in ("baseline","candidate")):
             raise WorkflowError("费率须使用本站币种和 0–10000 基点。")
     elif amount is not None or raw["currency"] is not None:
-        raise WorkflowError("非费率场景的测试金额与币种填 null。")
+        raise WorkflowError(say("非费率场景的测试金额与币种填 null。"))
     return raw
 
 

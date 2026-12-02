@@ -1080,7 +1080,7 @@
         task_version: snapshot.version, revision: snapshot.revision, execution: selection.execution
       };
       el("workspace-task-ordinary-chain-target").textContent =
-        [selection.label || "当前测试账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
+        [selection.label || "所选账户", selection.model_id, "任务版本 " + snapshot.version].join(" · ");
       const fixture = v2Snapshot.fixture;
       const tokenPlan = selection.provider === "bailian" && selection.method === "personal-token-plan";
       el("workspace-task-ordinary-chain-scope").textContent = fixture

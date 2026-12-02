@@ -1,0 +1,4 @@
+﻿ROUND-1 DIFF: 1 literal difference (Compare-Object on Path, Length, LastWriteTimeUtc, SHA256; the two round-1 CSVs are left unedited)
+<= profile-before.csv: "\.app.lock","False","1","2026-11-26T16:29:51.2239321Z",
+=> profile-after.csv : "\.app.lock","False","1","2026-11-26T16:29:51.2239321Z","LOCKED"
+Only the SHA256 field differs: blank before (Get-FileHash read error) and "LOCKED" after. Both mean the hash was unavailable because pid 36084 holds .app.lock open. Length and LastWriteTimeUtc are identical. All other rows are identical on Path, Length, LastWriteTimeUtc and SHA256.

@@ -1,4 +1,5 @@
 """Offline same-version shooting checklist handoff."""
+from customer_wording import say
 from hashlib import sha256
 import json
 
@@ -125,7 +126,7 @@ def normalize_return(p, plan):
 def bind(site, tool, p, artifact):
     check(p, BASE + " " + EXTRA[tool], "拍摄现场交接")
     require((p["site"], p["scope"], p["actor"]) == (site, SYNTHETIC, actor_for(site, tool)),
-            "站点、合成范围和当前测试岗位须匹配。")
+            say("站点、合成范围和当前测试岗位须匹配。"))
     for key in ("job_id", "shoot_id", "sku"):
         identify(p[key], key)
     amount(p["version"], "清单版本", 1, 10**6, False)
@@ -191,7 +192,7 @@ def verify_saved(task, files):
 
 
 def public_tools():
-    return [{"id": tool, "sites": list(ROUTES), "role_suffix": role, "label": label,
+    return [{"id": tool, "sites": list(ROUTES), "role_suffix": role, "label": say(label),
              "description": "本机合成走查。按同站、同 SKU、同清单版核对拍前领取和逐镜回交。",
              "input_example": {
                  "site": "CN", "scope": SYNTHETIC, "job_id": "", "shoot_id": "", "sku": "",
