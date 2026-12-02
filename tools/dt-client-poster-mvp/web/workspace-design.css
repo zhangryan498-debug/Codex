@@ -374,3 +374,5 @@ dialog h2 { margin-block:0 .5em; }
 @media (prefers-reduced-motion:reduce) {
   .cli-sub-stop { transition:none; }
 }
+.cli-sub-ack { display:flex; gap:.5rem; align-items:flex-start; line-height:1.5; cursor:pointer; }
+.cli-sub-ack input { margin-top:.2em; flex:none; }

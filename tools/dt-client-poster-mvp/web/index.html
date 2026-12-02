@@ -537,11 +537,13 @@
   </dialog>
 
   <dialog id="workspace-task-provider-confirm" aria-labelledby="workspace-task-provider-confirm-title"
-      aria-describedby="workspace-task-provider-confirm-details workspace-task-provider-confirm-charges">
+      aria-describedby="workspace-task-provider-confirm-details workspace-task-provider-confirm-charges workspace-task-provider-confirm-cli">
     <form method="dialog" class="field">
       <h2 id="workspace-task-provider-confirm-title">确认调用所选模型</h2>
       <p id="workspace-task-provider-confirm-details"></p>
       <p id="workspace-task-provider-confirm-charges"></p>
+      <p id="workspace-task-provider-confirm-cli" class="notice cli-sub-uncertainty" hidden></p>
+      <label id="workspace-task-provider-confirm-ack-row" class="cli-sub-ack" hidden><input type="checkbox" id="workspace-task-provider-confirm-ack"> 我已了解：登录状态未确认，提交后可能消耗本次订阅用量。</label>
       <div class="ws-actions">
         <button type="submit" value="cancel" class="button outline" autofocus>取消</button>
         <button type="submit" value="approve" id="workspace-task-provider-approve" class="button primary">确认开始</button>

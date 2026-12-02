@@ -40,6 +40,12 @@ EXPECTED_FILES = {
     "tests/workbench/verify_cli_model_connections_ui.py",
 }
 CLI_METHODS = ["codex", "claude", "gemini"]
+_cli = lambda execution: {"provider": "cli-subscription", "account_id": "c", "model_id": "m", "execution": execution, "cli_revision": "r"}
+TASK_CASES = [
+    ["language", _cli("not_wired")], ["language", _cli("cli_login_unknown_forcible")], ["language", _cli("cli_session_confirmed")],
+    ["image", _cli("cli_session_confirmed")], ["video", _cli("cli_login_unknown_forcible")],
+    ["language", {"provider": "openai", "execution": "provider_ready"}], ["language", {"provider": "bailian", "execution": "token_plan_visual_ready"}],
+]
 
 NODE_GATING = r"""
 const fs = require('fs'), vm = require('vm');
@@ -54,7 +60,7 @@ process.stdin.on('end', () => {
   const src = fs.readFileSync(req.js, 'utf8');
   const a = src.indexOf('// cli-sub-gating:start'), b = src.indexOf('// cli-sub-gating:end');
   if (a < 0 || b < a) throw new Error('gating block missing');
-  const api = vm.runInContext(src.slice(a, b) + ';({cliView, cliPurposeAccounts, cliModelSource, cliStoredReason, cliProbeCurrent})', sandbox);
+  const api = vm.runInContext(src.slice(a, b) + ';({cliView, cliPurposeAccounts, cliModelSource, cliStoredReason, cliProbeCurrent, cliTaskGate, cliTaskRunnable})', sandbox);
   const S = sandbox.window.DTCliSubscriptionStrings;
   const out = {views: req.views.map(([account, picked]) => api.cliView(account, picked, S)),
     purposes: Object.fromEntries(['language', 'image', 'video'].map(p => [p, api.cliPurposeAccounts(req.accounts, p).map(x => x.id)])),
@@ -65,6 +71,8 @@ process.stdin.on('end', () => {
   pending.set('a', t2); const superseded = api.cliProbeCurrent(pending, 'a', t1, 0);
   const userChanged = api.cliProbeCurrent(pending, 'a', t2, 1);
   out.stale = {first, superseded, userChanged};
+  const supported = new Set(['provider_ready', 'provider_fixture_ready']);
+  out.tasks = req.tasks.map(([purpose, a]) => ({gate: api.cliTaskGate(a), runnable: api.cliTaskRunnable(purpose, a, supported)}));
   process.stdout.write(JSON.stringify(out));
 });
 """
@@ -280,7 +288,12 @@ def main():
     check("branch diff stays inside allowed frontend files", not stray, stray)
     check("branch diff includes F1 wiring files", {JS, HTML, STRINGS} <= names)
     check("no backend .py touched", not any(n.startswith("tools/dt-client-poster-mvp/") and n.endswith(".py") for n in names))
-    check("stop_responses.json unchanged since slice 1", git("diff", "--name-only", SLICE1, "HEAD", "--", f"{FIXTURES}/stop_responses.json").strip() == "")
+    stop_path = f"{FIXTURES}/stop_responses.json"
+    stop_then = git("show", f"{SLICE1}:{stop_path}")
+    stop_now = (ROOT / stop_path).read_bytes().decode("utf-8")
+    check("stop_responses.json parsed JSON equals slice 1 (F1 part 2 owns changes)", json.loads(stop_now) == json.loads(stop_then))
+    check("stop_responses.json differs from slice 1 only in line endings", stop_now.replace("\r\n", "\n") == stop_then.replace("\r\n", "\n"))
+    check("fixtures carry no CR characters", not any(b"\r" in p.read_bytes() for p in fixtures.glob("*.json")))
 
     # 7. F1 part 1 wiring: static structure.
     html = (ROOT / HTML).read_text(encoding="utf-8")
@@ -311,7 +324,7 @@ def main():
     node = shutil.which("node")
     done = subprocess.run([node, "-e", NODE_GATING], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                           input=json.dumps({"strings": str(ROOT / STRINGS), "js": str(ROOT / JS), "views": views + extra,
-                                            "accounts": accounts, "stored": stored_cases}))
+                                            "accounts": accounts, "stored": stored_cases, "tasks": TASK_CASES}))
     if done.returncode != 0:
         raise RuntimeError(f"node gating failed: {done.stderr.strip()[:300]}")
     g = json.loads(done.stdout)
@@ -336,6 +349,20 @@ def main():
     check("stored cli_cli_language_only -> outcomes.cli_language_only", g["stored"][0] == s["outcomes"]["cli_language_only"])
     check("stored cli_timeout -> outcomes.timeout", g["stored"][1] == s["outcomes"]["timeout"])
     check("non-CLI stored reason left to existing copy", g["stored"][2] is None)
+    t = g["tasks"]
+    check("task: generic login_unknown (not_wired) offers no submit", not t[0]["runnable"] and not t[0]["gate"]["allowed"])
+    check("task: forcible login_unknown submits only after confirm", t[1]["runnable"] and t[1]["gate"]["confirmRequired"])
+    check("task: session_confirmed submits without extra confirm", t[2]["runnable"] and not t[2]["gate"]["confirmRequired"])
+    check("task: CLI never runs image or video", not t[3]["runnable"] and not t[4]["runnable"])
+    check("task: API Key provider_ready path unchanged", t[5]["runnable"] and not t[5]["gate"]["cli"])
+    check("task: token plan visual path unchanged (not a direct task op)", not t[6]["runnable"] and not t[6]["gate"]["cli"])
+    for needle in ("attempt_id: approval.attempt_id, cli_revision: approval.cli_revision",
+                   "cliStrings().notices.login_unknown_uncertainty", 'el("workspace-task-provider-approve").disabled = Boolean(gate.confirmRequired)',
+                   'el("workspace-task-provider-approve").disabled = !event.target.checked', "本地命令行订阅 · ",
+                   "cliStrings().outcomeText(error.code)", "cliTaskRunnable(purpose, assignment, taskOperationSupported)"):
+        check(f"task confirm wires {needle}", needle in js)
+    check("confirm dialog has hidden uncertainty notice + acknowledgement", 'id="workspace-task-provider-confirm-cli" class="notice cli-sub-uncertainty" hidden' in html
+          and 'id="workspace-task-provider-confirm-ack"' in html)
     check("stale probe guard: current accepted, superseded and user-changed rejected",
           g["stale"] == {"first": True, "superseded": False, "userChanged": False})
 

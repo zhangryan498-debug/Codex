@@ -671,7 +671,21 @@
   function cliProbeCurrent(pending, accountId, token, generation) {
     return pending.get(accountId) === token && token.generation === generation;
   }
+  function cliTaskGate(assignment) {
+    const cli = assignment?.provider === cliProvider;
+    const execution = cli ? assignment.execution : null;
+    return {cli, allowed: execution === "cli_session_confirmed" || execution === "cli_login_unknown_forcible",
+      confirmRequired: execution === "cli_login_unknown_forcible"};
+  }
+  function cliTaskRunnable(purpose, assignment, supported) {
+    if (assignment?.provider === cliProvider) return purpose === "language" && cliTaskGate(assignment).allowed;
+    return Boolean(assignment) && supported.has(assignment.execution);
+  }
   // cli-sub-gating:end
+
+  function cliAttemptId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
 
   const cliPending = new Map();
   const cliAutoDetected = new Set();
@@ -1402,7 +1416,7 @@
       const useTriad = purpose === "language" && ordinaryChainEligible(task);
       const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
       const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
-      const canRun = !useExistingCopy && !useTriad && assignment && taskOperationSupported.has(assignment.execution);
+      const canRun = !useExistingCopy && !useTriad && cliTaskRunnable(purpose, assignment, taskOperationSupported);
       ui.scope.textContent = useExistingCopy
         ? "此任务沿用你已确认的文案。"
         : useTriad
@@ -1483,7 +1497,7 @@
     const dialog = el("workspace-task-provider-confirm");
     if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
         taskOperationList?.task_id !== task.id) return;
-    if (!operation && !taskOperationSupported.has(assignment?.execution)) return;
+    if (!operation && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
     if (!operation && ui.prompt && !ui.prompt.value.trim()) {
@@ -1507,9 +1521,28 @@
       ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
       : "费用按该服务商账户规则计算。本次使用你选定的模型。";
     el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";
+    const gate = operation ? {cli: false} : cliTaskGate(assignment);
+    const cliNotice = el("workspace-task-provider-confirm-cli");
+    const ackRow = el("workspace-task-provider-confirm-ack-row");
+    const ack = el("workspace-task-provider-confirm-ack");
+    if (gate.cli) {
+      const methodLabel = v2Snapshot?.providers?.find((item) => item.id === cliProvider)?.methods
+        ?.find((item) => item.id === assignment.method)?.label || assignment.method;
+      el("workspace-task-provider-confirm-details").textContent = "本地命令行订阅 · " + methodLabel + " · " + model +
+        " · " + taskOperationCopy[purpose].name + "。发送内容：此任务已保存的商品名称与商品事实" +
+        (task.title ? "（" + task.title + "）" : "") + "，以及生成卖点所需的说明文字。原图和成品留在本机。";
+      el("workspace-task-provider-confirm-charges").textContent = "使用你本机命令行工具登录的订阅账号运行，会占用该订阅的额度。";
+    }
+    cliNotice.textContent = gate.confirmRequired ? cliStrings().notices.login_unknown_uncertainty : "";
+    cliNotice.hidden = !gate.confirmRequired;
+    ackRow.hidden = !gate.confirmRequired;
+    ack.checked = false;
+    el("workspace-task-provider-approve").disabled = Boolean(gate.confirmRequired);
     taskOperationApproval = {
       taskId: task.id, version: taskOperationList.version, revision: taskOperationList.revision,
-      purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text
+      purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text,
+      cli: Boolean(gate.cli), confirmRequired: Boolean(gate.confirmRequired),
+      cli_revision: gate.cli ? assignment.cli_revision : null, attempt_id: gate.cli ? cliAttemptId() : null
     };
     dialog.returnValue = "";
     dialog.showModal();
@@ -1521,14 +1554,20 @@
     if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
         taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
         (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
-          !taskOperationSupported.has(selection?.execution)))) return;
+          !cliTaskRunnable(purpose, selection, taskOperationSupported)))) return;
+    if (approval.cli && (selection?.cli_revision !== approval.cli_revision ||
+        (approval.confirmRequired && !el("workspace-task-provider-confirm-ack").checked))) {
+      notice("workspace-task-operation-status", cliStrings().outcomeText("selection_changed"), true);
+      return;
+    }
     taskOperationBusy = true;
     drawTaskOperationControls();
     const path = taskOperationPath(taskId, operation?.id) + (operation ? "/poll" : "");
     notice("workspace-task-operation-status", operation ? "正在查询这条视频的进度…" : "正在请求所选模型…");
     try {
       const response = await request(path, operation ? {approved: true}
-        : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision});
+        : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision,
+          ...(approval.cli ? {attempt_id: approval.attempt_id, cli_revision: approval.cli_revision} : {})});
       const result = response?.operation;
       if (!result || result.purpose !== purpose || result.account_id !== account_id || result.model_id !== model_id ||
           (operation && result.id !== operation.id)) throw new Error("operation_mismatch");
@@ -1546,8 +1585,9 @@
           provider_operations_blocked: "该连接方式不能从 D&T 发起调用。请查看模型连接状态。",
           provider_operation_in_progress: "已有一条请求需要核对。请刷新本机回执。",
           LOCAL_UNREACHABLE: "暂未收到本机响应。请先刷新本机回执，核对这次请求后再继续。"};
-        notice("workspace-task-operation-status", guidance[error.code] ||
-          "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。", true);
+        notice("workspace-task-operation-status", guidance[error.code] || (approval.cli
+          ? cliStrings().outcomeText(error.code)
+          : "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。"), true);
         taskOperationList = null;
       }
     } finally {
@@ -1609,6 +1649,9 @@
     });
     el("workspace-task-provider-confirm").querySelector("form").addEventListener("submit", (event) => {
       if (!event.isTrusted) event.preventDefault();
+    });
+    el("workspace-task-provider-confirm-ack").addEventListener("change", (event) => {
+      el("workspace-task-provider-approve").disabled = !event.target.checked;
     });
     el("workspace-task-provider-confirm").addEventListener("close", (event) => {
       const approval = taskOperationApproval;
