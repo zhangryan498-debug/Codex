@@ -73,7 +73,12 @@ def drive(combined, failure=None, model_id="demo-selected-in-settings"):
         try:
             runtime.exchange(boot, request, simulated=True)
         except Denied as e:
-            assert failure, str(e)
+            expected = {
+                "wrong_version": "tool_result_binding",
+                "local_failed": "local_tool_rejected",
+                "missing_receipt": "model_did_not_acknowledge_tools",
+            }.get(failure)
+            assert str(e) == expected, str(e)
             assert not any(event == "completed" for event,_ in history)
             checks.append({"profile":"combined" if combined else "poster_only", "case":failure, "blocked_as":str(e)})
         else:

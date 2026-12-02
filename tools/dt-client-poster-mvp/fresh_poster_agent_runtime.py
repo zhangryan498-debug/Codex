@@ -50,8 +50,10 @@ def make_tools(task, combined=False):
             for name,desc,args in steps]
 
 
-def exchange(boot, request, *, simulated=False, send_event=emit, receive_result=read_line,
+def exchange(boot, request, *, simulated=False, send_event=None, receive_result=None,
              send_failure_feedback=True):
+    send_event = emit if send_event is None else send_event
+    receive_result = read_line if receive_result is None else receive_result
     key = {k:boot[k] for k in ("session_id","task_id","version")}
     task = {"task_id":boot["task_id"],"version":1}
     combined = "detail_facts" in boot
