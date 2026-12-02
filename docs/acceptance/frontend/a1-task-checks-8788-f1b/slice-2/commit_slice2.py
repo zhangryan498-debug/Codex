@@ -43,6 +43,8 @@ def main():
         fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
     except FileExistsError:
         sys.exit(f"REFUSED: {lock} exists (another writer holds the ref)")
+    # Phase 1 (pre-publication): the lock is ours until the rename is attempted, so any failure or
+    # interrupt here (refusal, write error, Ctrl-C) removes it.
     try:
         with os.fdopen(fd, "wb") as fh:
             if not os.path.isfile(ref_path):
@@ -51,10 +53,17 @@ def main():
             if now != PARENT:
                 sys.exit(f"REFUSED: ref moved to {now}, expected {PARENT}")
             fh.write((commit + "\n").encode("ascii"))
-        os.replace(lock, ref_path)
     except BaseException:
-        if os.path.exists(lock):
-            os.remove(lock)
+        os.remove(lock)
+        raise
+    # Phase 2 (publication): only an OSError proves the rename did not happen, so only then is the
+    # lock still ours to remove. An interrupt during or after the rename never deletes by pathname:
+    # the lock may already be gone and <ref>.lock may belong to a later writer. At worst a stale
+    # lock is left behind, which blocks writers (like git) instead of breaking another one.
+    try:
+        os.replace(lock, ref_path)
+    except OSError:
+        os.remove(lock)
         raise
 
     # ---- read-back verification ----
