@@ -1500,7 +1500,7 @@
     if (!operation && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
-    if (!operation && ui.prompt && !ui.prompt.value.trim()) {
+    if (!operation && purpose !== "language" && ui.prompt && !ui.prompt.value.trim()) {
       notice("workspace-task-operation-status", "请先写下希望模型生成的内容。", true);
       ui.prompt.focus();
       return;
@@ -1528,9 +1528,17 @@
     if (gate.cli) {
       const methodLabel = v2Snapshot?.providers?.find((item) => item.id === cliProvider)?.methods
         ?.find((item) => item.id === assignment.method)?.label || assignment.method;
-      el("workspace-task-provider-confirm-details").textContent = "本地命令行订阅 · " + methodLabel + " · " + model +
-        " · " + taskOperationCopy[purpose].name + "。发送内容：此任务已保存的商品名称与商品事实" +
-        (task.title ? "（" + task.title + "）" : "") + "，以及生成卖点所需的说明文字。原图和成品留在本机。";
+      const facts = typeof task.facts === "string" ? task.facts
+        : Array.isArray(task.facts) ? task.facts.join("\n") : task.facts == null ? "" : JSON.stringify(task.facts);
+      // Plain text only: the exact saved title, facts and instruction the language request carries.
+      el("workspace-task-provider-confirm-details").textContent = [
+        "本地命令行订阅 · " + methodLabel + " · " + model + " · " + taskOperationCopy[purpose].name +
+        "。将发送以下已保存内容" + (text ? "和你的补充说明" : "") + "，以及生成卖点所需的固定说明文字。原图和成品留在本机。",
+        "商品名称：" + (task.title || ""),
+        "商品事实：",
+        facts,
+        ...(text ? ["补充说明：", text] : [])
+      ].join("\n");
       el("workspace-task-provider-confirm-charges").textContent = "使用你本机命令行工具登录的订阅账号运行，会占用该订阅的额度。";
     }
     cliNotice.textContent = gate.confirmRequired ? cliStrings().notices.login_unknown_uncertainty : "";

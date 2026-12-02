@@ -76,6 +76,65 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify(out));
 });
 """
+NODE_DIALOG = r"""
+const fs = require('fs'), vm = require('vm');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', c => { input += c; });
+process.stdin.on('end', () => {
+  const req = JSON.parse(input);
+  const sandbox = { window: {} };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(req.strings, 'utf8'), sandbox);
+  const src = fs.readFileSync(req.js, 'utf8');
+  const a = src.indexOf('// cli-sub-gating:start'), b = src.indexOf('// cli-sub-gating:end');
+  const f = src.indexOf('  function askTaskOperation('), fe = src.indexOf('\n  function ', f + 10);
+  const ackAnchor = 'el("workspace-task-provider-confirm-ack").addEventListener("change", ';
+  const hs = src.indexOf(ackAnchor);
+  if (a < 0 || b < a || f < 0 || fe < f || hs < 0) throw new Error('dialog source missing');
+  const hStart = hs + ackAnchor.length, hEnd = src.indexOf('});', hStart) + 1;
+  const gating = src.slice(a, b);
+  const stubs = {cliProvider: '"cli-subscription"', cliStrings: '() => window.DTCliSubscriptionStrings',
+    cliAttemptId: '() => "attempt-r2"', ordinaryChainEligible: '() => false'};
+  const prelude = Object.entries(stubs).filter(([n]) => !new RegExp('\\b(?:const|let|var|function)\\s+' + n + '\\b').test(gating))
+    .map(([n, v]) => 'var ' + n + ' = ' + v + ';').join('\n');
+  const harness = `
+var nodes = {}, shown = 0;
+function el(id) { return nodes[id] || (nodes[id] = {id, textContent: "", hidden: false, disabled: false, checked: false, open: false,
+  returnValue: "", showModal() { this.open = true; shown += 1; }, focus() {}}); }
+var context = {page: "poster", task: null}, v2Snapshot = null, taskOperationBusy = false, taskOperationList = null,
+  taskOperationApproval = null, taskOperationActions = {}, taskOperationSupported = new Set(["provider_ready", "provider_fixture_ready"]),
+  taskOperationCopy = {language: {name: "语言模型"}};
+function notice() {}
+var ackChange = ${src.slice(hStart, hEnd)};
+function runCase(c) {
+  nodes = {}; shown = 0;
+  el("workspace-task-provider-confirm-cli").hidden = true;
+  el("workspace-task-provider-confirm-ack-row").hidden = true;
+  context.task = c.task;
+  taskOperationList = {task_id: c.task.id, version: 3, revision: 7};
+  v2Snapshot = {fixture: false, accounts: [], providers: [{id: "cli-subscription", methods: [{id: "codex", label: "Codex CLI"}]}],
+    assignments: {language: c.assignment}};
+  taskOperationActions = {language: {prompt: c.prompt === null ? undefined : {value: c.prompt, focus() {}}}};
+  askTaskOperation("language");
+  const view = (id) => ({text: el(id).textContent, hidden: Boolean(el(id).hidden), disabled: Boolean(el(id).disabled)});
+  const out = {opened: shown === 1 && el("workspace-task-provider-confirm").open, details: view("workspace-task-provider-confirm-details"),
+    charges: view("workspace-task-provider-confirm-charges"), cli: view("workspace-task-provider-confirm-cli"),
+    ackRow: view("workspace-task-provider-confirm-ack-row"), approve: view("workspace-task-provider-approve"),
+    approvalPrompt: taskOperationApproval ? taskOperationApproval.prompt : null};
+  if (out.opened) {
+    el("workspace-task-provider-confirm-ack").checked = true;
+    ackChange({target: el("workspace-task-provider-confirm-ack")});
+    out.approveAfterAck = !el("workspace-task-provider-approve").disabled;
+  }
+  taskOperationApproval = null;
+  return out;
+}
+`;
+  const code = gating + '\n' + prelude + '\n' + harness + src.slice(f, fe) + '\n;JSON.stringify(' + JSON.stringify(req.cases) + '.map(runCase))';
+  process.stdout.write(vm.runInContext(code, sandbox));
+});
+"""
 FORBIDDEN_KEY_WORDS = {"token", "key", "secret", "credential", "credentials", "password", "email", "raw", "path"}
 CJK = re.compile(r"[㐀-鿿]")
 DRIVE_PATH = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
@@ -365,6 +424,58 @@ def main():
           and 'id="workspace-task-provider-confirm-ack"' in html)
     check("stale probe guard: current accepted, superseded and user-changed rejected",
           g["stale"] == {"first": True, "superseded": False, "userChanged": False})
+
+    # 9. F1 part 1 r2: the real askTaskOperation shows the CLI, model, saved title, multiline facts and
+    #    instruction as plain text before approval, in both eligible CLI states (baseline rev 2.1 sec. 4).
+    title = "R2-Title 审核专用标题"
+    facts = "R2-Fact-1 面料：100% 棉\nR2-Fact-2 尺码：S-XL\nR2-Fact-3  双空格与<b>标记</b>保持原样"
+    instruction = "R2-Instruction 请突出透气，不写功效承诺"
+    task = {"id": "task-r2", "title": title, "facts": facts}
+    cli_acct = lambda i: {**TASK_CASES[i][1], "model_id": "R2-Model-cli", "method": "codex"}
+    api_acct = {**TASK_CASES[5][1], "model_id": "R2-Model-api"}
+    cases = [{"task": task, "assignment": cli_acct(2), "prompt": "  " + instruction + "  \n"},
+             {"task": task, "assignment": cli_acct(2), "prompt": None},
+             {"task": task, "assignment": cli_acct(1), "prompt": "  " + instruction + "  \n"},
+             {"task": task, "assignment": cli_acct(1), "prompt": "   "},
+             {"task": task, "assignment": cli_acct(0), "prompt": None},
+             {"task": task, "assignment": api_acct, "prompt": None}]
+    ran = subprocess.run([node, "-e", NODE_DIALOG], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                         input=json.dumps({"strings": str(ROOT / STRINGS), "js": str(ROOT / JS), "cases": cases}))
+    if ran.returncode != 0:
+        raise RuntimeError(f"node dialog failed: {ran.stderr.strip()[:300]}")
+    d = json.loads(ran.stdout)
+    labels = ["session_confirmed + instruction", "session_confirmed, no instruction",
+              "forcible login_unknown + instruction", "forcible login_unknown, no instruction"]
+    for label, view, with_text in zip(labels, d[:4], (True, False, True, False)):
+        body = view["details"]["text"]
+        check(f"dialog {label}: opens with details visible", view["opened"] and not view["details"]["hidden"])
+        check(f"dialog {label}: shows CLI method and model", "本地命令行订阅 · Codex CLI · R2-Model-cli · 语言模型" in body)
+        check(f"dialog {label}: shows the literal saved title", ("商品名称：" + title) in body.split("\n"))
+        check(f"dialog {label}: shows multiline facts verbatim, line by line", ("\n" + facts + "\n") in (body + "\n")
+              and all(line in body.split("\n") for line in facts.split("\n")))
+        if with_text:
+            check(f"dialog {label}: shows the trimmed user instruction", body.endswith("补充说明：\n" + instruction)
+                  and view["approvalPrompt"] == instruction)
+        else:
+            check(f"dialog {label}: no instruction block when none was written", "补充说明" not in body and view["approvalPrompt"] == "")
+    for view in d[:2]:
+        check("dialog session_confirmed: approve enabled, no uncertainty or acknowledgement",
+              not view["approve"]["disabled"] and view["cli"]["hidden"] and view["ackRow"]["hidden"])
+    for view in d[2:4]:
+        check("dialog forcible: uncertainty + acknowledgement visible, approve disabled until acknowledged",
+              not view["cli"]["hidden"] and view["cli"]["text"] == s["notices"]["login_unknown_uncertainty"]
+              and not view["ackRow"]["hidden"] and view["approve"]["disabled"] and view["approveAfterAck"])
+    check("dialog generic login_unknown (not_wired): dialog never opens", not d[4]["opened"])
+    api = d[5]
+    api_expected = ((api_acct.get("label") or "所选账户") + " · R2-Model-api · 语言模型。"
+                    "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。")
+    check("dialog API Key provider_ready: opens with unchanged non-CLI copy", api["opened"] and api["details"]["text"] == api_expected
+          and api["charges"]["text"] == "费用按该服务商账户规则计算。本次使用你选定的模型。")
+    check("dialog API Key provider_ready: no CLI uncertainty/ack, approve enabled",
+          api["cli"]["hidden"] and api["ackRow"]["hidden"] and not api["approve"]["disabled"])
+    check("confirm details paragraph keeps line breaks via static class",
+          'id="workspace-task-provider-confirm-details" class="cli-sub-sent"' in html)
+    check("dialog details use textContent, never innerHTML", "confirm-details\").innerHTML" not in js)
 
 
 if __name__ == "__main__":
