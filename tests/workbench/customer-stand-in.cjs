@@ -30,6 +30,12 @@ const queue = String(cli[3] || "").split(",").filter(Boolean);
 assert(queue.every(mode => modes.includes(mode)), "Unknown stand-in mode");
 let nextMode = queue.shift() || "success";
 const catalog = [{model:"qwen-plus",capabilities:["TG"],features:["function-calling"]}];
+const compatibleCatalog = [
+  ...["qwen3.8-max","qwen3.8-flash","qwen3.7-max","qwen3.7-plus","deepseek-v3.2",
+      "namespace/new-chat:latest","qwen-image-edit-plus","wan2.6-i2v-flash"].map(id => ({id})),
+  {id:"render-kit-01",capabilities:["IG"]},
+  {id:"render-kit-02",type:"video_generation"},
+];
 const sectionTitles = {fit:"\u5546\u54c1\u4e0e\u9002\u914d",quality:"\u7ed3\u6784\u4e0e\u54c1\u8d28",spec:"\u5c3a\u5bf8\u4e0e\u89c4\u683c",use:"\u4f7f\u7528\u8bf4\u660e"};
 const cardTitles = {feature:"\u5546\u54c1\u4e3b\u56fe",advantage:"\u5546\u54c1\u7279\u70b9",benefit:"\u9002\u914d\u8bf4\u660e",proof:"\u7ed3\u6784\u8bf4\u660e",scene:"\u4f7f\u7528\u8bf4\u660e"};
 const rect = (x,y,width,height,style) => ({x,y,width,height,...style});
@@ -240,6 +246,9 @@ const server=http.createServer(async (request,response)=>{
     if (request.method==="GET" && url.pathname==="/api/v1/models") {
       records.push({step:"catalog",auth:"absent"});
       return json(response,200,{request_id:"dt-v5-catalog",success:true,output:{page_no:1,page_size:20,total:catalog.length,models:catalog}});
+    }
+    if (request.method==="GET" && url.pathname==="/compatible-mode/v1/models") {
+      return json(response,200,{object:"list",data:compatibleCatalog});
     }
     if (request.method==="POST" && url.pathname==="/compatible-mode/v1/chat/completions") return await inference(request,response);
     return json(response,404,{});
