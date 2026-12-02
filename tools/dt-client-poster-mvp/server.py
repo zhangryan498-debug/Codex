@@ -198,6 +198,7 @@ NAMED_WORKER_FILES = {
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{8,100}")
 TASK_PATH = re.compile(r"/api/tasks/([0-9a-f]{32})(?:/(revise|versions/([1-9][0-9]*)/(png|psd|review)))?")
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                "/cli-subscription-strings.js": ("cli-subscription-strings.js", "application/javascript; charset=utf-8"),
                 "/workspace-design.js": ("workspace-design.js", "application/javascript; charset=utf-8"),
                 "/workspace-design.css": ("workspace-design.css", "text/css; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8")}
@@ -3691,9 +3692,12 @@ class Handler(BaseHTTPRequestHandler):
             data = self.payload(12288)
             try:
                 if action is None:
-                    result = self.app.provider_tasks.start(ident, data)
+                    result = self.app.provider_tasks.start(ident, data, interactive=True)
                 elif action == "poll":
                     result = self.app.provider_tasks.poll(ident, operation, data)
+                elif action == "stop":
+                    self.as_json(self.app.provider_tasks.stop(ident, operation, data), 200)
+                    return
                 else:
                     raise APIError(405, "method_not_allowed", "请在工作台取回本机产物。")
             except WorkspaceError as error:
@@ -3703,7 +3707,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.customer_models is not None:
             if path in {"/api/model-workspace/native-connect", "/api/model-workspace/native-disconnect"}:
                 raise APIError(403, "token_plan_direct_disabled", "当前工作台已停用 Token Plan 直连。")
-            model_action = re.fullmatch(r"/api/model-workspace/(open|catalog|manual|assign|close|remove|dispatch-test)", path)
+            model_action = re.fullmatch(r"/api/model-workspace/(open|catalog|manual|assign|close|remove|dispatch-test|cli-detect|cli-test)", path)
             if model_action:
                 if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
                     raise APIError(403, "model_workspace_origin", "请从本机模型连接页面发起。")
@@ -3838,6 +3842,8 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
         finally:
             if app.customer_models is not None:
                 app.customer_models.close()
+            if app.provider_tasks is not None:
+                app.provider_tasks.wait_for_cli_workers()
             app.executor.shutdown(wait=True)
 
 

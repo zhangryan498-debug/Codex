@@ -1,0 +1,65 @@
+{
+    "_note":  "Synthetic failed CLI operation reasons: literal cli_ plus each C1 outcome code.",
+    "reasons":  [
+                    {
+                        "outcome":  "not_installed",
+                        "reason":  "cli_not_installed"
+                    },
+                    {
+                        "outcome":  "version_unsupported",
+                        "reason":  "cli_version_unsupported"
+                    },
+                    {
+                        "outcome":  "not_logged_in",
+                        "reason":  "cli_not_logged_in"
+                    },
+                    {
+                        "outcome":  "wrong_auth_method",
+                        "reason":  "cli_wrong_auth_method"
+                    },
+                    {
+                        "outcome":  "account_busy",
+                        "reason":  "cli_account_busy"
+                    },
+                    {
+                        "outcome":  "selection_changed",
+                        "reason":  "cli_selection_changed"
+                    },
+                    {
+                        "outcome":  "cli_language_only",
+                        "reason":  "cli_cli_language_only"
+                    },
+                    {
+                        "outcome":  "model_unavailable",
+                        "reason":  "cli_model_unavailable"
+                    },
+                    {
+                        "outcome":  "subscription_limit",
+                        "reason":  "cli_subscription_limit"
+                    },
+                    {
+                        "outcome":  "rate_limited",
+                        "reason":  "cli_rate_limited"
+                    },
+                    {
+                        "outcome":  "timeout",
+                        "reason":  "cli_timeout"
+                    },
+                    {
+                        "outcome":  "cancelled",
+                        "reason":  "cli_cancelled"
+                    },
+                    {
+                        "outcome":  "interrupted",
+                        "reason":  "cli_interrupted"
+                    },
+                    {
+                        "outcome":  "bad_response",
+                        "reason":  "cli_bad_response"
+                    },
+                    {
+                        "outcome":  "failed",
+                        "reason":  "cli_failed"
+                    }
+                ]
+}

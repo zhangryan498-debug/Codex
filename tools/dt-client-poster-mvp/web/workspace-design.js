@@ -637,6 +637,232 @@
     v2UpdateEndpoint(method);
   }
 
+  // cli-sub-gating:start (pure; tests/workbench/verify_cli_model_connections_ui.py evaluates this block as shipped)
+  const cliProvider = "cli-subscription";
+  const cliSignInStates = ["not_logged_in", "wrong_auth_method", "login_unknown"];
+  function cliView(account, picked, strings) {
+    const probe = account?.probe || null;
+    const known = probe && Object.prototype.hasOwnProperty.call(strings.probeStates, probe.state);
+    const state = probe ? (known ? probe.state : "error") : null;
+    const selected = Boolean(picked && picked.provider === cliProvider && picked.account_id === account?.id);
+    const execution = selected ? picked.execution : "not_wired";
+    const forcible = state === "login_unknown" && execution === "cli_login_unknown_forcible";
+    return {
+      state, detecting: !probe,
+      installText: !probe ? "正在检测本机命令行工具，检测不消耗订阅额度。"
+        : probe.installed ? "已安装" + (probe.version ? " · 版本 " + probe.version : "") : "未检测到安装",
+      statusText: state ? strings.probeStates[state] : "检测中，请稍候。",
+      terminalSignIn: cliSignInStates.includes(state),
+      showTest: forcible,
+      uncertainty: forcible ? strings.notices.login_unknown_uncertainty : "",
+      canSubmit: selected && (execution === "cli_session_confirmed" || forcible),
+      confirmRequired: forcible
+    };
+  }
+  function cliPurposeAccounts(accounts, purpose) {
+    return (Array.isArray(accounts) ? accounts : []).filter((account) => purpose === "language" || account?.provider !== cliProvider);
+  }
+  function cliModelSource(model) {
+    return {listed: "命令行列出", curated: "推荐清单 · 未验证", manual: "手动填入准确 ID · 未验证"}[model?.source] || "来源未知 · 未验证";
+  }
+  function cliStoredReason(error, strings) {
+    return strings && typeof error === "string" && error.indexOf("cli_") === 0 ? strings.storedReasonText(error) : null;
+  }
+  function cliProbeCurrent(pending, accountId, token, generation) {
+    return pending.get(accountId) === token && token.generation === generation;
+  }
+  function cliTaskGate(assignment) {
+    const cli = assignment?.provider === cliProvider;
+    const execution = cli ? assignment.execution : null;
+    return {cli, allowed: execution === "cli_session_confirmed" || execution === "cli_login_unknown_forcible",
+      confirmRequired: execution === "cli_login_unknown_forcible"};
+  }
+  function cliTaskRunnable(purpose, assignment, supported) {
+    if (assignment?.provider === cliProvider) return purpose === "language" && cliTaskGate(assignment).allowed;
+    return Boolean(assignment) && supported.has(assignment.execution);
+  }
+  const cliStopOpenStates = ["submitting", "submitted", "pending", "unknown"];
+  function cliLanguageRecord(operation) {
+    return operation?.purpose === "language" && typeof operation.submission_may_have_started === "boolean";
+  }
+  function cliStopEligible(operation) {
+    return cliLanguageRecord(operation) && cliStopOpenStates.includes(operation.state);
+  }
+  function cliSubmissionNotice(operation) {
+    return operation?.state === "failed" && operation.submission_may_have_started === true;
+  }
+  function cliStopPath(taskId, operationId) {
+    return "/api/tasks/" + encodeURIComponent(taskId) + "/provider-operations/" + encodeURIComponent(operationId) + "/stop";
+  }
+  function cliStopBody() {
+    return {approved: true};
+  }
+  function cliStopRecord(response, operation) {
+    if (!response || typeof response !== "object" || Array.isArray(response) || !operation) return null;
+    return response.id === operation.id && response.purpose === "language" && response.account_id === operation.account_id &&
+      response.model_id === operation.model_id && typeof response.state === "string" ? response : null;
+  }
+  function cliStopAnnouncement(record, strings) {
+    if (record.state === "succeeded") return "文案已在停止前完成，结果已保留。";
+    if (record.state !== "failed") return "已发送停止请求。请刷新本机回执核对状态。";
+    if (record.error === "cli_cancelled") return "已停止这次文案生成。";
+    return cliStoredReason(record.error, strings) || strings.storedReasonText(record.error);
+  }
+  function cliStopApply(operations, record) {
+    return operations.map((entry) => entry.id === record.id ? record : entry);
+  }
+  const cliStopErrors = {
+    invalid_payload: "本机未接受这次停止请求，任务记录未改动。请刷新本机回执后再试。",
+    approval_required: "停止请求缺少确认，任务记录未改动。请刷新本机回执后再试。",
+    missing_task: "本机找不到这个任务，可能已被移除。请返回任务列表后重新打开。",
+    missing_operation: "本机找不到这条请求记录。请刷新本机回执，核对最新状态。",
+    method_not_allowed: "本机不接受这种停止方式，任务记录未改动。请刷新页面后再试。",
+    not_found: "当前本机服务还不能停止这条请求。请刷新页面后再试。",
+    LOCAL_UNREACHABLE: "暂未收到本机响应，无法确认是否已停止。请刷新本机回执核对状态。"
+  };
+  const cliStopFallback = "未能确认是否已停止。请刷新本机回执核对状态，避免重复提交。";
+  function cliStopErrorText(code, strings) {
+    if (code === "not_cli_language_operation") return strings.requestErrors.not_cli_language_operation;
+    return Object.prototype.hasOwnProperty.call(cliStopErrors, code) ? cliStopErrors[code] : cliStopFallback;
+  }
+  // cli-sub-gating:end
+
+  function cliAttemptId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  const cliPending = new Map();
+  const cliAutoDetected = new Set();
+  let cliGeneration = 0;
+
+  const cliMissingText = "命令行订阅提示文字未能加载，请刷新页面后重试。";
+  const cliMissingStrings = {
+    probeStates: Object.fromEntries(["not_installed", "version_unsupported", "not_logged_in", "wrong_auth_method", "login_unknown",
+      "session_confirmed", "busy", "offline", "error"].map((key) => [key, cliMissingText])),
+    notices: {login_unknown_uncertainty: cliMissingText, submission_may_have_started: cliMissingText},
+    requestErrors: {not_cli_language_operation: cliMissingText},
+    outcomeText: () => cliMissingText, storedReasonText: () => cliMissingText
+  };
+
+  function cliStrings() {
+    return window.DTCliSubscriptionStrings || cliMissingStrings;
+  }
+
+  function cliAssignmentNote(assignment) {
+    if (assignment.execution === "cli_session_confirmed") return "已保存。订阅登录已确认，可用于文案任务。";
+    if (assignment.execution === "cli_login_unknown_forcible") return "已保存。登录状态未确认：测试或提交前需本人确认，可能消耗订阅额度。";
+    if (assignment.state === "capability_unverified") return "已保存。所选模型当前不可用，已保留原选择，未自动替换。";
+    return "已保存。请在账户下重新检测命令行工具后再使用。";
+  }
+
+  async function cliDetect(accountId, refresh) {
+    if (!v2ModelWorkspace()) return;
+    const token = {generation: cliGeneration};
+    cliPending.set(accountId, token);
+    v2Render();
+    let snapshot = null;
+    let failure = null;
+    try {
+      snapshot = await request("/api/model-workspace/cli-detect", refresh ? {account_id: accountId, refresh: true} : {account_id: accountId});
+    } catch (error) {
+      failure = error;
+    }
+    if (pending_is_stale(accountId, token)) return;
+    cliPending.delete(accountId);
+    if (token.generation !== cliGeneration || v2Request) {
+      v2Render();
+      return;
+    }
+    if (snapshot) {
+      try {
+        v2SetSnapshot(snapshot);
+        const account = v2Snapshot.accounts.find((item) => item.id === accountId);
+        if (refresh && account) notice("mc-v2-status", account.label + "：" + cliView(account, null, cliStrings()).statusText);
+      } catch {
+        notice("mc-v2-status", cliStrings().outcomeText("failed"), true);
+      }
+    } else {
+      notice("mc-v2-status", cliStrings().outcomeText(failure?.code), true);
+    }
+    v2Render();
+  }
+
+  function pending_is_stale(accountId, token) {
+    return cliPending.get(accountId) !== token;
+  }
+
+  async function cliTest(account, picked) {
+    const confirmText = "测试会通过订阅账号向 " + picked.model_id + " 发送一段示例文字，可能消耗订阅额度。确认测试？";
+    if (!window.confirm(confirmText)) return;
+    const token = {generation: cliGeneration};
+    cliPending.set(account.id, token);
+    v2Render();
+    try {
+      const snapshot = await request("/api/model-workspace/cli-test",
+        {account_id: account.id, model_id: picked.model_id, cli_revision: picked.cli_revision, approved: true});
+      if (cliProbeCurrent(cliPending, account.id, token, cliGeneration)) {
+        v2SetSnapshot(snapshot);
+        notice("mc-v2-status", "测试连接已返回有效结果。");
+      }
+    } catch (error) {
+      notice("mc-v2-status", cliStrings().outcomeText(error?.code), true);
+    } finally {
+      if (cliPending.get(account.id) === token) cliPending.delete(account.id);
+      v2Render();
+    }
+  }
+
+  function cliAutoDetect() {
+    for (const account of v2Snapshot?.accounts || []) {
+      if (account.provider !== cliProvider || account.probe || cliAutoDetected.has(account.id) || cliPending.has(account.id)) continue;
+      cliAutoDetected.add(account.id);
+      cliDetect(account.id, false);
+    }
+  }
+
+  function cliPanel(account) {
+    const strings = cliStrings();
+    const picked = v2Snapshot?.assignments?.language;
+    const view = cliView(account, picked, strings);
+    if (!window.DTCliSubscriptionStrings) view.showTest = false;
+    const box = node("div", "", "cli-sub-panel");
+    box.dataset.cliAccount = account.id;
+    box.dataset.cliState = view.state || "detecting";
+    box.append(node("p", view.installText, "muted"));
+    const status = node("p", view.statusText, "cli-sub-state");
+    status.id = "cli-sub-state-" + account.id;
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    box.append(status);
+    if (view.terminalSignIn) {
+      box.append(node("p", "登录请在单独的终端窗口中用该工具自带的方式完成；工作台不会代为登录，也不读取登录凭据。", "ws-help"));
+    }
+    if (view.uncertainty) box.append(node("p", view.uncertainty, "notice cli-sub-uncertainty"));
+    const actions = node("div", "", "ws-actions");
+    const busy = Boolean(v2Request) || cliPending.has(account.id);
+    const redetect = control("重新检测", (event) => {
+      if (event.isTrusted) cliDetect(account.id, true);
+    }, "button outline");
+    redetect.dataset.v2Action = "cli-detect";
+    redetect.dataset.accountId = account.id;
+    redetect.disabled = busy;
+    actions.append(redetect);
+    if (view.showTest) {
+      const test = control("测试连接（使用订阅额度）", (event) => {
+        if (event.isTrusted) cliTest(account, picked);
+      }, "button outline");
+      test.dataset.v2Action = "cli-test";
+      test.dataset.accountId = account.id;
+      test.disabled = busy;
+      actions.append(test);
+    }
+    const disconnect = v2StatusAction("断开本次连接", "close", {account_id: account.id}, account, "button outline");
+    disconnect.disabled = busy;
+    actions.append(disconnect);
+    box.append(actions);
+    return box;
+  }
+
   function v2OptionKey(account, model) {
     return JSON.stringify([account, model]);
   }
@@ -649,6 +875,7 @@
 
   function v2Execution(purpose, assignment) {
     if (!assignment) return "尚未选定模型。";
+    if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
     const state = {credential_required: "已保存。运行前请在本机重新连接账户。",
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
@@ -690,7 +917,7 @@
       const groups = [];
       const reasons = new Set();
       let usable = 0;
-      for (const account of v2Snapshot?.accounts || []) {
+      for (const account of cliPurposeAccounts(v2Snapshot?.accounts, purpose)) {
         const {models, disabled, reason} = v2PurposeChoices(account, purpose);
         if (reason) reasons.add(reason);
         if (!models.length) continue;
@@ -700,7 +927,7 @@
           const capabilities = model.capabilities || [];
           const declaration = (model.manual_purposes || []).includes(purpose) && !capabilities.includes(purpose) ? " · 用途手填，待验证" : "";
           const inferred = model.capability_source === "catalog_inferred" ? " · 按编号推断用途" : "";
-          const option = new Option(model.id + " · " + v2ModelSource(model) + inferred + declaration + (disabled ? " · 不可选" : ""),
+          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model)) + inferred + declaration + (disabled ? " · 不可选" : ""),
             v2OptionKey(account.id, model.id));
           option.disabled = disabled;
           if (!disabled) usable += 1;
@@ -722,7 +949,8 @@
       const selected = assignment ? v2OptionKey(assignment.account_id, assignment.model_id) : "";
       select.replaceChildren(new Option("暂不配置", ""), ...groups);
       if (selected && !Array.from(select.options).some((option) => option.value === selected)) {
-        const option = new Option(assignment.model_id + " · 已保存，需重新获取目录", selected);
+        const option = new Option(assignment.model_id + (assignment.provider === cliProvider
+          ? " · 已保存，当前不可用（未自动替换）" : " · 已保存，需重新获取目录"), selected);
         option.disabled = true;
         select.add(option);
       }
@@ -787,7 +1015,7 @@
     purpose.name = "purpose";
     purpose.required = true;
     purpose.setAttribute("aria-label", account.label + " 的模型用途");
-    purpose.append(new Option("选择模型用途", ""), ...Object.entries(v2Purposes).map(([key, label]) => new Option(label, key)));
+    purpose.append(new Option("选择模型用途", ""), ...Object.entries(v2Purposes).filter(([key]) => account.provider !== cliProvider || key === "language").map(([key, label]) => new Option(label, key)));
     const submit = node("button", "记录未验证模型", "button outline");
     submit.type = "submit";
     submit.disabled = Boolean(v2Request);
@@ -870,6 +1098,7 @@
     actions.append(remove);
     heading.append(meta, actions);
     row.append(heading);
+    if (account.provider === cliProvider) row.append(cliPanel(account));
     if (method?.catalog === "supported") {
       const credential = v2Snapshot?.fixture && account.credential === "ready" ? "本机替身已就绪（未输入 Key）。"
         : v2WindowMessage(account) || "请重新输入 Key。";
@@ -894,7 +1123,7 @@
     const accounts = el("mc-v2-accounts");
     el("mc-v2-empty").hidden = Boolean(v2Snapshot?.accounts.length);
     const accountList = v2Snapshot?.accounts || [];
-    const signature = JSON.stringify(accountList);
+    const signature = JSON.stringify([accountList, v2Snapshot?.assignments?.language || null, [...cliPending.keys()]]);
     if (signature !== v2AccountsSignature) {
       v2AccountsSignature = signature;
       const previous = new Map(Array.from(accounts.children, (row) => [row.dataset.v2Account, row]));
@@ -932,6 +1161,8 @@
   async function v2Change(action = "", payload) {
     if (!v2ModelWorkspace() || v2Request) return;
     clearTimeout(v2Timer);
+    if (action) cliGeneration += 1;
+    else cliAutoDetected.clear();
     const target = action === "assign" ? "mc-v2-assign-status" : "mc-v2-status";
     if (action === "catalog") notice(target, v2Snapshot?.fixture
       ? "正在从本机替身获取目录。"
@@ -971,6 +1202,7 @@
       el("mc-v2-refresh").disabled = false;
       v2Render();
     }
+    cliAutoDetect();
     const pendingWindow = v2Snapshot?.accounts.some((account) => account.credential === "pending");
     if (pendingWindow) {
       if (v2WindowPollUntil === null) v2WindowPollUntil = Date.now() + v2WindowPollDurationMs;
@@ -1229,7 +1461,7 @@
       const useTriad = purpose === "language" && ordinaryChainEligible(task);
       const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
       const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
-      const canRun = !useExistingCopy && !useTriad && assignment && taskOperationSupported.has(assignment.execution);
+      const canRun = !useExistingCopy && !useTriad && cliTaskRunnable(purpose, assignment, taskOperationSupported);
       ui.scope.textContent = useExistingCopy
         ? "此任务沿用你已确认的文案。"
         : useTriad
@@ -1255,7 +1487,19 @@
       item.append(node("p", "供应商未确认接单。请先在供应商处核对这次请求，再决定下一步。", "muted"));
     }
     if (operation.state === "failed" && operation.error) {
-      item.append(node("p", "可核对账户、模型权限及输入内容。", "muted"));
+      item.append(node("p", cliStoredReason(operation.error, cliStrings()) || "可核对账户、模型权限及输入内容。", "muted"));
+    }
+    if (cliSubmissionNotice(operation)) {
+      item.append(node("p", cliStrings().notices.submission_may_have_started, "muted"));
+    }
+    if (cliStopEligible(operation)) {
+      const stop = control("停止这次文案生成", (event) => {
+        if (event.isTrusted) stopTaskOperation(operation);
+      });
+      stop.dataset.workspaceTaskStop = operation.id;
+      stop.disabled = taskOperationBusy;
+      stop.setAttribute("aria-busy", taskOperationBusy ? "true" : "false");
+      item.append(stop);
     }
     if (purpose === "video" && operation.job_id && ["submitted", "pending"].includes(operation.state)) {
       if (operation.error) {
@@ -1310,10 +1554,10 @@
     const dialog = el("workspace-task-provider-confirm");
     if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
         taskOperationList?.task_id !== task.id) return;
-    if (!operation && !taskOperationSupported.has(assignment?.execution)) return;
+    if (!operation && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
-    if (!operation && ui.prompt && !ui.prompt.value.trim()) {
+    if (!operation && purpose !== "language" && ui.prompt && !ui.prompt.value.trim()) {
       notice("workspace-task-operation-status", "请先写下希望模型生成的内容。", true);
       ui.prompt.focus();
       return;
@@ -1334,9 +1578,36 @@
       ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
       : "费用按该服务商账户规则计算。本次使用你选定的模型。";
     el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";
+    const gate = operation ? {cli: false} : cliTaskGate(assignment);
+    const cliNotice = el("workspace-task-provider-confirm-cli");
+    const ackRow = el("workspace-task-provider-confirm-ack-row");
+    const ack = el("workspace-task-provider-confirm-ack");
+    if (gate.cli) {
+      const methodLabel = v2Snapshot?.providers?.find((item) => item.id === cliProvider)?.methods
+        ?.find((item) => item.id === assignment.method)?.label || assignment.method;
+      const facts = typeof task.facts === "string" ? task.facts
+        : Array.isArray(task.facts) ? task.facts.join("\n") : task.facts == null ? "" : JSON.stringify(task.facts);
+      // Plain text only: the exact saved title, facts and instruction the language request carries.
+      el("workspace-task-provider-confirm-details").textContent = [
+        "本地命令行订阅 · " + methodLabel + " · " + model + " · " + taskOperationCopy[purpose].name +
+        "。将发送以下已保存内容" + (text ? "和你的补充说明" : "") + "，以及生成卖点所需的固定说明文字。原图和成品留在本机。",
+        "商品名称：" + (task.title || ""),
+        "商品事实：",
+        facts,
+        ...(text ? ["补充说明：", text] : [])
+      ].join("\n");
+      el("workspace-task-provider-confirm-charges").textContent = "使用你本机命令行工具登录的订阅账号运行，会占用该订阅的额度。";
+    }
+    cliNotice.textContent = gate.confirmRequired ? cliStrings().notices.login_unknown_uncertainty : "";
+    cliNotice.hidden = !gate.confirmRequired;
+    ackRow.hidden = !gate.confirmRequired;
+    ack.checked = false;
+    el("workspace-task-provider-approve").disabled = Boolean(gate.confirmRequired);
     taskOperationApproval = {
       taskId: task.id, version: taskOperationList.version, revision: taskOperationList.revision,
-      purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text
+      purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text,
+      cli: Boolean(gate.cli), confirmRequired: Boolean(gate.confirmRequired),
+      cli_revision: gate.cli ? assignment.cli_revision : null, attempt_id: gate.cli ? cliAttemptId() : null
     };
     dialog.returnValue = "";
     dialog.showModal();
@@ -1348,14 +1619,20 @@
     if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
         taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
         (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
-          !taskOperationSupported.has(selection?.execution)))) return;
+          !cliTaskRunnable(purpose, selection, taskOperationSupported)))) return;
+    if (approval.cli && (selection?.cli_revision !== approval.cli_revision ||
+        (approval.confirmRequired && !el("workspace-task-provider-confirm-ack").checked))) {
+      notice("workspace-task-operation-status", cliStrings().outcomeText("selection_changed"), true);
+      return;
+    }
     taskOperationBusy = true;
     drawTaskOperationControls();
     const path = taskOperationPath(taskId, operation?.id) + (operation ? "/poll" : "");
     notice("workspace-task-operation-status", operation ? "正在查询这条视频的进度…" : "正在请求所选模型…");
     try {
       const response = await request(path, operation ? {approved: true}
-        : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision});
+        : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision,
+          ...(approval.cli ? {attempt_id: approval.attempt_id, cli_revision: approval.cli_revision} : {})});
       const result = response?.operation;
       if (!result || result.purpose !== purpose || result.account_id !== account_id || result.model_id !== model_id ||
           (operation && result.id !== operation.id)) throw new Error("operation_mismatch");
@@ -1373,13 +1650,44 @@
           provider_operations_blocked: "该连接方式不能从 D&T 发起调用。请查看模型连接状态。",
           provider_operation_in_progress: "已有一条请求需要核对。请刷新本机回执。",
           LOCAL_UNREACHABLE: "暂未收到本机响应。请先刷新本机回执，核对这次请求后再继续。"};
-        notice("workspace-task-operation-status", guidance[error.code] ||
-          "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。", true);
+        notice("workspace-task-operation-status", guidance[error.code] || (approval.cli
+          ? cliStrings().outcomeText(error.code)
+          : "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。"), true);
         taskOperationList = null;
       }
     } finally {
       taskOperationBusy = false;
       drawTaskOperationControls();
+      if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
+    }
+  }
+
+  async function stopTaskOperation(operation) {
+    const task = context.task;
+    if (!task || context.page !== "poster" || taskOperationBusy || taskOperationList?.task_id !== task.id ||
+        !cliStopEligible(operation)) return;
+    const taskId = task.id;
+    taskOperationBusy = true;
+    drawTaskOperationControls();
+    notice("workspace-task-operation-status", "正在停止这次文案生成…");
+    try {
+      const record = cliStopRecord(await request(cliStopPath(taskId, operation.id), cliStopBody()), operation);
+      if (!record) throw new Error("operation_mismatch");
+      if (taskOperationTaskId === taskId && taskOperationList?.task_id === taskId) {
+        taskOperationList.operations = cliStopApply(taskOperationList.operations, record);
+        notice("workspace-task-operation-status", cliStopAnnouncement(record, cliStrings()));
+        if (record.state === "succeeded") refreshProductAfterLanguage(taskId);
+      }
+    } catch (error) {
+      if (taskOperationTaskId === taskId) {
+        notice("workspace-task-operation-status", cliStopErrorText(error?.code, cliStrings()), true);
+      }
+    } finally {
+      taskOperationBusy = false;
+      drawTaskOperationControls();
+      if (!document.activeElement || document.activeElement === document.body) {
+        el("workspace-task-operations-refresh").focus();
+      }
       if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
     }
   }
@@ -1436,6 +1744,9 @@
     });
     el("workspace-task-provider-confirm").querySelector("form").addEventListener("submit", (event) => {
       if (!event.isTrusted) event.preventDefault();
+    });
+    el("workspace-task-provider-confirm-ack").addEventListener("change", (event) => {
+      el("workspace-task-provider-approve").disabled = !event.target.checked;
     });
     el("workspace-task-provider-confirm").addEventListener("close", (event) => {
       const approval = taskOperationApproval;

@@ -1,0 +1,231 @@
+{
+  "contract": "cli-stop-contract.md (framework baseline rev 2.1, section 2 C1-C3)",
+  "contract_sha256": "673bc24885b52f8ec791c5de199eb476f44bad2d6e2404b6bda79b70c0dc52c9",
+  "request": {
+    "method": "POST",
+    "route": "/api/tasks/{task_id}/provider-operations/{operation_id}/stop",
+    "body": {
+      "approved": true
+    }
+  },
+  "task_id": "0123456789abcdef0123456789abcdef",
+  "cases": [
+    {
+      "name": "cancelled_before_stdin",
+      "record_kind": "cli_language",
+      "http_status": 200,
+      "record_before": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "language",
+        "state": "submitting",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-1",
+        "job_id": null,
+        "error": null,
+        "fixture": true,
+        "submission_may_have_started": false
+      },
+      "response": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-1",
+        "job_id": null,
+        "error": "cli_cancelled",
+        "fixture": true,
+        "submission_may_have_started": false
+      },
+      "record_after": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-1",
+        "job_id": null,
+        "error": "cli_cancelled",
+        "fixture": true,
+        "submission_may_have_started": false
+      }
+    },
+    {
+      "name": "failed_after_pre_stdin_flag",
+      "record_kind": "cli_language",
+      "http_status": 200,
+      "record_before": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "language",
+        "state": "submitting",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-2",
+        "job_id": null,
+        "error": null,
+        "fixture": true,
+        "submission_may_have_started": true
+      },
+      "response": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-2",
+        "job_id": null,
+        "error": "cli_interrupted",
+        "fixture": true,
+        "submission_may_have_started": true
+      },
+      "record_after": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-2",
+        "job_id": null,
+        "error": "cli_interrupted",
+        "fixture": true,
+        "submission_may_have_started": true
+      }
+    },
+    {
+      "name": "succeeded_race",
+      "record_kind": "cli_language",
+      "http_status": 200,
+      "record_before": {
+        "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "purpose": "language",
+        "state": "submitting",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-3",
+        "job_id": null,
+        "error": null,
+        "fixture": true,
+        "submission_may_have_started": true
+      },
+      "response": {
+        "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "purpose": "language",
+        "state": "succeeded",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-3",
+        "job_id": null,
+        "error": null,
+        "fixture": true,
+        "submission_may_have_started": true,
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "output_href": "/api/tasks/0123456789abcdef0123456789abcdef/artifacts/0001",
+        "preview": "fixture-preview-line"
+      },
+      "record_after": {
+        "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "purpose": "language",
+        "state": "succeeded",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-3",
+        "job_id": null,
+        "error": null,
+        "fixture": true,
+        "submission_may_have_started": true,
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "output_href": "/api/tasks/0123456789abcdef0123456789abcdef/artifacts/0001",
+        "preview": "fixture-preview-line"
+      }
+    },
+    {
+      "name": "already_terminal_cli_language",
+      "record_kind": "cli_language",
+      "http_status": 200,
+      "record_before": {
+        "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-4",
+        "job_id": null,
+        "error": "cli_timeout",
+        "fixture": true,
+        "submission_may_have_started": true
+      },
+      "response": {
+        "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-4",
+        "job_id": null,
+        "error": "cli_timeout",
+        "fixture": true,
+        "submission_may_have_started": true
+      },
+      "record_after": {
+        "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "purpose": "language",
+        "state": "failed",
+        "account_id": "fixture-cli-account-a",
+        "model_id": "fixture-language-model",
+        "task_version": 1,
+        "revision": "fixture-revision-4",
+        "job_id": null,
+        "error": "cli_timeout",
+        "fixture": true,
+        "submission_may_have_started": true
+      }
+    },
+    {
+      "name": "non_cli_language_operation",
+      "record_kind": "non_cli",
+      "http_status": 409,
+      "record_before": {
+        "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "purpose": "language",
+        "state": "pending",
+        "account_id": "fixture-api-account-b",
+        "model_id": "fixture-api-model",
+        "task_version": 1,
+        "revision": "fixture-revision-5",
+        "job_id": null,
+        "error": null,
+        "fixture": true
+      },
+      "response": {
+        "error": {
+          "code": "not_cli_language_operation",
+          "message": "只有本地命令行订阅的文案任务可以在这里停止，该任务记录保持不变。"
+        }
+      },
+      "record_after": {
+        "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "purpose": "language",
+        "state": "pending",
+        "account_id": "fixture-api-account-b",
+        "model_id": "fixture-api-model",
+        "task_version": 1,
+        "revision": "fixture-revision-5",
+        "job_id": null,
+        "error": null,
+        "fixture": true
+      }
+    }
+  ]
+}

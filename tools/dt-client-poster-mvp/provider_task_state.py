@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS operations (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cli_submissions (
+    operation_id TEXT PRIMARY KEY
+);
 CREATE INDEX IF NOT EXISTS operation_task ON operations(task_id, created_at, operation_id);
 CREATE UNIQUE INDEX IF NOT EXISTS provider_job
     ON operations(provider_account, job_id) WHERE job_id IS NOT NULL;
@@ -70,6 +73,7 @@ class OperationSpec:
     model: str
     prompt_sha256: str
     source_sha256: str
+    cli_attempt: str | None = None
 
     def __post_init__(self):
         for key in ("task_id", "task_version", "provider_account", "model"):
@@ -81,6 +85,10 @@ class OperationSpec:
                 raise ValueError(f"invalid operation {key}")
         if self.purpose not in _PURPOSE_MEDIA:
             raise ValueError("invalid operation purpose")
+        if self.cli_attempt is not None and (
+                self.purpose != "language" or not isinstance(self.cli_attempt, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", self.cli_attempt)):
+            raise ValueError("invalid CLI attempt")
         for key in ("task_revision", "prompt_sha256", "source_sha256"):
             value = getattr(self, key)
             if not isinstance(value, str) or not _HASH.fullmatch(value):
@@ -91,14 +99,20 @@ class OperationSpec:
         return sha256(self._json().encode("utf-8"))
 
     def _json(self):
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return json.dumps(self.binding(), sort_keys=True, separators=(",", ":"))
+
+    def binding(self):
+        binding = asdict(self)
+        if self.cli_attempt is None:
+            del binding["cli_attempt"]
+        return binding
 
 
 class OperationStore:
     """Use an explicitly supplied local data directory, separate from task files.
 
     Only the winner of start() may send an initial provider request. A receipt
-    still marked 'submitting' after an interruption is uncertain, never retryable.
+    still marked 'submitting' after an interruption is uncertain for HTTP providers.
     Video recovery uses the existing job ID with pending(), finish(), or failed().
     Each output BLOB and its receipt commit in one SQLite transaction.
     """
@@ -153,7 +167,11 @@ class OperationStore:
         stored = dict(row)
         if stored.pop("spec_json") != spec._json():
             raise OperationStateError("operation_binding_mismatch")
-        stored["binding"] = asdict(spec)
+        stored["binding"] = spec.binding()
+        if spec.cli_attempt is not None:
+            stored["submission_may_have_started"] = db.execute(
+                "SELECT 1 FROM cli_submissions WHERE operation_id = ?", (spec.operation_id,),
+            ).fetchone() is not None
         return stored
 
     def get(self, spec):
@@ -203,6 +221,26 @@ class OperationStore:
                 (spec.operation_id, spec._json(), spec.task_id, spec.provider_account, now, now),
             ).rowcount == 1
             return self._record(db, spec), added
+
+    def mark_cli_submission(self, spec):
+        with self._write() as db:
+            record = self._record(db, spec)
+            if spec.cli_attempt is None or record is None or record["state"] != "submitting":
+                raise OperationStateError("operation_not_submitting")
+            db.execute("INSERT OR IGNORE INTO cli_submissions VALUES (?)", (spec.operation_id,))
+
+    def recover_cli(self):
+        with self._write() as db:
+            rows = db.execute(
+                "SELECT task_id, operation_id, spec_json FROM operations WHERE state = 'submitting'",
+            ).fetchall()
+            interrupted = [(self._stored_spec(row, row["task_id"]).operation_id,) for row in rows
+                           if json.loads(row["spec_json"]).get("cli_attempt") is not None]
+            db.executemany(
+                """UPDATE operations SET state = 'failed', reason_code = 'cli_interrupted', updated_at = ?
+                   WHERE operation_id = ?""",
+                [(_timestamp(), ident) for ident, in interrupted],
+            )
 
     def submitted(self, spec, job_id):
         return self._transition(spec, {"submitting"}, "submitted", job_id=job_id)

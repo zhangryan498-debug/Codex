@@ -307,3 +307,73 @@ dialog h2 { margin-block:0 .5em; }
 #planned-approval > label { display:flex; align-items:center; gap:9px; min-height:44px; cursor:pointer; }
 #planned-approval > label input { flex:none; inline-size:18px; block-size:18px; min-height:0; margin:0; padding:0; accent-color:var(--brand); }
 #planned-render { justify-self:start; margin-block-start:4px; }
+
+/* Local CLI subscription (baseline rev 2.1 section 4): status badges carry a text label and a marker shape, never colour alone. */
+.cli-sub-status {
+  display:inline-flex; align-items:center; gap:.4rem; max-width:100%;
+  padding:.2rem .65rem; border:1px solid var(--line); border-radius:999px;
+  background:var(--surface); color:var(--ink); font-size:.875rem; line-height:1.4;
+}
+.cli-sub-status::before {
+  content:""; flex:none; width:.6rem; height:.6rem; border:2px solid currentColor; border-radius:50%;
+}
+.cli-sub-status-label { font-weight:600; }
+.cli-sub-status[data-state="session_confirmed"] { border-color:var(--brand); background:var(--brand-tint); color:var(--brand-dark); }
+.cli-sub-status[data-state="session_confirmed"]::before { background:currentColor; }
+.cli-sub-status:is([data-state="not_installed"],[data-state="version_unsupported"],[data-state="not_logged_in"],[data-state="wrong_auth_method"],[data-state="error"]) {
+  border-color:var(--danger); color:var(--danger);
+}
+.cli-sub-status:is([data-state="not_installed"],[data-state="version_unsupported"],[data-state="not_logged_in"],[data-state="wrong_auth_method"],[data-state="error"])::before { border-radius:2px; }
+.cli-sub-status:is([data-state="login_unknown"],[data-state="offline"]) { border-style:dashed; color:var(--subtle); }
+.cli-sub-status:is([data-state="login_unknown"],[data-state="offline"])::before { border-style:dashed; }
+.cli-sub-status[data-state="busy"] { border-style:dotted; color:var(--navy); }
+.cli-sub-status[data-state="busy"]::before { border-right-color:transparent; }
+
+.cli-sub-recovery {
+  margin:.5rem 0 0; padding:.6rem .75rem; border:1px solid var(--line); border-left:4px solid var(--danger);
+  border-radius:6px; background:var(--surface); color:var(--ink); line-height:1.5;
+}
+.cli-sub-notice {
+  margin:.5rem 0 0; padding:.6rem .75rem; border:1px dashed var(--subtle); border-radius:6px;
+  background:var(--shell); color:var(--ink); line-height:1.5;
+}
+.cli-sub-recovery-action,
+.cli-sub-redetect { margin-left:.5rem; }
+
+.cli-sub-running { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }
+.cli-sub-running[aria-busy="true"] .cli-sub-running-label { font-weight:600; color:var(--navy); }
+.cli-sub-stop {
+  min-width:2.75rem; min-height:2.75rem; padding:.4rem 1rem;
+  border:1px solid var(--danger); border-radius:6px; background:var(--surface); color:var(--danger);
+  font:inherit; font-weight:600; cursor:pointer;
+  transition:background-color var(--motion-feedback) var(--motion-out), color var(--motion-feedback) var(--motion-out);
+}
+.cli-sub-stop:hover:not(:disabled):not([aria-disabled="true"]) { background:var(--danger); color:var(--surface); }
+.cli-sub-stop:is(:disabled,[aria-disabled="true"]) { opacity:.6; cursor:not-allowed; }
+.cli-sub-stop:focus-visible,
+.cli-sub-redetect:focus-visible,
+.cli-sub-recovery-action:focus-visible,
+.cli-sub-status:focus-visible { outline:3px solid var(--focus-ring); outline-offset:2px; }
+
+@media (max-width:680px) {
+  .cli-sub-running { flex-direction:column; align-items:stretch; }
+  .cli-sub-stop { width:100%; }
+  .cli-sub-recovery-action,
+  .cli-sub-redetect { display:block; margin:.5rem 0 0; }
+}
+
+@media (prefers-color-scheme:dark) {
+  .cli-sub-status,
+  .cli-sub-recovery,
+  .cli-sub-stop { background:var(--dark-inset); }
+  .cli-sub-status[data-state="session_confirmed"] { background:var(--brand-tint); }
+  .cli-sub-notice { background:var(--dark-highlight); }
+  .cli-sub-stop:hover:not(:disabled):not([aria-disabled="true"]) { background:var(--danger); color:var(--dark-inset); }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .cli-sub-stop { transition:none; }
+}
+.cli-sub-ack { display:flex; gap:.5rem; align-items:flex-start; line-height:1.5; cursor:pointer; }
+.cli-sub-ack input { margin-top:.2em; flex:none; }
+.cli-sub-sent { white-space:pre-wrap; overflow-wrap:anywhere; }

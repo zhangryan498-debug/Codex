@@ -1,5 +1,6 @@
 """Device-local account selection with a native catalogue worker and scoped test routes."""
 from contextlib import suppress
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,11 @@ from threading import Lock, RLock, Thread
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from local_cli_subscription import (
+    METHODS as CLI_METHODS, PROBE_TTL, Cancellation, CLIError, InstallationSelection,
+    ProbeCache, ProbeResult, _current_installation, _selected_argv, manual_candidate, parse_result,
+    recovery_message, run_language_task, version_supported,
+)
 from model_catalog_windows import CatalogError, catalog_endpoint, infer_token_plan_purpose
 from model_route_fixture import FixtureRouteError, dispatch_fixture
 from provider_inference_ipc import read_media
@@ -25,6 +31,8 @@ from prototype_models import WorkspaceError
 
 APP = Path(__file__).resolve().parent
 PURPOSES = ("language", "image", "video")
+CLI_PROVIDER = "cli-subscription"
+CLI_EXECUTION = {"session_confirmed": "cli_session_confirmed", "login_unknown": "cli_login_unknown_forcible"}
 PUBLIC_ENV = {"APPDATA", "LOCALAPPDATA", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "WINDIR"}
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:/._-]{0,127}")
 KEY_LIKE = re.compile(r"(?:bearer\s|\bsk-[\w-]{8,}|\bakia[0-9a-z]{16}\b|\beyJ[A-Za-z0-9_-]+\.)", re.I)
@@ -68,6 +76,10 @@ PROVIDERS = [
                "用所填 HTTPS API 基础地址请求模型目录。部分对话兼容服务未实现目录。", base=True,
                reference="https://platform.claude.com/docs/en/api/models/list")]},
 ]
+PROVIDERS.append({"id": CLI_PROVIDER, "label": "本地 CLI 订阅", "methods": [
+    method(ident, label, "CLI", "unsupported", "使用本机订阅，仅支持本人发起的语言任务。")
+    for ident, label in zip(CLI_METHODS, ("Codex", "Claude", "Gemini"))
+]})
 METHODS = {(row["id"], mode["id"]): mode for row in PROVIDERS for mode in row["methods"]}
 
 
@@ -278,12 +290,68 @@ def clean_models(raw, source, *, token_plan=False):
     return result
 
 
+def cli_error(code):
+    return WorkspaceError(code, recovery_message(code))
+
+
+class CLIWorkspaceProbe(ProbeCache):
+    def binding_for(self, user, method, probe):
+        # The adapter cache binds the exact result object to installation identity and expiry.
+        with self._changed:
+            entry = self._entries.get((user, method))
+            if entry and entry[2] is probe and self._clock() < entry[1]:
+                (identity, _, _), expires, _ = entry
+                return identity, expires
+        return None
+
+
+@dataclass(frozen=True)
+class CLIConnection:
+    probe: ProbeResult
+    selection: InstallationSelection | None
+    expires: float
+
+
+class CLILanguageChild:
+    def __init__(self, selection, model_id, private_dir, gate):
+        self.selection = selection
+        self.model_id = model_id
+        self.private_dir = private_dir
+        self.operation_gate = gate
+        self.cancel = Cancellation()
+
+    def operate(self, operation, model_id, payload, *, before_write=None):
+        if operation != "language":
+            raise CLIError("cli_language_only")
+        if model_id != self.model_id:
+            raise CLIError("selection_changed")
+        method = self.selection.method
+        run = run_language_task(method, model_id, payload, self.selection, private_dir=self.private_dir,
+                                cancel=self.cancel, before_write=before_write)
+        return parse_result(method, run.stdout, model_id, returncode=run.returncode,
+                            thread_id=getattr(run, "thread_id", None),
+                            turn_id=getattr(run, "turn_id", None)).result
+
+
 class ProviderModelWorkspace:
     def __init__(self, profile, fixture=None):
         self.path = profile / "provider-model-assignment.json"
         self.fixture = fixture_url(fixture) if fixture is not None else None
         self.lock = RLock()
         self.children = {}
+        self.cli_probe = CLIWorkspaceProbe()
+        self.cli_connections = {}
+        self.cli_detections = {}
+        self.cli_revisions = {}
+        self.cli_tests = {}
+        self.cli_gates = {mode: Lock() for mode in CLI_METHODS}
+        self.cli_children = {}
+        self.cli_closed = False
+        self.cli_root = Path(profile)
+        self.cli_node = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "nodejs" / "node.exe"
+        self.cli_roots = tuple(Path(os.environ[var]) / suffix for var, suffix in (
+            ("APPDATA", "npm"), ("LOCALAPPDATA", "Programs"), ("ProgramFiles", "nodejs"),
+        ) if os.environ.get(var))
         self.state = {"accounts": [], "assignments": dict.fromkeys(PURPOSES)}
         if self.path.exists():
             self.state = json.loads(self.path.read_text(encoding="utf-8"))
@@ -302,8 +370,47 @@ class ProviderModelWorkspace:
             raise WorkspaceError("account_not_found", "请先选择现有本机账户。")
         return found
 
+    def cli_language_only(self, purpose, account_id):
+        with self.lock:
+            if purpose != "language" and any(a["id"] == account_id and a["provider"] == CLI_PROVIDER
+                                             for a in self.state["accounts"]):
+                raise cli_error("cli_language_only")
+
+    def cli_execution(self, account, purpose, model_id):
+        if (purpose != "language" or account["method"] not in CLI_METHODS or not usable_id(model_id)
+                or "language" not in account["manual"].get(model_id, ())):
+            return "not_wired"
+        connection = self.cli_connections.get(account["id"])
+        if (connection is None or monotonic() >= connection.expires or connection.selection is None
+                or connection.selection.method != account["method"]
+                or connection.selection.version != connection.probe.version
+                or not version_supported(account["method"], connection.probe.version)):
+            return "not_wired"
+        return CLI_EXECUTION.get(connection.probe.state, "not_wired")
+
+    def cli_revision(self, account_id):
+        if account_id not in self.cli_revisions:
+            self.cli_revisions[account_id] = uuid4().hex
+        return self.cli_revisions[account_id]
+
     def public_account(self, account):
         provider, mode = account["provider"], account["method"]
+        if provider == CLI_PROVIDER:
+            connection = self.cli_connections.get(account["id"])
+            probe = connection.probe if connection and monotonic() < connection.expires else None
+            return {
+                **{key: account[key] for key in ("id", "provider", "method", "label")},
+                "models": [{"id": ident, "capabilities": ["language"], "source": "manual",
+                            "permission": "unverified", "capability_source": "manual",
+                            "manual_purposes": ["language"]}
+                           for ident, purposes in account["manual"].items()
+                           if "language" in purposes and usable_id(ident)],
+                "cli_revision": self.cli_revision(account["id"]),
+                "probe": {"installed": probe.installed, "version": probe.version,
+                          "state": "busy" if self.cli_gates[mode].locked() else probe.state} if probe else None,
+                "endpoint": None, "credential": "not_connected", "window_state": "closed",
+                "catalog_state": "unsupported", "catalog_source": None, "code": None,
+            }
         token_plan = (provider, mode) == TOKEN_PLAN_METHOD
         configured = METHODS[provider, mode]
         child = self.children.get(account["id"])
@@ -350,6 +457,15 @@ class ProviderModelWorkspace:
         if not account:
             return None
         model = next((m for m in account["models"] if m["id"] == pick["model_id"]), None)
+        if account["provider"] == CLI_PROVIDER:
+            if purpose != "language":
+                return None
+            execution = self.cli_execution(self.account(account["id"]), purpose, pick["model_id"])
+            return {**pick, "provider": CLI_PROVIDER, "method": account["method"], "label": account["label"],
+                    "state": "ready" if execution != "not_wired" else
+                    "credential_required" if model else "capability_unverified",
+                    "source": model["source"] if model else pick.get("source", "manual"), "execution": execution,
+                    "cli_revision": account["cli_revision"]}
         caps = model["capabilities"] if model else []
         token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
         supported = supports_route(account["provider"], account["method"], purpose, pick["model_id"])
@@ -407,7 +523,10 @@ class ProviderModelWorkspace:
             row = {"provider": provider, "method": mode, "label": label.strip(), "workspace_id": workspace, "base_url": base}
             if config["catalog"] == "supported":
                 checked_endpoint(provider, mode, workspace, base)
-            account = next((a for a in self.state["accounts"] if all(a[k] == v for k, v in row.items())), None)
+            if provider == CLI_PROVIDER:
+                row.pop("workspace_id")
+                row.pop("base_url")
+            account = next((a for a in self.state["accounts"] if all(a.get(k) == v for k, v in row.items())), None)
             if account is None:
                 account = {"id": uuid4().hex, **row, "manual": {}}
                 self.state["accounts"].append(account)
@@ -440,7 +559,88 @@ class ProviderModelWorkspace:
         if child:
             child.close()
 
+    def detect_cli(self, payload):
+        if (set(payload) not in ({"account_id"}, {"account_id", "refresh"})
+                or not isinstance(payload["account_id"], str)
+                or type(payload.get("refresh", False)) is not bool):
+            raise WorkspaceError("invalid_model_action", "请按当前页面的模型操作重试。")
+        account_id = payload["account_id"]
+        with self.lock:
+            account = self.account(account_id)
+            if account["provider"] != CLI_PROVIDER or self.cli_closed:
+                raise cli_error("selection_changed")
+            mode = account["method"]
+            if mode not in CLI_METHODS:
+                raise cli_error("selection_changed")
+            revision = self.cli_revision(account_id)
+            if self.cli_gates[mode].locked():
+                return self.snapshot()
+            detection = object()
+            self.cli_detections[account_id] = detection
+        try:
+            _, identity = _current_installation(mode, self.cli_roots, self.cli_node)
+        except CLIError:
+            identity = None
+        probe = self.cli_probe.detect(self.path, mode, self.cli_roots, self.cli_root, self.cli_node,
+                                      refresh=payload.get("refresh", False))
+        selection = None
+        expires = monotonic() + PROBE_TTL
+        if probe.state in CLI_EXECUTION and version_supported(mode, probe.version):
+            binding = self.cli_probe.binding_for(self.path, mode, probe)
+            if identity and binding and binding[0] == identity:
+                candidate = InstallationSelection(mode, probe.version, self.cli_roots, self.cli_node, identity)
+                try:
+                    _selected_argv(candidate)
+                except CLIError:
+                    pass
+                else:
+                    selection = candidate
+                    expires = binding[1]
+            if selection is None:
+                probe = ProbeResult(probe.installed, probe.version, "error")
+        with self.lock:
+            if (not self.cli_closed and self.cli_revisions.get(account_id) == revision
+                    and self.cli_detections.get(account_id) is detection and not self.cli_gates[mode].locked()):
+                previous = self.cli_connections.get(account_id)
+                if (payload.get("refresh", False) or previous is None or monotonic() >= previous.expires
+                        or (previous.probe, previous.selection) != (probe, selection)
+                        or (selection is not None and previous.expires != expires)):
+                    self.cli_connections[account_id] = CLIConnection(probe, selection, expires)
+                    self.cli_revisions[account_id] = uuid4().hex
+            return self.snapshot()
+
+    def test_cli(self, payload):
+        from provider_task_routes import language_candidate, model_input
+
+        fields = {"account_id", "model_id", "cli_revision", "approved"}
+        if (set(payload) != fields or payload["approved"] is not True
+                or any(not isinstance(payload[key], str) for key in fields - {"approved"})):
+            raise WorkspaceError("invalid_model_action", "请确认使用订阅额度测试当前语言模型。")
+        with self.lock:
+            account = self.account(payload["account_id"])
+            revision = payload["cli_revision"]
+            if self.cli_tests.get(account["id"]) == revision:
+                raise WorkspaceError("cli_test_already_requested", "本次连接确认已提交测试。")
+            child = self.acquire_cli(account, "language", payload["model_id"], revision, test_only=True)
+            self.cli_tests[account["id"]] = revision
+        try:
+            candidate = child.operate("language", payload["model_id"], model_input(
+                {"title": "Synthetic preview", "facts": "A plain sample item."}, "language", "",
+            ))
+            language_candidate(candidate)
+        except CLIError as error:
+            raise cli_error(error.code) from None
+        except InferenceWireError:
+            raise cli_error("bad_response") from None
+        finally:
+            child.operation_gate.release()
+        return self.snapshot()
+
     def mutate(self, action, payload):
+        if action == "cli-detect":
+            return self.detect_cli(payload)
+        if action == "cli-test":
+            return self.test_cli(payload)
         with self.lock:
             if action == "open":
                 self.open(payload)
@@ -453,6 +653,12 @@ class ProviderModelWorkspace:
                     child.lookup()
                 else:
                     self.close_account(account["id"])
+                    if account["provider"] == CLI_PROVIDER:
+                        self.cli_connections.pop(account["id"], None)
+                        self.cli_detections.pop(account["id"], None)
+                        self.cli_revisions.pop(account["id"], None)
+                        self.cli_tests.pop(account["id"], None)
+                        self.cli_probe.invalidate(self.path, account["method"])
                     if action == "remove":
                         self.state["accounts"].remove(account)
                         for p, pick in self.state["assignments"].items():
@@ -472,9 +678,16 @@ class ProviderModelWorkspace:
             raise WorkspaceError("invalid_purpose", "请选择语言、生图或视频用途。")
         if action == "assign" and payload["account_id"] is None and ident is None:
             self.state["assignments"][purpose] = None
+            if purpose == "language":
+                self.cli_revisions.clear()
             self.save()
             return
         account = self.account(payload["account_id"])
+        if account["provider"] == CLI_PROVIDER:
+            try:
+                manual_candidate(ident, purpose)
+            except CLIError as error:
+                raise cli_error(error.code) from None
         token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
         if token_plan and purpose != "language":
             raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
@@ -497,12 +710,49 @@ class ProviderModelWorkspace:
             if not row or purpose not in row["capabilities"] + row.get("manual_purposes", []):
                 raise WorkspaceError("model_purpose_unknown", "当前目录未确认此用途。可按准确 ID 手动记录并保留待验状态。")
             self.state["assignments"][purpose] = {"account_id": account["id"], "model_id": ident, "source": row["source"]}
+            if purpose == "language":
+                self.cli_revisions.clear()
         self.save()
 
 
-    def operation_child(self, purpose, account_id, model_id, *, continuation=False, visual_session=False):
+    def acquire_cli(self, account, purpose, model_id, revision, *, test_only=False):
+        if account["provider"] != CLI_PROVIDER:
+            raise cli_error("selection_changed")
+        if purpose != "language":
+            raise cli_error("cli_language_only")
+        account_id, mode = account["id"], account["method"]
+        if revision is None:
+            raise WorkspaceError("cli_interactive_only", "请在工作台确认本次语言模型调用。")
+        selected = self.state["assignments"].get(purpose)
+        execution = self.cli_execution(account, purpose, model_id)
+        if (self.cli_closed or revision != self.cli_revision(account_id) or not selected
+                or (selected["account_id"], selected["model_id"]) != (account_id, model_id)
+                or execution == "not_wired" or (test_only and execution != CLI_EXECUTION["login_unknown"])):
+            raise cli_error("selection_changed")
+        selection = self.cli_connections[account_id].selection
+        try:
+            _selected_argv(selection)
+        except CLIError as error:
+            raise cli_error(error.code) from None
+        gate = self.cli_gates[mode]
+        if not gate.acquire(blocking=False):
+            raise cli_error("account_busy")
+        child = CLILanguageChild(selection, model_id, self.cli_root, gate)
+        self.cli_children[mode] = child
+        return child
+
+    def operation_child(self, purpose, account_id, model_id, *, continuation=False, visual_session=False,
+                        cli_revision=None):
         with self.lock:
             account = self.account(account_id)
+            if account["provider"] == CLI_PROVIDER:
+                if purpose != "language":
+                    raise cli_error("cli_language_only")
+                if continuation or visual_session:
+                    raise WorkspaceError("cli_interactive_only", "请在工作台确认本次语言模型调用。")
+                return self.acquire_cli(account, purpose, model_id, cli_revision)
+            if cli_revision is not None:
+                raise cli_error("selection_changed")
             token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
             if token_plan and purpose in {"image", "video"}:
                 raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
@@ -548,5 +798,9 @@ class ProviderModelWorkspace:
 
     def close(self):
         with self.lock:
+            self.cli_closed = True
+            for child in self.cli_children.values():
+                if child.operation_gate.locked():
+                    child.cancel.cancel()
             for ident in list(self.children):
                 self.close_account(ident, shutting_down=True)
