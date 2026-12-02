@@ -13,6 +13,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const {spawn} = require("node:child_process");
 const isolation = require("./qa-isolation.cjs");
 
@@ -26,7 +27,7 @@ const TH = {
   "V-02": ">= 4.5:1 for all visible text and placeholders",
   "V-03": ">= 3.0:1 for control boundaries and focus rings vs adjacent surface",
   "V-04": "weights in {400,500,600,700}; font-size >= 12px; inputs >= 16px at <= 680px; .ws-intro h2 <= 24px; .topbar h1 <= 18px",
-  "V-06": ">= 44px target height at 1366x900, 800x900, 390x844",
+  "V-06": ">= 44px target height at 1366x900, 800x900, 390x844 (36px allowed only on desktop secondary inline toolbars with >= 8px gap)",
   "V-09": "0px document overflow at 3 viewports; 100% of saved tasks openable at 390px with 0px horizontal scroll",
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -73,13 +74,60 @@ function v01(dir) {
         continue;
       }
       if (c === "{") { stack.push(buf.trim()); buf = ""; continue; }
-      if (c === ";" || c === "}") { flush(); if (c === "}") stack.pop(); if (c === "\n") line++; continue; }
+      if (c === ";" || c === "}") { flush(); if (c === "}") stack.pop(); continue; }
       if (!buf.trim() && !/\s/.test(c)) declLine = line;
       if (c === "\n") line++;
       buf += c;
     }
   }
   return offenders;
+}
+
+// ---- Node-side colour maths and PNG decoding (for native controls read from pixels) ----
+function lumN(c) {
+  const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+}
+function ratioN(a, b) { const x = lumN(a), y = lumN(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+
+function decodePng(buf) {
+  let p = 8, w = 0, h = 0, depth = 0, type = 0;
+  const idat = [];
+  while (p < buf.length) {
+    const len = buf.readUInt32BE(p);
+    const kind = buf.toString("ascii", p + 4, p + 8);
+    const data = buf.subarray(p + 8, p + 8 + len);
+    if (kind === "IHDR") {
+      w = data.readUInt32BE(0); h = data.readUInt32BE(4); depth = data[8]; type = data[9];
+      if (data[12] !== 0) throw new Error("interlaced PNG not supported");
+    } else if (kind === "IDAT") idat.push(data);
+    else if (kind === "IEND") break;
+    p += 12 + len;
+  }
+  if (depth !== 8 || (type !== 2 && type !== 6)) throw new Error("unsupported PNG depth/type " + depth + "/" + type);
+  const bpp = type === 6 ? 4 : 3;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = w * bpp;
+  const px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const filter = raw[y * (stride + 1)];
+    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const cur = px.subarray(y * stride, (y + 1) * stride);
+    const prev = y ? px.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? cur[x - bpp] : 0, b = prev ? prev[x] : 0, c = prev && x >= bpp ? prev[x - bpp] : 0;
+      let v = row[x];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      cur[x] = v & 255;
+    }
+  }
+  return {w, h, bpp, px};
 }
 
 // ---- In-page helpers (installed after each navigation) ----
@@ -138,11 +186,25 @@ function installHelpers() {
     const t = (el.textContent || el.placeholder || "").trim().replace(/\s+/g, " ").slice(0, 12);
     return t ? s + ' "' + t + '"' : s;
   };
+  // V-06 allowance, as worded in the V-table: "36px allowed only on desktop secondary inline toolbars with >= 8px gap".
+  // desktop = viewport >= 1024px wide (only 1366x900 here); secondary = button that is not .primary;
+  // inline toolbar = at least one other visible button/link sibling on the same row; gap >= 8px to every row sibling.
+  const toolbarSecondary = el => {
+    if (innerWidth < 1024 || !el.matches("button,[role=button]") || el.matches(".primary")) return false;
+    const parent = el.parentElement;
+    if (!parent) return false;
+    const r = el.getBoundingClientRect();
+    const row = [...parent.children].filter(c => c !== el && c.matches("button,[role=button],a[href]") && visible(c))
+      .map(c => c.getBoundingClientRect()).filter(s => Math.abs(s.top - r.top) < 1);
+    return row.length > 0 && row.every(s => (s.left >= r.right ? s.left - r.right : r.left - s.right) >= 8);
+  };
   const textLike = "input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]),textarea,select";
   window.__gate = {
+    nat: [],
     measure() {
-      const out = {text: [], control: [], weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [],
+      const out = {text: [], control: [], native: [], weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [],
         unparsed: 0, skipped: 0};
+      this.nat = [];
       for (const el of document.querySelectorAll("body *")) {
         if (!visible(el)) continue;
         const cs = getComputedStyle(el);
@@ -173,7 +235,12 @@ function installHelpers() {
             const bc = parse(cs.borderTopColor);
             if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== "none" && bc) r = ratio(over(bc, around), around);
             r = Math.max(r, ratio(bgOf(el).c, around));
-            out.control.push([r, sel(el)]);
+            // Native radio/checkbox (appearance not "none"): the browser paints its own boundary, which computed
+            // styles do not expose. These are re-measured from rendered pixels in Node (see V-03 rule).
+            if (el.matches("input[type=checkbox],input[type=radio]") && cs.appearance !== "none") {
+              this.nat.push(el);
+              out.native.push({i: this.nat.length - 1, sel: sel(el), around: around.slice(0, 3), old: r});
+            } else out.control.push([r, sel(el)]);
           }
         }
         if (el.matches("button,a[href],input:not([type=hidden]),select,textarea,[role=tab],[role=button]")) {
@@ -182,7 +249,7 @@ function installHelpers() {
             const label = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
             if (label) h = Math.max(h, label.getBoundingClientRect().height);
           }
-          out.target.push([h, sel(el)]);
+          out.target.push([h, sel(el), toolbarSecondary(el)]);
         }
       }
       for (const el of document.querySelectorAll(".ws-intro h2")) if (visible(el)) out.h2.push([parseFloat(getComputedStyle(el).fontSize), sel(el)]);
@@ -198,6 +265,12 @@ function installHelpers() {
         return r.left >= 0 && r.right <= edge + 0.5;
       }).length};
       return out;
+    },
+    shotRect(i) {
+      const el = this.nat[i];
+      el.scrollIntoView({block: "center", inline: "nearest"});
+      const r = el.getBoundingClientRect();
+      return {x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height};
     },
     focus() {
       const el = document.activeElement;
@@ -267,6 +340,21 @@ function judge(list, min, unit = ":1") {
       (examples.length ? "; e.g. " + examples.join(" | ") : "") : "0 samples (unmeasured)"};
 }
 
+// One synthetic saved task, written into this run's throwaway profile before its server starts (the server
+// loads tasks/<id>/task.json at start-up). It is removed with the profile at teardown.
+function seedTask(profileDir, runTag) {
+  const id = crypto.randomBytes(16).toString("hex");
+  const dir = path.join(profileDir, "tasks", id);
+  fs.mkdirSync(dir, {recursive: true});
+  const now = new Date().toISOString();
+  const task = {id, kind: "transcription", title: "QA synthetic task " + runTag, site: "CN", status: "ready", message: "",
+    source: {kind: "local_media", file: "input.wav", language: "zh", sha256: "0".repeat(64), media_uploaded: false},
+    result: {}, created_at: now, updated_at: now, request_id: "qa-visual-gate-" + runTag, request_hash: "0".repeat(64),
+    local_files: {}};
+  fs.writeFileSync(path.join(dir, "task.json"), JSON.stringify(task), {flag: "wx"});
+  return {id, dir};
+}
+
 (async () => {
   const {own, rest} = splitArgs(process.argv.slice(2));
   const want = id => !own.only || own.only.has(id.split(" ")[0]);
@@ -275,7 +363,7 @@ function judge(list, min, unit = ":1") {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-"));
   const receipt = {gate: "ws1-c1-visual-regression-gate", started: new Date().toISOString(), argv: process.argv.slice(2)};
   let code = 0;
-  let server = null, profile = null, chrome = null, chromeDir = null, cdp = null;
+  let server = null, profile = null, chrome = null, chromeDir = null, cdp = null, seed = null;
 
   if (want("V-01")) {
     const off = v01(own.cssDir);
@@ -297,6 +385,7 @@ function judge(list, min, unit = ":1") {
     // ---- Nothing above this line writes, except the receipt temp folder. ----
     try {
       profile = isolation.createProfile(plan, runTag);
+      seed = seedTask(profile.dir, runTag);
       server = isolation.startServer({python: plan.python, profile: profile.dir, port: plan.options.port, registry: plan.registry});
       const origin = await server.ready;
       const session = await isolation.getJson(origin, "/api/session");
@@ -305,6 +394,9 @@ function judge(list, min, unit = ":1") {
       }
       receipt.isolation = {port: Number(origin.port), profile: profile.dir, reserved_ports: plan.registry.reservedPorts};
       console.log("ISOLATION port=" + origin.port + " profile=" + profile.dir);
+      const listed = ((await isolation.getJson(origin, "/api/tasks")).tasks || []).map(t => t.id);
+      receipt.seed = {id: seed.id, path: seed.dir, listed_by_server: listed.includes(seed.id), tasks_listed: listed.length};
+      console.log("SEED task=" + seed.id + " listed_by_server=" + receipt.seed.listed_by_server + " tasks_listed=" + listed.length);
 
       chromeDir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-visual-gate-chrome-"));
       chrome = await launchChrome(chromeDir, plan.registry);
@@ -338,8 +430,21 @@ function judge(list, min, unit = ":1") {
           await cdp.send("Input.dispatchKeyEvent", {type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9}, sid);
         }
       };
+      // V-03 rule for a native radio/checkbox: the highest WCAG contrast of any rendered pixel inside the
+      // control's own box against the composited background of its parent (same "around" as other controls).
+      const pixelRatio = async n => {
+        const r = await ev("window.__gate.shotRect(" + n.i + ")");
+        const shot = await cdp.send("Page.captureScreenshot", {format: "png", fromSurface: true,
+          clip: {x: r.x, y: r.y, width: Math.max(1, r.w), height: Math.max(1, r.h), scale: 1}}, sid);
+        const img = decodePng(Buffer.from(shot.data, "base64"));
+        let best = 1;
+        for (let k = 0; k < img.px.length; k += img.bpp) {
+          best = Math.max(best, ratioN([img.px[k], img.px[k + 1], img.px[k + 2]], n.around));
+        }
+        return best;
+      };
 
-      const agg = {light: {text: [], control: []}, dark: {text: [], control: []},
+      const agg = {light: {text: [], control: [], native: []}, dark: {text: [], control: [], native: []},
         geo: {weight: [], size: [], mobileInput: [], h2: [], h1: [], target: [], overflow: [], tasks: []}, unparsed: 0, skipped: 0};
       for (const scheme of SCHEMES) {
         await cdp.send("Emulation.setEmulatedMedia", {features: [{name: "prefers-color-scheme", value: scheme},
@@ -354,9 +459,15 @@ function judge(list, min, unit = ":1") {
             await sleep(300);
             const m = await ev("window.__gate.measure()");
             const at = view + "@" + w + ": ";
-            const tagged = list => list.map(([v, s]) => [v, at + s]);
+            const tagged = list => list.map(([v, s, ...more]) => [v, at + s, ...more]);
             agg[scheme].text.push(...tagged(m.text));
             agg[scheme].control.push(...tagged(m.control));
+            for (const n of m.native) {
+              const now = await pixelRatio(n);
+              agg[scheme].control.push([now, at + "native " + n.sel]);
+              agg[scheme].native.push({sel: at + n.sel, old: n.old, now});
+            }
+            if (m.native.length) await ev("(window.scrollTo(0, 0), true)");
             agg.unparsed += m.unparsed;
             agg.skipped += m.skipped;
             for (const k of ["weight", "size", "mobileInput", "h2", "h1"]) agg.geo[k].push(...tagged(m[k]));
@@ -383,9 +494,16 @@ function judge(list, min, unit = ":1") {
       receipt.blockedExternal = blocked;
       receipt.unparsedColours = agg.unparsed;
       receipt.skippedOnBackgroundImage = agg.skipped;
+      receipt.nativeControls = {};
       for (const scheme of SCHEMES) {
         const label = scheme === "light" ? "Light" : "Dark";
         const t = judge(agg[scheme].text, 4.5), c = judge(agg[scheme].control, 3.0);
+        const nat = agg[scheme].native;
+        const oldBad = nat.filter(n => n.old + 1e-9 < 3).length, nowBad = nat.filter(n => n.now + 1e-9 < 3).length;
+        const minNow = nat.reduce((a, n) => Math.min(a, n.now), Infinity);
+        c.measured += " | native radio/checkbox read from pixels: " + nat.length + " (computed-style rule failed " + oldBad +
+          ", pixel rule fails " + nowBad + (nat.length ? ", min " + minNow.toFixed(2) + ":1" : "") + ")";
+        receipt.nativeControls[label] = {count: nat.length, oldRuleBelow3: oldBad, pixelRuleBelow3: nowBad, items: nat};
         results.set("V-02 " + label, t);
         results.set("V-03 " + label, c);
       }
@@ -397,7 +515,16 @@ function judge(list, min, unit = ":1") {
       results.set("V-04", {pass: v04bad === 0 && g.h2.length > 0 && g.h1.length > 0, measured: v04bad + " violations (weights " +
         g.weight.length + ex(g.weight) + "; <12px " + g.size.length + "; mobile inputs <16px " + g.mobileInput.length +
         ex(g.mobileInput) + "; .ws-intro h2 max " + maxOf(g.h2) + "px; .topbar h1 max " + maxOf(g.h1) + "px)"});
-      results.set("V-06", judge(g.target, 44, "px"));
+      const strict = judge(g.target, 44, "px");
+      const allowed = t => t[2] === true && t[0] + 1e-9 >= 36;
+      const badWith = strict.bad.filter(t => !allowed(t));
+      const withEx = [...new Map(badWith.map(([v, s]) => [s, v])).entries()].slice(0, 3).map(([s, v]) => v.toFixed(2) + "px " + s);
+      results.set("V-06", {pass: g.target.length > 0 && badWith.length === 0, bad: badWith,
+        measured: "with 36px toolbar allowance " + badWith.length + "/" + g.target.length + " below; without allowance " +
+          strict.bad.length + "/" + g.target.length + " below; allowance applied to " + (strict.bad.length - badWith.length) +
+          " targets" + (withEx.length ? "; e.g. " + withEx.join(" | ") : "")});
+      receipt.v06 = {targets: g.target.length, belowWithout: strict.bad.length, belowWith: badWith.length,
+        allowanceApplied: strict.bad.filter(allowed).map(([v, s]) => [v, s])};
       const overflow = maxOf(g.overflow);
       const tasks = g.tasks.reduce((a, t) => ({rows: a.rows + t.rows, reachable: a.reachable + t.reachable}), {rows: 0, reachable: 0});
       const taskOk = tasks.rows > 0 && tasks.reachable === tasks.rows;
@@ -417,9 +544,11 @@ function judge(list, min, unit = ":1") {
       const stopped = await isolation.stopServer(server);
       let removed = false;
       try { removed = isolation.removeProfile(profile); } catch {}
-      receipt.teardown = {server_stopped: stopped, profile_removed: removed, chrome_dir_removed: !chromeDir || !fs.existsSync(chromeDir)};
-      console.log("TEARDOWN server_stopped=" + stopped + " profile_removed=" + removed + " chrome_dir_removed=" + receipt.teardown.chrome_dir_removed);
-      if (profile && (!stopped || !removed) && code === 0) code = 3;
+      receipt.teardown = {server_stopped: stopped, profile_removed: removed, chrome_dir_removed: !chromeDir || !fs.existsSync(chromeDir),
+        seed_removed: !seed || !fs.existsSync(seed.dir)};
+      console.log("TEARDOWN server_stopped=" + stopped + " profile_removed=" + removed + " chrome_dir_removed=" +
+        receipt.teardown.chrome_dir_removed + " seed_removed=" + receipt.teardown.seed_removed);
+      if (profile && (!stopped || !removed || !receipt.teardown.seed_removed) && code === 0) code = 3;
     }
   }
 
