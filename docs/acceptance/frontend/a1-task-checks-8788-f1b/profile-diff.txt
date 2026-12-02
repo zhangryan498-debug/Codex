@@ -1,0 +1,1 @@
+﻿EMPTY DIFF (Path, Length, LastWriteTimeUtc, SHA256 identical; .app.lock hash unreadable both times - held open by pid 36084)
