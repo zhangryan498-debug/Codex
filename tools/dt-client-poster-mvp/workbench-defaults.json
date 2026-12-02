@@ -1,0 +1,19 @@
+{
+  "schema": "dt-workbench-defaults-v1",
+  "about": "Single registry of workbench ports and profile names that QA runs must never bind, write to or reuse. Read by tests/workbench/qa-isolation.cjs; this is the path O4 uses as the one registry for the customer port 8788, preview defaults and launcher-reserved profile prefixes.",
+  "protected_ports": {
+    "8788": "ordinary customer workspace; QA may only open it read-only"
+  },
+  "reserved_ports": [8735, 8769, 8772, 8775, 8778, 8788],
+  "launcher": {
+    "entry": "tools/dt-client-poster-mvp/Start-DT-Poster.cmd",
+    "default_port": 8735,
+    "profile_root": "%LOCALAPPDATA%\\DT\\IndependentWorkbench",
+    "default_profile_name": "bava-tokenplan-new-test-design-workspace"
+  },
+  "reserved_profile_prefixes": [
+    "bava-tokenplan-new-test-design-workspace",
+    "bava-tokenplan-new-customer-"
+  ],
+  "qa_profile_prefix": "bava-tokenplan-new-test-design-qa-"
+}
