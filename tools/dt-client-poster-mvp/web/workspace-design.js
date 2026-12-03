@@ -884,7 +884,10 @@
     if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
     const savedAccount = v2Snapshot?.accounts?.find((item) => item.id === assignment.account_id);
     const savedShared = savedAccount?.media_readiness?.[purpose] || {};
-    const effectiveFixture = purpose !== "language" && Boolean(ready?.fixture || assignment.source === "fixture"
+    const savedModel = savedAccount?.models?.find((item) => item.id === assignment.model_id);
+    const resolvedReady = ready ?? (purpose !== "language" && savedAccount
+      ? v2MediaReadiness(savedAccount, savedModel || {id: assignment.model_id}, purpose) : null);
+    const effectiveFixture = purpose !== "language" && Boolean(resolvedReady?.fixture || assignment.source === "fixture"
       || assignment.protocol_state === "protocol_fixture" || savedAccount?.protocol_state === "protocol_fixture"
       || savedAccount?.source === "fixture" || savedAccount?.catalog_source === "fixture"
       || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture");

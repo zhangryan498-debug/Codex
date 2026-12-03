@@ -84,7 +84,7 @@ class FixtureState:
             if key in model:
                 result[key] = model[key]
         result.update(extra or {})
-        return result
+        return {key: item for key, item in result.items() if item is not None}
 
     def api(self, method: str, path: str, body) -> tuple[int, dict]:
         if path == "/api/session":
@@ -633,6 +633,50 @@ async function checkR4() {
     Boolean(view.cur) && view.cur.text.includes("官方参考 · 未验证") && view.curCell === "官方参考 · 未验证", [view.cur, view.curCell]);
 }
 
+// Track A Round 5 probe (Role 1 Round 4 finding): v2TaskLabel calls v2Execution without `ready`, so a
+// catalog-row-only fixture marker must still resolve via v2MediaReadiness in Product/Video task views.
+const SYNTH = "当前为协议替身步骤，不会发起真实调用。";
+const LIVE = "每次生成前仍需本人确认，提交后无法取消。";
+async function taskViews() {
+  await evaluate(`(() => { for (const id of ["workspace-image-new", "workspace-video-new"]) { const box = document.getElementById(id);
+    box.checked = true; box.dispatchEvent(new Event("change", {bubbles: true})); } return true; })()`);
+  await sleep(80);
+  return evaluate(`({noteImage: window.__mc.text("mc-v2-note-image"), noteVideo: window.__mc.text("mc-v2-note-video"),
+    summary: window.__mc.text("workspace-image-summary"), imageNeed: window.__mc.text("workspace-image-need"),
+    videoNeed: window.__mc.text("workspace-video-need"), ops: window.__mc.text("workspace-task-provider-operations")})`);
+}
+async function checkR5() {
+  const strip = {source: "catalog", protocol_state: null, execution: "flow_ready"};
+  await scenario({fixture: false, assignments: {
+    image: {account_id: "payg-ent", model_id: "fixture-image", ...strip},
+    video: {account_id: "flow-ready", model_id: "omni-1.2-flash", ...strip}}});
+  const snap = await api("/api/model-workspace");
+  const img = snap.assignments.image || {}, vid = snap.assignments.video || {};
+  record("r5", "snapshot.fixture === false; image/video assignments carry no fixture keys (marker only on catalog row)",
+    snap.fixture === false && [img, vid].every((a) => a.execution === "flow_ready" && a.source !== "fixture"
+      && a.protocol_state === undefined) && img.model_id === "fixture-image" && vid.model_id === "omni-1.2-flash", [img, vid]);
+  const fx = await taskViews();
+  const synthetic = (text) => typeof text === "string" && text.includes(SYNTH) && !text.includes(LIVE);
+  record("r5", "row-only fixture: Model Connections image + video notes synthetic", synthetic(fx.noteImage) && synthetic(fx.noteVideo), fx);
+  record("r5", "row-only fixture: #workspace-image-summary synthetic (image-new checked)",
+    synthetic(fx.summary) && fx.summary.includes("fixture-image"), fx.summary);
+  record("r5", "row-only fixture: #workspace-image-need synthetic", synthetic(fx.imageNeed), fx.imageNeed);
+  record("r5", "row-only fixture: #workspace-video-need synthetic", synthetic(fx.videoNeed) && fx.videoNeed.includes("omni-1.2-flash"), fx.videoNeed);
+  record("r5", "row-only fixture: task provider operations image/video labels synthetic, never production",
+    typeof fx.ops === "string" && fx.ops.includes("fixture-image") && fx.ops.includes("omni-1.2-flash")
+    && fx.ops.split(SYNTH).length - 1 >= 2 && !fx.ops.includes(LIVE), fx.ops);
+  await scenario({fixture: false, assignments: {
+    image: {account_id: "flow-ready", model_id: "NARWHAL", ...strip},
+    video: {account_id: "flow-ready", model_id: "veo-lite", ...strip}}});
+  const prod = await taskViews();
+  const live = (text) => typeof text === "string" && text.includes(LIVE) && !text.includes("协议替身");
+  record("r5", "production control: Model Connections image + video notes keep live confirmation", live(prod.noteImage) && live(prod.noteVideo), prod);
+  record("r5", "production control: #workspace-image-summary keeps live confirmation", live(prod.summary), prod.summary);
+  record("r5", "production control: #workspace-image-need + #workspace-video-need keep live confirmation",
+    live(prod.imageNeed) && live(prod.videoNeed), [prod.imageNeed, prod.videoNeed]);
+  record("r5", "0 /assign requests during Round 5 task-view probes", (await posts(0, "/api/model-workspace/assign")).length === 0);
+}
+
 async function checkE() {
   for (const item of SAVED) {
     await scenario({assignments: {image: item.image, video: item.video}});
@@ -732,7 +776,7 @@ async function checkF() {
     await send("Network.enable");
     await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
-    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR], ["r3", checkR3], ["r4", checkR4]]) {
+    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR], ["r3", checkR3], ["r4", checkR4], ["r5", checkR5]]) {
       try { await run(); } catch (error) { record(name, "section completed", false, error.message); }
     }
     record("net", "zero non-loopback requests from the page", external.length === 0, external.slice(0, 5));
