@@ -463,6 +463,152 @@ function roleExample(tool) {
   return tool?.input_examples?.[el("role-site").value] ?? tool?.input_example;
 }
 
+// C-10 role fields: begin
+const roleFieldTools = new Set(["price-review"]);
+let roleFieldsKey = "";
+let roleFieldsSkeleton = null;
+
+function roleFieldLeaves(value, path = [], leaves = []) {
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) roleFieldLeaves(value[key], [...path, Array.isArray(value) ? Number(key) : key], leaves);
+  } else if (path.length) {
+    leaves.push({path, value});
+  }
+  return leaves;
+}
+
+function roleFieldType(value) {
+  return value === null ? "null" : typeof value;
+}
+
+function roleFieldSchemaType(schema, path) {
+  let value = schema;
+  for (const key of path) {
+    if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, key)) return undefined;
+    value = value[key];
+  }
+  return value && typeof value === "object" ? undefined : roleFieldType(value);
+}
+
+function roleFieldText(value) {
+  return value === null ? "" : String(value);
+}
+
+function roleFieldRead(control) {
+  const text = control.value;
+  switch (control.dataset.roleType) {
+    case "boolean": return text === "true";
+    case "number": {
+      const num = Number(text);
+      return text.trim() === "" || !Number.isFinite(num) ? null : num;
+    }
+    case "null": return text === "" ? null : text;
+    default: return text;
+  }
+}
+
+function roleFieldsInput(skeleton, form) {
+  const value = structuredClone(skeleton);
+  for (const control of form.querySelectorAll("[data-role-path]")) {
+    const path = JSON.parse(control.dataset.rolePath);
+    let target = value;
+    for (const key of path.slice(0, -1)) target = target[key];
+    target[path[path.length - 1]] = roleFieldRead(control);
+  }
+  return value;
+}
+// C-10 role fields: end
+
+function renderRoleFieldControls(box, tool = selectedRoleTool()) {
+  let value = null;
+  try { value = JSON.parse(el("role-input").value); } catch { /* keep current fields while raw JSON is mid-edit */ }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  roleFieldsSkeleton = value;
+  const schema = roleExample(tool);
+  box.replaceChildren(...roleFieldLeaves(value).map(({path, value: sample}, index) => {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const label = document.createElement("label");
+    label.htmlFor = `role-field-${index}`;
+    label.textContent = path.join(" › ");
+    const type = roleFieldSchemaType(schema, path) ?? roleFieldType(sample);
+    let control;
+    if (type === "boolean") {
+      control = document.createElement("select");
+      control.add(new Option("是", "true"));
+      control.add(new Option("否", "false"));
+    } else {
+      control = document.createElement("input");
+      control.type = type === "number" ? "number" : "text";
+      if (type === "number") control.step = "any";
+      if (type === "null") control.placeholder = "未提供（留空）";
+    }
+    control.id = label.htmlFor;
+    control.value = roleFieldText(sample);
+    control.dataset.rolePath = JSON.stringify(path);
+    control.dataset.roleType = type;
+    control.disabled = el("role-input").disabled;
+    wrap.append(label, control);
+    return wrap;
+  }));
+  return true;
+}
+
+function syncRoleRawFromFields() {
+  const box = el("role-fields");
+  if (!box || !roleFieldsSkeleton) return;
+  roleFieldsSkeleton = roleFieldsInput(roleFieldsSkeleton, box);
+  const input = el("role-input");
+  input.value = JSON.stringify(roleFieldsSkeleton, null, 2);
+  input.removeAttribute("aria-invalid");
+  roleExampleUndo = null;
+  el("role-example").textContent = "填入示例";
+}
+
+function updateRoleFields(tool, busy) {
+  const field = el("role-input-field");
+  const input = el("role-input");
+  const generated = Boolean(tool && roleFieldTools.has(tool.id) && roleExample(tool) && !field.hidden);
+  let details = el("role-raw-json");
+  let box = el("role-fields");
+  const rawNodes = [input.labels[0], input, el("role-input-help"), el("role-example")];
+  if (generated && !details) {
+    box = document.createElement("div");
+    box.id = "role-fields";
+    box.addEventListener("input", syncRoleRawFromFields);
+    box.addEventListener("change", syncRoleRawFromFields);
+    details = document.createElement("details");
+    details.id = "role-raw-json";
+    const summary = document.createElement("summary");
+    summary.textContent = "直接编辑 JSON（可选）";
+    rawNodes[0].before(box, details);
+    details.append(summary, ...rawNodes);
+  } else if (!generated && details) {
+    details.replaceWith(...rawNodes);
+    box?.remove();
+    roleFieldsKey = "";
+    roleFieldsSkeleton = null;
+  }
+  input.required = !generated;
+  if (!generated) return;
+  if (roleFieldsKey !== roleDraftKey) {
+    if (!input.value.trim()) {
+      const example = roleExample(tool);
+      input.value = typeof example === "string" ? example : JSON.stringify(example, null, 2);
+    }
+    details.open = !renderRoleFieldControls(box, tool);
+    roleFieldsKey = roleDraftKey;
+  }
+  for (const control of box.querySelectorAll("[data-role-path]")) control.disabled = busy;
+}
+
+function flagRoleInput() {
+  const details = el("role-raw-json");
+  if (details) details.open = true;
+  el("role-input").setAttribute("aria-invalid", "true");
+  el("role-input").focus();
+}
+
 function availableRoleTools() {
   const tools = context.session?.role_tools;
   if (!Array.isArray(tools)) return [];
@@ -743,6 +889,7 @@ function updateRoleControls() {
   const isLongDetail = tool?.id === longDetailTool.id;
   el("role-input-field").hidden = !tool || isMainImage || isLongDetail;
   el("role-input").disabled = el("role-input-field").hidden || busy;
+  updateRoleFields(tool, busy);
   updateMainImageControls(isMainImage, busy);
   updateLongDetailControls(isLongDetail, busy);
   el("role-description").textContent = tool?.description ||
@@ -1136,14 +1283,12 @@ async function submitWorkflow(event, page) {
     try { data.input = JSON.parse(el("role-input").value); }
     catch {
       notice(status, "任务材料有 JSON 格式错误，请检查引号、逗号和括号。", true);
-      el("role-input").setAttribute("aria-invalid", "true");
-      el("role-input").focus();
+      flagRoleInput();
       return;
     }
     if (!data.input || typeof data.input !== "object" || Array.isArray(data.input)) {
       notice(status, "任务材料须为 JSON 对象，例如 { \"商品\": \"示例\" }。", true);
-      el("role-input").setAttribute("aria-invalid", "true");
-      el("role-input").focus();
+      flagRoleInput();
       return;
     }
     const mediaLimits = roleMediaLimits(tool);
@@ -2305,6 +2450,14 @@ el("role-input").addEventListener("input", () => {
   el("role-example").textContent = "填入示例";
   if (el("role-input").getAttribute("aria-invalid") === "true") notice("role-form-status");
   el("role-input").removeAttribute("aria-invalid");
+});
+el("role-input").addEventListener("input", () => {
+  const box = el("role-fields");
+  if (box) renderRoleFieldControls(box);
+});
+el("role-example").addEventListener("click", () => {
+  const box = el("role-fields");
+  if (box) renderRoleFieldControls(box);
 });
 el("settings-form").addEventListener("submit", saveSettings);
 el("settings-form").addEventListener("input", () => { context.settingsDirty = true; });
