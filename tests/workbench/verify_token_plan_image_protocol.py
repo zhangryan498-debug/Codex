@@ -11,13 +11,27 @@ from unittest.mock import patch
 from zlib import compress, crc32, decompress
 
 
+_network_guard_installed = False
+_deny_socket_events = False
+
+
 def deny_network(event, args):
-    if event.startswith("socket."):
+    if _deny_socket_events and event.startswith("socket."):
         raise AssertionError("Network denied in the Token Plan image fixture")
 
 
-if __name__ == "__main__":
-    sys.addaudithook(deny_network)
+def allow_network():
+    global _deny_socket_events
+    _deny_socket_events = False
+
+
+def setUpModule():
+    global _network_guard_installed, _deny_socket_events
+    if not _network_guard_installed:
+        sys.addaudithook(deny_network)
+        _network_guard_installed = True
+    unittest.addModuleCleanup(allow_network)
+    _deny_socket_events = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "dt-client-poster-mvp"))
 import provider_inference_wire as existing_wire
@@ -85,10 +99,10 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
         return caught.exception
 
     def test_network_is_denied(self):
-        if __name__ != "__main__":
-            self.skipTest("Run as a script to install the process audit hook")
         with self.assertRaisesRegex(AssertionError, "Network denied"):
-            socket.getaddrinfo("fixture.invalid", 443)
+            socket.getaddrinfo("127.0.0.1", 443, flags=socket.AI_NUMERICHOST)
+        with self.assertRaisesRegex(AssertionError, "Network denied"), socket.socket():
+            pass
 
     def test_exact_sync_wire_for_each_model_in_both_editions(self):
         for model, size in (("wan2.7-image", "2K"), ("wan2.7-image-pro", "4K"),
@@ -268,6 +282,42 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
                              (403, "Model.AccessDenied", request_id))
             document = image_response({"image": IMAGE_URL}) | {"request_id": request_id}
             self.assertEqual(self.run_protocol(FixtureTransport(document))["request_id"], request_id)
+
+    def test_permission_classification_survives_redaction(self):
+        for status, nested in ((200, True), (500, True), (500, False)):
+            for prompt, expected in ((PROMPT, "Model.AccessDenied"), ("Denied", None),
+                                     ("MoDeL_access / denied", None)):
+                with self.subTest(status=status, nested=nested, prompt=prompt):
+                    fields = {"code": "Model.AccessDenied", "request_id": REQUEST_ID}
+                    document = {"output": {"error": fields}} if nested else fields
+                    error = self.reject("provider_permission_denied", 1, FixtureTransport(document, status=status),
+                                        payload={"prompt": prompt})
+                    self.assertEqual((error.http_status, error.upstream_code, error.request_id),
+                                     (status, expected, REQUEST_ID))
+
+    def test_normalized_prompt_overlap_in_provider_messages(self):
+        message = "An internal error has occurred."
+        for status in (200, 500):
+            for prompt, expected in ((PROMPT, message), ("INTERnal_error-has", "Provider error details withheld.")):
+                with self.subTest(status=status, prompt=prompt):
+                    document = {"output": {"error": {"code": "InternalError", "message": message}}}
+                    error = self.reject("provider_request_failed", 1, FixtureTransport(document, status=status),
+                                        payload={"prompt": prompt})
+                    self.assertEqual((error.http_status, error.upstream_code, error.upstream_message),
+                                     (status, "InternalError", expected))
+
+    def test_normalized_uuid_overlap_in_failure_and_pickup(self):
+        for prompt, expected in ((PROMPT, REQUEST_ID), ("2F 5C", None), ("5 C", None), ("-", None)):
+            with self.subTest(prompt=prompt):
+                payload = {"prompt": prompt}
+                failed = FixtureTransport({"request_id": REQUEST_ID, "code": "InternalError"}, status=500)
+                upstream = self.reject("provider_request_failed", 1, failed, payload=payload)
+                self.assertEqual((upstream.http_status, upstream.request_id), (500, expected))
+                success = self.run_protocol(FixtureTransport(), payload=payload)
+                self.assertEqual((success["media"], success.get("request_id")), (IMAGE, expected))
+                expired = self.reject("asset_unavailable", 2, FixtureTransport(pickup=(403, b"expired", "text/plain")),
+                                      payload=payload)
+                self.assertEqual(expired.request_id, expected)
 
     def test_only_one_completed_image_can_be_picked_up(self):
         for document in (image_response({"type": "text", "text": IMAGE_URL}),

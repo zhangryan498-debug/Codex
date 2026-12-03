@@ -74,14 +74,18 @@ def _valid_size(model_id, size):
     return minimum ** 2 <= width * height <= maximum ** 2 and max(width, height) <= 8 * min(width, height)
 
 
-def _safe_upstream_code(value, prompt):
-    if isinstance(value, str) and value in UPSTREAM_CODES and prompt not in value.casefold():
-        return value
-    return None
+def _without_separators(value):
+    return "".join(char for char in value if char.isalnum())
+
+
+def _overlaps_prompt(value, prompt):
+    folded_prompt, compact_prompt = prompt
+    folded = value.casefold()
+    return folded_prompt in folded or bool(compact_prompt and compact_prompt in _without_separators(folded))
 
 
 def _safe_request_id(value, prompt):
-    if isinstance(value, str) and REQUEST_UUID.fullmatch(value) and prompt not in value.casefold():
+    if isinstance(value, str) and REQUEST_UUID.fullmatch(value) and not _overlaps_prompt(value, prompt):
         return value
     return None
 
@@ -97,23 +101,24 @@ def _provider_failure(document, http_status, prompt):
     if http_status == 200 and not failed:
         return None
 
-    upstream_code, message = next(((safe_code, envelope.get("message")) for envelope in envelopes
-                                   if (safe_code := _safe_upstream_code(envelope.get("code"), prompt))),
-                                  (None, None))
+    recognized_code, message = next(((value, envelope.get("message")) for envelope in envelopes
+                                     if isinstance((value := envelope.get("code")), str) and value in UPSTREAM_CODES),
+                                    (None, None))
     if message is None:
         message = next((envelope["message"] for envelope in envelopes if "message" in envelope), None)
     # Arbitrary text can carry echoed prompts, headers, credentials, or signed URLs.
     if message is not None and (not isinstance(message, str) or message not in SAFE_PROVIDER_MESSAGES
-                                or prompt in message.casefold()):
+                                or _overlaps_prompt(message, prompt)):
         message = "Provider error details withheld."
 
     code = "provider_request_failed"
-    if http_status in (401, 403) or upstream_code in PERMISSION_CODES:
+    if http_status in (401, 403) or recognized_code in PERMISSION_CODES:
         code = "provider_permission_denied"
     elif http_status == 429:
         code = "provider_rate_limited"
     request_id = next((ident for envelope in (document, *envelopes[:-1])
                        if (ident := _safe_request_id(envelope.get("request_id"), prompt))), None)
+    upstream_code = recognized_code if recognized_code and not _overlaps_prompt(recognized_code, prompt) else None
     return TokenPlanImageError(code, http_status=http_status, upstream_code=upstream_code,
                                upstream_message=message, request_id=request_id)
 
@@ -287,7 +292,8 @@ def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
                                      headers={"Accept": "application/json", "Content-Type": "application/json"},
                                      body=data)
     document = _json_document(data)
-    prompt = prompt.strip().casefold()
+    folded_prompt = prompt.strip().casefold()
+    prompt = (folded_prompt, _without_separators(folded_prompt))
     failure = _provider_failure(document or {}, http_status, prompt)
     if failure:
         raise failure
