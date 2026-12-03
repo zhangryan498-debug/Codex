@@ -405,13 +405,15 @@ async function checkB() {
   record("b", "#mc-v2-note-image: ready + quota + synthetic note",
     notes.image.includes("已保存，可在商品任务中确认后使用。") && notes.image.includes("额度：合成额度 · 剩余 120 积分（替身）。")
     && notes.image.includes("当前为协议替身步骤，不会发起真实调用。"), notes.image);
-  record("b", "#mc-v2-note-video: ready + synthetic note", notes.video.includes("已保存，可在商品任务中确认后使用。")
-    && notes.video.includes("当前为协议替身步骤，不会发起真实调用。"), notes.video);
+  // S2 (flow-launch-ui): fixture Video has no task entry in the Image slice, so it must not claim task use.
+  record("b", "#mc-v2-note-video: synthetic note, no task-entry claim (S2)", !notes.video.includes("可在商品任务中确认后使用。")
+    && notes.video.includes("当前为协议替身步骤，不会发起真实调用。") && notes.video.includes("商品任务暂未开放此用途的入口。"), notes.video);
   await scenario({fixture: false, assignments: {image: {account_id: "flow-ready", model_id: "NARWHAL"}, video: {account_id: "flow-ready", model_id: "veo-lite"}}});
   const live = await evaluate(`({image: window.__mc.text("mc-v2-note-image"), video: window.__mc.text("mc-v2-note-video")})`);
-  record("b", "non-fixture snapshot: consent note replaces synthetic note",
-    live.image.includes("额度：") && live.image.includes("每次生成前仍需本人确认，提交后无法取消。") && !live.image.includes("协议替身")
-    && live.video.includes("每次生成前仍需本人确认，提交后无法取消。"), live);
+  // S2 (flow-launch-ui): live Flow has no reviewed launch route, so it must not promise generation.
+  const S2_OFF = "已保存。当前工作台尚未启用此用途的真实调用。";
+  record("b", "non-fixture snapshot: truthful not-wired note, no live or synthetic claim (S2)",
+    [live.image, live.video].every((text) => text === S2_OFF), live);
 }
 
 async function checkC() {
@@ -669,10 +671,12 @@ async function checkR5() {
     image: {account_id: "flow-ready", model_id: "NARWHAL", ...strip},
     video: {account_id: "flow-ready", model_id: "veo-lite", ...strip}}});
   const prod = await taskViews();
-  const live = (text) => typeof text === "string" && text.includes(LIVE) && !text.includes("协议替身");
-  record("r5", "production control: Model Connections image + video notes keep live confirmation", live(prod.noteImage) && live(prod.noteVideo), prod);
-  record("r5", "production control: #workspace-image-summary keeps live confirmation", live(prod.summary), prod.summary);
-  record("r5", "production control: #workspace-image-need + #workspace-video-need keep live confirmation",
+  // S2 (flow-launch-ui): production Flow without a wired launch route shows the truthful not-wired note.
+  const live = (text) => typeof text === "string" && text.includes("当前工作台尚未启用此用途的真实调用。")
+    && !text.includes(LIVE) && !text.includes("协议替身");
+  record("r5", "production control: Model Connections image + video notes truthful not-wired (S2)", live(prod.noteImage) && live(prod.noteVideo), prod);
+  record("r5", "production control: #workspace-image-summary truthful not-wired (S2)", live(prod.summary), prod.summary);
+  record("r5", "production control: #workspace-image-need + #workspace-video-need truthful not-wired (S2)",
     live(prod.imageNeed) && live(prod.videoNeed), [prod.imageNeed, prod.videoNeed]);
   record("r5", "0 /assign requests during Round 5 task-view probes", (await posts(0, "/api/model-workspace/assign")).length === 0);
 }

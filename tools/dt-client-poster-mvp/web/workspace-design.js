@@ -879,27 +879,34 @@
     return source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
   }
 
-  function v2Execution(purpose, assignment, ready) {
-    if (!assignment) return "尚未选定模型。";
-    if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
+  // One fixture verdict for Model Connections and task launch, so MIX snapshots never disagree.
+  function v2EffectiveFixture(purpose, assignment, ready) {
+    if (!assignment || purpose === "language") return false;
     const savedAccount = v2Snapshot?.accounts?.find((item) => item.id === assignment.account_id);
     const savedShared = savedAccount?.media_readiness?.[purpose] || {};
     const savedModel = savedAccount?.models?.find((item) => item.id === assignment.model_id);
-    const resolvedReady = ready ?? (purpose !== "language" && savedAccount
+    const resolvedReady = ready ?? (savedAccount
       ? v2MediaReadiness(savedAccount, savedModel || {id: assignment.model_id}, purpose) : null);
-    const effectiveFixture = purpose !== "language" && Boolean(resolvedReady?.fixture || assignment.source === "fixture"
+    return Boolean(resolvedReady?.fixture || assignment.source === "fixture"
       || assignment.protocol_state === "protocol_fixture" || savedAccount?.protocol_state === "protocol_fixture"
       || savedAccount?.source === "fixture" || savedAccount?.catalog_source === "fixture"
-      || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture");
+      || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture"
+      || savedModel?.source === "fixture" || savedModel?.protocol_state === "protocol_fixture");
+  }
+
+  function v2Execution(purpose, assignment, ready) {
+    if (!assignment) return "尚未选定模型。";
+    if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
+    const effectiveFixture = v2EffectiveFixture(purpose, assignment, ready);
     const state = {credential_required: "已保存。运行前请在本机重新连接账户。",
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
     // S2: a Flow pick only claims runnable when this Workbench can actually launch it from a task.
-    if (purpose !== "language" && (assignment.provider === flowProvider || assignment.execution === "flow_ready")
-        && !flowLaunchable(purpose, assignment)) {
-      return effectiveFixture || flowSynthetic(assignment)
-        ? "已保存。协议替身 · 不会发起真实调用。商品任务暂未开放此用途的入口。"
+    if (purpose !== "language" && (v2FlowProviders.has(assignment.provider) || assignment.execution === "flow_ready")
+        && !flowLaunchable(purpose, assignment, ready)) {
+      return effectiveFixture || v2Snapshot?.fixture
+        ? "已保存。当前为协议替身步骤，不会发起真实调用。商品任务暂未开放此用途的入口。"
         : "已保存。当前工作台尚未启用此用途的真实调用。";
     }
     if (purpose !== "language" && (["flow_ready", "runnable"].includes(assignment.execution)
@@ -1497,25 +1504,26 @@
   };
   const taskOperationOpen = new Set(["submitting", "submitted", "pending", "unknown"]);
   const taskOperationSupported = new Set(["provider_ready", "provider_fixture_ready"]);
-  const flowProvider = "google-flow";
   const flowLabel = "协议替身 · 不会发起真实调用";
 
   // Only the synthetic protocol fixture has a reviewed task route; live Flow stays non-runnable.
-  function flowSynthetic(assignment) {
-    if (!assignment) return false;
-    const account = v2Snapshot?.accounts?.find((item) => item.id === assignment.account_id);
-    return Boolean(v2Snapshot?.fixture || assignment.source === "fixture" || assignment.protocol_state === "protocol_fixture"
-      || account?.source === "fixture" || account?.protocol_state === "protocol_fixture");
-  }
-
   // Image launches in this slice; the standalone Video task entry is a separate slice.
-  function flowLaunchable(purpose, assignment) {
-    return purpose === "image" && assignment?.provider === flowProvider &&
-      assignment.execution === "flow_ready" && flowSynthetic(assignment);
+  function flowLaunchable(purpose, assignment, ready) {
+    return purpose === "image" && v2FlowProviders.has(assignment?.provider) &&
+      assignment.execution === "flow_ready" && Boolean(v2Snapshot?.fixture || v2EffectiveFixture(purpose, assignment, ready));
   }
 
   function flowOperation(operation) {
-    return operation?.provider === flowProvider || ["nano2", "veo_lite"].includes(operation?.model_id);
+    const account = v2Snapshot?.accounts?.find((item) => item.id === operation?.account_id);
+    return v2FlowProviders.has(account?.provider) || ["nano2", "veo_lite"].includes(operation?.model_id);
+  }
+
+  function flowExpiry(value) {
+    const seconds = typeof value === "number" ? value : Date.parse(value) / 1000;
+    if (!Number.isFinite(seconds)) return "";
+    const left = Math.max(0, Math.round(seconds - Date.now() / 1000));
+    const time = new Date(seconds * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+    return "确认有效至 " + time + "（约 " + left + " 秒内）";
   }
 
   function flowMediaRequest(purpose, assignment, prompt) {
@@ -1526,16 +1534,14 @@
   }
 
   function flowOfferTerms(offer) {
-    const parts = ["数量 " + offer.count];
-    for (const key of ["quote", "billing", "credit_quote", "quota"]) {
-      const value = offer[key];
-      if (value == null) continue;
-      parts.push(typeof value === "object"
-        ? Object.entries(value).filter(([, item]) => item == null || typeof item !== "object")
-          .map(([name, item]) => name + " " + item).join("，") : String(value));
-    }
-    if (offer.expires_at) parts.push("条款有效至 " + offer.expires_at);
-    return parts.filter(Boolean).join(" · ");
+    const billing = offer.billing || {};
+    const parts = ["生成数量 " + offer.count];
+    if (billing.window_id != null) parts.push("额度窗口 " + billing.window_id);
+    if (billing.remaining != null) parts.push("剩余 " + billing.remaining + " 次（替身）");
+    if (billing.credits != null) parts.push("预计 " + billing.credits + " 积分（替身）");
+    if (billing.exact_enforcement != null) parts.push(billing.exact_enforcement ? "按确切额度执行" : "额度为估算");
+    parts.push(flowExpiry(offer.expires_at));
+    return parts.filter(Boolean).join(" · ") + "。";
   }
 
   const flowGuidance = {
@@ -1560,7 +1566,7 @@
     try {
       const offer = await request(taskOperationPath(task.id) + "/media-offer", body);
       if (context.page !== "poster" || context.task?.id !== task.id || dialog.open) return;
-      if (typeof offer?.offer_id !== "string" || offer.fixture !== true) throw Object.assign(new Error("offer"), {code: "offer_invalid"});
+      if (!/^[0-9a-f]{32}$/.test(offer?.offer_id || "") || offer.fixture !== true || typeof offer.count !== "number") throw Object.assign(new Error("offer"), {code: "offer_invalid"});
       notice("workspace-task-operation-status");
       el("workspace-task-provider-confirm-title").textContent = "确认生成图片 · " + flowLabel;
       el("workspace-task-provider-confirm-details").textContent = (assignment.label || "所选账户") + " · " +
@@ -1768,7 +1774,7 @@
       const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
       const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
       const canRun = !useExistingCopy && !useTriad && (cliTaskRunnable(purpose, assignment, taskOperationSupported)
-        || flowLaunchable(purpose, assignment));
+        || (typeof flowLaunchable === "function" && flowLaunchable(purpose, assignment)));
       ui.scope.textContent = useExistingCopy
         ? "此任务沿用你已确认的文案。"
         : useTriad
@@ -1866,7 +1872,7 @@
     const dialog = el("workspace-task-provider-confirm");
     if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
         taskOperationList?.task_id !== task.id) return;
-    const flow = !operation && flowLaunchable(purpose, assignment);
+    const flow = !operation && typeof flowLaunchable === "function" && flowLaunchable(purpose, assignment);
     if (!operation && !flow && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
@@ -1937,7 +1943,7 @@
     if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
         taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
         (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
-          !(approval.flow ? flowLaunchable(purpose, selection)
+          !(approval.flow ? typeof flowLaunchable === "function" && flowLaunchable(purpose, selection)
             : cliTaskRunnable(purpose, selection, taskOperationSupported))))) return;
     if (approval.cli && (selection?.cli_revision !== approval.cli_revision ||
         (approval.confirmRequired && !el("workspace-task-provider-confirm-ack").checked))) {
