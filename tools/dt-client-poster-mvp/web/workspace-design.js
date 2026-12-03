@@ -1553,7 +1553,10 @@
     flow_not_ready: "Google Flow 暂未就绪，未提交。请稍后再试。",
     media_operation_busy: "已有一条生成请求在处理，请先刷新本机回执。",
     task_changed: "任务已经更新，请刷新执行记录后重新确认。",
-    TOKEN_PLAN_MEDIA_UNSUPPORTED: "Token Plan 套餐不支持图片或视频生成，请在模型连接改选其他账户。",
+    token_plan_media_unsupported: "Token Plan 套餐不支持图片或视频生成，请在模型连接改选其他账户。",
+    unsupported_route: "此账户的连接方式不支持这一步。请到模型连接改选其他账户。",
+    invalid_prompt: "生成描述无法使用，请修改后重新打开确认窗。",
+    selection_changed: "模型连接已变更，请重新打开确认窗核对当前选择。",
     model_unavailable: "所选模型暂时不可用，请到模型连接核对。"
   };
 
@@ -1891,14 +1894,21 @@
       ? v2Snapshot?.accounts?.find((entry) => entry.id === operation.account_id)?.label || "原提交账户"
       : assignment.label || "所选账户";
     const model = operation?.model_id || assignment.model_id;
-    const fixture = Boolean(v2Snapshot?.fixture);
+    // Synthetic Flow jobs carry fixture provenance on the operation even when the workspace snapshot is live.
+    // Inline literals only: the CLI harness runs this function in an isolated VM.
+    const opFixture = Boolean(operation && (operation.fixture === true || operation.source === "fixture"));
+    const fixture = Boolean(v2Snapshot?.fixture || opFixture);
     const data = operation ? "这次只发送该" + noun + "生成的查询标识。"
       : purpose === "language" ? "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。"
       : "将发送你填写的生成描述。原图、其他素材和草稿留在本机。";
-    el("workspace-task-provider-confirm-title").textContent = operation ? "确认查询" + noun + "进度" : "确认调用所选模型";
+    el("workspace-task-provider-confirm-title").textContent = operation
+      ? "确认查询" + noun + "进度" + (opFixture ? " · 协议替身 · 不会发起真实调用" : "")
+      : "确认调用所选模型";
     el("workspace-task-provider-confirm-details").textContent =
       account + " · " + model + " · " + taskOperationCopy[purpose].name + "。" + data;
-    el("workspace-task-provider-confirm-charges").textContent = fixture
+    el("workspace-task-provider-confirm-charges").textContent = opFixture
+      ? "协议替身 · 不会发起真实调用。本次不调用真实供应商，不产生费用。"
+      : fixture
       ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
       : "费用按该服务商账户规则计算。本次使用你选定的模型。";
     el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";

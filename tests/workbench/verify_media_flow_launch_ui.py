@@ -512,15 +512,29 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     await tclick("workspace-task-poll-image");
     await waitFor(`${DIALOG}.open`, 8000);
     const ptitle = await txt("workspace-task-provider-confirm-title");
+    const pcharges = await txt("workspace-task-provider-confirm-charges");
     await approve();
     const rp = await nextResp("/poll", p0);
-    rec("A8 poll 202", rp.status === 202, {status: rp.status, title: ptitle});
+    rec("A8 poll 202; poll dialog title and charges carry 协议替身, no live billing copy",
+      rp.status === 202 && ptitle.includes("协议替身") && pcharges.includes("协议替身") && !pcharges.includes("费用按该服务商账户规则计算"),
+      {status: rp.status, title: ptitle, charges: pcharges});
     const st2 = await untilOp((s) => s.op.state === "succeeded");
-    rec("A9 operation succeeded", st2.op.state === "succeeded", st2.op);
-    const res = await fetch(origin + st2.op.output_href);
+    const LINK = `document.querySelector('#workspace-task-result-image a[data-workspace-task-download="image"]')`;
+    let dom = null;
+    for (let i = 0; i < 30; i += 1) {
+      dom = await evaluate(`(() => { const a = ${LINK}; const r = document.getElementById("workspace-task-result-image");
+        return a ? {href: a.getAttribute("href"), visible: a.getClientRects().length > 0, row: r.textContent} : null; })()`);
+      if (dom) break;
+      await evaluate(`document.getElementById("workspace-task-operations-refresh").click(), true`);
+      await sleep(300);
+    }
+    rec("A9 operation succeeded; DOM shows 已返回结果 + 协议替身 and a download link to the output",
+      st2.op.state === "succeeded" && dom && dom.visible && dom.href === st2.op.output_href
+      && dom.row.includes("已返回结果") && dom.row.includes("协议替身"), {op: st2.op, dom});
+    const res = await fetch(origin + (dom ? dom.href : "/__missing_download_link"));
     const buf = Buffer.from(await res.arrayBuffer());
     const hash = require("crypto").createHash("sha256").update(buf).digest("hex");
-    rec("A10 output image/jpeg; bytes and SHA-256 match", res.status === 200 && (res.headers.get("content-type") || "").startsWith("image/jpeg")
+    rec("A10 output fetched via the rendered link: image/jpeg; bytes and SHA-256 match", res.status === 200 && (res.headers.get("content-type") || "").startsWith("image/jpeg")
       && buf.length === st2.op.size && buf.length === st2.flow_bytes && hash === st2.op.sha256 && hash === st2.flow_sha,
       {status: res.status, type: res.headers.get("content-type"), bytes: buf.length, sha256: hash});
     rec("A11 one submit total for the UI journey", st2.plans === 1, st2.plans);
