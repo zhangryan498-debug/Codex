@@ -1,0 +1,218 @@
+"""Offline contract for one Beijing Token Plan text-to-image operation."""
+
+from http.client import HTTPException
+import json
+import re
+from urllib.parse import urlsplit
+
+from provider_inference_wire import (
+    DOWNLOAD_HOSTS,
+    IMAGE_PATH,
+    MAX_ASSET,
+    MAX_DOCUMENT,
+    SAFE_ID,
+    TOKEN_PLAN_MEDIA_UNSUPPORTED,
+    TOKEN_PLAN_ORIGIN,
+    InferenceWireError,
+    _prompt,
+)
+
+
+# Alibaba lists all three exact IDs in Personal and Team, independently of seat entitlement.
+# Custom sizes are bounded by pixel area and aspect ratio, not by either dimension alone.
+IMAGE_SIZES = {
+    "wan2.7-image": (768, 2048, {"1K", "2K"}),
+    "wan2.7-image-pro": (768, 4096, {"1K", "2K", "4K"}),
+    "qwen-image-3.0-pro": (512, 2048, set()),
+}
+CUSTOM_SIZE = re.compile(r"([1-9][0-9]{0,4})\*([1-9][0-9]{0,4})")
+UPSTREAM_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
+SAFE_PROVIDER_MESSAGES = {
+    "An internal error has occurred.",
+    "Invalid API-key provided.",
+    "num_images_per_prompt must be 1",
+}
+PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+
+
+class TokenPlanImageError(InferenceWireError):
+    """Fixed local code with optional provider diagnostics from the submission."""
+
+    def __init__(self, code, *, http_status=None, upstream_code=None, upstream_message=None, request_id=None):
+        super().__init__(code)
+        self.http_status = http_status
+        self.upstream_code = upstream_code
+        self.upstream_message = upstream_message
+        self.request_id = request_id
+
+
+def _valid_size(model_id, size):
+    if not isinstance(size, str):
+        return False
+    minimum, maximum, shorthands = IMAGE_SIZES[model_id]
+    if size in shorthands:
+        return True
+    match = CUSTOM_SIZE.fullmatch(size)
+    if match is None:
+        return False
+    width, height = map(int, match.groups())
+    return minimum ** 2 <= width * height <= maximum ** 2 and max(width, height) <= 8 * min(width, height)
+
+
+def _diagnostic_token(value, pattern, prompt):
+    if (isinstance(value, str) and pattern.fullmatch(value)
+            and not value.lower().startswith(("sk-", "sk_", "bearer"))
+            and not (value == prompt or (len(prompt) >= 8 and prompt in value))):
+        return value
+    return None
+
+
+def _provider_failure(document, http_status, prompt):
+    output = document.get("output")
+    output = output if isinstance(output, dict) else {}
+    envelopes = [output.get("error"), output, document.get("error"), document]
+    envelopes = [envelope for envelope in envelopes if isinstance(envelope, dict)]
+    failed = (output.get("task_status") in ("FAILED", "CANCELED", "UNKNOWN")
+              or any(envelope.get("code") not in (None, "") or envelope.get("error") not in (None, "")
+                     for envelope in envelopes))
+    if http_status == 200 and not failed:
+        return None
+
+    upstream_code, message = next(((safe_code, envelope.get("message")) for envelope in envelopes
+                                   if (safe_code := _diagnostic_token(envelope.get("code"), UPSTREAM_CODE, prompt))),
+                                  (None, None))
+    if message is None:
+        message = next((envelope["message"] for envelope in envelopes if "message" in envelope), None)
+    # Arbitrary text can carry echoed prompts, headers, credentials, or signed URLs.
+    if message is not None and (not isinstance(message, str) or message not in SAFE_PROVIDER_MESSAGES
+                                or prompt in message):
+        message = "Provider error details withheld."
+
+    code = "provider_request_failed"
+    if http_status in (401, 403) or upstream_code in ("InvalidApiKey", "AccessDenied", "Model.AccessDenied", "PermissionDenied"):
+        code = "provider_permission_denied"
+    elif http_status == 429:
+        code = "provider_rate_limited"
+    request_id = next((ident for envelope in (document, *envelopes)
+                       if (ident := _diagnostic_token(envelope.get("request_id"), SAFE_ID, prompt))), None)
+    return TokenPlanImageError(code, http_status=http_status, upstream_code=upstream_code,
+                               upstream_message=message, request_id=request_id)
+
+
+def _image_url(output):
+    if (not isinstance(output, dict) or output.get("finished", True) is not True
+            or output.get("task_status", "SUCCEEDED") != "SUCCEEDED"
+            or not isinstance(output.get("choices"), list)):
+        return None
+
+    images = []
+    for choice in output["choices"]:
+        if not isinstance(choice, dict) or choice.get("finish_reason", "stop") != "stop":
+            return None
+        message = choice.get("message")
+        if (not isinstance(message, dict) or message.get("role", "assistant") != "assistant"
+                or not isinstance(message.get("content"), list)):
+            return None
+        for item in message["content"]:
+            if not isinstance(item, dict):
+                return None
+            if "image" in item or item.get("type") == "image":
+                if item.get("type", "image") != "image" or not isinstance(item.get("image"), str):
+                    return None
+                images.append(item["image"])
+    return images[0] if len(images) == 1 else None
+
+
+def _allowed_image_url(url):
+    if len(url) > 8192 or not url.isascii() or re.search(r"[\x00-\x20\x7f#\\]", url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and parts.netloc in DOWNLOAD_HOSTS and parts.path.startswith("/")
+
+
+def _exchange(transport, method, url, *, headers, body=None, request_id=None):
+    pickup = method == "GET"
+    try:
+        reply = transport(method, url, headers=headers, body=body)
+    except TimeoutError:
+        failure = "asset_unavailable" if pickup else "provider_timeout"
+    except (OSError, ValueError, HTTPException):
+        failure = "asset_unavailable" if pickup else "provider_unavailable"
+    else:
+        if (isinstance(reply, tuple) and len(reply) == 3 and type(reply[0]) is int
+                and 100 <= reply[0] <= 599 and isinstance(reply[1], bytes)):
+            return reply
+        failure = "asset_unavailable" if pickup else "invalid_provider_response"
+    raise TokenPlanImageError(failure, request_id=request_id)
+
+
+def _json_document(data):
+    if 0 < len(data) <= MAX_DOCUMENT:
+        try:
+            document = json.loads(data)
+        except (ValueError, RecursionError):
+            return None
+        if isinstance(document, dict):
+            return document
+    return None
+
+
+def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
+    """Use an injected offline transport returning (HTTP status, bytes, MIME type).
+
+    The payload accepts prompt and optional size. Success returns PNG bytes and a
+    sanitized request ID when present. The seam accepts no credentials or origin.
+    """
+    if caller != "fixture":
+        raise TokenPlanImageError(TOKEN_PLAN_MEDIA_UNSUPPORTED)
+    if (edition not in ("personal", "team") or not isinstance(model_id, str) or model_id not in IMAGE_SIZES
+            or mode != "text-to-image"):
+        raise TokenPlanImageError("unsupported_route")
+    if not callable(transport):
+        raise TokenPlanImageError("invalid_fixture")
+    if not isinstance(payload, dict) or set(payload) - {"prompt", "size"}:
+        raise TokenPlanImageError("invalid_payload")
+
+    # Keep the existing Workbench character cap below the provider's token budget.
+    prompt = _prompt({"prompt": payload.get("prompt")}, 2100)
+    body = {"model": model_id, "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]}}
+    if "size" in payload:
+        if not _valid_size(model_id, payload["size"]):
+            raise TokenPlanImageError("invalid_payload")
+        body["parameters"] = {"size": payload["size"]}
+    try:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeError:
+        data = None
+    if data is None:
+        raise TokenPlanImageError("invalid_payload")
+
+    http_status, data, _ = _exchange(transport, "POST", TOKEN_PLAN_ORIGIN + IMAGE_PATH,
+                                     headers={"Accept": "application/json", "Content-Type": "application/json"},
+                                     body=data)
+    document = _json_document(data)
+    prompt = prompt.strip()
+    failure = _provider_failure(document or {}, http_status, prompt)
+    if failure:
+        raise failure
+    document = document or {}
+    request_id = _diagnostic_token(document.get("request_id"), SAFE_ID, prompt)
+    url = _image_url(document.get("output"))
+    if url is None:
+        raise TokenPlanImageError("invalid_provider_response", http_status=http_status, request_id=request_id)
+    if not _allowed_image_url(url):
+        raise TokenPlanImageError("asset_unavailable", request_id=request_id)
+
+    pickup_status, image, mime_type = _exchange(transport, "GET", url, headers={"Accept": "image/png"},
+                                                request_id=request_id)
+    if (pickup_status != 200 or mime_type not in ("image/png", "application/octet-stream")
+            or not 45 <= len(image) <= MAX_ASSET or not image.startswith(PNG_HEADER) or not image.endswith(PNG_END)):
+        raise TokenPlanImageError("asset_unavailable", request_id=request_id)
+    result = {"status": "succeeded", "media": image, "mime_type": "image/png"}
+    if request_id is not None:
+        result["request_id"] = request_id
+    return result
