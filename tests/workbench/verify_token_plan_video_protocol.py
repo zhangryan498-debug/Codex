@@ -280,6 +280,50 @@ class VideoFixtureTests(unittest.TestCase):
                          [("POST", SUBMIT)] + [("GET", POLL)] * (2 * len(MALFORMED_DIAGNOSTICS) + 3)
                          + [("GET", ASSET)])
 
+    def test_malformed_output_diagnostics_own_their_message_on_submit_and_poll(self):
+        cases = [
+            (field, message, expected)
+            for field in ("code", "error")
+            for message, expected in (
+                ("No API-key provided.", "No API-key provided."),
+                (f"{PROMPT} {ASSET}", "Provider error details withheld."),
+            )
+        ]
+        fixture = self.fixture()
+        self.replies = [task_reply("PENDING")]
+        initial = fixture.submit()
+        for index, (field, message, expected) in enumerate(cases):
+            for operation in ("submit", "poll"):
+                with self.subTest(field=field, operation=operation, expected=expected):
+                    submitting = operation == "submit"
+                    current = self.fixture(provider_account=f"malformed-output-{index}") if submitting else fixture
+                    output = {"task_id": JOB, "task_status": "PENDING" if submitting else "SUCCEEDED",
+                              "video_url": ASSET, "message": message, field: False}
+                    self.replies = [json_reply({
+                        "output": output, "request_id": REQUEST, "code": "InternalError",
+                        "message": "An internal error has occurred.",
+                    })]
+                    start = len(self.calls)
+                    error = self.assert_error("invalid_provider_response", getattr(current, operation))
+                    self.assertEqual((error.http_status, error.request_id, error.upstream_code,
+                                      error.upstream_message), (200, REQUEST, None, expected))
+                    expected_call = ("POST", SUBMIT) if submitting else ("GET", POLL)
+                    self.assertEqual([(method, url) for method, url, _ in self.calls[start:]], [expected_call])
+                    if submitting:
+                        record = current.submit()
+                        self.assertEqual((record["state"], record["job_id"]), ("unknown", None))
+                        self.assertEqual(len(self.calls), start + 1)
+                    else:
+                        self.assertEqual(self.store.get(fixture.spec), initial)
+                        with self.assertRaises(OperationStateError):
+                            self.store.read_output(fixture.spec)
+        reopened_store = OperationStore(self.root)
+        reopened = self.fixture(store=reopened_store)
+        self.replies = [task_reply("SUCCEEDED", video_url=ASSET), (200, MP4, "video/mp4")]
+        self.assertEqual(reopened.poll()["receipt"]["job_id"], JOB)
+        self.assertEqual(reopened_store.read_output(fixture.spec), (MP4, "video/mp4"))
+        self.assertEqual(sum(method == "POST" for method, _, _ in self.calls), len(cases) + 1)
+
     def test_nested_error_owns_diagnostics_even_when_its_code_is_malformed(self):
         fixture = self.fixture()
         self.replies = [task_reply("PENDING")]
