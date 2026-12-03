@@ -67,6 +67,10 @@ def image_response(*items, **output):
     }}]}}
 
 
+def fullwidth(value):
+    return "".join(chr(ord(char) + 0xFEE0) if "!" <= char <= "~" else char for char in value)
+
+
 class FixtureTransport:
     def __init__(self, document=None, *, status=200, pickup=(200, IMAGE, "image/png")):
         if document is None:
@@ -252,7 +256,7 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
                       "echoLTAIFixture", "echo_ghp_fixture", "echo_github_pat_fixture",
                       "echo_AKFixture", "echo_PKFixture", "echo_RKFixture", "echoAIzaFixture", "echo_xoxb-fixture",
                       "UnknownProviderError", "req-Image_12", REQUEST_ID.replace("-", ""),
-                      "{" + REQUEST_ID + "}", REQUEST_ID + "\n"):
+                      "{" + REQUEST_ID + "}", REQUEST_ID + "\n", fullwidth(REQUEST_ID), fullwidth("InternalError")):
             with self.subTest(value=value):
                 failed = FixtureTransport({"code": value, "request_id": value}, status=500)
                 error = self.reject("provider_request_failed", 1, failed)
@@ -286,7 +290,7 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
     def test_permission_classification_survives_redaction(self):
         for status, nested in ((200, True), (500, True), (500, False)):
             for prompt, expected in ((PROMPT, "Model.AccessDenied"), ("Denied", None),
-                                     ("MoDeL_access / denied", None)):
+                                     ("MoDeL_access / denied", None), (fullwidth("Model.AccessDenied"), None)):
                 with self.subTest(status=status, nested=nested, prompt=prompt):
                     fields = {"code": "Model.AccessDenied", "request_id": REQUEST_ID}
                     document = {"output": {"error": fields}} if nested else fields
@@ -306,8 +310,40 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
                     self.assertEqual((error.http_status, error.upstream_code, error.upstream_message),
                                      (status, "InternalError", expected))
 
+    def test_fullwidth_prompt_redacts_provider_message(self):
+        message = "Invalid API-key provided."
+        for prompt, expected in ((fullwidth("Invalid API-key provided"), "Provider error details withheld."),
+                                 ("\u98ce\u666f", message), ("!!!", message), (fullwidth("."), "Provider error details withheld.")):
+            with self.subTest(prompt=prompt):
+                reply = FixtureTransport({"code": "InvalidApiKey", "message": message}, status=401)
+                error = self.reject("provider_permission_denied", 1, reply, payload={"prompt": prompt})
+                self.assertEqual((error.http_status, error.upstream_code, error.upstream_message),
+                                 (401, "InvalidApiKey", expected))
+
+    def test_error_message_comes_only_from_the_selected_code_envelope(self):
+        outer_message = "An internal error has occurred."
+        inner_message = "Invalid API-key provided."
+        for status in (200, 500):
+            for inner_fields in ({}, {"message": None}, {"message": inner_message}):
+                for prompt, expected_code, redact_message in ((PROMPT, "Model.AccessDenied", False),
+                        (fullwidth("access denied"), None, False),
+                        (fullwidth("Invalid API-key provided"), "Model.AccessDenied", True)):
+                    with self.subTest(status=status, inner_fields=inner_fields, prompt=prompt):
+                        document = {"code": "InternalError", "message": outer_message, "output": {
+                            "error": {"code": "Model.AccessDenied", **inner_fields},
+                        }}
+                        error = self.reject("provider_permission_denied", 1, FixtureTransport(document, status=status),
+                                            payload={"prompt": prompt})
+                        expected_message = inner_fields.get("message")
+                        if expected_message and redact_message:
+                            expected_message = "Provider error details withheld."
+                        self.assertEqual((error.http_status, error.upstream_code, error.upstream_message),
+                                         (status, expected_code, expected_message))
+
     def test_normalized_uuid_overlap_in_failure_and_pickup(self):
-        for prompt, expected in ((PROMPT, REQUEST_ID), ("2F 5C", None), ("5 C", None), ("-", None)):
+        for prompt, expected in ((PROMPT, REQUEST_ID), ("\u98ce\u666f", REQUEST_ID), ("!!!", REQUEST_ID),
+                                 ("2F 5C", None), ("5 C", None), ("-", None),
+                                 (fullwidth("571ae02f"), None), (fullwidth("2F 5C"), None)):
             with self.subTest(prompt=prompt):
                 payload = {"prompt": prompt}
                 failed = FixtureTransport({"request_id": REQUEST_ID, "code": "InternalError"}, status=500)

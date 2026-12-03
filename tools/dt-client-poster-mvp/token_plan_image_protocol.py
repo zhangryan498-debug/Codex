@@ -4,6 +4,7 @@ from http.client import HTTPException
 import json
 import re
 import struct
+from unicodedata import normalize
 from urllib.parse import urlsplit
 import zlib
 
@@ -79,9 +80,12 @@ def _without_separators(value):
 
 
 def _overlaps_prompt(value, prompt):
-    folded_prompt, compact_prompt = prompt
+    folded_prompt, normalized_prompt, compact_prompt = prompt
     folded = value.casefold()
-    return folded_prompt in folded or bool(compact_prompt and compact_prompt in _without_separators(folded))
+    normalized = normalize("NFKC", value).casefold()
+    return (folded_prompt in folded
+            or bool(normalized_prompt and normalized_prompt in normalized)
+            or bool(compact_prompt and compact_prompt in _without_separators(normalized)))
 
 
 def _safe_request_id(value, prompt):
@@ -104,7 +108,7 @@ def _provider_failure(document, http_status, prompt):
     recognized_code, message = next(((value, envelope.get("message")) for envelope in envelopes
                                      if isinstance((value := envelope.get("code")), str) and value in UPSTREAM_CODES),
                                     (None, None))
-    if message is None:
+    if recognized_code is None:
         message = next((envelope["message"] for envelope in envelopes if "message" in envelope), None)
     # Arbitrary text can carry echoed prompts, headers, credentials, or signed URLs.
     if message is not None and (not isinstance(message, str) or message not in SAFE_PROVIDER_MESSAGES
@@ -293,7 +297,8 @@ def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
                                      body=data)
     document = _json_document(data)
     folded_prompt = prompt.strip().casefold()
-    prompt = (folded_prompt, _without_separators(folded_prompt))
+    normalized_prompt = normalize("NFKC", prompt).strip().casefold()
+    prompt = (folded_prompt, normalized_prompt, _without_separators(normalized_prompt))
     failure = _provider_failure(document or {}, http_status, prompt)
     if failure:
         raise failure
