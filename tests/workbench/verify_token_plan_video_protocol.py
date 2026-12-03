@@ -280,6 +280,48 @@ class VideoFixtureTests(unittest.TestCase):
                          [("POST", SUBMIT)] + [("GET", POLL)] * (2 * len(MALFORMED_DIAGNOSTICS) + 3)
                          + [("GET", ASSET)])
 
+    def test_nested_error_owns_diagnostics_even_when_its_code_is_malformed(self):
+        fixture = self.fixture()
+        self.replies = [task_reply("PENDING")]
+        initial = fixture.submit()
+        safe_message = "No API-key provided."
+        cases = (
+            ({"code": False, "message": safe_message}, "InternalError", "invalid_provider_response",
+             None, safe_message),
+            ({"code": [], "message": f"{PROMPT} {ASSET}"}, "InternalError", "invalid_provider_response",
+             None, "Provider error details withheld."),
+            ({}, "InternalError", "invalid_provider_response", None, None),
+            ({"message": safe_message}, "InternalError", "provider_request_failed", None, safe_message),
+            ({"code": None, "message": safe_message}, "InternalError", "provider_request_failed",
+             None, safe_message),
+            ({"code": "", "message": safe_message}, "InternalError", "provider_request_failed",
+             None, safe_message),
+            ({"code": "Model.AccessDenied", "message": safe_message}, False, "invalid_provider_response",
+             "Model.AccessDenied", safe_message),
+        )
+        for location in ("output", "document"):
+            for inner, outer_code, expected, upstream_code, message in cases:
+                with self.subTest(location=location, inner=inner, outer_code=outer_code):
+                    output = {"task_id": JOB, "task_status": "SUCCEEDED", "video_url": ASSET}
+                    document = {"output": output, "request_id": REQUEST}
+                    parent = output if location == "output" else document
+                    parent.update(error=inner, code=outer_code, message="An internal error has occurred.")
+                    self.replies = [json_reply(document)]
+                    error = self.assert_error(expected, fixture.poll)
+                    self.assertEqual((error.http_status, error.request_id, error.upstream_code,
+                                      error.upstream_message), (200, REQUEST, upstream_code, message))
+                    self.assertEqual(self.store.get(fixture.spec), initial)
+                    with self.assertRaises(OperationStateError):
+                        self.store.read_output(fixture.spec)
+        self.assertEqual([(method, url) for method, url, _ in self.calls],
+                         [("POST", SUBMIT)] + [("GET", POLL)] * (2 * len(cases)))
+        self.replies = [task_reply("SUCCEEDED", video_url=ASSET), (200, MP4, "video/mp4")]
+        reopened_store = OperationStore(self.root)
+        reopened = self.fixture(store=reopened_store)
+        self.assertEqual(reopened.poll()["receipt"]["job_id"], JOB)
+        self.assertEqual(reopened_store.read_output(fixture.spec), (MP4, "video/mp4"))
+        self.assertEqual(sum(method == "POST" for method, _, _ in self.calls), 1)
+
     def test_terminal_status_and_nested_diagnostics(self):
         for state in ("FAILED", "CANCELED", "UNKNOWN", "SUCCEEDED"):
             with self.subTest(state=state):

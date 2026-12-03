@@ -81,13 +81,12 @@ def _diagnostics(document, output, http_status, prompt):
         nested = parent.get("error")
         if isinstance(nested, dict):
             envelopes.append(nested)
+            failures.append(nested)
             code = nested.get("code")
             message = nested.get("message")
             if code is not None and not isinstance(code, str):
                 malformed = True
-            elif code or (isinstance(message, str) and message):
-                failures.append(nested)
-            else:
+            elif code in (None, "") and not (isinstance(message, str) and message):
                 malformed = True
         elif nested is not None and not isinstance(nested, str):
             malformed = True
