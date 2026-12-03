@@ -229,7 +229,8 @@ def _unknown(scope: Scope, provider_job_id: str | None = None) -> Result:
 
 
 def _checked_result(scope: Scope, modality: str, result: Result,
-                    provider_job_id: str | None = None) -> Result:
+                    provider_job_id: str | None = None, *,
+                    allow_blocked: bool = False) -> Result:
     if not isinstance(result, Result) or result.scope != scope:
         return _unknown(scope, provider_job_id)
     if result.provider_job_id is not None:
@@ -247,8 +248,9 @@ def _checked_result(scope: Scope, modality: str, result: Result,
         return Result(scope, "pickup_pending", "invalid_media_receipt", provider_job_id)
     if result.status in ("submitted", "running", "pickup_pending", "failed"):
         return Result(scope, result.status, provider_job_id=provider_job_id)
-    if result.status == "blocked" and result.reason in ("billing_changed", "consent_stale"):
-        return Result(scope, "blocked", result.reason, provider_job_id)
+    if (result.status == "blocked" and allow_blocked and provider_job_id is None
+            and result.reason in ("billing_changed", "consent_stale")):
+        return Result(scope, "blocked", result.reason)
     return _unknown(scope, provider_job_id)
 
 
@@ -343,7 +345,8 @@ class GoogleFlowAdapter:
         cap = billing.credits if isinstance(billing, VideoQuote) else None
         command = Command(_CHOICES[request.modality][2], request, billing, cap, expires_at)
         try:
-            result = _checked_result(scope, request.modality, self.transport.submit(command))
+            result = _checked_result(scope, request.modality, self.transport.submit(command),
+                                     allow_blocked=True)
         except OSError:
             result = _unknown(scope)
         return self._persist(result)
@@ -354,6 +357,9 @@ class GoogleFlowAdapter:
             updated = result
             if saved is not None:
                 if saved.status in ("completed", "failed", "blocked"):
+                    return saved
+                if result.status == "blocked" and (saved.status != "unknown"
+                                                   or saved.provider_job_id is not None):
                     return saved
                 if saved.provider_job_id and result.provider_job_id != saved.provider_job_id:
                     return saved

@@ -24,6 +24,7 @@ class MemoryState:
         self.claims = {}
         self.results = {}
         self.after_claim = None
+        self.before_compare_and_set = None
 
     def claim(self, intent: Claim):
         key = intent.scope.operation_id
@@ -41,6 +42,8 @@ class MemoryState:
 
     def compare_and_set_result(self, expected, result):
         key = result.scope.operation_id
+        if self.before_compare_and_set:
+            self.before_compare_and_set(result)
         with self.lock:
             assert self.claims[key].scope == result.scope
             if self.results.get(key) != expected:
@@ -98,13 +101,14 @@ class Stub:
         assert self.state.read(command.request.scope.operation_id).scope == command.request.scope
         assert command.operation == self.operation
         assert command.request == self.request and command.request.count == 1
-        assert command.billing == self.billing
         assert command.max_credits == (None if self.image else 5)
         assert command.consent_expires_at == NOW + CONSENT_SECONDS
         if self.before_launch:
             self.before_launch()
         if self.clock() >= command.consent_expires_at:
             return Result(command.request.scope, "blocked", "consent_stale")
+        if command.billing != self.billing:
+            return Result(command.request.scope, "blocked", "billing_changed")
         self.commands.append(command)
         if self.timeout:
             raise TimeoutError("synthetic timeout after send")
@@ -252,7 +256,10 @@ def verify(modality):
     assert len(stub.commands) == 1
     verify_expiry(request, consent)
     verify_recovery_race(request, consent)
-    print(f"{modality}: readiness and expiry sent 0; duplicate and timeout sent 1; recovered result stayed fixed")
+    verify_post_claim_billing(request, consent)
+    verify_blocked_results(request, consent)
+    print(f"{modality}: expiry and post-claim billing drift launched 0; "
+          "duplicates launched once; blocked replies preserved recovery")
 
 
 def verify_expiry(request, consent):
@@ -307,6 +314,72 @@ def verify_recovery_race(request, consent):
         assert delayed.result(timeout=5) == stub.completion
     assert state.result(request.scope.operation_id) == stub.completion
     assert stub.submit_calls == 1
+
+
+def verify_post_claim_billing(request, consent):
+    scope = request.scope
+    for checkpoint in (
+        None,
+        Result(scope, "unknown", "reconcile_required"),
+        Result(scope, "submitted"),
+        Result(scope, "unknown", "reconcile_required", "fixture-job"),
+    ):
+        state = MemoryState()
+        stub = Stub(request, state)
+        adapter = GoogleFlowAdapter(stub, state, lambda: NOW)
+        completed = stub.completion
+
+        def drift():
+            assert state.read(scope.operation_id).scope == scope
+            stub.billing = (ImageQuota("quota-window", 3) if stub.image else VideoQuote(6, True))
+
+        def save_checkpoint(candidate):
+            assert (candidate.status, candidate.reason) == ("blocked", "billing_changed")
+            state.before_compare_and_set = None
+            stub.completion = checkpoint
+            assert adapter.recover(scope) == checkpoint
+
+        stub.before_launch = drift
+        if checkpoint is not None:
+            state.before_compare_and_set = save_checkpoint
+        result = adapter.submit(request, consent)
+        assert state.result(scope.operation_id) == result
+        reopened = GoogleFlowAdapter(stub, state, lambda: NOW)
+        stub.completion = completed
+        if checkpoint is None or (checkpoint.status == "unknown" and checkpoint.provider_job_id is None):
+            assert (result.status, result.reason) == ("blocked", "billing_changed")
+            lookups = list(stub.lookups)
+            assert reopened.recover(scope) == result and stub.lookups == lookups
+        else:
+            assert result == checkpoint
+            assert reopened.recover(scope) == completed
+            assert stub.lookups[-1] == (scope, checkpoint.provider_job_id)
+        assert stub.submit_calls == 1 and not stub.commands
+
+
+def verify_blocked_results(request, consent):
+    scope = request.scope
+    for reason in ("billing_changed", "consent_stale"):
+        for status, job_id in (
+            ("blocked", "fixture-job"), ("submitted", None),
+            ("running", "fixture-job"), ("pickup_pending", "fixture-job"),
+        ):
+            state = MemoryState()
+            stub = Stub(request, state)
+            adapter = GoogleFlowAdapter(stub, state, lambda: NOW)
+            completed = stub.completion
+            stub.submit_result = Result(scope, status, reason, job_id)
+            submitted = adapter.submit(request, consent)
+            expected = (Result(scope, "unknown", "reconcile_required", job_id)
+                        if status == "blocked" else Result(scope, status, provider_job_id=job_id))
+            assert submitted == expected
+            stub.completion = Result(scope, "blocked", reason, job_id)
+            assert adapter.recover(scope) == expected
+            assert state.result(scope.operation_id) == expected
+            stub.completion = completed
+            assert adapter.recover(scope) == completed
+            assert stub.lookups == [(scope, job_id), (scope, job_id)]
+            assert stub.submit_calls == len(stub.commands) == 1
 
 
 if __name__ == "__main__":
