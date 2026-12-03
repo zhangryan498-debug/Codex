@@ -521,8 +521,15 @@ function roleFieldsInput(skeleton, form) {
 
 function renderRoleFieldControls(box, tool = selectedRoleTool()) {
   let value = null;
-  try { value = JSON.parse(el("role-input").value); } catch { /* keep current fields while raw JSON is mid-edit */ }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  try { value = JSON.parse(el("role-input").value); } catch { value = null; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    // Unrenderable raw draft: drop generated controls and their skeleton so no stale field can overwrite the raw text.
+    box.replaceChildren();
+    roleFieldsSkeleton = null;
+    const details = el("role-raw-json");
+    if (details) details.open = true;
+    return false;
+  }
   roleFieldsSkeleton = value;
   const schema = roleExample(tool);
   box.replaceChildren(...roleFieldLeaves(value).map(({path, value: sample}, index) => {
