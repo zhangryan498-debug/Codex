@@ -54,7 +54,7 @@ sys.addaudithook(restrict_network)
 
 
 @contextmanager
-def harness(profile, runner, state="session_confirmed", *, probe=None):
+def harness(profile, runner, state="session_confirmed", *, probe=None, fixture_compatibility=True):
     def lookup(task_id):
         if task_id != TASK_ID:
             raise APIError(404, "missing_task", "当前本机工作区没有此任务。")
@@ -71,9 +71,11 @@ def harness(profile, runner, state="session_confirmed", *, probe=None):
     service = TaskModelOperations(profile, models, lookup, RLock())
     with ExitStack() as stack:
         detect = stack.enter_context(patch.object(models.cli_probe, "detect", wraps=models.cli_probe.detect))
-        stack.enter_context(patch.object(adapter, "probe_installation",
-                                         side_effect=probe or (lambda *_: ProbeResult(True, VERSION, state))))
-        stack.enter_context(patch.object(workspace, "version_supported", side_effect=lambda method, value: value == VERSION))
+        if fixture_compatibility:
+            stack.enter_context(patch.object(adapter, "probe_installation",
+                                             side_effect=probe or (lambda *_: ProbeResult(True, VERSION, state))))
+            stack.enter_context(patch.object(workspace, "version_supported",
+                                             side_effect=lambda method, value: value == VERSION))
         run = stack.enter_context(patch.object(workspace, "run_language_task", side_effect=runner))
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
             assert http.server_port != 8788
@@ -265,14 +267,64 @@ class Integration(unittest.TestCase):
             self.assertEqual(service.db.operations_by_task(TASK_ID), [])
             run.assert_not_called()
 
+    def test_background_start_returns_pending_and_completes_once(self):
+        started, release = Event(), Event()
+
+        def held_run(*args, **kwargs):
+            started.set()
+            if not release.wait(10):
+                raise CLIError("timeout")
+            return synthetic_run(*args, **kwargs)
+
+        with TemporaryDirectory() as temp, harness(Path(temp), held_run) as (origin, _, service, run, _):
+            request = start_body(configure(origin, "claude"))
+            try:
+                pending = service.start(TASK_ID, request)
+                self.assertTrue(started.wait(5))
+                self.assertEqual(pending["state"], "submitting")
+                self.assertFalse(pending["submission_may_have_started"])
+                self.assertEqual(http(origin, OPERATIONS)[1]["operations"], [pending])
+                self.assertEqual(service.start(TASK_ID, request), pending)
+            finally:
+                release.set()
+
+            service.wait_for_cli_workers()
+            receipt, = http(origin, OPERATIONS)[1]["operations"]
+            self.assertEqual(receipt["id"], pending["id"])
+            self.assertEqual(receipt["state"], "succeeded", receipt)
+            self.assertTrue(receipt["submission_may_have_started"])
+            self.assertEqual(http(origin, receipt["output_href"]), (200, CANDIDATE))
+            self.assertEqual(service.start(TASK_ID, request), receipt)
+            run.assert_called_once()
+
+    def test_background_start_rejects_unsupported_version_with_real_gate(self):
+        version = SimpleNamespace(returncode=0, stdout=f"{VERSION} (Claude Code)".encode("ascii"))
+        with (
+            TemporaryDirectory() as temp,
+            patch.object(adapter, "run_bounded", return_value=version) as subprocess_run,
+            harness(Path(temp), synthetic_run, fixture_compatibility=False) as (origin, _, service, run, _),
+        ):
+            pick = configure(origin, "claude")
+            account, = http(origin, MODELS)[1]["accounts"]
+            self.assertEqual(account["probe"], {"installed": True, "version": VERSION, "state": "version_unsupported"})
+            self.assertEqual(pick["execution"], "not_wired")
+            with self.assertRaises(WorkspaceError) as rejected:
+                service.start(TASK_ID, start_body(pick))
+            self.assertEqual(rejected.exception.code, "selection_changed")
+            subprocess_run.assert_called_once()
+            self.assertEqual(subprocess_run.call_args.args[0][-1], "--version")
+            run.assert_not_called()
+            self.assertEqual(service.db.operations_by_task(TASK_ID), [])
+
     def test_user_start_stale_confirmation_and_quota_test(self):
         with TemporaryDirectory() as temp, harness(Path(temp), synthetic_run, "login_unknown") as (
                 origin, models, service, run, detect):
             pick = configure(origin, "claude")
             request = start_body(pick)
-            with self.assertRaises(TaskModelError) as background:
-                service.start(TASK_ID, request)
-            self.assertEqual(background.exception.code, "cli_interactive_only")
+            for invalid in ({"approved": 1}, {"attempt_id": "invalid"}):
+                with self.assertRaises(TaskModelError) as background:
+                    service.start(TASK_ID, {**request, **invalid})
+                self.assertEqual((background.exception.status, background.exception.code), (400, "approval_required"))
             for kwargs in ({}, {"visual_session": True}, {"continuation": True}):
                 with self.assertRaises(WorkspaceError) as raised:
                     models.operation_child("language", pick["account_id"], MODEL, **kwargs)
@@ -284,6 +336,9 @@ class Integration(unittest.TestCase):
             http(origin, MODELS + "/cli-detect", {"account_id": pick["account_id"], "refresh": True})
             self.assertTrue(detect.call_args.kwargs["refresh"])
             self.assertEqual(http(origin, OPERATIONS, request)[1]["error"]["code"], "selection_changed")
+            with self.assertRaises(WorkspaceError) as stale:
+                service.start(TASK_ID, request)
+            self.assertEqual(stale.exception.code, "selection_changed")
             self.assertEqual(service.db.operations_by_task(TASK_ID), [])
             run.assert_not_called()
             pick = http(origin, MODELS)[1]["assignments"]["language"]
