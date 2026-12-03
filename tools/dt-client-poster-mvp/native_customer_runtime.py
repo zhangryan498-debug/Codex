@@ -13,7 +13,7 @@ from interactive_agent_runtime import Denied, ID, WORD, emit, read_line
 
 SETUP_MS = 100_000
 IDLE_SECONDS = 600
-PROVIDER_NAMES = {"bailian": "阿里云百炼", "qwen-china": "千问AI平台（中国）"}
+PROVIDER_NAMES = {"bailian": "阿里云百炼（北京）", "qwen-china": "千问 AI 平台（中国）"}
 
 
 def desktop(title):
@@ -34,18 +34,29 @@ def desktop(title):
 
 
 def configure(connection):
-    window, frame, ttk = desktop("D&T 模型连接")
+    window, frame, ttk = desktop("D&T 本机连接窗口")
+    from tkinter import font as tkfont
+
+    families = set(tkfont.families(window))
+    label_font = ("Microsoft YaHei UI" if "Microsoft YaHei UI" in families else "Segoe UI", 10)
+    input_font = ("Segoe UI", 10) if "Segoe UI" in families else label_font
+    style = ttk.Style(window)
+    style.configure("TLabel", font=label_font)
+    style.configure("TButton", font=label_font, padding=(10, 4))
+    window.option_add("*TCombobox*Listbox.font", input_font)
+
     model = connection["model_id"]
     simulated = connection["protocol_fixture"] is not None
     provider = connection["provider"]
     name = PROVIDER_NAMES[provider]
     catalogue = (model or "dt-preview-text",) if simulated else PROVIDERS[provider][1]
-    description = ("本机协议测试 · 无需密钥，不连接云端" if simulated else
+    description = ("本机替身演示 · 无需输入 API Key，不发出供应商请求。" if simulated else
                    f"{name} · 个人 Token Plan\n"
-                   "所列模型来自官方套餐目录，账号权限未验证。此步骤不发请求。")
-    ttk.Label(frame, text=description, justify="left").grid(row=0, columnspan=2, sticky="w", padx=(0, 12))
-    ttk.Label(frame, text="语言模型").grid(row=1, column=0, sticky="w", pady=8)
-    selector = ttk.Combobox(frame, values=catalogue, state="readonly", width=28)
+                   "官方套餐目录 · 当前账号权限未验证。打开窗口、选模型或取消都不会发出供应商请求。")
+    ttk.Label(frame, text=description, justify="left", wraplength=420).grid(
+        row=0, columnspan=2, sticky="w", padx=(0, 12), pady=(0, 6))
+    ttk.Label(frame, text="语言模型").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=8)
+    selector = ttk.Combobox(frame, values=catalogue, state="readonly", width=28, font=input_font)
     selector.grid(row=1, column=1, sticky="ew", pady=8)
     if model is not None:
         selector.set(model)
@@ -53,10 +64,11 @@ def configure(connection):
     elif simulated:
         selector.current(0)
     if not simulated:
-        ttk.Label(frame, text="我的个人 API Key").grid(row=2, column=0, sticky="w", pady=8)
-        secret = ttk.Entry(frame, show="•", width=32)
+        ttk.Label(frame, text="个人套餐 API Key").grid(row=2, column=0, sticky="w", padx=(0, 12), pady=8)
+        secret = ttk.Entry(frame, show="•", width=32, font=input_font)
         secret.grid(row=2, column=1, sticky="ew", pady=8)
-    state = ttk.Label(frame, text="保存后，开始任务仍需本机确认。")
+    state = ttk.Label(frame, text="凭据仅供本次会话使用；开始商品任务并授权后才可能使用你的套餐或产生费用。",
+                      justify="left", wraplength=420)
     state.grid(row=3, columnspan=2, sticky="w", pady=6)
     result = None
 
@@ -65,19 +77,23 @@ def configure(connection):
         selected = selector.get()
         key = None if simulated else secret.get()
         if selected not in catalogue or (not simulated and not KEY_FORMAT.fullmatch(key)):
-            state.configure(text="请选择语言模型，并核对个人套餐凭证的格式。")
+            state.configure(text="请先选定语言模型。" if simulated else
+                            "请选定语言模型，并输入格式正确的个人套餐 API Key。")
             if not simulated:
                 secret.delete(0, "end")
             return
         result = (selected, key)
         window.quit()
 
-    ttk.Button(frame, text="本次连接", command=save).grid(row=4, column=0, sticky="w", pady=8)
+    ttk.Button(frame, text="连接本次会话", command=save).grid(row=4, column=0, sticky="w", pady=8)
     ttk.Button(frame, text="取消", command=window.quit).grid(row=4, column=1, sticky="e", pady=8)
     window.protocol("WM_DELETE_WINDOW", window.quit)
     window.after(SETUP_MS, window.quit)
     selector.focus_set()
     try:
+        window.update_idletasks()
+        # Keep the helper's initial width when its text is replaced by an error.
+        window.minsize(window.winfo_reqwidth(), window.minsize()[1])
         window.mainloop()
     finally:
         if not simulated:
