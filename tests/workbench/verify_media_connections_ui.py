@@ -586,6 +586,53 @@ async function checkR3() {
     && !manual.option.text.includes("手动填入") && manual.source === "协议替身 · 合成条目", {fixture: snap.fixture, ...manual});
 }
 
+// Track A Round 4 probes (Role 1 Round 3 items 1-3): non-boolean legacy runnable, parent-level not_wired,
+// effective fixture provenance across option / 来源 / saved note, and catalog_source fallback.
+async function checkR4() {
+  await scenario();
+  const blocked = [
+    ["video", "payg-nonbool", "wan2.7-t2v"], ["image", "payg-nonbool", "wan2.6-t2i"], ["video", "payg-nonbool", "wan2.7-t2v-2026-06-12"],
+    ["video", "payg-nonbool2", "wan2.7-t2v"], ["image", "payg-nonbool2", "wan2.6-t2i"], ["video", "payg-nonbool2", "wan2.7-t2v-2026-06-12"],
+    ["video", "payg-acct-notwired", "acct-notwired-video"], ["video", "payg-purpose-notwired", "pnw-video"],
+  ];
+  await optionCases("r4", blocked.map(([p, a, m]) => [p, a, m, true, "not_wired"]));
+  await optionCases("r4", [["image", "payg-purpose-notwired", "pnw-image", false, "ready"]]);
+  const base = await logLength();
+  for (const [purpose, account, model] of blocked) {
+    const result = await evaluate(`window.__mc.assign(${lit(purpose)}, ${lit(key(account, model))})`);
+    record("r4", `programmatic change to ${account}/${model} reverted with reason`, result.value === "" && result.shown && Boolean(result.status), result);
+  }
+  record("r4", "0 /assign requests for all Round 4 blocked probes", (await posts(base, "/api/model-workspace/assign")).length === 0);
+  const legacy = await evaluate(`window.__mc.info("video", ${lit(key("payg-main", "wan2.7-t2v"))})`);
+  record("r4", "unannotated legacy payg-main/wan2.7-t2v stays enabled", Boolean(legacy) && legacy.disabled === false, legacy);
+  const base2 = await logLength();
+  await evaluate(`window.__mc.assign("video", ${lit(key("payg-main", "wan2.7-t2v"))})`);
+  await evaluate(`window.__mc.assign("image", ${lit(key("payg-purpose-notwired", "pnw-image"))})`);
+  const sent = await posts(base2, "/api/model-workspace/assign");
+  record("r4", "unannotated legacy wan2.7-t2v and unaffected image purpose on not_wired-video account assign (2 /assign)",
+    sent.length === 2 && payloadIs(sent[0]?.body, "video", "payg-main", "wan2.7-t2v")
+    && payloadIs(sent[1]?.body, "image", "payg-purpose-notwired", "pnw-image"), sent);
+  await scenario({fixture: false, assignments: {image: {account_id: "payg-purpose-fixture", model_id: "pf-manual-image", execution: "flow_ready"}}});
+  const snap = await api("/api/model-workspace");
+  const saved = snap.assignments.image || {};
+  const view = await evaluate(`({option: window.__mc.info("image", ${lit(key("payg-purpose-fixture", "pf-manual-image"))}),
+    source: window.__mc.cell("payg-purpose-fixture", "pf-manual-image", 2), note: window.__mc.text("mc-v2-note-image"),
+    ws: window.__mc.info("image", ${lit(key("payg-catalog-ws", "ws-omit-image"))}), wsCell: window.__mc.cell("payg-catalog-ws", "ws-omit-image", 2),
+    cur: window.__mc.info("video", ${lit(key("payg-catalog-curated", "cur-omit-video"))}), curCell: window.__mc.cell("payg-catalog-curated", "cur-omit-video", 2)})`);
+  record("r4", "snapshot.fixture === false; saved assignment carries no fixture keys",
+    snap.fixture === false && saved.execution === "flow_ready" && saved.protocol_state === undefined && saved.source !== "fixture", saved);
+  record("r4", "purpose-level protocol_fixture manual row: option + 来源 show 协议替身 · 合成条目",
+    Boolean(view.option) && view.option.text.includes("协议替身 · 合成条目") && !view.option.text.includes("手动填入")
+    && view.source === "协议替身 · 合成条目", view);
+  record("r4", "saved purpose-level fixture note is synthetic, never production confirmation",
+    typeof view.note === "string" && view.note.includes("当前为协议替身步骤，不会发起真实调用。")
+    && !view.note.includes("每次生成前仍需本人确认，提交后无法取消。"), view.note);
+  record("r4", "omitted model.source falls back to catalog_source workspace (option + 来源)",
+    Boolean(view.ws) && view.ws.text.includes("接口返回 · 工作空间目录") && view.wsCell === "接口返回 · 工作空间目录", [view.ws, view.wsCell]);
+  record("r4", "omitted model.source falls back to catalog_source curated (option + 来源)",
+    Boolean(view.cur) && view.cur.text.includes("官方参考 · 未验证") && view.curCell === "官方参考 · 未验证", [view.cur, view.curCell]);
+}
+
 async function checkE() {
   for (const item of SAVED) {
     await scenario({assignments: {image: item.image, video: item.video}});
@@ -685,7 +732,7 @@ async function checkF() {
     await send("Network.enable");
     await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
-    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR], ["r3", checkR3]]) {
+    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR], ["r3", checkR3], ["r4", checkR4]]) {
       try { await run(); } catch (error) { record(name, "section completed", false, error.message); }
     }
     record("net", "zero non-loopback requests from the page", external.length === 0, external.slice(0, 5));

@@ -156,6 +156,53 @@
        "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
        "models": [
          {"id": "purpose-retire-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-nonbool", "label": "百炼按量 · 非布尔就绪 A", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-nonbool", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": "true"},
+         {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": 1},
+         {"id": "wan2.7-t2v-2026-06-12", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": null}
+       ]},
+      {"id": "payg-nonbool2", "label": "百炼按量 · 非布尔就绪 B", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-nonbool2", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": ""},
+         {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": {}},
+         {"id": "wan2.7-t2v-2026-06-12", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": "false"}
+       ]},
+      {"id": "payg-acct-notwired", "label": "百炼按量 · 账户未接入", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-acct-notwired", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "execution": "not_wired",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "acct-notwired-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-purpose-notwired", "label": "百炼按量 · 视频用途未接入", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-purpose-notwired", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "media_readiness": {"video": {"execution": "not_wired"}},
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "pnw-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true},
+         {"id": "pnw-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-purpose-fixture", "label": "百炼按量 · 图片用途协议替身", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-purpose-fixture", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "media_readiness": {"image": {"protocol_state": "protocol_fixture"}},
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "pf-manual-image", "capabilities": ["image"], "source": "manual", "capability_source": "manual", "manual_purposes": ["image"], "runnable": true}
+       ]},
+      {"id": "payg-catalog-ws", "label": "百炼按量 · 工作空间目录", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-catalog-ws", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "workspace", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "ws-omit-image", "capabilities": ["image"], "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-catalog-curated", "label": "百炼按量 · 官方参考目录", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-catalog-curated", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "curated", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "cur-omit-video", "capabilities": ["video"], "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
        ]}
     ],
     "assignments": {

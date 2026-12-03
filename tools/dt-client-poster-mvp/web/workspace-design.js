@@ -867,35 +867,43 @@
     return JSON.stringify([account, model]);
   }
 
-  function v2ModelSource(model, account) {
-    // Synthetic provenance wins over every other label (also over "manual"), even when the snapshot is not a fixture.
-    if (model.source === "fixture" || model.protocol_state === "protocol_fixture" || account?.protocol_state === "protocol_fixture")
-      return "协议替身 · 合成条目";
-    if (model.source === "manual") return "手动填入 · 未验证";
-    if (model.source === "curated") return "官方参考 · 未验证";
+  function v2ModelSource(model, account, ready) {
+    // Effective synthetic provenance (model, account, purpose readiness, catalog_source) wins over every other label,
+    // even when the snapshot is not a fixture. model.source falls back to account.catalog_source when omitted.
+    const source = v2MediaPick(model?.source, account?.catalog_source);
+    if (ready?.fixture || source === "fixture" || account?.catalog_source === "fixture"
+      || model?.protocol_state === "protocol_fixture" || account?.protocol_state === "protocol_fixture") return "协议替身 · 合成条目";
+    if (source === "manual") return "手动填入 · 未验证";
+    if (source === "curated") return "官方参考 · 未验证";
     if (v2Snapshot.fixture) return "接口返回 · 本机替身";
-    return model.source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
+    return source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
   }
 
-  function v2Execution(purpose, assignment) {
+  function v2Execution(purpose, assignment, ready) {
     if (!assignment) return "尚未选定模型。";
     if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
+    const savedAccount = v2Snapshot?.accounts?.find((item) => item.id === assignment.account_id);
+    const savedShared = savedAccount?.media_readiness?.[purpose] || {};
+    const effectiveFixture = purpose !== "language" && Boolean(ready?.fixture || assignment.source === "fixture"
+      || assignment.protocol_state === "protocol_fixture" || savedAccount?.protocol_state === "protocol_fixture"
+      || savedAccount?.source === "fixture" || savedAccount?.catalog_source === "fixture"
+      || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture");
     const state = {credential_required: "已保存。运行前请在本机重新连接账户。",
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
     if (purpose !== "language" && (["flow_ready", "runnable"].includes(assignment.execution)
       || assignment.runnable === true || assignment.readiness === "runnable")) {
-      const synthetic = v2Snapshot?.fixture || assignment.source === "fixture" || assignment.protocol_state === "protocol_fixture";
+      const synthetic = Boolean(v2Snapshot?.fixture || effectiveFixture || assignment.execution === "provider_fixture_ready");
       const quota = assignment.quota_summary ?? assignment.credit_quote;
       const quotaText = quota == null ? "" : "额度：" + (typeof quota === "object"
         ? Object.entries(quota).map(([key, value]) => key + " " + value).join("，") : quota) + "。";
       return "已保存，可在商品任务中确认后使用。" + quotaText
         + (synthetic ? "当前为协议替身步骤，不会发起真实调用。" : "每次生成前仍需本人确认，提交后无法取消。");
     }
-    if (purpose !== "language" && (assignment.source === "fixture" || assignment.protocol_state === "protocol_fixture")) {
-      return "已保存。当前为协议替身步骤，不会发起真实调用。";
-    }
+    if (purpose !== "language" && assignment.execution === "provider_fixture_ready")
+      return v2Snapshot?.fixture ? "已保存。可用本机替身验证此用途。" : "已保存。当前为协议替身步骤，不会发起真实调用。";
+    if (purpose !== "language" && effectiveFixture) return "已保存。当前为协议替身步骤，不会发起真实调用。";
     if (assignment.execution === "token_plan_visual_ready") return "已保存。可在商品任务中确认使用此套餐，账号调用权限待验证。";
     if (assignment.execution === "token_plan_visual_fixture") return "已保存。可用本机替身预检商品任务。";
     if (assignment.execution === "provider_ready") return "已保存。此用途支持发起请求，账号推理权限待实际确认。";
@@ -963,17 +971,19 @@
     const present = (value) => value !== undefined && value !== null && value !== "";
     // Blocks are read at every level; a positive decision is read only from the model row.
     const every = (key) => [account?.[key], shared[key], row[key]].filter(present);
-    // Negative readiness/execution values at row or purpose level block; ONLY row.runnable === true is positive.
+    // Negative readiness/execution values at any level (account, purpose, row) block; ONLY row.runnable === true is positive.
     // execution ("flow_ready", "provider_ready", ...) and readiness (true, "runnable", {runnable: true}) never enable a row.
     const negativeState = (value) => value === false || ["not_wired", "unsupported"].includes(value) || value?.runnable === false;
-    const decision = row.runnable === false || negativeState(state) || negativeState(shared.readiness)
-      || row.execution === "not_wired" ? false : row.runnable === true ? true : undefined;
+    const notWiredState = (value) => ["not_wired", "unsupported"].includes(value) || ["not_wired", "unsupported"].includes(value?.state);
+    const decision = row.runnable === false || every("readiness").some(negativeState)
+      || every("execution").includes("not_wired") ? false : row.runnable === true ? true : undefined;
     const field = (key) => v2MediaPick(row[key], shared[key], account?.[key]) ?? null;
     const keys = {source: v2MediaPick(row.source, account?.catalog_source, "catalog"),
       protocol_state: field("protocol_state"), caller_state: field("caller_state"), local_readiness: field("local_readiness"),
       entitlement_state: field("entitlement_state"), last_outcome: field("last_outcome"), input_modes: field("input_modes"),
       quota: v2MediaPick(field("quota_summary"), field("credit_quote")) ?? null};
-    keys.fixture = every("source").includes("fixture") || every("protocol_state").includes("protocol_fixture");
+    keys.fixture = every("source").includes("fixture") || every("protocol_state").includes("protocol_fixture")
+      || account?.catalog_source === "fixture";
     const detail = v2MediaPick(row.reason, row.support_reason, state?.reason, shared.reason);
     const verdict = (selectable, runnable, code, reason) => ({selectable, runnable, code,
       reason: reason || v2MediaReasons[code] || (selectable ? "" : v2MediaReasons.model_unavailable), ...keys});
@@ -985,8 +995,8 @@
     if (caller) return block(caller, detail);
     if (account?.provider === cliProvider) return block("cli_language_only");
     if (support.supported === false) return block("not_wired", support.reason);
-    if (every("protocol_state").includes("unsupported") || decision === false && ["not_wired", "unsupported"].includes(state)
-      || row.execution === "not_wired") return block("not_wired", detail || support.reason);
+    if (every("protocol_state").includes("unsupported") || every("execution").includes("not_wired")
+      || every("readiness").some(notWiredState)) return block("not_wired", detail || support.reason);
     if (every("entitlement_state").includes("rejected_by_provider")) return block("entitlement_rejected", detail);
     // Retirement blocks at every level (account, account.media_readiness[purpose], model row).
     const retire = every("retires_on").concat(every("retire_date"), every("retiring_on"))[0];
@@ -1008,7 +1018,8 @@
       if (decision !== true) return block("flow_not_ready", detail);
     } else {
       const credentialReady = !account?.credential || account.credential === "ready";
-      const hasDecision = typeof row.runnable === "boolean" || present(row.execution) || present(row.readiness);
+      // Legacy fallback only when runnable, execution and readiness are ALL absent (a non-boolean runnable is a decision).
+      const hasDecision = row.runnable !== undefined || row.execution !== undefined || row.readiness !== undefined;
       const legacy = !hasDecision && account?.provider === "bailian" && account?.method === "workspace-payg"
         && (v2WiredPayg[purpose] || []).includes(row.id) && (row.capabilities || []).includes(purpose);
       if (decision !== true && !legacy) return block("not_wired", detail);
@@ -1087,7 +1098,7 @@
           const ready = media ? v2MediaReadiness(account, model, purpose) : null;
           const blocked = disabled || Boolean(ready && !ready.selectable);
           const status = ready?.reason && !disabled ? " · " + ready.reason : "";
-          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model, account)) + inferred + declaration + (blocked ? " · 不可选" : "") + status,
+          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model, account, ready)) + inferred + declaration + (blocked ? " · 不可选" : "") + status,
             v2OptionKey(account.id, model.id));
           option.disabled = blocked;
           if (ready) {
@@ -1122,7 +1133,7 @@
       }
       select.value = selected;
       select.disabled = Boolean(v2Request);
-      el("mc-v2-note-" + purpose).textContent = v2Execution(purpose, assignment);
+      el("mc-v2-note-" + purpose).textContent = v2Execution(purpose, assignment, readiness.get(selected));
       if (media) v2Repair(purpose, assignment, current, readiness.get(selected));
     }
   }
@@ -1158,13 +1169,16 @@
       if (model.vision === true && !capabilities.includes("视觉理解")) capabilities.push("视觉理解");
       const classification = capabilities.length > 1 ? "多能力 · " + capabilities.join("、") : capabilities[0] || "能力未知";
       const capabilitySource = {official_reference: "官方参考", provider_metadata: "目录标注", catalog_inferred: "按编号推断", manual: "手动标注"}[model.capability_source];
-      const mediaPurpose = ["image", "video"].find((key) => model.capabilities.includes(key) || (model.manual_purposes || []).includes(key));
-      const ready = mediaPurpose ? v2MediaReadiness(account, model, mediaPurpose) : null;
+      const mediaPurposes = ["image", "video"].filter((key) => (model.capabilities || []).includes(key)
+        || (model.manual_purposes || []).includes(key) || (account.models_by_purpose?.[key] || []).includes(model.id));
+      const readyList = mediaPurposes.map((key) => v2MediaReadiness(account, model, key));
+      const ready = readyList[0] || null;
+      const sourceReady = readyList.find((item) => item.fixture) || ready;
       const verification = model.capabilities.includes("language") ? "调用权限及工具调用未验证"
         : !ready ? "调用权限未验证" : ready.selectable ? ready.reason || "调用权限未验证" : "不可选 · " + ready.reason;
       const row = node("tr");
       row.append(node("td", model.id), node("td", [classification, capabilitySource].filter(Boolean).join(" · ")),
-        node("td", v2ModelSource(model, account)), node("td", verification));
+        node("td", v2ModelSource(model, account, sourceReady)), node("td", verification));
       body.append(row);
     }
     table.append(head, body);
