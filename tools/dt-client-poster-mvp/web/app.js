@@ -464,7 +464,7 @@ function roleExample(tool) {
 }
 
 // C-10 role fields: begin
-const roleFieldTools = new Set(["price-review"]);
+const roleFieldTools = new Set(["price-review", "ad-decision"]);
 let roleFieldsKey = "";
 let roleFieldsSkeleton = null;
 
