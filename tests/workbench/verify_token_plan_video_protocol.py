@@ -23,6 +23,10 @@ POLL = ORIGIN + "/api/v1/tasks/" + JOB
 ASSET = "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/fixture.mp4?signature=toy"
 REQUEST = "9e43f7e8-9d11-4a05-a642-123456789abc"
 PROMPT = "Synthetic red square"
+MALFORMED_DIAGNOSTICS = (
+    {"error": {}}, {"error": []}, {"error": False}, {"code": []}, {"code": False},
+    {"error": {"code": False}}, {"error": {"request_id": REQUEST}},
+)
 # One synthetic red frame, encoded offline with ffmpeg as MPEG-4 Visual in MP4.
 MP4 = b64decode(
     "AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAAhmcmVlAAAAHG1kYXQAAAGzABAHAAABthYFGFBtgsgeDwAA"
@@ -219,6 +223,62 @@ class VideoFixtureTests(unittest.TestCase):
             self.assert_error(code, fixture.poll)
             self.assertEqual(self.store.get(fixture.spec)["job_id"], JOB)
         self.assertEqual([call[1] for call in self.calls], [SUBMIT, POLL, POLL, POLL])
+
+    def test_malformed_submit_never_binds_or_replays(self):
+        for index, fields in enumerate(MALFORMED_DIAGNOSTICS):
+            with self.subTest(fields=fields):
+                config = {"provider_account": f"malformed-submit-{index}"}
+                fixture = self.fixture(**config)
+                self.replies = [task_reply("PENDING", **fields)]
+                error = self.assert_error("invalid_provider_response", fixture.submit)
+                self.assertEqual((error.http_status, error.request_id), (200, REQUEST))
+                reopened = self.fixture(store=OperationStore(self.root), **config)
+                record = reopened.submit()
+                self.assertEqual((record["state"], record["reason_code"], record["job_id"]),
+                                 ("unknown", "submission_uncertain", None))
+                self.assert_error("operation_job_unavailable", reopened.poll)
+        self.assertEqual([(method, url) for method, url, _ in self.calls],
+                         [("POST", SUBMIT)] * len(MALFORMED_DIAGNOSTICS))
+
+    def test_malformed_poll_cannot_publish_and_same_job_recovers(self):
+        fixture = self.fixture()
+        self.replies = [task_reply("PENDING", code=None, error="")]
+        initial = fixture.submit()
+        for fields in MALFORMED_DIAGNOSTICS:
+            for location in ("output", "document"):
+                with self.subTest(fields=fields, location=location):
+                    output = {"task_id": JOB, "task_status": "SUCCEEDED", "video_url": ASSET}
+                    document = {"output": output, "request_id": REQUEST}
+                    (output if location == "output" else document).update(fields)
+                    self.replies = [json_reply(document)]
+                    error = self.assert_error("invalid_provider_response", fixture.poll)
+                    self.assertEqual((error.http_status, error.request_id), (200, REQUEST))
+                    self.assertEqual(self.calls[-1][1], POLL)
+                    self.assertEqual(self.store.get(fixture.spec), initial)
+                    with self.assertRaises(OperationStateError):
+                        self.store.read_output(fixture.spec)
+        self.replies = [task_reply("FAILED", code=False)]
+        self.assert_error("invalid_provider_response", fixture.poll)
+        self.assertEqual(self.store.get(fixture.spec), initial)
+        self.replies = [json_reply({"request_id": REQUEST, "code": False, "output": {
+            "task_id": JOB, "task_status": "SUCCEEDED", "video_url": ASSET,
+            "error": {"code": "Model.AccessDenied", "message": "An internal error has occurred."},
+        }})]
+        error = self.assert_error("invalid_provider_response", fixture.poll)
+        self.assertEqual((error.http_status, error.request_id, error.upstream_code, error.upstream_message),
+                         (200, REQUEST, "Model.AccessDenied", "An internal error has occurred."))
+        self.assertEqual(self.store.get(fixture.spec), initial)
+        reopened = self.fixture(store=OperationStore(self.root))
+        document = {"request_id": REQUEST, "code": None, "error": "",
+                    "output": {"task_id": JOB, "task_status": "SUCCEEDED", "video_url": ASSET,
+                               "code": "", "error": None}}
+        self.replies = [json_reply(document), (200, MP4, "video/mp4")]
+        receipt = reopened.poll()["receipt"]
+        self.assertEqual((receipt["job_id"], receipt["output_sha256"]), (JOB, sha256(MP4)))
+        self.assertEqual(OperationStore(self.root).read_output(fixture.spec), (MP4, "video/mp4"))
+        self.assertEqual([(method, url) for method, url, _ in self.calls],
+                         [("POST", SUBMIT)] + [("GET", POLL)] * (2 * len(MALFORMED_DIAGNOSTICS) + 3)
+                         + [("GET", ASSET)])
 
     def test_terminal_status_and_nested_diagnostics(self):
         for state in ("FAILED", "CANCELED", "UNKNOWN", "SUCCEEDED"):

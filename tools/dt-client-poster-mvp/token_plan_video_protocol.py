@@ -74,11 +74,33 @@ def _document(data):
 
 def _diagnostics(document, output, http_status, prompt):
     # The first error envelope owns both code and message, even when its text is filtered.
-    envelopes = (output.get("error"), output, document.get("error"), document)
-    error = next((entry for entry in envelopes if isinstance(entry, dict)
-                  and (entry.get("code") or entry.get("error"))), None)
-    request_id = next((ident for entry in (document, *envelopes) if isinstance(entry, dict)
-                       and (ident := _safe(entry.get("request_id"), UUID.fullmatch, prompt))), None)
+    envelopes = []
+    failures = []
+    malformed = False
+    for parent in (output, document):
+        nested = parent.get("error")
+        if isinstance(nested, dict):
+            envelopes.append(nested)
+            code = nested.get("code")
+            message = nested.get("message")
+            if code is not None and not isinstance(code, str):
+                malformed = True
+            elif code or (isinstance(message, str) and message):
+                failures.append(nested)
+            else:
+                malformed = True
+        elif nested is not None and not isinstance(nested, str):
+            malformed = True
+        code = parent.get("code")
+        if code is not None and not isinstance(code, str):
+            malformed = True
+        if (isinstance(code, str) and code) or (isinstance(nested, str) and nested):
+            failures.append(parent)
+        envelopes.append(parent)
+
+    error = next(iter(failures), None)
+    request_id = next((ident for entry in (document, *envelopes)
+                       if (ident := _safe(entry.get("request_id"), UUID.fullmatch, prompt))), None)
     diagnostic = {"http_status": http_status, "request_id": request_id}
     provider_code = None
     if error is not None:
@@ -91,7 +113,7 @@ def _diagnostics(document, output, http_status, prompt):
                 _safe(error["message"], SAFE_MESSAGES.__contains__, prompt)
                 or "Provider error details withheld."
             )
-    return error is not None, provider_code in PERMISSION_CODES, diagnostic
+    return malformed, error is not None, provider_code in PERMISSION_CODES, diagnostic
 
 
 def _exchange(transport, method, url, *, body=None, asset=False, request_id=None):
@@ -307,13 +329,15 @@ class VideoFixture:
         document = _document(data)
         output = document.get("output")
         output = output if isinstance(output, dict) else {}
-        failed, permission_denied, diagnostics = _diagnostics(document, output, http, self._prompt)
+        malformed, failed, permission_denied, diagnostics = _diagnostics(document, output, http, self._prompt)
         state = output.get("task_status")
         state = state if isinstance(state, str) and state in STATES else None
         returned_id = output.get("task_id")
         has_id = "task_id" in output
         if job_id is not None and has_id and returned_id != job_id:
             raise TokenPlanVideoError("task_mismatch", http_status=http, request_id=diagnostics["request_id"])
+        if malformed:
+            raise TokenPlanVideoError("invalid_provider_response", **diagnostics)
         owned = job_id is not None and returned_id == job_id
         if http != 200 or failed or state in TERMINAL_ERRORS:
             if state in TERMINAL_ERRORS and http == 200 and owned:
