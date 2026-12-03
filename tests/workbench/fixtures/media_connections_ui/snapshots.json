@@ -38,7 +38,9 @@
          {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
          {"id": "wan2.7-t2v-2026-06-12", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
          {"id": "wan-wired-claim-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "protocol_state": "wired"},
-         {"id": "wan-retiring-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "lifecycle": "retiring"}
+         {"id": "wan-retiring-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "lifecycle": "retiring"},
+         {"id": "wan-exec-only-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "execution": "provider_ready"},
+         {"id": "wan-readiness-only-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "readiness": {"runnable": true}}
        ]},
       {"id": "payg-off", "label": "百炼按量 · 未连接", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-2", "base_url": null,
        "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
@@ -61,7 +63,8 @@
          {"id": "fixture-image", "capabilities": ["image"], "source": "fixture", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true},
          {"id": "ent-rejected-runnable-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "entitlement_state": "rejected_by_provider"},
          {"id": "ent-rejected-bare-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "entitlement_state": "rejected_by_provider"},
-         {"id": "fixture-unverified-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture", "entitlement_state": "unverified"}
+         {"id": "fixture-unverified-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture", "entitlement_state": "unverified"},
+         {"id": "manual-fixture-image", "capabilities": ["image"], "source": "manual", "capability_source": "manual", "manual_purposes": ["image"], "protocol_state": "protocol_fixture", "runnable": true}
        ]},
       {"id": "tp-personal", "label": "Token Plan 个人", "provider": "bailian", "method": "personal-token-plan", "workspace_id": null, "base_url": null,
        "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
@@ -105,7 +108,10 @@
          {"id": "omni-1.2-flash", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture"},
          {"id": "veo-fast", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "retires_on": "2026-12-05"},
          {"id": "veo-shared-only", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": []},
-         {"id": "flow-curated-image", "capabilities": ["image"], "source": "curated", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
+         {"id": "flow-curated-image", "capabilities": ["image"], "source": "curated", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
+         {"id": "veo-exec-only", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "execution": "flow_ready"},
+         {"id": "veo-readiness-only", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "readiness": "runnable"},
+         {"id": "veo-readiness-obj", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "readiness": {"runnable": true}}
        ]},
       {"id": "flow-out", "label": "Google Flow · 未登录", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
        "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "logged_out",
@@ -136,7 +142,20 @@
        "media_readiness": {"image": {"runnable": true}},
        "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
        "models": [
-         {"id": "shared-only-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []}
+         {"id": "shared-only-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "execution": "provider_ready"}
+       ]},
+      {"id": "payg-retiring", "label": "百炼按量 · 账户停用中", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-retiring", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "lifecycle": "retiring",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "acct-retiring-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-purpose-retire", "label": "百炼按量 · 视频用途停用", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-payg-purpose-retire", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "media_readiness": {"video": {"retires_on": "2026-12-05"}},
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "purpose-retire-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
        ]}
     ],
     "assignments": {

@@ -555,6 +555,37 @@ async function checkR() {
     && !live.note.includes("每次生成前仍需本人确认"), {fixture: snap.fixture, ...live});
 }
 
+// Track A Round 3 probes (Role 1 Round 2 items 1-3): runnable-only positive, multi-level retirement, fixture-first provenance.
+async function checkR3() {
+  await scenario();
+  const blocked = [
+    ["video", "flow-ready", "veo-exec-only", "flow_not_ready"],
+    ["video", "flow-ready", "veo-readiness-only", "flow_not_ready"],
+    ["video", "flow-ready", "veo-readiness-obj", "flow_not_ready"],
+    ["video", "payg-main", "wan-exec-only-video", "not_wired"],
+    ["video", "payg-main", "wan-readiness-only-video", "not_wired"],
+    ["video", "payg-shared", "wan2.7-t2v", "not_wired"],
+    ["video", "payg-retiring", "acct-retiring-video", "model_retired"],
+    ["video", "payg-purpose-retire", "purpose-retire-video", "model_retired", "2026-12-05"],
+  ];
+  await optionCases("r3", blocked.map(([p, a, m, code, frag]) => [p, a, m, true, code, frag]));
+  const base = await logLength();
+  for (const [purpose, account, model] of blocked) {
+    const result = await evaluate(`window.__mc.assign(${lit(purpose)}, ${lit(key(account, model))})`);
+    record("r3", `programmatic change to ${account}/${model} reverted with reason`, result.value === "" && result.shown && Boolean(result.status), result);
+  }
+  record("r3", "0 /assign requests for all Round 3 blocked probes", (await posts(base, "/api/model-workspace/assign")).length === 0);
+  const curated = await evaluate(`window.__mc.info("image", ${lit(key("flow-ready", "flow-curated-image"))})`);
+  record("r3", "flow-curated-image dropdown option shows 官方参考 · 未验证", Boolean(curated) && curated.text.includes("官方参考 · 未验证"), curated);
+  await scenario({fixture: false});
+  const snap = await api("/api/model-workspace");
+  const manual = await evaluate(`({option: window.__mc.info("image", ${lit(key("payg-ent", "manual-fixture-image"))}),
+    source: window.__mc.cell("payg-ent", "manual-fixture-image", 2)})`);
+  record("r3", "snapshot.fixture === false: manual + protocol_fixture row labelled synthetic in option and 来源",
+    snap.fixture === false && Boolean(manual.option) && manual.option.text.includes("协议替身 · 合成条目")
+    && !manual.option.text.includes("手动填入") && manual.source === "协议替身 · 合成条目", {fixture: snap.fixture, ...manual});
+}
+
 async function checkE() {
   for (const item of SAVED) {
     await scenario({assignments: {image: item.image, video: item.video}});
@@ -654,7 +685,7 @@ async function checkF() {
     await send("Network.enable");
     await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
-    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR]]) {
+    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR], ["r3", checkR3]]) {
       try { await run(); } catch (error) { record(name, "section completed", false, error.message); }
     }
     record("net", "zero non-loopback requests from the page", external.length === 0, external.slice(0, 5));

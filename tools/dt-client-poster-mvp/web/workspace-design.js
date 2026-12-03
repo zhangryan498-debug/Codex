@@ -867,10 +867,11 @@
     return JSON.stringify([account, model]);
   }
 
-  function v2ModelSource(model) {
+  function v2ModelSource(model, account) {
+    // Synthetic provenance wins over every other label (also over "manual"), even when the snapshot is not a fixture.
+    if (model.source === "fixture" || model.protocol_state === "protocol_fixture" || account?.protocol_state === "protocol_fixture")
+      return "协议替身 · 合成条目";
     if (model.source === "manual") return "手动填入 · 未验证";
-    // Per-model provenance stays explicit even when the snapshot itself is not a fixture.
-    if (model.source === "fixture" || model.protocol_state === "protocol_fixture") return "协议替身 · 合成条目";
     if (model.source === "curated") return "官方参考 · 未验证";
     if (v2Snapshot.fixture) return "接口返回 · 本机替身";
     return model.source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
@@ -930,7 +931,6 @@
   const v2FlowUnsupported = /^(imagen[-_]?3[-_.]?5|imagen[-_]?4)/i;
   // Legacy-snapshot fallback only: routes already wired for ("bailian", "workspace-payg") when no readiness key is present.
   const v2WiredPayg = {image: ["wan2.6-t2i"], video: ["wan2.7-t2v", "wan2.7-t2v-2026-06-12"]};
-  const v2PositiveExecution = ["runnable", "provider_ready", "provider_fixture_ready", "flow_ready"];
   const v2MediaReasons = {
     token_plan_media_unsupported: "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。",
     entitlement_rejected: "服务商拒绝了此账号的调用权限。",
@@ -963,17 +963,17 @@
     const present = (value) => value !== undefined && value !== null && value !== "";
     // Blocks are read at every level; a positive decision is read only from the model row.
     const every = (key) => [account?.[key], shared[key], row[key]].filter(present);
-    const decision = v2MediaPick(typeof row.runnable === "boolean" ? row.runnable : undefined,
-      typeof state === "boolean" ? state : undefined,
-      state === "runnable" ? true : ["not_wired", "unsupported"].includes(state) ? false : undefined,
-      typeof state?.runnable === "boolean" ? state.runnable : undefined,
-      v2PositiveExecution.includes(row.execution) ? true : row.execution === "not_wired" ? false : undefined);
+    // Negative readiness/execution values at row or purpose level block; ONLY row.runnable === true is positive.
+    // execution ("flow_ready", "provider_ready", ...) and readiness (true, "runnable", {runnable: true}) never enable a row.
+    const negativeState = (value) => value === false || ["not_wired", "unsupported"].includes(value) || value?.runnable === false;
+    const decision = row.runnable === false || negativeState(state) || negativeState(shared.readiness)
+      || row.execution === "not_wired" ? false : row.runnable === true ? true : undefined;
     const field = (key) => v2MediaPick(row[key], shared[key], account?.[key]) ?? null;
     const keys = {source: v2MediaPick(row.source, account?.catalog_source, "catalog"),
       protocol_state: field("protocol_state"), caller_state: field("caller_state"), local_readiness: field("local_readiness"),
       entitlement_state: field("entitlement_state"), last_outcome: field("last_outcome"), input_modes: field("input_modes"),
       quota: v2MediaPick(field("quota_summary"), field("credit_quote")) ?? null};
-    keys.fixture = keys.source === "fixture" || keys.protocol_state === "protocol_fixture";
+    keys.fixture = every("source").includes("fixture") || every("protocol_state").includes("protocol_fixture");
     const detail = v2MediaPick(row.reason, row.support_reason, state?.reason, shared.reason);
     const verdict = (selectable, runnable, code, reason) => ({selectable, runnable, code,
       reason: reason || v2MediaReasons[code] || (selectable ? "" : v2MediaReasons.model_unavailable), ...keys});
@@ -988,8 +988,11 @@
     if (every("protocol_state").includes("unsupported") || decision === false && ["not_wired", "unsupported"].includes(state)
       || row.execution === "not_wired") return block("not_wired", detail || support.reason);
     if (every("entitlement_state").includes("rejected_by_provider")) return block("entitlement_rejected", detail);
-    const retire = v2MediaPick(row.retires_on, row.retire_date, row.retiring_on);
-    if (row.retired === true || row.retiring === true || ["retired", "retiring"].includes(row.lifecycle) || retire)
+    // Retirement blocks at every level (account, account.media_readiness[purpose], model row).
+    const retire = every("retires_on").concat(every("retire_date"), every("retiring_on"))[0];
+    const retiredFlag = every("retired").includes(true) || every("retiring").includes(true)
+      || every("lifecycle").some((value) => ["retired", "retiring"].includes(value));
+    if (retiredFlag || retire)
       return block("model_retired", detail || (retire ? (String(retire) > today ? "此模型将于 " : "此模型已于 ") + retire + " 停用，不可选。" : ""));
     const local = every("local_readiness");
     const localBlock = local.map((value) => v2LocalBlocks[value]).find(Boolean);
@@ -1084,7 +1087,7 @@
           const ready = media ? v2MediaReadiness(account, model, purpose) : null;
           const blocked = disabled || Boolean(ready && !ready.selectable);
           const status = ready?.reason && !disabled ? " · " + ready.reason : "";
-          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model)) + inferred + declaration + (blocked ? " · 不可选" : "") + status,
+          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model, account)) + inferred + declaration + (blocked ? " · 不可选" : "") + status,
             v2OptionKey(account.id, model.id));
           option.disabled = blocked;
           if (ready) {
@@ -1161,7 +1164,7 @@
         : !ready ? "调用权限未验证" : ready.selectable ? ready.reason || "调用权限未验证" : "不可选 · " + ready.reason;
       const row = node("tr");
       row.append(node("td", model.id), node("td", [classification, capabilitySource].filter(Boolean).join(" · ")),
-        node("td", v2ModelSource(model)), node("td", verification));
+        node("td", v2ModelSource(model, account)), node("td", verification));
       body.append(row);
     }
     table.append(head, body);
