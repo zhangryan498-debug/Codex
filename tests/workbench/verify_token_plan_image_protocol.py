@@ -1,13 +1,17 @@
 """Exercise the native image contract with in-memory, network-denied fixtures."""
 
-import base64
+from io import BytesIO
 import json
 from pathlib import Path
 import socket
+import struct
 import sys
 import traceback
 import unittest
 from unittest.mock import patch
+from zlib import crc32
+
+from PIL import Image
 
 
 def deny_network(event, args):
@@ -25,9 +29,13 @@ from token_plan_image_protocol import run_image_fixture
 
 ENDPOINT = "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
 IMAGE_URL = "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/fixture.png?Expires=123&Signature=synthetic-signature"
-IMAGE = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxioAAAAASUVORK5CYII=")
 PROMPT = "Synthetic prompt \u753b a paper lantern"
 REQUEST_ID = "571ae02f-5c9d-436c-83c2-f221e6df0111"
+PIXEL = (12, 34, 56)
+
+with BytesIO() as png, Image.new("RGB", (2, 1), PIXEL) as sample:
+    sample.save(png, format="PNG")
+    IMAGE = png.getvalue()
 
 
 def image_response(*items, **output):
@@ -223,6 +231,41 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
             error = self.reject("asset_unavailable", 2, FixtureTransport(pickup=pickup))
             self.assertEqual((error.http_status, error.upstream_code, error.request_id), (None, None, REQUEST_ID))
             self.assertIsNone(error.__context__)
+
+    def test_valid_png_round_trip_preserves_pixels_and_exact_bytes(self):
+        result = self.run_protocol(FixtureTransport(pickup=(200, IMAGE, "application/octet-stream")))
+        self.assertEqual(result["media"], IMAGE)
+        with Image.open(BytesIO(result["media"])) as image:
+            image.load()
+            self.assertEqual((image.format, image.size), ("PNG", (2, 1)))
+            self.assertEqual(image.getpixel((0, 0)), PIXEL)
+            self.assertEqual(image.getpixel((1, 0)), PIXEL)
+
+    def test_corrupt_idat_with_intact_header_and_trailer_is_rejected(self):
+        chunk = IMAGE.index(b"IDAT")
+        start = chunk + 4
+        length = struct.unpack_from(">I", IMAGE, chunk - 4)[0]
+        end = start + length
+        bad_crc = IMAGE[:end] + bytes([IMAGE[end] ^ 1]) + IMAGE[end + 1:]
+        bad_stream = b"\0" * length
+        bad_data = IMAGE[:start] + bad_stream + struct.pack(">I", crc32(b"IDAT" + bad_stream)) + IMAGE[end + 4:]
+        with Image.open(BytesIO(bad_data)) as image:
+            image.verify()
+        with Image.open(BytesIO(bad_data)) as image, self.assertRaises(OSError):
+            image.load()
+        for name, data in (("checksum", bad_crc), ("compressed data", bad_data)):
+            with self.subTest(name=name):
+                self.assertTrue(data.startswith(IMAGE[:chunk]))
+                self.assertTrue(data.endswith(IMAGE[end + 4:]))
+                error = self.reject("asset_unavailable", 2, FixtureTransport(pickup=(200, data, "image/png")))
+                self.assertEqual((error.http_status, error.upstream_code, error.request_id), (None, None, REQUEST_ID))
+                self.assertIsNone(error.__context__)
+
+    def test_png_pixel_limit_precedes_decoder(self):
+        ihdr = b"IHDR" + struct.pack(">II", 4097, 4096) + IMAGE[24:29]
+        oversized = IMAGE[:12] + ihdr + struct.pack(">I", crc32(ihdr)) + IMAGE[33:]
+        with patch.object(Image, "open", side_effect=AssertionError("Decoder called for oversized PNG")):
+            self.reject("asset_unavailable", 2, FixtureTransport(pickup=(200, oversized, "image/png")))
 
     def test_transport_timeout_and_failure_stay_distinct_from_upstream_errors(self):
         for failure, code in ((TimeoutError(PROMPT), "provider_timeout"), (OSError(IMAGE_URL), "provider_unavailable"),

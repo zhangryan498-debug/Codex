@@ -1,9 +1,13 @@
 """Offline contract for one Beijing Token Plan text-to-image operation."""
 
 from http.client import HTTPException
+from io import BytesIO
 import json
 import re
+import struct
 from urllib.parse import urlsplit
+
+from PIL import Image
 
 from provider_inference_wire import (
     DOWNLOAD_HOSTS,
@@ -34,6 +38,7 @@ SAFE_PROVIDER_MESSAGES = {
 }
 PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+MAX_PNG_PIXELS = 4096 ** 2
 
 
 class TokenPlanImageError(InferenceWireError):
@@ -161,6 +166,26 @@ def _json_document(data):
     return None
 
 
+def _valid_png(data):
+    if not 45 <= len(data) <= MAX_ASSET or not data.startswith(PNG_HEADER) or not data.endswith(PNG_END):
+        return False
+    width, height = struct.unpack_from(">II", data, len(PNG_HEADER))
+    if not 0 < width * height <= MAX_PNG_PIXELS:
+        return False
+
+    try:
+        with Image.open(BytesIO(data), formats=("PNG",)) as image:
+            if image.n_frames != 1:
+                return False
+            image.verify()
+        # verify checks the chunks without decoding pixels and invalidates the file handle.
+        with Image.open(BytesIO(data), formats=("PNG",)) as image:
+            image.load()
+    except (OSError, SyntaxError, ValueError, struct.error, Image.DecompressionBombError):
+        return False
+    return True
+
+
 def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
     """Use an injected offline transport returning (HTTP status, bytes, MIME type).
 
@@ -210,7 +235,7 @@ def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
     pickup_status, image, mime_type = _exchange(transport, "GET", url, headers={"Accept": "image/png"},
                                                 request_id=request_id)
     if (pickup_status != 200 or mime_type not in ("image/png", "application/octet-stream")
-            or not 45 <= len(image) <= MAX_ASSET or not image.startswith(PNG_HEADER) or not image.endswith(PNG_END)):
+            or not _valid_png(image)):
         raise TokenPlanImageError("asset_unavailable", request_id=request_id)
     result = {"status": "succeeded", "media": image, "mime_type": "image/png"}
     if request_id is not None:
