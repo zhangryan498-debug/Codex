@@ -1987,7 +1987,18 @@
       taskOperationBusy = false;
       drawTaskOperationControls();
       if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
+      if (!document.activeElement || document.activeElement === document.body) restoreTaskOperationFocus(approval);
     }
+  }
+
+  // Native <dialog> cannot return focus to a control that was disabled while the offer loaded.
+  function restoreTaskOperationFocus(approval) {
+    const usable = (item) => Boolean(item && !item.hidden && !item.disabled && item.getClientRects().length);
+    const target = approval?.operation ? el("workspace-task-poll-" + approval.purpose)
+      : approval ? el("workspace-task-start-" + approval.purpose) : null;
+    const fallback = el("workspace-task-operations-refresh");
+    if (usable(target)) target.focus();
+    else if (usable(fallback)) fallback.focus();
   }
 
   async function stopTaskOperation(operation) {
@@ -2080,6 +2091,7 @@
       const approval = taskOperationApproval;
       taskOperationApproval = null;
       if (approval && event.target.returnValue === "approve") runTaskOperation(approval);
+      else restoreTaskOperationFocus(approval);
     });
     el("workspace-task-operations-refresh").addEventListener("click", () => loadTaskOperations(context.task));
   }
