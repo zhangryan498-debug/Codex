@@ -231,22 +231,43 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
             for value in private_values:
                 self.assertNotIn(value, diagnostics)
 
-    def test_embedded_credential_markers_are_removed_from_success_and_error_metadata(self):
+    def test_diagnostics_reject_embedded_credential_markers_and_unknown_identifiers(self):
+        # Fabricated markers exercise the same fields on HTTP 500 and HTTP 200.
         for value in ("prefixsK-sP-fixture123", "Echo_sk_Fixture456", "prefixBEARERfixture789",
-                      "Tag-eyJhbGciOiJ.fixture.signature", "prefixeyJhbGciOiJfixture"):
+                      "Tag-eyJhbGciOiJ.fixture.signature", "prefixeyJhbGciOiJfixture",
+                      "echoLTAIFixture", "echo_ghp_fixture", "echo_github_pat_fixture",
+                      "echo_AKFixture", "echo_PKFixture", "echo_RKFixture", "echoAIzaFixture", "echo_xoxb-fixture",
+                      "UnknownProviderError", "req-Image_12", REQUEST_ID.replace("-", ""),
+                      "{" + REQUEST_ID + "}", REQUEST_ID + "\n"):
             with self.subTest(value=value):
                 failed = FixtureTransport({"code": value, "request_id": value}, status=500)
                 error = self.reject("provider_request_failed", 1, failed)
-                self.assertEqual((error.upstream_code, error.request_id), (None, None))
+                self.assertEqual((error.http_status, error.upstream_code, error.request_id), (500, None, None))
                 self.assertNotIn(value, repr((error.__dict__, error.args)))
                 document = image_response({"image": IMAGE_URL})
                 document["request_id"] = value
                 result = self.run_protocol(FixtureTransport(document))
                 self.assertNotIn("request_id", result)
                 self.assertEqual(result["media"], IMAGE)
-        clean = {"code": "Model.AccessDenied", "request_id": "req-Image_12"}
-        error = self.reject("provider_permission_denied", 1, FixtureTransport(clean, status=403))
-        self.assertEqual((error.upstream_code, error.request_id), ("Model.AccessDenied", "req-Image_12"))
+
+    def test_diagnostics_redact_short_prompt_echoes_even_in_allowlisted_values(self):
+        for prompt, safe_code, safe_id in (("  571AE02  ", "InternalError", None),
+                                           (" nTeRnAl ", None, REQUEST_ID), ("A", None, None)):
+            with self.subTest(prompt=prompt):
+                payload = {"prompt": prompt}
+                failed = FixtureTransport({"code": "InternalError", "request_id": REQUEST_ID}, status=500)
+                error = self.reject("provider_request_failed", 1, failed, payload=payload)
+                self.assertEqual((error.http_status, error.upstream_code, error.request_id), (500, safe_code, safe_id))
+                self.assertEqual(self.run_protocol(FixtureTransport(), payload=payload).get("request_id"), safe_id)
+
+    def test_diagnostics_keep_documented_codes_and_uuid_on_each_path(self):
+        for request_id in (REQUEST_ID, REQUEST_ID.upper()):
+            failed = FixtureTransport({"code": "Model.AccessDenied", "request_id": request_id}, status=403)
+            error = self.reject("provider_permission_denied", 1, failed)
+            self.assertEqual((error.http_status, error.upstream_code, error.request_id),
+                             (403, "Model.AccessDenied", request_id))
+            document = image_response({"image": IMAGE_URL}) | {"request_id": request_id}
+            self.assertEqual(self.run_protocol(FixtureTransport(document))["request_id"], request_id)
 
     def test_only_one_completed_image_can_be_picked_up(self):
         for document in (image_response({"type": "text", "text": IMAGE_URL}),

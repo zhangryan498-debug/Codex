@@ -12,7 +12,6 @@ from provider_inference_wire import (
     IMAGE_PATH,
     MAX_ASSET,
     MAX_DOCUMENT,
-    SAFE_ID,
     TOKEN_PLAN_MEDIA_UNSUPPORTED,
     TOKEN_PLAN_ORIGIN,
     InferenceWireError,
@@ -27,8 +26,16 @@ IMAGE_SIZES = {
     "qwen-image-3.0-pro": (512, 2048, set()),
 }
 CUSTOM_SIZE = re.compile(r"([1-9][0-9]{0,4})\*([1-9][0-9]{0,4})")
-UPSTREAM_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
-CREDENTIAL_MARKER = re.compile(r"sk[-_]|bearer|eyj[a-z0-9_-]{4,}|akia[a-z0-9]{16}", re.IGNORECASE)
+# Exact Model Studio error codes and the hyphenated UUID shape used in image API examples.
+# https://help.aliyun.com/en/model-studio/error-code
+PERMISSION_CODES = {"InvalidApiKey", "invalid_api_key", "AccessDenied", "access_denied",
+                    "Model.AccessDenied", "Workspace.AccessDenied", "AccessDenied.Unpurchased"}
+UPSTREAM_CODES = PERMISSION_CODES | {
+    "InvalidParameter", "DataInspectionFailed", "data_inspection_failed", "ModelNotFound", "NotFound",
+    "Throttling", "Throttling.RateQuota", "Throttling.AllocationQuota", "insufficient_quota",
+    "InternalError", "ServiceUnavailable", "Arrearage",
+}
+REQUEST_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I | re.ASCII)
 SAFE_PROVIDER_MESSAGES = {
     "An internal error has occurred.",
     "Invalid API-key provided.",
@@ -67,10 +74,14 @@ def _valid_size(model_id, size):
     return minimum ** 2 <= width * height <= maximum ** 2 and max(width, height) <= 8 * min(width, height)
 
 
-def _diagnostic_token(value, pattern, prompt):
-    if (isinstance(value, str) and pattern.fullmatch(value)
-            and not CREDENTIAL_MARKER.search(value)
-            and not (value == prompt or (len(prompt) >= 8 and prompt in value))):
+def _safe_upstream_code(value, prompt):
+    if isinstance(value, str) and value in UPSTREAM_CODES and prompt not in value.casefold():
+        return value
+    return None
+
+
+def _safe_request_id(value, prompt):
+    if isinstance(value, str) and REQUEST_UUID.fullmatch(value) and prompt not in value.casefold():
         return value
     return None
 
@@ -87,22 +98,22 @@ def _provider_failure(document, http_status, prompt):
         return None
 
     upstream_code, message = next(((safe_code, envelope.get("message")) for envelope in envelopes
-                                   if (safe_code := _diagnostic_token(envelope.get("code"), UPSTREAM_CODE, prompt))),
+                                   if (safe_code := _safe_upstream_code(envelope.get("code"), prompt))),
                                   (None, None))
     if message is None:
         message = next((envelope["message"] for envelope in envelopes if "message" in envelope), None)
     # Arbitrary text can carry echoed prompts, headers, credentials, or signed URLs.
     if message is not None and (not isinstance(message, str) or message not in SAFE_PROVIDER_MESSAGES
-                                or prompt in message):
+                                or prompt in message.casefold()):
         message = "Provider error details withheld."
 
     code = "provider_request_failed"
-    if http_status in (401, 403) or upstream_code in ("InvalidApiKey", "AccessDenied", "Model.AccessDenied", "PermissionDenied"):
+    if http_status in (401, 403) or upstream_code in PERMISSION_CODES:
         code = "provider_permission_denied"
     elif http_status == 429:
         code = "provider_rate_limited"
-    request_id = next((ident for envelope in (document, *envelopes)
-                       if (ident := _diagnostic_token(envelope.get("request_id"), SAFE_ID, prompt))), None)
+    request_id = next((ident for envelope in (document, *envelopes[:-1])
+                       if (ident := _safe_request_id(envelope.get("request_id"), prompt))), None)
     return TokenPlanImageError(code, http_status=http_status, upstream_code=upstream_code,
                                upstream_message=message, request_id=request_id)
 
@@ -276,12 +287,12 @@ def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
                                      headers={"Accept": "application/json", "Content-Type": "application/json"},
                                      body=data)
     document = _json_document(data)
-    prompt = prompt.strip()
+    prompt = prompt.strip().casefold()
     failure = _provider_failure(document or {}, http_status, prompt)
     if failure:
         raise failure
     document = document or {}
-    request_id = _diagnostic_token(document.get("request_id"), SAFE_ID, prompt)
+    request_id = _safe_request_id(document.get("request_id"), prompt)
     url = _image_url(document.get("output"))
     if url is None:
         raise TokenPlanImageError("invalid_provider_response", http_status=http_status, request_id=request_id)
