@@ -1,0 +1,135 @@
+{
+  "_note": "Synthetic Model Connections fixture for verify_media_connections_ui.py. No real accounts, keys, endpoints or provider traffic.",
+  "session": {
+    "profile": "media-ui-fixture",
+    "model_workspace_v2": true,
+    "model_workspace_catalog_fixture": true,
+    "model_workspace_protocol_fixture": true,
+    "settings": {"mode": "demo", "base_url": "", "model": ""},
+    "fixtures": {}
+  },
+  "snapshot": {
+    "workspace": "provider-catalog-v2",
+    "fixture": true,
+    "providers": [
+      {"id": "bailian", "label": "阿里云百炼", "methods": [
+        {"id": "workspace-payg", "label": "北京业务空间 API", "protocol": "百炼原生", "catalog": "supported", "detail": "fixture", "workspace_required": true, "base_required": false, "endpoint": null, "reference": []},
+        {"id": "personal-token-plan", "label": "Token Plan 个人版 · 北京", "protocol": "OpenAI 兼容", "catalog": "supported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []},
+        {"id": "team-token-plan", "label": "Token Plan 团队版", "protocol": "OpenAI 兼容", "catalog": "supported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []}
+      ]},
+      {"id": "openai", "label": "OpenAI", "methods": [
+        {"id": "api", "label": "OpenAI API", "protocol": "OpenAI", "catalog": "supported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []}
+      ]},
+      {"id": "custom", "label": "自定义", "methods": [
+        {"id": "openai-compatible", "label": "OpenAI 兼容", "protocol": "OpenAI 兼容", "catalog": "supported", "detail": "fixture", "workspace_required": false, "base_required": true, "endpoint": null, "reference": []}
+      ]},
+      {"id": "google-flow", "label": "Google Flow", "methods": [
+        {"id": "gflow", "label": "Flow 本机登录", "protocol": "gflow", "catalog": "unsupported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []}
+      ]}
+    ],
+    "accounts": [
+      {"id": "payg-main", "label": "百炼按量 · 主账户", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "qwen3.8-max", "capabilities": ["language", "tools"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.7-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []}
+       ]},
+      {"id": "payg-off", "label": "百炼按量 · 未连接", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-2", "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []}
+       ]},
+      {"id": "payg-caller", "label": "百炼按量 · 受限调用方", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-3", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "caller_state": "caller_restricted"}
+       ]},
+      {"id": "payg-ent", "label": "百炼按量 · 权限状态", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-4", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "ent-unverified-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "entitlement_state": "unverified"},
+         {"id": "ent-rejected-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": false, "entitlement_state": "rejected_by_provider", "reason": "替身服务商返回：此账号没有视频生成权限。"},
+         {"id": "fixture-image", "capabilities": ["image"], "source": "fixture", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "tp-personal", "label": "Token Plan 个人", "provider": "bailian", "method": "personal-token-plan", "workspace_id": null, "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": false, "reason": "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。"}, "video": {"supported": false, "reason": "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。"}},
+       "models": [
+         {"id": "qwen3.8-flash", "capabilities": ["language", "tools"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.7-image", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []},
+         {"id": "wan2.7-image-pro", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": [], "runnable": true},
+         {"id": "qwen-image-3.0-pro", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []},
+         {"id": "zz-manual-image", "capabilities": [], "source": "manual", "capability_source": "manual", "manual_purposes": ["image"], "runnable": true},
+         {"id": "wan3.0-video", "capabilities": ["video"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []}
+       ]},
+      {"id": "tp-team", "label": "Token Plan 团队", "provider": "bailian", "method": "team-token-plan", "workspace_id": null, "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {},
+       "models": [
+         {"id": "team-unknown-image", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": [], "runnable": true, "execution": "provider_ready"},
+         {"id": "wan3.0-video", "capabilities": ["video"], "source": "manual", "capability_source": "manual", "manual_purposes": ["video"], "runnable": true}
+       ]},
+      {"id": "openai-main", "label": "OpenAI 主账户", "provider": "openai", "method": "api", "workspace_id": null, "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": false, "reason": "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"}, "video": {"supported": false, "reason": "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"}},
+       "models": [
+         {"id": "gpt-image-2", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []}
+       ]},
+      {"id": "custom-main", "label": "自定义兼容端点", "provider": "custom", "method": "openai-compatible", "workspace_id": null, "base_url": "https://example.invalid/v1",
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "generation_capabilities": {"image": {"supported": false, "reason": "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"}, "video": {"supported": false, "reason": "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"}},
+       "models": [
+         {"id": "custom-image-1", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []}
+       ]},
+      {"id": "flow-ready", "label": "Google Flow · 已登录", "provider": "google-flow", "method": "gflow", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "ready",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "NARWHAL", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "quota_summary": "合成额度 · 剩余 120 积分（替身）"},
+         {"id": "flow-pending", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": []},
+         {"id": "imagen4", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
+         {"id": "IMAGEN_3_5", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
+         {"id": "veo-lite", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
+         {"id": "omni-1.2-flash", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture"},
+         {"id": "veo-fast", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "retires_on": "2026-12-05"}
+       ]},
+      {"id": "flow-out", "label": "Google Flow · 未登录", "provider": "google-flow", "method": "gflow", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "logged_out",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "veo-lite", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "flow-busy", "label": "Google Flow · 占用中", "provider": "gflow", "method": "gflow", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "profile_busy",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "NARWHAL", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
+       ]}
+    ],
+    "assignments": {
+      "language": {"account_id": "payg-main", "model_id": "qwen3.8-max", "provider": "bailian", "method": "workspace-payg", "label": "百炼按量 · 主账户", "state": "ready", "source": "catalog", "execution": "provider_fixture_ready"},
+      "image": null,
+      "video": null
+    }
+  },
+  "saved_cases": [
+    {"name": "credential_required+model_retired",
+     "image": {"account_id": "payg-off", "model_id": "wan2.6-t2i", "state": "credential_required"},
+     "video": {"account_id": "flow-ready", "model_id": "veo-fast", "state": "ready", "execution": "flow_ready"},
+     "expect": {"image": ["credential_required", "mc-v2-provider"], "video": ["model_retired", "mc-v2-assign-video"]}},
+    {"name": "flow_not_ready+flow_logged_out",
+     "image": {"account_id": "flow-ready", "model_id": "flow-pending", "state": "flow_not_ready"},
+     "video": {"account_id": "flow-out", "model_id": "veo-lite", "state": "ready", "execution": "flow_ready"},
+     "expect": {"image": ["flow_not_ready", "mc-v2-provider"], "video": ["flow_logged_out", "mc-v2-provider"]}},
+    {"name": "caller_restricted+model_unavailable",
+     "image": {"account_id": "payg-caller", "model_id": "wan2.6-t2i", "state": "caller_restricted"},
+     "video": {"account_id": "payg-main", "model_id": "wan-gone-video", "state": "model_unavailable"},
+     "expect": {"image": ["caller_restricted", "mc-v2-assign-image"], "video": ["model_unavailable", "mc-v2-assign-video"]}}
+  ]
+}
