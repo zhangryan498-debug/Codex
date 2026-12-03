@@ -464,8 +464,21 @@ function roleExample(tool) {
 }
 
 // C-10 role fields: begin
-const roleFieldTools = new Set(["price-review", "ad-decision"]);
+const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation"]);
+// Leaves whose example value is null but whose server contract is `int | None` ("*" matches any array index).
+const roleFieldNullableInts = {
+  "fastmoss-stock-reconciliation": [
+    ["snapshot", "sku_variants", "*", "stock_units"],
+    ["warehouse_readback", "receipt", "reported_units"],
+    ["warehouse_readback", "receipt", "reserved_units"],
+  ],
+};
 let roleFieldsKey = "";
+
+function roleFieldNullableInt(tool, path) {
+  return (roleFieldNullableInts[tool?.id] || []).some((pattern) => pattern.length === path.length &&
+    pattern.every((key, i) => key === "*" ? typeof path[i] === "number" : key === path[i]));
+}
 let roleFieldsSkeleton = null;
 
 function roleFieldLeaves(value, path = [], leaves = []) {
@@ -524,13 +537,15 @@ function renderRoleFieldControls(box, tool = selectedRoleTool()) {
   try { value = JSON.parse(el("role-input").value); } catch { value = null; }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     // Unrenderable raw draft: drop generated controls and their skeleton so no stale field can overwrite the raw text.
-    box.replaceChildren();
+    // Clear the skeleton first: detaching a focused dirty control fires its pending change synchronously.
     roleFieldsSkeleton = null;
+    box.replaceChildren();
     const details = el("role-raw-json");
     if (details) details.open = true;
     return false;
   }
-  roleFieldsSkeleton = value;
+  // Keep the skeleton unset while old controls detach (their pending change must not read into the new tool's shape).
+  roleFieldsSkeleton = null;
   const schema = roleExample(tool);
   box.replaceChildren(...roleFieldLeaves(value).map(({path, value: sample}, index) => {
     const wrap = document.createElement("div");
@@ -538,7 +553,9 @@ function renderRoleFieldControls(box, tool = selectedRoleTool()) {
     const label = document.createElement("label");
     label.htmlFor = `role-field-${index}`;
     label.textContent = path.join(" › ");
-    const type = roleFieldSchemaType(schema, path) ?? roleFieldType(sample);
+    const schemaType = roleFieldSchemaType(schema, path);
+    const type = roleFieldNullableInt(tool, path) && (schemaType === "null" || schemaType === "number" || sample === null || typeof sample === "number")
+      ? "number" : schemaType ?? roleFieldType(sample);
     let control;
     if (type === "boolean") {
       control = document.createElement("select");
@@ -548,7 +565,7 @@ function renderRoleFieldControls(box, tool = selectedRoleTool()) {
       control = document.createElement("input");
       control.type = type === "number" ? "number" : "text";
       if (type === "number") control.step = "any";
-      if (type === "null") control.placeholder = "未提供（留空）";
+      if (type === "null" || schemaType === "null") control.placeholder = "未提供（留空）";
     }
     control.id = label.htmlFor;
     control.value = roleFieldText(sample);
@@ -558,12 +575,13 @@ function renderRoleFieldControls(box, tool = selectedRoleTool()) {
     wrap.append(label, control);
     return wrap;
   }));
+  roleFieldsSkeleton = value;
   return true;
 }
 
 function syncRoleRawFromFields() {
   const box = el("role-fields");
-  if (!box || !roleFieldsSkeleton) return;
+  if (!box || !roleFieldsSkeleton || roleFieldsKey !== roleDraftKey) return;
   roleFieldsSkeleton = roleFieldsInput(roleFieldsSkeleton, box);
   const input = el("role-input");
   input.value = JSON.stringify(roleFieldsSkeleton, null, 2);
@@ -591,10 +609,11 @@ function updateRoleFields(tool, busy) {
     rawNodes[0].before(box, details);
     details.append(summary, ...rawNodes);
   } else if (!generated && details) {
-    details.replaceWith(...rawNodes);
-    box?.remove();
+    // Clear state before detaching so a blur-change from a dirty generated control cannot clobber the raw input.
     roleFieldsKey = "";
     roleFieldsSkeleton = null;
+    details.replaceWith(...rawNodes);
+    box?.remove();
   }
   input.required = !generated;
   if (!generated) return;
