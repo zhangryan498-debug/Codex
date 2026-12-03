@@ -362,22 +362,26 @@ def verify_blocked_results(request, consent):
     for reason in ("billing_changed", "consent_stale"):
         for status, job_id in (
             ("blocked", "fixture-job"), ("submitted", None),
-            ("running", "fixture-job"), ("pickup_pending", "fixture-job"),
+            ("unknown", None), ("running", "fixture-job"),
+            ("pickup_pending", "fixture-job"),
         ):
             state = MemoryState()
             stub = Stub(request, state)
             adapter = GoogleFlowAdapter(stub, state, lambda: NOW)
             completed = stub.completion
             stub.submit_result = Result(scope, status, reason, job_id)
+            stub.timeout = status == "unknown"
             submitted = adapter.submit(request, consent)
             expected = (Result(scope, "unknown", "reconcile_required", job_id)
-                        if status == "blocked" else Result(scope, status, provider_job_id=job_id))
+                        if status in ("blocked", "unknown")
+                        else Result(scope, status, provider_job_id=job_id))
             assert submitted == expected
-            stub.completion = Result(scope, "blocked", reason, job_id)
+            stub.completion = Result(scope, "blocked", reason, job_id or "unrelated-job")
             assert adapter.recover(scope) == expected
             assert state.result(scope.operation_id) == expected
             stub.completion = completed
             assert adapter.recover(scope) == completed
+            assert state.result(scope.operation_id) == completed
             assert stub.lookups == [(scope, job_id), (scope, job_id)]
             assert stub.submit_calls == len(stub.commands) == 1
 

@@ -233,6 +233,8 @@ def _checked_result(scope: Scope, modality: str, result: Result,
                     allow_blocked: bool = False) -> Result:
     if not isinstance(result, Result) or result.scope != scope:
         return _unknown(scope, provider_job_id)
+    if result.status == "blocked" and not allow_blocked:
+        return _unknown(scope, provider_job_id)
     if result.provider_job_id is not None:
         if (not _valid_id(result.provider_job_id)
                 or provider_job_id not in (None, result.provider_job_id)):
@@ -248,7 +250,7 @@ def _checked_result(scope: Scope, modality: str, result: Result,
         return Result(scope, "pickup_pending", "invalid_media_receipt", provider_job_id)
     if result.status in ("submitted", "running", "pickup_pending", "failed"):
         return Result(scope, result.status, provider_job_id=provider_job_id)
-    if (result.status == "blocked" and allow_blocked and provider_job_id is None
+    if (result.status == "blocked" and provider_job_id is None
             and result.reason in ("billing_changed", "consent_stale")):
         return Result(scope, "blocked", result.reason)
     return _unknown(scope, provider_job_id)
