@@ -24,7 +24,7 @@
         {"id": "openai-compatible", "label": "OpenAI 兼容", "protocol": "OpenAI 兼容", "catalog": "supported", "detail": "fixture", "workspace_required": false, "base_required": true, "endpoint": null, "reference": []}
       ]},
       {"id": "google-flow", "label": "Google Flow", "methods": [
-        {"id": "gflow", "label": "Flow 本机登录", "protocol": "gflow", "catalog": "unsupported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []}
+        {"id": "gflow-cli", "label": "Flow 本机登录", "protocol": "gflow", "catalog": "unsupported", "detail": "fixture", "workspace_required": false, "base_required": false, "endpoint": null, "reference": []}
       ]}
     ],
     "accounts": [
@@ -35,7 +35,10 @@
          {"id": "qwen3.8-max", "capabilities": ["language", "tools"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
          {"id": "wan2.6-t2i", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
          {"id": "wan2.7-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
-         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []}
+         {"id": "wan2.7-t2v", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan2.7-t2v-2026-06-12", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []},
+         {"id": "wan-wired-claim-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "protocol_state": "wired"},
+         {"id": "wan-retiring-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "lifecycle": "retiring"}
        ]},
       {"id": "payg-off", "label": "百炼按量 · 未连接", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-2", "base_url": null,
        "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
@@ -55,7 +58,10 @@
        "models": [
          {"id": "ent-unverified-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "entitlement_state": "unverified"},
          {"id": "ent-rejected-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": false, "entitlement_state": "rejected_by_provider", "reason": "替身服务商返回：此账号没有视频生成权限。"},
-         {"id": "fixture-image", "capabilities": ["image"], "source": "fixture", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true}
+         {"id": "fixture-image", "capabilities": ["image"], "source": "fixture", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true},
+         {"id": "ent-rejected-runnable-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "entitlement_state": "rejected_by_provider"},
+         {"id": "ent-rejected-bare-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "entitlement_state": "rejected_by_provider"},
+         {"id": "fixture-unverified-video", "capabilities": ["video"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture", "entitlement_state": "unverified"}
        ]},
       {"id": "tp-personal", "label": "Token Plan 个人", "provider": "bailian", "method": "personal-token-plan", "workspace_id": null, "base_url": null,
        "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
@@ -87,8 +93,8 @@
        "models": [
          {"id": "custom-image-1", "capabilities": ["image"], "source": "catalog", "capability_source": "catalog_inferred", "manual_purposes": []}
        ]},
-      {"id": "flow-ready", "label": "Google Flow · 已登录", "provider": "google-flow", "method": "gflow", "workspace_id": null, "base_url": null,
-       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "ready",
+      {"id": "flow-ready", "label": "Google Flow · 已登录", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "ready", "media_readiness": {"video": {"runnable": true}},
        "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
        "models": [
          {"id": "NARWHAL", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "quota_summary": "合成额度 · 剩余 120 积分（替身）"},
@@ -97,19 +103,40 @@
          {"id": "IMAGEN_3_5", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
          {"id": "veo-lite", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true},
          {"id": "omni-1.2-flash", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "protocol_state": "protocol_fixture"},
-         {"id": "veo-fast", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "retires_on": "2026-12-05"}
+         {"id": "veo-fast", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "retires_on": "2026-12-05"},
+         {"id": "veo-shared-only", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": []},
+         {"id": "flow-curated-image", "capabilities": ["image"], "source": "curated", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
        ]},
-      {"id": "flow-out", "label": "Google Flow · 未登录", "provider": "google-flow", "method": "gflow", "workspace_id": null, "base_url": null,
+      {"id": "flow-out", "label": "Google Flow · 未登录", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
        "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "logged_out",
        "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
        "models": [
          {"id": "veo-lite", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
        ]},
-      {"id": "flow-busy", "label": "Google Flow · 占用中", "provider": "gflow", "method": "gflow", "workspace_id": null, "base_url": null,
-       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "profile_busy",
+      {"id": "flow-busy", "label": "Google Flow · 占用中", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "busy",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "NARWHAL", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true, "local_readiness": "ready"}
+       ]},
+      {"id": "flow-missing", "label": "Google Flow · 状态缺失", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
        "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
        "models": [
          {"id": "NARWHAL", "capabilities": ["image"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "flow-unknown", "label": "Google Flow · 状态未知", "provider": "google-flow", "method": "gflow-cli", "workspace_id": null, "base_url": null,
+       "credential": "not_connected", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null, "local_readiness": "unknown",
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "veo-lite", "capabilities": ["video"], "source": "catalog", "capability_source": "official_reference", "manual_purposes": [], "runnable": true}
+       ]},
+      {"id": "payg-shared", "label": "百炼按量 · 仅用途级就绪", "provider": "bailian", "method": "workspace-payg", "workspace_id": "ws-fixture-5", "base_url": null,
+       "credential": "ready", "window_state": "closed", "catalog_state": "listed", "catalog_source": "account", "code": null,
+       "media_readiness": {"image": {"runnable": true}},
+       "generation_capabilities": {"image": {"supported": true, "reason": null}, "video": {"supported": true, "reason": null}},
+       "models": [
+         {"id": "shared-only-image", "capabilities": ["image"], "source": "catalog", "capability_source": "provider_metadata", "manual_purposes": []}
        ]}
     ],
     "assignments": {
@@ -130,6 +157,10 @@
     {"name": "caller_restricted+model_unavailable",
      "image": {"account_id": "payg-caller", "model_id": "wan2.6-t2i", "state": "caller_restricted"},
      "video": {"account_id": "payg-main", "model_id": "wan-gone-video", "state": "model_unavailable"},
-     "expect": {"image": ["caller_restricted", "mc-v2-assign-image"], "video": ["model_unavailable", "mc-v2-assign-video"]}}
+     "expect": {"image": ["caller_restricted", "mc-v2-assign-image"], "video": ["model_unavailable", "mc-v2-assign-video"]}},
+    {"name": "entitlement_rejected+model_retired(retiring)",
+     "image": {"account_id": "payg-ent", "model_id": "ent-rejected-runnable-image", "state": "entitlement_rejected"},
+     "video": {"account_id": "payg-main", "model_id": "wan-retiring-video", "state": "ready", "execution": "provider_ready"},
+     "expect": {"image": ["entitlement_rejected", "mc-v2-assign-image"], "video": ["model_retired", "mc-v2-assign-video"]}}
   ]
 }

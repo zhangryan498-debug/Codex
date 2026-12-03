@@ -869,6 +869,9 @@
 
   function v2ModelSource(model) {
     if (model.source === "manual") return "手动填入 · 未验证";
+    // Per-model provenance stays explicit even when the snapshot itself is not a fixture.
+    if (model.source === "fixture" || model.protocol_state === "protocol_fixture") return "协议替身 · 合成条目";
+    if (model.source === "curated") return "官方参考 · 未验证";
     if (v2Snapshot.fixture) return "接口返回 · 本机替身";
     return model.source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
   }
@@ -888,6 +891,9 @@
         ? Object.entries(quota).map(([key, value]) => key + " " + value).join("，") : quota) + "。";
       return "已保存，可在商品任务中确认后使用。" + quotaText
         + (synthetic ? "当前为协议替身步骤，不会发起真实调用。" : "每次生成前仍需本人确认，提交后无法取消。");
+    }
+    if (purpose !== "language" && (assignment.source === "fixture" || assignment.protocol_state === "protocol_fixture")) {
+      return "已保存。当前为协议替身步骤，不会发起真实调用。";
     }
     if (assignment.execution === "token_plan_visual_ready") return "已保存。可在商品任务中确认使用此套餐，账号调用权限待验证。";
     if (assignment.execution === "token_plan_visual_fixture") return "已保存。可用本机替身预检商品任务。";
@@ -930,7 +936,7 @@
     entitlement_rejected: "服务商拒绝了此账号的调用权限。",
     caller_restricted: "当前调用方无权用此模型生成图片或视频。",
     cli_language_only: "本机订阅只支持语言任务。",
-    not_wired: "当前工作台未接入此连接方式的图片或视频生成。",
+    not_wired: "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。",
     credential_required: "需要在本机重新连接此账户后才能运行。",
     catalog_required: "需要重新获取此账户的目录。",
     flow_not_ready: "Google Flow 尚未就绪，暂不可选。",
@@ -945,18 +951,23 @@
   function v2MediaPick(...values) {
     return values.find((value) => value !== undefined && value !== null && value !== "");
   }
+  // Local-profile states that block at any level (account, account.media_readiness[purpose], model row).
+  const v2LocalBlocks = {logged_out: "flow_logged_out", not_logged_in: "flow_logged_out", busy: "flow_busy", locked: "flow_busy",
+    profile_busy: "flow_busy", profile_locked: "flow_busy", credential_required: "credential_required"};
   function v2MediaReadiness(account, model, purpose, today = new Date().toISOString().slice(0, 10)) {
     const row = model || {};
     const support = account?.generation_capabilities?.[purpose] || {};
     const shared = account?.media_readiness?.[purpose] || {};
     const state = row.readiness;
     const flowAccount = v2FlowProviders.has(account?.provider);
-    const unwired = row.execution === "not_wired" || row.protocol_state === "unsupported" || state === "not_wired" || state === "unsupported";
-    const flag = unwired ? false : v2MediaPick(row.runnable, typeof state === "boolean" ? state : undefined,
-      typeof state === "string" ? state === "runnable" : undefined, state?.runnable,
-      v2PositiveExecution.includes(row.execution) ? true : undefined, shared.runnable);
-    const explicit = [row.runnable, state, row.execution, row.protocol_state, shared.runnable]
-      .some((value) => value !== undefined && value !== null && value !== "");
+    const present = (value) => value !== undefined && value !== null && value !== "";
+    // Blocks are read at every level; a positive decision is read only from the model row.
+    const every = (key) => [account?.[key], shared[key], row[key]].filter(present);
+    const decision = v2MediaPick(typeof row.runnable === "boolean" ? row.runnable : undefined,
+      typeof state === "boolean" ? state : undefined,
+      state === "runnable" ? true : ["not_wired", "unsupported"].includes(state) ? false : undefined,
+      typeof state?.runnable === "boolean" ? state.runnable : undefined,
+      v2PositiveExecution.includes(row.execution) ? true : row.execution === "not_wired" ? false : undefined);
     const field = (key) => v2MediaPick(row[key], shared[key], account?.[key]) ?? null;
     const keys = {source: v2MediaPick(row.source, account?.catalog_source, "catalog"),
       protocol_state: field("protocol_state"), caller_state: field("caller_state"), local_readiness: field("local_readiness"),
@@ -969,35 +980,47 @@
     const block = (code, reason) => verdict(false, false, code, reason);
     // Hard invariant (v1.1-r1 D1-D3): Token Plan media is never runnable, whatever a row, prefix or manual entry claims.
     if (v2TokenPlanMethods.has(account?.method)) return block("token_plan_media_unsupported", support.reason);
-    if (["caller_restricted", "token_plan_media_unsupported"].includes(keys.caller_state)) return block(keys.caller_state, detail);
+    // 1. Blocking states at every level, before any positive path (a row-level "ready"/"ok" never overrides them).
+    const caller = every("caller_state").find((value) => ["caller_restricted", "token_plan_media_unsupported"].includes(value));
+    if (caller) return block(caller, detail);
     if (account?.provider === cliProvider) return block("cli_language_only");
     if (support.supported === false) return block("not_wired", support.reason);
-    if (unwired) return block("not_wired", detail || support.reason);
-    if (!explicit && account?.provider === "bailian" && account?.method === "workspace-payg"
-      && !((v2WiredPayg[purpose] || []).includes(row.id) && (row.capabilities || []).includes(purpose)))
-      return block("not_wired", detail);
+    if (every("protocol_state").includes("unsupported") || decision === false && ["not_wired", "unsupported"].includes(state)
+      || row.execution === "not_wired") return block("not_wired", detail || support.reason);
+    if (every("entitlement_state").includes("rejected_by_provider")) return block("entitlement_rejected", detail);
     const retire = v2MediaPick(row.retires_on, row.retire_date, row.retiring_on);
-    if (row.retired === true || row.retiring === true || row.lifecycle === "retired" || retire)
+    if (row.retired === true || row.retiring === true || ["retired", "retiring"].includes(row.lifecycle) || retire)
       return block("model_retired", detail || (retire ? (String(retire) > today ? "此模型将于 " : "此模型已于 ") + retire + " 停用，不可选。" : ""));
+    const local = every("local_readiness");
+    const localBlock = local.map((value) => v2LocalBlocks[value]).find(Boolean);
+    if (localBlock) return block(localBlock, detail);
+    // Flow uses its local login, not the API-key window: every reported level must say "ready", and one must exist.
+    if (flowAccount && (!local.length || local.some((value) => value !== "ready"))) return block("flow_not_ready", detail);
+    // Account/purpose runnable may only block.
+    if (account?.runnable === false || shared.runnable === false || decision === false)
+      return block(every("caller_state").some((value) => value !== "ok") ? "caller_restricted" : "model_unavailable", detail);
+    // 2. Positive decision comes only from the model row (protocol_state "wired" alone never enables a model).
     if (flowAccount) {
-      // Flow uses its local login (local_readiness), not the API-key window, so account.credential is ignored here.
       if (v2FlowUnsupported.test(row.id || "")) return block("model_unsupported", detail);
-      if (["logged_out", "not_logged_in"].includes(keys.local_readiness)) return block("flow_logged_out", detail);
-      if (["busy", "locked", "profile_busy", "profile_locked"].includes(keys.local_readiness)) return block("flow_busy", detail);
-      if (keys.local_readiness === "credential_required") return block("credential_required", detail);
-      if (flag !== true) return block("flow_not_ready", detail);
+      if (decision !== true) return block("flow_not_ready", detail);
+    } else {
+      const credentialReady = !account?.credential || account.credential === "ready";
+      const hasDecision = typeof row.runnable === "boolean" || present(row.execution) || present(row.readiness);
+      const legacy = !hasDecision && account?.provider === "bailian" && account?.method === "workspace-payg"
+        && (v2WiredPayg[purpose] || []).includes(row.id) && (row.capabilities || []).includes(purpose);
+      if (decision !== true && !legacy) return block("not_wired", detail);
+      if (legacy && account?.credential !== "ready" || !credentialReady) return block("credential_required", detail);
     }
-    if (flag === false) return block(keys.entitlement_state === "rejected_by_provider" ? "entitlement_rejected"
-      : keys.caller_state && keys.caller_state !== "ok" ? keys.caller_state : "model_unavailable", detail);
-    if (!flowAccount && account?.credential && account.credential !== "ready") return block("credential_required", detail);
-    if (keys.entitlement_state === "unverified") return verdict(true, flag === true, "entitlement_unverified");
-    if (keys.fixture) return verdict(true, flag === true, "protocol_fixture");
-    return verdict(true, flag !== false, "ready");
+    if (keys.fixture && keys.entitlement_state === "unverified")
+      return verdict(true, true, "protocol_fixture", v2MediaReasons.protocol_fixture + v2MediaReasons.entitlement_unverified);
+    if (keys.entitlement_state === "unverified") return verdict(true, true, "entitlement_unverified");
+    if (keys.fixture) return verdict(true, true, "protocol_fixture");
+    return verdict(true, true, "ready");
   }
   // v2-media-readiness:end
 
   const v2SavedUnavailable = new Set(["credential_required", "catalog_required", "flow_not_ready", "caller_restricted",
-    "model_retired", "model_unavailable", "token_plan_media_unsupported"]);
+    "model_retired", "model_unavailable", "token_plan_media_unsupported", "entitlement_rejected"]);
   const v2ReconnectCodes = new Set(["credential_required", "catalog_required", "flow_not_ready", "flow_logged_out", "flow_busy"]);
 
   function v2Repair(purpose, assignment, option, ready) {

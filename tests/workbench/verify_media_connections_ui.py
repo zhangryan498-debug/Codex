@@ -321,9 +321,9 @@ const PRELUDE = `window.__mc = {
   text: (id) => { const n = document.getElementById(id); return n ? n.textContent : null; },
   shown: (id) => { const n = document.getElementById(id); return Boolean(n && !n.hidden && n.getClientRects().length); },
   idle: () => !document.getElementById("mc-v2-refresh").disabled,
-  cell: (acc, model) => { const row = document.querySelector('[data-v2-account="' + acc + '"]'); if (!row) return null;
+  cell: (acc, model, col = 3) => { const row = document.querySelector('[data-v2-account="' + acc + '"]'); if (!row) return null;
     const tr = Array.from(row.querySelectorAll("details.ws-model-list tbody tr")).find((r) => r.cells[0].textContent === model);
-    return tr ? tr.cells[3].textContent : null; },
+    return tr ? tr.cells[col].textContent : null; },
   assign: (p, k) => new Promise((resolve) => {
     const status = document.getElementById("mc-v2-assign-status");
     const select = window.__mc.sel(p);
@@ -502,7 +502,58 @@ const SAVED = [
   {image: {account_id: "payg-caller", model_id: "wan2.6-t2i", state: "caller_restricted"},
    video: {account_id: "payg-main", model_id: "wan-gone-video", state: "model_unavailable"},
    expect: {image: ["caller_restricted", "mc-v2-assign-image"], video: ["model_unavailable", "mc-v2-assign-video"]}},
+  {image: {account_id: "payg-ent", model_id: "ent-rejected-runnable-image", state: "entitlement_rejected"},
+   video: {account_id: "payg-main", model_id: "wan-retiring-video", state: "ready", execution: "provider_ready"},
+   expect: {image: ["entitlement_rejected", "mc-v2-assign-image"], video: ["model_retired", "mc-v2-assign-video"]}},
 ];
+
+// Track A Round 2 probes (Role 1 remediation items 1-3): blocks at every level, row-only positive decision.
+async function checkR() {
+  await scenario();
+  await optionCases("r", [
+    ["image", "flow-missing", "NARWHAL", true, "flow_not_ready"],
+    ["video", "flow-unknown", "veo-lite", true, "flow_not_ready"],
+    ["image", "flow-busy", "NARWHAL", true, "flow_busy"],
+    ["video", "flow-ready", "veo-shared-only", true, "flow_not_ready"],
+    ["image", "payg-shared", "shared-only-image", true, "not_wired"],
+    ["image", "payg-ent", "ent-rejected-runnable-image", true, "entitlement_rejected"],
+    ["image", "payg-ent", "ent-rejected-bare-image", true, "entitlement_rejected"],
+    ["image", "payg-main", "wan-wired-claim-image", true, "not_wired"],
+    ["video", "payg-main", "wan-retiring-video", true, "model_retired"],
+    ["image", "payg-main", "wan2.6-t2i", false, "ready"],
+    ["video", "payg-main", "wan2.7-t2v", false, "ready"],
+    ["video", "payg-main", "wan2.7-t2v-2026-06-12", false, "ready"],
+    ["image", "flow-ready", "flow-curated-image", false, "ready"],
+    ["video", "payg-ent", "fixture-unverified-video", false, "protocol_fixture", "协议替身步骤，不会发起真实调用。账号调用权限尚未验证。"],
+  ]);
+  const base = await logLength();
+  const blocked = [["image", "flow-missing", "NARWHAL"], ["video", "flow-unknown", "veo-lite"], ["image", "flow-busy", "NARWHAL"],
+    ["video", "flow-ready", "veo-shared-only"], ["image", "payg-shared", "shared-only-image"],
+    ["image", "payg-ent", "ent-rejected-runnable-image"], ["image", "payg-ent", "ent-rejected-bare-image"],
+    ["image", "payg-main", "wan-wired-claim-image"], ["video", "payg-main", "wan-retiring-video"]];
+  for (const [purpose, account, model] of blocked) {
+    const result = await evaluate(`window.__mc.assign(${lit(purpose)}, ${lit(key(account, model))})`);
+    record("r", `programmatic change to ${account}/${model} reverted with reason`, result.value === "" && result.shown && Boolean(result.status), result);
+  }
+  record("r", "0 /assign requests for all blocked probes", (await posts(base, "/api/model-workspace/assign")).length === 0);
+  const prov = await evaluate(`({curated: window.__mc.cell("flow-ready", "flow-curated-image", 2), fixture: window.__mc.cell("payg-ent", "fixture-unverified-video", 2),
+    fixtureState: window.__mc.cell("payg-ent", "fixture-unverified-video", 3)})`);
+  record("r", "table 来源 shows curated provenance", prov.curated === "官方参考 · 未验证", prov);
+  record("r", "table 来源/验证状态 keep protocol fixture + unverified visible", prov.fixture === "协议替身 · 合成条目"
+    && prov.fixtureState.includes("协议替身步骤") && prov.fixtureState.includes("账号调用权限尚未验证。"), prov);
+  const support = await evaluate(`window.__mc.text("mc-v2-support-image")`);
+  record("r", "#mc-v2-support-image states the not-wired sentence once", support.split(NOT_WIRED).length - 1 === 1, support);
+  await scenario({fixture: false, assignments: {video: {account_id: "payg-ent", model_id: "fixture-unverified-video"}}});
+  const snap = await api("/api/model-workspace");
+  const live = await evaluate(`({option: window.__mc.info("video", ${lit(key("payg-ent", "fixture-unverified-video"))}),
+    source: window.__mc.cell("payg-ent", "fixture-unverified-video", 2), state: window.__mc.cell("payg-ent", "fixture-unverified-video", 3),
+    note: window.__mc.text("mc-v2-note-video"), value: window.__mc.sel("video").value})`);
+  record("r", "snapshot.fixture === false: per-model protocol fixture stays synthetic in option, table and note",
+    snap.fixture === false && live.option && !live.option.disabled && live.option.text.includes("协议替身步骤")
+    && live.option.text.includes("账号调用权限尚未验证。") && live.source === "协议替身 · 合成条目"
+    && live.state.includes("协议替身步骤") && live.note.includes("协议替身步骤，不会发起真实调用。")
+    && !live.note.includes("每次生成前仍需本人确认"), {fixture: snap.fixture, ...live});
+}
 
 async function checkE() {
   for (const item of SAVED) {
@@ -603,7 +654,7 @@ async function checkF() {
     await send("Network.enable");
     await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
-    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF]]) {
+    for (const [name, run] of [["a", checkA], ["b", checkB], ["c", checkC], ["d", checkD], ["e", checkE], ["f", checkF], ["r", checkR]]) {
       try { await run(); } catch (error) { record(name, "section completed", false, error.message); }
     }
     record("net", "zero non-loopback requests from the page", external.length === 0, external.slice(0, 5));
