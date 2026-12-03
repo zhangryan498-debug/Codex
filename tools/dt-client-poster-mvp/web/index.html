@@ -11,6 +11,16 @@
   <script src="/workspace-design.js" defer></script>
 </head>
 <body>
+  <svg class="icon-sprite" hidden aria-hidden="true" focusable="false" width="0" height="0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <symbol id="icon-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></symbol>
+    <symbol id="icon-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></symbol>
+    <symbol id="icon-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="12" height="12" rx="2"/><path d="m15.5 10.5 5-3v9l-5-3"/></symbol>
+    <symbol id="icon-time" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="icon-tools" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5a4 4 0 0 0-5 5l-5 5a2.1 2.1 0 0 0 3 3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="icon-setup" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  </svg>
   <a class="skip" href="#workspace">跳到工作区</a>
   <div class="shell">
     <aside class="rail">
@@ -18,16 +28,16 @@
         <strong>D&amp;T 工作台</strong><span>D&amp;T Workbench</span>
       </a>
       <nav class="nav" aria-label="工作区">
-        <button type="button" data-view="home" aria-current="page"><span class="nav-icon home-icon" aria-hidden="true"></span>首页</button>
-        <button type="button" data-view="poster"><span class="nav-icon image-icon" aria-hidden="true"></span>商品任务</button>
-        <button type="button" data-view="video"><span class="nav-icon video-icon" aria-hidden="true"></span>视频任务</button>
-        <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"></span>任务记录</button>
-        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"></span>岗位工具</button>
-        <button type="button" data-view="models"><span class="nav-icon link-icon" aria-hidden="true"></span>模型连接</button>
-        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"></span>设置</button>
+        <button type="button" data-view="home" aria-current="page"><span class="nav-icon home-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg></span>首页</button>
+        <button type="button" data-view="poster"><span class="nav-icon image-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span>商品任务</button>
+        <button type="button" data-view="video"><span class="nav-icon video-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-video"/></svg></span>视频任务</button>
+        <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-time"/></svg></span>任务记录</button>
+        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-tools"/></svg></span>岗位工具</button>
+        <button type="button" data-view="models"><span class="nav-icon link-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-link"/></svg></span>模型连接</button>
+        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-setup"/></svg></span>设置</button>
       </nav>
       <div class="rail-footer">
-        <span class="nav-icon folder-icon" aria-hidden="true"></span><span>本机工作区</span>
+        <span class="nav-icon folder-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-folder"/></svg></span><span>本机工作区</span>
         <span id="profile-name"></span>
       </div>
     </aside>
@@ -42,11 +52,11 @@
         <section class="ws-stack" id="home-view" aria-labelledby="home-title">
           <div class="ws-intro"><h2 id="home-title">今天要做什么？</h2><p>从一件商品或一段视频开始。</p></div>
           <div class="ws-start-grid">
-            <article class="ws-start"><span class="ws-tile-icon image-icon" aria-hidden="true"></span><div>
+            <article class="ws-start"><span class="ws-tile-icon image-icon" aria-hidden="true"><svg width="28" height="28" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span><div>
               <h3>商品海报与详情页</h3><p>用自己的商品图做海报，也可一起制作主图和详情页。</p>
               <button type="button" id="workspace-new-product" class="button primary">新建商品任务 <span aria-hidden="true">→</span></button>
             </div></article>
-            <article class="ws-start video-start"><span class="ws-tile-icon video-icon" aria-hidden="true"></span><div>
+            <article class="ws-start video-start"><span class="ws-tile-icon video-icon" aria-hidden="true"><svg width="28" height="28" aria-hidden="true" focusable="false"><use href="#icon-video"/></svg></span><div>
               <h3>视频任务</h3><p>剪辑已有视频，或查看生成新镜头需要什么。</p>
               <button type="button" id="workspace-open-video" class="button outline">打开视频任务 <span aria-hidden="true">→</span></button>
             </div></article>
@@ -57,8 +67,8 @@
             <div id="workspace-recent" class="ws-task-list" hidden></div>
           </section>
           <div class="ws-start-grid ws-shortcuts">
-            <button type="button" class="panel" id="workspace-open-roles"><span class="nav-icon tools-icon" aria-hidden="true"></span><span><strong>岗位工具</strong><small>打开原有岗位和商城收件工具</small></span><span aria-hidden="true">→</span></button>
-            <button type="button" class="panel" id="workspace-open-models"><span class="nav-icon link-icon" aria-hidden="true"></span><span><strong>模型连接</strong><small id="workspace-model-shortcut">检查语言与工具调用</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" class="panel" id="workspace-open-roles"><span class="nav-icon tools-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-tools"/></svg></span><span><strong>岗位工具</strong><small>打开原有岗位和商城收件工具</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" class="panel" id="workspace-open-models"><span class="nav-icon link-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-link"/></svg></span><span><strong>模型连接</strong><small id="workspace-model-shortcut">检查语言与工具调用</small></span><span aria-hidden="true">→</span></button>
           </div>
         </section>
         <section class="ws-stack" id="video-view" aria-labelledby="ws-video-title" hidden>
@@ -352,7 +362,7 @@
                 <button type="button" class="preview-seg" data-preview-mode="review" aria-pressed="false" aria-controls="poster-review-preview">编号对照</button>
               </div>
               <div class="empty" id="preview-empty">
-                <span class="preview-icon image-icon" aria-hidden="true"></span>
+                <span class="preview-icon image-icon" aria-hidden="true"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span>
                 <p id="preview-empty-text">提交商品信息后在这里查看海报</p>
               </div>
               <img id="poster-preview" alt="" hidden>

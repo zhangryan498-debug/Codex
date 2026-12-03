@@ -11,14 +11,6 @@
 .nav button[aria-current="page"] { color:var(--brand-dark); border-color:var(--brand); background:var(--color-nav-active-bg); }
 .rail-footer { margin-inline:-13px; }
 #profile-name { display:none; }
-.home-icon { width:15px; height:13px; border:1.5px solid; border-top:0; border-radius:0 0 2px 2px; margin-top:5px; }
-.home-icon::before { content:""; position:absolute; left:1px; top:-5px; width:10px; height:10px; border:1.5px solid; border-right:0; border-bottom:0; transform:rotate(45deg); }
-.home-icon::after { content:""; position:absolute; inset:5px 4px 0; border:1.5px solid; border-bottom:0; border-radius:2px 2px 0 0; }
-.video-icon { width:16px; height:13px; border:1.5px solid; border-radius:3px; margin-right:6px; }
-.video-icon::after { content:""; position:absolute; width:6px; height:9px; top:1px; right:-6px; border:1.5px solid; border-left:0; transform:skewY(-17deg); border-radius:1px; }
-.link-icon::before,.link-icon::after { content:""; position:absolute; width:12px; height:7px; border:1.5px solid; border-radius:7px; transform:rotate(-42deg); }
-.link-icon::before { left:0; bottom:2px; }
-.link-icon::after { top:2px; right:0; }
 .topbar { min-height:56px; padding:8px 24px; background:var(--color-topbar-bg); }
 @media (min-width:1280px) { .topbar { padding-inline:32px; } }
 .text-button { padding:7px 12px; border:1px solid var(--color-border-strong); border-radius:7px; }
@@ -32,10 +24,9 @@
 .ws-start.video-start { background:var(--color-start-video-bg); }
 .ws-start h3,.ws-recent h3 { font-size:var(--text-h3); line-height:1.40; font-weight:600; margin:0; }
 .ws-start p { color:var(--subtle); margin:7px 0 16px; }
-.ws-tile-icon { position:relative; display:inline-block; width:46px; height:38px; margin:5px 4px; color:var(--color-icon-accent); flex:0 0 auto; border-width:2px; }
-.ws-tile-icon.video-icon::after { right:-11px; width:10px; height:22px; top:6px; border-width:2px; }
-.ws-tile-icon.image-icon::before { height:16px; inset:auto 9px 6px; }
-.ws-tile-icon.image-icon::after { width:6px; height:6px; top:6px; left:7px; }
+.ws-tile-icon { position:relative; display:inline-flex; align-items:center; justify-content:center;
+  width:44px; height:44px; margin:5px 4px; color:var(--color-icon-accent); flex:0 0 auto; border-radius:7px; background:var(--bg-surface); }
+.ws-tile-icon svg { width:28px; height:28px; stroke-width:1.6; }
 .ws-recent { padding:17px 21px; }
 .ws-recent .panel-heading { margin-bottom:10px; }
 .ws-task-row { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0,1fr) 108px max-content; align-items:center; gap:14px; padding:12px 0; }
@@ -370,12 +361,29 @@ html[data-theme="dark"] {
 :where(html[data-theme="dark"]) .primary:hover:not(:disabled) { border-color:var(--brand); }
 
 @media (prefers-reduced-motion:reduce) {
-  :is(.button,.nav button,.text-button) { transition:none; }
-  :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none; }
+  :root { --motion-press:0ms; --motion-fast:0ms; --motion-state:0ms; --motion-overlay:0ms;
+          --motion-feedback:0ms; --motion-enter:0ms; scroll-behavior:auto !important; }
+
+  :is(.button,.nav button,.text-button),
   dialog[open],
   .content > section:not([hidden]) > :is(.ws-intro,.ws-product-header),
-  .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty) { animation:none; }
+  .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty)
+ { transition:none !important; animation:none !important; }
+  :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none !important; }
 }
+/* C7-2 (V-08 test hook): mirrors prefers-reduced-motion rule-for-rule so automated checks can
+   force it without an OS setting; no UI writes this attribute. --motion-out stays an easing. */
+html[data-motion="reduced"] {
+  --motion-press:0ms; --motion-fast:0ms; --motion-state:0ms; --motion-overlay:0ms;
+  --motion-feedback:0ms; --motion-enter:0ms; scroll-behavior:auto !important;
+}
+html[data-motion="reduced"] :is(.button,.nav button,.text-button),
+html[data-motion="reduced"] dialog[open],
+html[data-motion="reduced"] .content > section:not([hidden]) > :is(.ws-intro,.ws-product-header),
+html[data-motion="reduced"] .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty)
+ { transition:none !important; animation:none !important; }
+html[data-motion="reduced"] :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none !important; }
+
 
 /* The single task open button stays one line at every width (C-3, 800px wrap fix). */
 #task-table-wrap td:last-child .button { white-space:nowrap; }
