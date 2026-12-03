@@ -1,13 +1,11 @@
 """Offline contract for one Beijing Token Plan text-to-image operation."""
 
 from http.client import HTTPException
-from io import BytesIO
 import json
 import re
 import struct
 from urllib.parse import urlsplit
-
-from PIL import Image
+import zlib
 
 from provider_inference_wire import (
     DOWNLOAD_HOSTS,
@@ -18,7 +16,6 @@ from provider_inference_wire import (
     TOKEN_PLAN_MEDIA_UNSUPPORTED,
     TOKEN_PLAN_ORIGIN,
     InferenceWireError,
-    _prompt,
 )
 
 
@@ -31,14 +28,19 @@ IMAGE_SIZES = {
 }
 CUSTOM_SIZE = re.compile(r"([1-9][0-9]{0,4})\*([1-9][0-9]{0,4})")
 UPSTREAM_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
+CREDENTIAL_MARKER = re.compile(r"sk[-_]|bearer|eyj[a-z0-9_-]{4,}|akia[a-z0-9]{16}", re.IGNORECASE)
 SAFE_PROVIDER_MESSAGES = {
     "An internal error has occurred.",
     "Invalid API-key provided.",
     "num_images_per_prompt must be 1",
 }
 PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 MAX_PNG_PIXELS = 4096 ** 2
+# PNG color type: (samples per pixel, permitted sample depths).
+PNG_COLOR = {0: (1, (1, 2, 4, 8, 16)), 2: (3, (8, 16)), 3: (1, (1, 2, 4, 8)),
+             4: (2, (8, 16)), 6: (4, (8, 16))}
+ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+         (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 
 
 class TokenPlanImageError(InferenceWireError):
@@ -67,7 +69,7 @@ def _valid_size(model_id, size):
 
 def _diagnostic_token(value, pattern, prompt):
     if (isinstance(value, str) and pattern.fullmatch(value)
-            and not value.lower().startswith(("sk-", "sk_", "bearer"))
+            and not CREDENTIAL_MARKER.search(value)
             and not (value == prompt or (len(prompt) >= 8 and prompt in value))):
         return value
     return None
@@ -166,24 +168,76 @@ def _json_document(data):
     return None
 
 
-def _valid_png(data):
-    if not 45 <= len(data) <= MAX_ASSET or not data.startswith(PNG_HEADER) or not data.endswith(PNG_END):
+def _valid_scanlines(compressed, width, height, bits_per_pixel, interlace):
+    passes = ADAM7 if interlace else ((0, 0, 1, 1),)
+    layout = []
+    for x, y, x_step, y_step in passes:
+        if x < width and y < height:
+            columns = (width - x + x_step - 1) // x_step
+            rows = (height - y + y_step - 1) // y_step
+            layout.append((1 + (columns * bits_per_pixel + 7) // 8, rows))
+    expected = sum(stride * rows for stride, rows in layout)
+    decoder = zlib.decompressobj()
+    try:
+        scanlines = decoder.decompress(compressed, expected + 1)
+    except zlib.error:
         return False
-    width, height = struct.unpack_from(">II", data, len(PNG_HEADER))
-    if not 0 < width * height <= MAX_PNG_PIXELS:
+    if len(scanlines) != expected or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         return False
 
-    try:
-        with Image.open(BytesIO(data), formats=("PNG",)) as image:
-            if image.n_frames != 1:
-                return False
-            image.verify()
-        # verify checks the chunks without decoding pixels and invalidates the file handle.
-        with Image.open(BytesIO(data), formats=("PNG",)) as image:
-            image.load()
-    except (OSError, SyntaxError, ValueError, struct.error, Image.DecompressionBombError):
-        return False
+    offset = 0
+    for stride, rows in layout:
+        end = offset + stride * rows
+        if any(filter_type > 4 for filter_type in scanlines[offset:end:stride]):
+            return False
+        offset = end
     return True
+
+
+def _valid_png(data):
+    if not 45 <= len(data) <= MAX_ASSET or not data.startswith(PNG_HEADER):
+        return False
+    width, height, depth, color, compression, filtering, interlace = struct.unpack_from(
+        ">IIBBBBB", data, len(PNG_HEADER))
+    samples, depths = PNG_COLOR.get(color, (0, ()))
+    if (not 0 < width * height <= MAX_PNG_PIXELS or depth not in depths
+            or compression or filtering or interlace not in (0, 1)):
+        return False
+
+    view = memoryview(data)
+    compressed = bytearray()
+    previous = None
+    seen_idat = palette = False
+    offset = 8
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", view, offset)
+        end = offset + 8 + length
+        if end + 4 > len(data) or not kind.isalpha() or kind[2:3].islower():
+            return False
+        checksum = struct.unpack_from(">I", view, end)[0]
+        if zlib.crc32(view[offset + 4:end]) != checksum:
+            return False
+        if kind == b"IHDR":
+            if offset != 8:
+                return False
+        elif kind == b"PLTE":
+            max_colors = 2 ** depth if color == 3 else 256
+            if palette or seen_idat or color in (0, 4) or not 0 < length <= 3 * max_colors or length % 3:
+                return False
+            palette = True
+        elif kind == b"IDAT":
+            if (seen_idat and previous != b"IDAT") or (color == 3 and not palette):
+                return False
+            seen_idat = True
+            compressed.extend(view[offset + 8:end])
+        elif kind == b"IEND":
+            return (length == 0 and end + 4 == len(data) and seen_idat
+                    and _valid_scanlines(compressed, width, height, samples * depth, interlace))
+        elif kind[:1].isupper() or kind in (b"acTL", b"fcTL", b"fdAT"):
+            return False
+        previous = kind
+        offset = end + 4
+    return False
 
 
 def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
@@ -203,7 +257,9 @@ def run_image_fixture(*, caller, edition, model_id, mode, payload, transport):
         raise TokenPlanImageError("invalid_payload")
 
     # Keep the existing Workbench character cap below the provider's token budget.
-    prompt = _prompt({"prompt": payload.get("prompt")}, 2100)
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or len(prompt) > 2100 or not prompt.strip():
+        raise TokenPlanImageError("invalid_payload")
     body = {"model": model_id, "input": {"messages": [{"role": "user", "content": [{"text": prompt}]}]}}
     if "size" in payload:
         if not _valid_size(model_id, payload["size"]):

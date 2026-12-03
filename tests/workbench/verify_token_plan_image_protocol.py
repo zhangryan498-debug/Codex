@@ -1,6 +1,5 @@
 """Exercise the native image contract with in-memory, network-denied fixtures."""
 
-from io import BytesIO
 import json
 from pathlib import Path
 import socket
@@ -9,9 +8,7 @@ import sys
 import traceback
 import unittest
 from unittest.mock import patch
-from zlib import crc32
-
-from PIL import Image
+from zlib import compress, crc32, decompress
 
 
 def deny_network(event, args):
@@ -24,7 +21,7 @@ if __name__ == "__main__":
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "dt-client-poster-mvp"))
 import provider_inference_wire as existing_wire
-from token_plan_image_protocol import run_image_fixture
+from token_plan_image_protocol import TokenPlanImageError, run_image_fixture
 
 
 ENDPOINT = "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
@@ -32,10 +29,22 @@ IMAGE_URL = "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/fixture.png
 PROMPT = "Synthetic prompt \u753b a paper lantern"
 REQUEST_ID = "571ae02f-5c9d-436c-83c2-f221e6df0111"
 PIXEL = (12, 34, 56)
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SCANLINE = b"\0" + bytes(PIXEL) * 2
 
-with BytesIO() as png, Image.new("RGB", (2, 1), PIXEL) as sample:
-    sample.save(png, format="PNG")
-    IMAGE = png.getvalue()
+
+def png_chunk(kind, payload=b""):
+    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc32(kind + payload))
+
+
+def png_header(width=2, height=1, depth=8, color=2, interlace=0):
+    return SIGNATURE + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, interlace))
+
+
+HEADER = png_header()
+IDAT = png_chunk(b"IDAT", compress(SCANLINE))
+IEND = png_chunk(b"IEND")
+IMAGE = HEADER + IDAT + IEND
 
 
 def image_response(*items, **output):
@@ -155,6 +164,16 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(existing_wire.InferenceWireError, "^invalid_fixture$"):
             self.run_protocol(None)
 
+    def test_invalid_prompt_has_consistent_local_error_without_context(self):
+        for payload in ({}, {"prompt": None}, {"prompt": [PROMPT]}, {"prompt": "\t "},
+                        {"prompt": "p" * 2101}, {"prompt": "\ud800" + PROMPT}):
+            error = self.reject("invalid_payload", 0, FixtureTransport(), payload=payload)
+            self.assertIs(type(error), TokenPlanImageError)
+            self.assertEqual((error.http_status, error.upstream_code, error.upstream_message, error.request_id),
+                             (None, None, None, None))
+            self.assertIsNone(error.__context__)
+            self.assertIsNone(error.__cause__)
+
     def test_retains_actual_provider_code_status_and_safe_message(self):
         for status, upstream_code, message, code in (
                 (401, "InvalidApiKey", "Invalid API-key provided.", "provider_permission_denied"),
@@ -212,6 +231,23 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
             for value in private_values:
                 self.assertNotIn(value, diagnostics)
 
+    def test_embedded_credential_markers_are_removed_from_success_and_error_metadata(self):
+        for value in ("prefixsK-sP-fixture123", "Echo_sk_Fixture456", "prefixBEARERfixture789",
+                      "Tag-eyJhbGciOiJ.fixture.signature", "prefixeyJhbGciOiJfixture"):
+            with self.subTest(value=value):
+                failed = FixtureTransport({"code": value, "request_id": value}, status=500)
+                error = self.reject("provider_request_failed", 1, failed)
+                self.assertEqual((error.upstream_code, error.request_id), (None, None))
+                self.assertNotIn(value, repr((error.__dict__, error.args)))
+                document = image_response({"image": IMAGE_URL})
+                document["request_id"] = value
+                result = self.run_protocol(FixtureTransport(document))
+                self.assertNotIn("request_id", result)
+                self.assertEqual(result["media"], IMAGE)
+        clean = {"code": "Model.AccessDenied", "request_id": "req-Image_12"}
+        error = self.reject("provider_permission_denied", 1, FixtureTransport(clean, status=403))
+        self.assertEqual((error.upstream_code, error.request_id), ("Model.AccessDenied", "req-Image_12"))
+
     def test_only_one_completed_image_can_be_picked_up(self):
         for document in (image_response({"type": "text", "text": IMAGE_URL}),
                          image_response({"image": IMAGE_URL, "type": "text"}), image_response({"type": "image"}),
@@ -235,36 +271,50 @@ class TokenPlanImageProtocolTests(unittest.TestCase):
     def test_valid_png_round_trip_preserves_pixels_and_exact_bytes(self):
         result = self.run_protocol(FixtureTransport(pickup=(200, IMAGE, "application/octet-stream")))
         self.assertEqual(result["media"], IMAGE)
-        with Image.open(BytesIO(result["media"])) as image:
-            image.load()
-            self.assertEqual((image.format, image.size), ("PNG", (2, 1)))
-            self.assertEqual(image.getpixel((0, 0)), PIXEL)
-            self.assertEqual(image.getpixel((1, 0)), PIXEL)
+        png = result["media"]
+        self.assertEqual(struct.unpack_from(">II", png, 16), (2, 1))
+        scanline = decompress(png[len(HEADER) + 8:-len(IEND) - 4])
+        self.assertEqual(scanline[0], 0)
+        self.assertEqual((tuple(scanline[1:4]), tuple(scanline[4:7])), (PIXEL, PIXEL))
 
-    def test_corrupt_idat_with_intact_header_and_trailer_is_rejected(self):
-        chunk = IMAGE.index(b"IDAT")
-        start = chunk + 4
-        length = struct.unpack_from(">I", IMAGE, chunk - 4)[0]
-        end = start + length
-        bad_crc = IMAGE[:end] + bytes([IMAGE[end] ^ 1]) + IMAGE[end + 1:]
-        bad_stream = b"\0" * length
-        bad_data = IMAGE[:start] + bad_stream + struct.pack(">I", crc32(b"IDAT" + bad_stream)) + IMAGE[end + 4:]
-        with Image.open(BytesIO(bad_data)) as image:
-            image.verify()
-        with Image.open(BytesIO(bad_data)) as image, self.assertRaises(OSError):
-            image.load()
-        for name, data in (("checksum", bad_crc), ("compressed data", bad_data)):
+    def test_corrupt_png_chunks_or_stream_are_rejected(self):
+        cases = {
+            "IHDR checksum": HEADER[:-1] + bytes([HEADER[-1] ^ 1]) + IDAT + IEND,
+            "IDAT checksum": HEADER + IDAT[:-1] + bytes([IDAT[-1] ^ 1]) + IEND,
+            "IEND checksum": IMAGE[:-1] + bytes([IMAGE[-1] ^ 1]),
+            "invalid compressed data with good CRC": HEADER + png_chunk(b"IDAT", b"x00") + IEND,
+            "missing IDAT": HEADER + IEND,
+            "missing IEND": HEADER + IDAT,
+            "duplicate IEND": IMAGE + IEND,
+            "trailing bytes": IMAGE + b"tail",
+            "middle garbage": HEADER + b"garbage" + IDAT + IEND,
+            "duplicate IHDR": HEADER + HEADER[len(SIGNATURE):] + IDAT + IEND,
+            "zero width": png_header(width=0) + IDAT + IEND,
+            "zero height": png_header(height=0) + IDAT + IEND,
+            "invalid filter": HEADER + png_chunk(b"IDAT", compress(b"\5" + SCANLINE[1:])) + IEND,
+            "short scanline": HEADER + png_chunk(b"IDAT", compress(SCANLINE[:-1])) + IEND,
+            "excess decompressed bytes": HEADER + png_chunk(b"IDAT", compress(SCANLINE + b"x" * 1000)) + IEND,
+            "extra zlib stream": HEADER + png_chunk(b"IDAT", compress(SCANLINE) * 2) + IEND,
+            "nonconsecutive IDAT": HEADER + IDAT + png_chunk(b"tEXt", b"comment\0fixture") + IDAT + IEND,
+            "indexed image without palette": png_header(color=3) + png_chunk(b"IDAT", compress(b"\0\0\0")) + IEND,
+        }
+        for name, data in cases.items():
             with self.subTest(name=name):
-                self.assertTrue(data.startswith(IMAGE[:chunk]))
-                self.assertTrue(data.endswith(IMAGE[end + 4:]))
                 error = self.reject("asset_unavailable", 2, FixtureTransport(pickup=(200, data, "image/png")))
                 self.assertEqual((error.http_status, error.upstream_code, error.request_id), (None, None, REQUEST_ID))
                 self.assertIsNone(error.__context__)
 
+    def test_valid_split_idat_adam7_and_indexed_pngs(self):
+        stream = compress(b"\0" + bytes(PIXEL) + b"\0" + bytes(PIXEL))
+        interlaced = png_header(interlace=1) + png_chunk(b"IDAT", stream[:4]) + png_chunk(b"IDAT", stream[4:]) + IEND
+        indexed = (png_header(depth=1, color=3) + png_chunk(b"PLTE", bytes(PIXEL))
+                   + png_chunk(b"IDAT", compress(b"\0\0")) + IEND)
+        for png in (interlaced, indexed):
+            self.assertEqual(self.run_protocol(FixtureTransport(pickup=(200, png, "image/png")))["media"], png)
+
     def test_png_pixel_limit_precedes_decoder(self):
-        ihdr = b"IHDR" + struct.pack(">II", 4097, 4096) + IMAGE[24:29]
-        oversized = IMAGE[:12] + ihdr + struct.pack(">I", crc32(ihdr)) + IMAGE[33:]
-        with patch.object(Image, "open", side_effect=AssertionError("Decoder called for oversized PNG")):
+        oversized = png_header(4097, 4096) + IDAT + IEND
+        with patch("token_plan_image_protocol.zlib.decompressobj", side_effect=AssertionError("Oversized PNG decoded")):
             self.reject("asset_unavailable", 2, FixtureTransport(pickup=(200, oversized, "image/png")))
 
     def test_transport_timeout_and_failure_stay_distinct_from_upstream_errors(self):
