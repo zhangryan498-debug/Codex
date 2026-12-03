@@ -880,6 +880,15 @@
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
+    if (purpose !== "language" && (["flow_ready", "runnable"].includes(assignment.execution)
+      || assignment.runnable === true || assignment.readiness === "runnable")) {
+      const synthetic = v2Snapshot?.fixture || assignment.source === "fixture" || assignment.protocol_state === "protocol_fixture";
+      const quota = assignment.quota_summary ?? assignment.credit_quote;
+      const quotaText = quota == null ? "" : "额度：" + (typeof quota === "object"
+        ? Object.entries(quota).map(([key, value]) => key + " " + value).join("，") : quota) + "。";
+      return "已保存，可在商品任务中确认后使用。" + quotaText
+        + (synthetic ? "当前为协议替身步骤，不会发起真实调用。" : "每次生成前仍需本人确认，提交后无法取消。");
+    }
     if (assignment.execution === "token_plan_visual_ready") return "已保存。可在商品任务中确认使用此套餐，账号调用权限待验证。";
     if (assignment.execution === "token_plan_visual_fixture") return "已保存。可用本机替身预检商品任务。";
     if (assignment.execution === "provider_ready") return "已保存。此用途支持发起请求，账号推理权限待实际确认。";
@@ -903,6 +912,126 @@
   }
   // v2-purpose-choices:end
 
+  // v2-media-readiness:start (pure; image/video only - language keeps v2PurposeChoices exactly as shipped)
+  // One adapter over the centralized /api/model-workspace snapshot. Existing keys keep working
+  // (generation_capabilities, assignments[*].state/execution, account.credential, model.source).
+  // Candidate shared public keys, read only when present (Role 1 + Role 2 confirm before Slice 2):
+  //   runnable | execution | readiness, reason | support_reason, source, protocol_state, caller_state,
+  //   local_readiness, entitlement_state, last_outcome, input_modes, quota_summary | credit_quote.
+  // A missing key never upgrades a row: Flow needs an explicit runnable === true.
+  const v2FlowProviders = new Set(["google-flow", "gflow"]);
+  const v2TokenPlanMethods = new Set(["personal-token-plan", "team-token-plan"]);
+  const v2FlowUnsupported = /^(imagen[-_]?3[-_.]?5|imagen[-_]?4)/i;
+  // Legacy-snapshot fallback only: routes already wired for ("bailian", "workspace-payg") when no readiness key is present.
+  const v2WiredPayg = {image: ["wan2.6-t2i"], video: ["wan2.7-t2v", "wan2.7-t2v-2026-06-12"]};
+  const v2PositiveExecution = ["runnable", "provider_ready", "provider_fixture_ready", "flow_ready"];
+  const v2MediaReasons = {
+    token_plan_media_unsupported: "百炼 Token Plan 兼容端点不支持图片或视频生成。请使用单独的 DashScope API Key 或其他支持图片、视频生成的渠道。",
+    entitlement_rejected: "服务商拒绝了此账号的调用权限。",
+    caller_restricted: "当前调用方无权用此模型生成图片或视频。",
+    cli_language_only: "本机订阅只支持语言任务。",
+    not_wired: "当前工作台未接入此连接方式的图片或视频生成。",
+    credential_required: "需要在本机重新连接此账户后才能运行。",
+    catalog_required: "需要重新获取此账户的目录。",
+    flow_not_ready: "Google Flow 尚未就绪，暂不可选。",
+    flow_logged_out: "Google Flow 未登录，请先在本机登录。",
+    flow_busy: "Google Flow 配置正被其他任务占用，请稍后再试。",
+    model_retired: "此模型已停用，不可选。",
+    model_unsupported: "Google Flow 不支持此模型。",
+    model_unavailable: "此模型当前不可用。",
+    entitlement_unverified: "账号调用权限尚未验证。",
+    protocol_fixture: "协议替身步骤，不会发起真实调用。",
+  };
+  function v2MediaPick(...values) {
+    return values.find((value) => value !== undefined && value !== null && value !== "");
+  }
+  function v2MediaReadiness(account, model, purpose, today = new Date().toISOString().slice(0, 10)) {
+    const row = model || {};
+    const support = account?.generation_capabilities?.[purpose] || {};
+    const shared = account?.media_readiness?.[purpose] || {};
+    const state = row.readiness;
+    const flowAccount = v2FlowProviders.has(account?.provider);
+    const unwired = row.execution === "not_wired" || row.protocol_state === "unsupported" || state === "not_wired" || state === "unsupported";
+    const flag = unwired ? false : v2MediaPick(row.runnable, typeof state === "boolean" ? state : undefined,
+      typeof state === "string" ? state === "runnable" : undefined, state?.runnable,
+      v2PositiveExecution.includes(row.execution) ? true : undefined, shared.runnable);
+    const explicit = [row.runnable, state, row.execution, row.protocol_state, shared.runnable]
+      .some((value) => value !== undefined && value !== null && value !== "");
+    const field = (key) => v2MediaPick(row[key], shared[key], account?.[key]) ?? null;
+    const keys = {source: v2MediaPick(row.source, account?.catalog_source, "catalog"),
+      protocol_state: field("protocol_state"), caller_state: field("caller_state"), local_readiness: field("local_readiness"),
+      entitlement_state: field("entitlement_state"), last_outcome: field("last_outcome"), input_modes: field("input_modes"),
+      quota: v2MediaPick(field("quota_summary"), field("credit_quote")) ?? null};
+    keys.fixture = keys.source === "fixture" || keys.protocol_state === "protocol_fixture";
+    const detail = v2MediaPick(row.reason, row.support_reason, state?.reason, shared.reason);
+    const verdict = (selectable, runnable, code, reason) => ({selectable, runnable, code,
+      reason: reason || v2MediaReasons[code] || (selectable ? "" : v2MediaReasons.model_unavailable), ...keys});
+    const block = (code, reason) => verdict(false, false, code, reason);
+    // Hard invariant (v1.1-r1 D1-D3): Token Plan media is never runnable, whatever a row, prefix or manual entry claims.
+    if (v2TokenPlanMethods.has(account?.method)) return block("token_plan_media_unsupported", support.reason);
+    if (["caller_restricted", "token_plan_media_unsupported"].includes(keys.caller_state)) return block(keys.caller_state, detail);
+    if (account?.provider === cliProvider) return block("cli_language_only");
+    if (support.supported === false) return block("not_wired", support.reason);
+    if (unwired) return block("not_wired", detail || support.reason);
+    if (!explicit && account?.provider === "bailian" && account?.method === "workspace-payg"
+      && !((v2WiredPayg[purpose] || []).includes(row.id) && (row.capabilities || []).includes(purpose)))
+      return block("not_wired", detail);
+    const retire = v2MediaPick(row.retires_on, row.retire_date, row.retiring_on);
+    if (row.retired === true || row.retiring === true || row.lifecycle === "retired" || retire)
+      return block("model_retired", detail || (retire ? (String(retire) > today ? "此模型将于 " : "此模型已于 ") + retire + " 停用，不可选。" : ""));
+    if (flowAccount) {
+      // Flow uses its local login (local_readiness), not the API-key window, so account.credential is ignored here.
+      if (v2FlowUnsupported.test(row.id || "")) return block("model_unsupported", detail);
+      if (["logged_out", "not_logged_in"].includes(keys.local_readiness)) return block("flow_logged_out", detail);
+      if (["busy", "locked", "profile_busy", "profile_locked"].includes(keys.local_readiness)) return block("flow_busy", detail);
+      if (keys.local_readiness === "credential_required") return block("credential_required", detail);
+      if (flag !== true) return block("flow_not_ready", detail);
+    }
+    if (flag === false) return block(keys.entitlement_state === "rejected_by_provider" ? "entitlement_rejected"
+      : keys.caller_state && keys.caller_state !== "ok" ? keys.caller_state : "model_unavailable", detail);
+    if (!flowAccount && account?.credential && account.credential !== "ready") return block("credential_required", detail);
+    if (keys.entitlement_state === "unverified") return verdict(true, flag === true, "entitlement_unverified");
+    if (keys.fixture) return verdict(true, flag === true, "protocol_fixture");
+    return verdict(true, flag !== false, "ready");
+  }
+  // v2-media-readiness:end
+
+  const v2SavedUnavailable = new Set(["credential_required", "catalog_required", "flow_not_ready", "caller_restricted",
+    "model_retired", "model_unavailable", "token_plan_media_unsupported"]);
+  const v2ReconnectCodes = new Set(["credential_required", "catalog_required", "flow_not_ready", "flow_logged_out", "flow_busy"]);
+
+  function v2Repair(purpose, assignment, option, ready) {
+    const note = el("mc-v2-note-" + purpose);
+    let repair = el("mc-v2-repair-" + purpose);
+    const code = !assignment ? "" : v2SavedUnavailable.has(assignment.state) ? assignment.state
+      : !option || option.disabled ? ready?.code || "model_unavailable" : "";
+    if (!repair) {
+      repair = node("button", "修复此选择", "button outline ws-repair");
+      repair.type = "button";
+      repair.id = "mc-v2-repair-" + purpose;
+      repair.setAttribute("aria-describedby", note.id);
+      repair.addEventListener("click", () => {
+        const status = el("mc-v2-assign-status");
+        if (v2ReconnectCodes.has(repair.dataset.code)) {
+          v2FocusProvider();
+          status.textContent = "请在上方重新连接账户或刷新目录；已保存的" + v2Purposes[purpose] + "选择保持不变。";
+        } else {
+          el("mc-v2-assign-" + purpose).focus();
+          status.textContent = "请改选可用模型，或选“暂不配置”清除；改选前已保存的" + v2Purposes[purpose] + "选择保持不变。";
+        }
+        status.hidden = false;
+      });
+      note.after(repair);
+    }
+    repair.dataset.code = code;
+    repair.hidden = !code;
+    repair.disabled = Boolean(v2Request);
+    if (code) {
+      const reason = (ready && !ready.selectable && ready.reason) || v2MediaReasons[code] || v2MediaReasons.model_unavailable;
+      note.textContent = "已保存 " + assignment.model_id + "，当前不可用：" + reason + " 未自动替换。";
+    }
+  }
+
   function v2FocusProvider() {
     const provider = el("mc-v2-provider");
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -914,8 +1043,10 @@
     for (const purpose of purposes) {
       const select = el("mc-v2-assign-" + purpose);
       const assignment = v2Snapshot?.assignments[purpose];
+      const media = purpose !== "language";
       const groups = [];
       const reasons = new Set();
+      const readiness = new Map();
       let usable = 0;
       for (const account of cliPurposeAccounts(v2Snapshot?.accounts, purpose)) {
         const {models, disabled, reason} = v2PurposeChoices(account, purpose);
@@ -927,10 +1058,18 @@
           const capabilities = model.capabilities || [];
           const declaration = (model.manual_purposes || []).includes(purpose) && !capabilities.includes(purpose) ? " · 用途手填，待验证" : "";
           const inferred = model.capability_source === "catalog_inferred" ? " · 按编号推断用途" : "";
-          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model)) + inferred + declaration + (disabled ? " · 不可选" : ""),
+          const ready = media ? v2MediaReadiness(account, model, purpose) : null;
+          const blocked = disabled || Boolean(ready && !ready.selectable);
+          const status = ready?.reason && !disabled ? " · " + ready.reason : "";
+          const option = new Option(model.id + " · " + (account.provider === cliProvider ? cliModelSource(model) : v2ModelSource(model)) + inferred + declaration + (blocked ? " · 不可选" : "") + status,
             v2OptionKey(account.id, model.id));
-          option.disabled = disabled;
-          if (!disabled) usable += 1;
+          option.disabled = blocked;
+          if (ready) {
+            option.dataset.readiness = ready.code;
+            readiness.set(option.value, ready);
+            if (blocked && !disabled) reasons.add(ready.reason);
+          }
+          if (!blocked) usable += 1;
           group.append(option);
         }
         groups.push(group);
@@ -948,15 +1087,17 @@
       }
       const selected = assignment ? v2OptionKey(assignment.account_id, assignment.model_id) : "";
       select.replaceChildren(new Option("暂不配置", ""), ...groups);
-      if (selected && !Array.from(select.options).some((option) => option.value === selected)) {
-        const option = new Option(assignment.model_id + (assignment.provider === cliProvider
+      let current = Array.from(select.options).find((option) => option.value === selected);
+      if (selected && !current) {
+        current = new Option(assignment.model_id + (assignment.provider === cliProvider
           ? " · 已保存，当前不可用（未自动替换）" : " · 已保存，需重新获取目录"), selected);
-        option.disabled = true;
-        select.add(option);
+        current.disabled = true;
+        select.add(current);
       }
       select.value = selected;
       select.disabled = Boolean(v2Request);
       el("mc-v2-note-" + purpose).textContent = v2Execution(purpose, assignment);
+      if (media) v2Repair(purpose, assignment, current, readiness.get(selected));
     }
   }
 
@@ -991,9 +1132,13 @@
       if (model.vision === true && !capabilities.includes("视觉理解")) capabilities.push("视觉理解");
       const classification = capabilities.length > 1 ? "多能力 · " + capabilities.join("、") : capabilities[0] || "能力未知";
       const capabilitySource = {official_reference: "官方参考", provider_metadata: "目录标注", catalog_inferred: "按编号推断", manual: "手动标注"}[model.capability_source];
+      const mediaPurpose = ["image", "video"].find((key) => model.capabilities.includes(key) || (model.manual_purposes || []).includes(key));
+      const ready = mediaPurpose ? v2MediaReadiness(account, model, mediaPurpose) : null;
+      const verification = model.capabilities.includes("language") ? "调用权限及工具调用未验证"
+        : !ready ? "调用权限未验证" : ready.selectable ? ready.reason || "调用权限未验证" : "不可选 · " + ready.reason;
       const row = node("tr");
       row.append(node("td", model.id), node("td", [classification, capabilitySource].filter(Boolean).join(" · ")),
-        node("td", v2ModelSource(model)), node("td", model.capabilities.includes("language") ? "调用权限及工具调用未验证" : "调用权限未验证"));
+        node("td", v2ModelSource(model)), node("td", verification));
       body.append(row);
     }
     table.append(head, body);
@@ -1024,7 +1169,15 @@
     guard.setAttribute("role", "status");
     guard.hidden = true;
     purpose.setAttribute("aria-describedby", guard.id);
-    const blockedReason = () => purpose.value && purpose.value !== "language" ? v2PurposeChoices(account, purpose.value).reason : "";
+    const blockedReason = () => {
+      if (!purpose.value || purpose.value === "language") return "";
+      const listed = v2PurposeChoices(account, purpose.value).reason;
+      if (listed) return listed;
+      if (v2TokenPlanMethods.has(account?.method)
+        || ["caller_restricted", "token_plan_media_unsupported"].includes(account?.caller_state)) return v2MediaReasons.token_plan_media_unsupported;
+      if (v2FlowProviders.has(account?.provider)) return "Google Flow 模型只能从已就绪的目录中选择，不能手动填入。";
+      return "";
+    };
     form.v2Guard = () => {
       const reason = blockedReason();
       guard.textContent = reason;
@@ -1260,6 +1413,21 @@
   for (const purpose of purposes) {
     el("mc-v2-assign-" + purpose).addEventListener("change", (event) => {
       const [account_id, model_id] = event.target.value ? JSON.parse(event.target.value) : [null, null];
+      if (purpose !== "language" && event.target.value) {
+        // Defence in depth: a blocked media row never reaches /api/model-workspace/assign.
+        const option = Array.from(event.target.options).find((item) => item.value === event.target.value);
+        const account = v2Snapshot?.accounts?.find((item) => item.id === account_id);
+        const model = account?.models?.find((item) => item.id === model_id) || {id: model_id, capabilities: [], source: "catalog"};
+        const ready = account ? v2MediaReadiness(account, model, purpose) : null;
+        if (!option || option.disabled || !ready?.selectable) {
+          const saved = v2Snapshot?.assignments?.[purpose];
+          event.target.value = saved ? v2OptionKey(saved.account_id, saved.model_id) : "";
+          const status = el("mc-v2-assign-status");
+          status.textContent = ready?.reason || v2MediaReasons.model_unavailable;
+          status.hidden = false;
+          return;
+        }
+      }
       v2Change("assign", {purpose, account_id, model_id});
     });
   }
