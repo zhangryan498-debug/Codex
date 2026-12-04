@@ -464,7 +464,7 @@ function roleExample(tool) {
 }
 
 // C-10 role fields: begin
-const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation", "campaign-state-replay", "campaign-ledger-replay", "visual-poster-version-delivery", "lead-local-named-dispatch", "shop-visual-receive", "campaign-visual-receive", "live-visual-receive", "cn-shop-image-review", "ph-shop-image-review", "ad-competitor-channel-intake", "live-brand-evidence", "live-recorded-evidence", "live-referral-director-intake", "live-referral-lead-intake", "live-listening-review-receive", "cn-shop-poster-version-receive", "ph-shop-poster-archive-takeout", "cn-ads-director-version-intake", "cn-live-director-version-intake", "cn-campaign-director-version-intake"]);
+const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation", "campaign-state-replay", "campaign-ledger-replay", "visual-poster-version-delivery", "lead-local-named-dispatch", "shop-visual-receive", "campaign-visual-receive", "live-visual-receive", "cn-shop-image-review", "ph-shop-image-review", "ad-competitor-channel-intake", "live-brand-evidence", "live-recorded-evidence", "live-referral-director-intake", "live-referral-lead-intake", "live-listening-review-receive", "cn-shop-poster-version-receive", "ph-shop-poster-archive-takeout", "cn-ads-director-version-intake", "cn-live-director-version-intake", "cn-campaign-director-version-intake", "director-subtitle-preflight"]);
 // Leaves whose example value is null but whose server contract is `int | None` ("*" matches any array index).
 const roleFieldNullableInts = {
   "fastmoss-stock-reconciliation": [
@@ -480,6 +480,10 @@ function roleFieldNullableInt(tool, path) {
     pattern.every((key, i) => key === "*" ? typeof path[i] === "number" : key === path[i]));
 }
 let roleFieldsSkeleton = null;
+// Only the director-subtitle-preflight `srt` leaf renders multiline; every other string leaf stays input[type=text].
+function roleFieldMultiline(tool, path, type) {
+  return tool?.id === "director-subtitle-preflight" && type === "string" && path.length === 1 && path[0] === "srt";
+}
 
 function roleFieldLeaves(value, path = [], leaves = []) {
   if (value && typeof value === "object") {
@@ -561,6 +565,11 @@ function renderRoleFieldControls(box, tool = selectedRoleTool()) {
       control = document.createElement("select");
       control.add(new Option("是", "true"));
       control.add(new Option("否", "false"));
+    } else if (roleFieldMultiline(tool, path, type)) {
+      // Multiline SRT leaf: Enter inserts a newline; the value binds back as one string.
+      control = document.createElement("textarea");
+      control.rows = 8;
+      control.spellcheck = false;
     } else {
       control = document.createElement("input");
       control.type = type === "number" ? "number" : "text";
