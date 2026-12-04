@@ -879,22 +879,36 @@
     return source === "workspace" ? "接口返回 · 工作空间目录" : "接口返回 · 账户目录";
   }
 
-  function v2Execution(purpose, assignment, ready) {
-    if (!assignment) return "尚未选定模型。";
-    if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
+  // One fixture verdict for Model Connections and task launch, so MIX snapshots never disagree.
+  function v2EffectiveFixture(purpose, assignment, ready) {
+    if (!assignment || purpose === "language") return false;
     const savedAccount = v2Snapshot?.accounts?.find((item) => item.id === assignment.account_id);
     const savedShared = savedAccount?.media_readiness?.[purpose] || {};
     const savedModel = savedAccount?.models?.find((item) => item.id === assignment.model_id);
-    const resolvedReady = ready ?? (purpose !== "language" && savedAccount
+    const resolvedReady = ready ?? (savedAccount
       ? v2MediaReadiness(savedAccount, savedModel || {id: assignment.model_id}, purpose) : null);
-    const effectiveFixture = purpose !== "language" && Boolean(resolvedReady?.fixture || assignment.source === "fixture"
+    return Boolean(resolvedReady?.fixture || assignment.source === "fixture"
       || assignment.protocol_state === "protocol_fixture" || savedAccount?.protocol_state === "protocol_fixture"
       || savedAccount?.source === "fixture" || savedAccount?.catalog_source === "fixture"
-      || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture");
+      || savedShared.protocol_state === "protocol_fixture" || savedShared.source === "fixture"
+      || savedModel?.source === "fixture" || savedModel?.protocol_state === "protocol_fixture");
+  }
+
+  function v2Execution(purpose, assignment, ready) {
+    if (!assignment) return "尚未选定模型。";
+    if (assignment.provider === cliProvider) return cliAssignmentNote(assignment);
+    const effectiveFixture = v2EffectiveFixture(purpose, assignment, ready);
     const state = {credential_required: "已保存。运行前请在本机重新连接账户。",
       catalog_required: "已保存。请重新获取此账户的目录。",
       capability_unverified: "已保存。此模型的能力和调用权限仍需验证。"}[assignment.state];
     if (state) return state;
+    // S2: a Flow pick only claims runnable when this Workbench can actually launch it from a task.
+    if (purpose !== "language" && (v2FlowProviders.has(assignment.provider) || assignment.execution === "flow_ready")
+        && !flowLaunchable(purpose, assignment, ready)) {
+      return effectiveFixture
+        ? "已保存。当前为协议替身步骤，不会发起真实调用。商品任务暂未开放此用途的入口。"
+        : "已保存。当前工作台尚未启用此用途的真实调用。";
+    }
     if (purpose !== "language" && (["flow_ready", "runnable"].includes(assignment.execution)
       || assignment.runnable === true || assignment.readiness === "runnable")) {
       const synthetic = Boolean(v2Snapshot?.fixture || effectiveFixture || assignment.execution === "provider_fixture_ready");
@@ -1490,6 +1504,100 @@
   };
   const taskOperationOpen = new Set(["submitting", "submitted", "pending", "unknown"]);
   const taskOperationSupported = new Set(["provider_ready", "provider_fixture_ready"]);
+  const flowLabel = "协议替身 · 不会发起真实调用";
+
+  // Only the synthetic protocol fixture has a reviewed task route; live Flow stays non-runnable.
+  // Image launches in this slice; the standalone Video task entry is a separate slice.
+  function flowLaunchable(purpose, assignment, ready) {
+    return purpose === "image" && v2FlowProviders.has(assignment?.provider) &&
+      assignment.execution === "flow_ready" && Boolean(v2EffectiveFixture(purpose, assignment, ready));
+  }
+
+  function flowOperation(operation) {
+    const account = v2Snapshot?.accounts?.find((item) => item.id === operation?.account_id);
+    return v2FlowProviders.has(account?.provider) || ["nano2", "veo_lite"].includes(operation?.model_id);
+  }
+
+  function flowExpiry(value) {
+    const seconds = typeof value === "number" ? value : Date.parse(value) / 1000;
+    if (!Number.isFinite(seconds)) return "";
+    const left = Math.max(0, Math.round(seconds - Date.now() / 1000));
+    const time = new Date(seconds * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+    return "确认有效至 " + time + "（约 " + left + " 秒内）";
+  }
+
+  function flowMediaRequest(purpose, assignment, prompt) {
+    return {purpose, account_id: assignment.account_id, model_id: assignment.model_id,
+      mode: purpose === "video" ? "t2v" : "t2i", prompt, project_id: assignment.flow_project || "dt-workbench",
+      aspect: "9:16", count: 1, duration: purpose === "video" ? 8 : null,
+      task_version: taskOperationList.version, revision: taskOperationList.revision};
+  }
+
+  function flowOfferTerms(offer) {
+    const billing = offer.billing || {};
+    const parts = ["生成数量 " + offer.count];
+    if (billing.window_id != null) parts.push("额度窗口 " + billing.window_id);
+    if (billing.remaining != null) parts.push("剩余 " + billing.remaining + " 次（替身）");
+    if (billing.credits != null) parts.push("预计 " + billing.credits + " 积分（替身）");
+    if (billing.exact_enforcement != null) parts.push(billing.exact_enforcement ? "按确切额度执行" : "额度为估算");
+    parts.push(flowExpiry(offer.expires_at));
+    return parts.filter(Boolean).join(" · ") + "。";
+  }
+
+  const flowGuidance = {
+    not_found: "本机未启用协议替身入口。请刷新页面后核对模型连接。",
+    approval_required: "需要本人确认后才能提交。",
+    consent_required: "生成描述或条款已变更，请重新打开确认窗。",
+    consent_stale: "确认已过期，请重新打开确认窗核对条款。",
+    billing_changed: "额度或计费条款已变更，请重新打开确认窗核对。",
+    flow_not_ready: "Google Flow 暂未就绪，未提交。请稍后再试。",
+    media_operation_busy: "已有一条生成请求在处理，请先刷新本机回执。",
+    task_changed: "任务已经更新，请刷新执行记录后重新确认。",
+    token_plan_media_unsupported: "Token Plan 套餐不支持图片或视频生成，请在模型连接改选其他账户。",
+    unsupported_route: "此账户的连接方式不支持这一步。请到模型连接改选其他账户。",
+    invalid_prompt: "生成描述无法使用，请修改后重新打开确认窗。",
+    selection_changed: "模型连接已变更，请重新打开确认窗核对当前选择。",
+    model_unavailable: "所选模型暂时不可用，请到模型连接核对。"
+  };
+
+  async function askFlowMediaOffer(purpose, task, assignment, prompt) {
+    const dialog = el("workspace-task-provider-confirm");
+    const body = flowMediaRequest(purpose, assignment, prompt);
+    taskOperationBusy = true;
+    drawTaskOperationControls();
+    notice("workspace-task-operation-status", "正在向本机读取这次生成的条款…");
+    try {
+      const offer = await request(taskOperationPath(task.id) + "/media-offer", body);
+      if (context.page !== "poster" || context.task?.id !== task.id || dialog.open) return;
+      if (!/^[0-9a-f]{32}$/.test(offer?.offer_id || "") || offer.fixture !== true || typeof offer.count !== "number") throw Object.assign(new Error("offer"), {code: "offer_invalid"});
+      notice("workspace-task-operation-status");
+      el("workspace-task-provider-confirm-title").textContent = "确认生成图片 · " + flowLabel;
+      el("workspace-task-provider-confirm-details").textContent = (assignment.label || "所选账户") + " · " +
+        assignment.model_id + " · " + taskOperationCopy[purpose].name + "。仅使用你填写的生成描述。" + flowOfferTerms(offer);
+      el("workspace-task-provider-confirm-charges").textContent = flowLabel + "。本次不调用 Google Flow，不产生费用。";
+      el("workspace-task-provider-confirm-cli").hidden = true;
+      el("workspace-task-provider-confirm-ack-row").hidden = true;
+      el("workspace-task-provider-confirm-ack").checked = false;
+      el("workspace-task-provider-approve").textContent = "确认生成";
+      el("workspace-task-provider-approve").disabled = false;
+      taskOperationApproval = {taskId: task.id, version: body.task_version, revision: body.revision, purpose,
+        operation: null, account_id: body.account_id, model_id: body.model_id, prompt, cli: false,
+        confirmRequired: false, flow: {...body, offer_id: offer.offer_id}};
+      dialog.returnValue = "";
+      dialog.showModal();
+    } catch (error) {
+      if (context.task?.id === task.id) {
+        notice("workspace-task-operation-status", flowGuidance[error.code] || "未能读取生成条款，未提交。请刷新本机回执后重试。", true);
+      }
+    } finally {
+      taskOperationBusy = false;
+      drawTaskOperationControls();
+      if (!dialog.open && context.page === "poster" && context.task?.id === task.id
+          && (!document.activeElement || document.activeElement === document.body)) {
+        restoreTaskOperationFocus({purpose, operation: null});
+      }
+    }
+  }
   const taskOperationActions = {};
   let taskOperationList = null;
   let taskOperationTaskId = null;
@@ -1672,7 +1780,8 @@
       const useTriad = purpose === "language" && ordinaryChainEligible(task);
       const operations = matching ? taskOperationList.operations.filter((item) => item.purpose === purpose) : [];
       const unresolved = operations.find((item) => taskOperationOpen.has(item.state));
-      const canRun = !useExistingCopy && !useTriad && cliTaskRunnable(purpose, assignment, taskOperationSupported);
+      const canRun = !useExistingCopy && !useTriad && (cliTaskRunnable(purpose, assignment, taskOperationSupported)
+        || (typeof flowLaunchable === "function" && flowLaunchable(purpose, assignment)));
       ui.scope.textContent = useExistingCopy
         ? "此任务沿用你已确认的文案。"
         : useTriad
@@ -1712,14 +1821,19 @@
       stop.setAttribute("aria-busy", taskOperationBusy ? "true" : "false");
       item.append(stop);
     }
-    if (purpose === "video" && operation.job_id && ["submitted", "pending"].includes(operation.state)) {
+    if (flowOperation(operation) && (v2Snapshot?.fixture || operation.fixture === true || operation.source === "fixture")) {
+      item.append(node("p", flowLabel, "muted"));
+    }
+    if ((purpose === "video" || (purpose === "image" && flowOperation(operation))) &&
+        operation.job_id && ["submitted", "pending"].includes(operation.state)) {
+      const noun = purpose === "video" ? "视频" : "图片";
       if (operation.error) {
-        item.append(node("p", "暂时未能从供应商取到结果。可用原账户继续查询这条视频。", "muted"));
+        item.append(node("p", "暂时未能从供应商取到结果。可用原账户继续查询这条" + noun + "。", "muted"));
       }
-      const poll = control("查询这条视频的进度", (event) => {
+      const poll = control("查询这条" + noun + "的进度", (event) => {
         if (event.isTrusted) askTaskOperation(purpose, operation);
       });
-      poll.id = "workspace-task-poll-video";
+      poll.id = "workspace-task-poll-" + purpose;
       poll.disabled = taskOperationBusy;
       item.append(poll);
     }
@@ -1765,7 +1879,8 @@
     const dialog = el("workspace-task-provider-confirm");
     if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
         taskOperationList?.task_id !== task.id) return;
-    if (!operation && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
+    const flow = !operation && typeof flowLaunchable === "function" && flowLaunchable(purpose, assignment);
+    if (!operation && !flow && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
     const ui = taskOperationActions[purpose];
     if (!operation && purpose !== "language" && ui.prompt && !ui.prompt.value.trim()) {
@@ -1774,18 +1889,30 @@
       return;
     }
     const text = ui.prompt?.value.trim() || "";
+    if (flow) {
+      askFlowMediaOffer(purpose, task, assignment, text);
+      return;
+    }
+    const noun = purpose === "image" ? "图片" : "视频";
     const account = operation
       ? v2Snapshot?.accounts?.find((entry) => entry.id === operation.account_id)?.label || "原提交账户"
       : assignment.label || "所选账户";
     const model = operation?.model_id || assignment.model_id;
-    const fixture = Boolean(v2Snapshot?.fixture);
-    const data = operation ? "这次只发送该视频生成的查询标识。"
+    // Synthetic Flow jobs carry fixture provenance on the operation even when the workspace snapshot is live.
+    // Inline literals only: the CLI harness runs this function in an isolated VM.
+    const opFixture = Boolean(operation && (operation.fixture === true || operation.source === "fixture"));
+    const fixture = Boolean(v2Snapshot?.fixture || opFixture);
+    const data = operation ? "这次只发送该" + noun + "生成的查询标识。"
       : purpose === "language" ? "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。"
       : "将发送你填写的生成描述。原图、其他素材和草稿留在本机。";
-    el("workspace-task-provider-confirm-title").textContent = operation ? "确认查询视频进度" : "确认调用所选模型";
+    el("workspace-task-provider-confirm-title").textContent = operation
+      ? "确认查询" + noun + "进度" + (opFixture ? " · 协议替身 · 不会发起真实调用" : "")
+      : "确认调用所选模型";
     el("workspace-task-provider-confirm-details").textContent =
       account + " · " + model + " · " + taskOperationCopy[purpose].name + "。" + data;
-    el("workspace-task-provider-confirm-charges").textContent = fixture
+    el("workspace-task-provider-confirm-charges").textContent = opFixture
+      ? "协议替身 · 不会发起真实调用。本次不调用真实供应商，不产生费用。"
+      : fixture
       ? "此实例只使用本机测试接口，无真实供应商请求或费用。"
       : "费用按该服务商账户规则计算。本次使用你选定的模型。";
     el("workspace-task-provider-approve").textContent = operation ? "确认查询" : "确认开始";
@@ -1830,7 +1957,8 @@
     if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
         taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
         (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
-          !cliTaskRunnable(purpose, selection, taskOperationSupported)))) return;
+          !(approval.flow ? typeof flowLaunchable === "function" && flowLaunchable(purpose, selection)
+            : cliTaskRunnable(purpose, selection, taskOperationSupported))))) return;
     if (approval.cli && (selection?.cli_revision !== approval.cli_revision ||
         (approval.confirmRequired && !el("workspace-task-provider-confirm-ack").checked))) {
       notice("workspace-task-operation-status", cliStrings().outcomeText("selection_changed"), true);
@@ -1838,10 +1966,13 @@
     }
     taskOperationBusy = true;
     drawTaskOperationControls();
-    const path = taskOperationPath(taskId, operation?.id) + (operation ? "/poll" : "");
-    notice("workspace-task-operation-status", operation ? "正在查询这条视频的进度…" : "正在请求所选模型…");
+    const path = approval.flow ? taskOperationPath(taskId) + "/media-confirm"
+      : taskOperationPath(taskId, operation?.id) + (operation ? "/poll" : "");
+    notice("workspace-task-operation-status", operation ? "正在查询这条" + (purpose === "image" ? "图片" : "视频") + "的进度…"
+      : approval.flow ? "正在提交（" + flowLabel + "）…" : "正在请求所选模型…");
     try {
       const response = await request(path, operation ? {approved: true}
+        : approval.flow ? {...approval.flow, approved: true}
         : {purpose, account_id, model_id, prompt, approved: true, task_version: approval.version, revision: approval.revision,
           ...(approval.cli ? {attempt_id: approval.attempt_id, cli_revision: approval.cli_revision} : {})});
       const result = response?.operation;
@@ -1861,7 +1992,7 @@
           provider_operations_blocked: "该连接方式不能从 D&T 发起调用。请查看模型连接状态。",
           provider_operation_in_progress: "已有一条请求需要核对。请刷新本机回执。",
           LOCAL_UNREACHABLE: "暂未收到本机响应。请先刷新本机回执，核对这次请求后再继续。"};
-        notice("workspace-task-operation-status", guidance[error.code] || (approval.cli
+        notice("workspace-task-operation-status", guidance[error.code] || (approval.flow && flowGuidance[error.code]) || (approval.cli
           ? cliStrings().outcomeText(error.code)
           : "这次操作未得到可核对的结果。请刷新本机回执以确认，避免重复提交。"), true);
         taskOperationList = null;
@@ -1870,7 +2001,18 @@
       taskOperationBusy = false;
       drawTaskOperationControls();
       if (taskOperationTaskId && taskOperationTaskId !== taskId) loadTaskOperations(context.task, true);
+      if (!document.activeElement || document.activeElement === document.body) restoreTaskOperationFocus(approval);
     }
+  }
+
+  // Native <dialog> cannot return focus to a control that was disabled while the offer loaded.
+  function restoreTaskOperationFocus(approval) {
+    const usable = (item) => Boolean(item && !item.hidden && !item.disabled && item.getClientRects().length);
+    const target = approval?.operation ? el("workspace-task-poll-" + approval.purpose)
+      : approval ? el("workspace-task-start-" + approval.purpose) : null;
+    const fallback = el("workspace-task-operations-refresh");
+    if (usable(target)) target.focus();
+    else if (usable(fallback)) fallback.focus();
   }
 
   async function stopTaskOperation(operation) {
@@ -1963,6 +2105,7 @@
       const approval = taskOperationApproval;
       taskOperationApproval = null;
       if (approval && event.target.returnValue === "approve") runTaskOperation(approval);
+      else restoreTaskOperationFocus(approval);
     });
     el("workspace-task-operations-refresh").addEventListener("click", () => loadTaskOperations(context.task));
   }
