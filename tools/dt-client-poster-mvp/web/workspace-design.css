@@ -668,4 +668,3 @@ label:has(input[type="checkbox"], input[type="radio"]) {
   border-color: var(--border-subtle);
 }
 /* C6-2 end */
-
