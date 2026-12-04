@@ -1563,12 +1563,25 @@
   async function askFlowMediaOffer(purpose, task, assignment, prompt) {
     const dialog = el("workspace-task-provider-confirm");
     const body = flowMediaRequest(purpose, assignment, prompt);
+    // A late offer must not open its dialog on a different entry than the one that asked for it.
+    const originPage = context.page, originVideoNew = videoEntryActive();
+    const sameOriginEntry = () => context.page === originPage && videoEntryActive() === originVideoNew &&
+      (!originVideoNew || purpose === "video");
+    const offerNotice = "正在向本机读取这次生成的条款…";
+    // Clear only this offer's own loading notice, never a newer unrelated one.
+    const clearOfferNotice = () => {
+      if (el("workspace-task-operation-status").textContent === offerNotice) notice("workspace-task-operation-status");
+    };
     taskOperationBusy = true;
     drawTaskOperationControls();
-    notice("workspace-task-operation-status", "正在向本机读取这次生成的条款…");
+    notice("workspace-task-operation-status", offerNotice);
     try {
       const offer = await request(taskOperationPath(task.id) + "/media-offer", body);
-      if (context.page !== "poster" || context.task?.id !== task.id || dialog.open) return;
+      if (!taskOperationsPage() || !sameOriginEntry() || Boolean(bindVideoTask.pending) ||
+          context.task?.id !== task.id || dialog.open) {
+        clearOfferNotice();
+        return;
+      }
       if (!/^[0-9a-f]{32}$/.test(offer?.offer_id || "") || offer.fixture !== true || typeof offer.count !== "number") throw Object.assign(new Error("offer"), {code: "offer_invalid"});
       notice("workspace-task-operation-status");
       el("workspace-task-provider-confirm-title").textContent = (purpose === "video" ? "确认生成视频 · " : "确认生成图片 · ") + flowLabel;
@@ -1582,17 +1595,21 @@
       el("workspace-task-provider-approve").disabled = false;
       taskOperationApproval = {taskId: task.id, version: body.task_version, revision: body.revision, purpose,
         operation: null, account_id: body.account_id, model_id: body.model_id, prompt, cli: false,
-        confirmRequired: false, flow: {...body, offer_id: offer.offer_id}};
+        confirmRequired: false, flow: {...body, offer_id: offer.offer_id}, originPage, originVideoNew};
       dialog.returnValue = "";
       dialog.showModal();
     } catch (error) {
-      if (context.task?.id === task.id) {
+      if (context.task?.id === task.id && sameOriginEntry()) {
         notice("workspace-task-operation-status", flowGuidance[error.code] || "未能读取生成条款，未提交。请刷新本机回执后重试。", true);
-      }
+      } else clearOfferNotice();
     } finally {
       taskOperationBusy = false;
       drawTaskOperationControls();
-      if (!dialog.open && context.page === "poster" && context.task?.id === task.id
+      // A task bound while this offer was pending skipped its receipt load; load it now.
+      if (taskOperationsPage() && context.task && taskOperationList?.task_id !== context.task.id && !bindVideoTask.pending) {
+        loadTaskOperations(context.task, true);
+      }
+      if (!dialog.open && taskOperationsPage() && sameOriginEntry() && context.task?.id === task.id
           && (!document.activeElement || document.activeElement === document.body)) {
         restoreTaskOperationFocus({purpose, operation: null});
       }
@@ -1762,18 +1779,160 @@
     }
   }
 
+  // Standalone Video Tasks -> 生成新镜头 reuses the owned saved task and its offer / confirm / poll / pickup path.
+  function videoEntryActive() {
+    return context.page === "video" && el("workspace-video-new").checked;
+  }
+
+  function taskOperationsPage() {
+    return context.page === "poster" || videoEntryActive();
+  }
+
+  // Moves the one task-operations section between its Poster home and the Video Tasks card; no duplicate ids.
+  function placeTaskOperations() {
+    const section = el("workspace-task-provider-operations");
+    placeTaskOperations.home ||= {parent: section.parentNode, next: section.nextSibling};
+    const {parent, next} = placeTaskOperations.home;
+    const target = videoEntryActive() ? el("workspace-video-cloud") : parent;
+    if (section.parentNode === target) return;
+    if (target === parent) parent.insertBefore(section, next && next.parentNode === parent ? next : null);
+    else target.append(section);
+  }
+
+  // Owned saved product tasks the Video entry can bind to, newest first as the task list keeps them.
+  function videoOwnedTasks() {
+    return (context.jobs || []).filter((job) => job?.id && pageForTask(job) === "poster");
+  }
+
+  // Cold entry (context.task === null): bind the newest owned saved task without leaving #video-view.
+  async function bindVideoTask(id) {
+    const token = bindVideoTask.token = (bindVideoTask.token || 0) + 1;
+    bindVideoTask.failed ||= new Set();
+    // A keyboard switch disables the focused selector below; remember to hand focus back once it settles.
+    const selectEl = document.getElementById("workspace-video-task-select");
+    const restoreSelectFocus = Boolean(selectEl && document.activeElement === selectEl);
+    // The task held when the switch began: a refresh of that same task must not cancel the switch.
+    bindVideoTask.fromTaskId = context.task?.id || null;
+    bindVideoTask.pending = id;
+    renderVideoTaskBar();
+    drawTaskOperationControls();
+    notice("workspace-video-task-status");
+    try {
+      const response = await request("/api/tasks/" + encodeURIComponent(id));
+      // Leaving the entry mid-request must not adopt the task over whatever page the user moved to.
+      if (token !== bindVideoTask.token || !videoEntryActive()) return;
+      if (response?.task?.id !== id) throw new Error("task_mismatch");
+      bindVideoTask.failed.delete(id);
+      // Clear the lock first so adopting the task loads its receipt.
+      bindVideoTask.pending = null;
+      bindVideoTask.fromTaskId = null;
+      notice("workspace-video-task-status");
+      // Same handoff as openTask: pollTask(id) stops the previous task's poller and keeps polling an active task.
+      adoptTask(response.task);
+      notice("poster-status");
+      context.pollFailures = 0;
+      pollTask(id);
+    } catch {
+      if (token === bindVideoTask.token && videoEntryActive()) {
+        bindVideoTask.failed.add(id);
+        notice("workspace-video-task-status", "未能打开这个商品任务。可改选其他任务，或刷新页面后重试。", true);
+      }
+    } finally {
+      // A cancelled or superseded bind settles silently.
+      if (token === bindVideoTask.token) {
+        bindVideoTask.pending = null;
+        bindVideoTask.fromTaskId = null;
+        updateNeeds();
+        // Return focus to the re-enabled selector, unless the user moved it elsewhere or left the entry.
+        const target = document.getElementById("workspace-video-task-select");
+        const active = document.activeElement;
+        if (restoreSelectFocus && videoEntryActive() && !document.querySelector("dialog[open]")
+            && (!active || active === document.body) && target?.isConnected && !target.hidden
+            && target.getClientRects().length && !target.disabled) {
+          target.focus({preventScroll: true});
+        }
+      }
+    }
+  }
+
+  // Invalidate an in-flight Video bind and release its lock at once.
+  function cancelVideoBind() {
+    if (!bindVideoTask.pending) return;
+    bindVideoTask.token = (bindVideoTask.token || 0) + 1;
+    bindVideoTask.pending = null;
+    bindVideoTask.fromTaskId = null;
+  }
+
+  function autoBindVideoTask() {
+    if (!v2ModelWorkspace() || !videoEntryActive() || context.task || bindVideoTask.pending) return;
+    const latest = videoOwnedTasks().find((job) => !bindVideoTask.failed?.has(job.id));
+    if (latest) bindVideoTask(latest.id);
+  }
+
+  // Shows which saved task 生成新镜头 uses, lets the user switch, or leads to creating one when none exists.
+  function renderVideoTaskBar() {
+    let bar = document.getElementById("workspace-video-task");
+    if (!bar) {
+      bar = node("div", "", "field");
+      bar.id = "workspace-video-task";
+      const label = node("label", "用于生成新镜头的商品任务");
+      label.htmlFor = "workspace-video-task-select";
+      const select = node("select");
+      select.id = "workspace-video-task-select";
+      select.addEventListener("change", () => {
+        if (select.value && select.value !== context.task?.id) bindVideoTask(select.value);
+      });
+      const empty = node("p", "还没有已保存的商品任务。先新建并保存一个商品任务，再回到这里生成新镜头。", "muted");
+      empty.id = "workspace-video-task-empty";
+      empty.setAttribute("role", "status");
+      const create = control("新建商品任务", (event) => {
+        if (event.isTrusted) newProduct();
+      });
+      create.id = "workspace-video-task-create";
+      const status = node("p", "", "notice");
+      status.id = "workspace-video-task-status";
+      status.setAttribute("role", "status");
+      status.hidden = true;
+      bar.append(label, select, empty, create, status);
+      (el("workspace-video-cloud").querySelector("[data-v2-dispatch-wrap='video']") || el("workspace-video-need")).after(bar);
+    }
+    const [label, select, empty, create] = bar.children;
+    const tasks = videoOwnedTasks();
+    if (context.task?.id && !tasks.some((job) => job.id === context.task.id)) tasks.unshift(context.task);
+    bar.hidden = !v2ModelWorkspace() || !videoEntryActive();
+    if (bar.hidden) notice("workspace-video-task-status");
+    label.hidden = select.hidden = !tasks.length;
+    empty.hidden = create.hidden = Boolean(tasks.length);
+    const signature = JSON.stringify(tasks.map((job) => [job.id, job.title]));
+    if (select.dataset.signature !== signature) {
+      select.dataset.signature = signature;
+      select.replaceChildren(...tasks.map((job) => {
+        const option = node("option", job.title || "未命名任务");
+        option.value = job.id;
+        return option;
+      }));
+    }
+    select.value = bindVideoTask.pending || context.task?.id || "";
+    select.disabled = Boolean(bindVideoTask.pending);
+    select.setAttribute("aria-busy", bindVideoTask.pending ? "true" : "false");
+  }
+
   function taskOperationPath(taskId, operationId = "") {
     return "/api/tasks/" + encodeURIComponent(taskId) + "/provider-operations" +
       (operationId ? "/" + encodeURIComponent(operationId) : "");
   }
 
   function drawTaskOperationControls() {
-    const task = context.page === "poster" ? context.task : null;
+    const task = taskOperationsPage() ? context.task : null;
     const versionText = el("workspace-task-operation-version");
-    const matching = task && taskOperationList?.task_id === task.id;
+    const switching = typeof bindVideoTask === "function" && Boolean(bindVideoTask.pending);
+    // While a Video task switch is pending, show none of the previous task's version or receipt rows.
+    const matching = Boolean(task && !switching && taskOperationList?.task_id === task.id);
+    const locked = taskOperationBusy || switching;
     versionText.textContent = matching ? "当前任务版本：" + taskOperationList.version : "";
     for (const purpose of purposes) {
       const ui = taskOperationActions[purpose];
+      ui.section.hidden = videoEntryActive() && purpose !== "video";
       const assignment = v2Snapshot?.assignments[purpose];
       ui.model.textContent = v2TaskLabel(purpose);
       const useExistingCopy = purpose === "language" && Boolean(task?.confirmed_copy);
@@ -1791,15 +1950,16 @@
         : "仅发送下面填写的生成描述。生成文件可单独取回，原商品图和草稿会保留。";
       ui.inputField.hidden = !ui.prompt || !canRun || Boolean(unresolved);
       ui.start.hidden = !canRun || Boolean(unresolved);
-      ui.start.disabled = taskOperationBusy || !matching;
+      ui.start.disabled = locked || !matching;
       ui.results.hidden = !operations.length;
       ui.results.replaceChildren(...operations.map((operation) => taskOperationRow(task, operation, purpose)));
     }
-    el("workspace-task-operations-refresh").disabled = taskOperationBusy;
+    el("workspace-task-operations-refresh").disabled = locked;
     if (context.page === "poster") showOrdinaryVisualChain(task);
   }
 
   function taskOperationRow(task, operation, purpose) {
+    const locked = taskOperationBusy || (typeof bindVideoTask === "function" && Boolean(bindVideoTask.pending));
     const item = node("li");
     const status = taskOperationStates[operation.state] || "暂时无法读取状态";
     item.append(node("p", [status, operation.model_id, operation.task_version && "版本 " + operation.task_version].filter(Boolean).join(" · ")));
@@ -1817,7 +1977,7 @@
         if (event.isTrusted) stopTaskOperation(operation);
       });
       stop.dataset.workspaceTaskStop = operation.id;
-      stop.disabled = taskOperationBusy;
+      stop.disabled = locked;
       stop.setAttribute("aria-busy", taskOperationBusy ? "true" : "false");
       item.append(stop);
     }
@@ -1834,7 +1994,7 @@
         if (event.isTrusted) askTaskOperation(purpose, operation);
       });
       poll.id = "workspace-task-poll-" + purpose;
-      poll.disabled = taskOperationBusy;
+      poll.disabled = locked;
       item.append(poll);
     }
     const output = taskOperationPath(task.id, operation.id) + "/output";
@@ -1852,7 +2012,7 @@
   }
 
   async function loadTaskOperations(task, quiet = false) {
-    if (!task || taskOperationBusy) return;
+    if (!task || taskOperationBusy || (typeof bindVideoTask === "function" && Boolean(bindVideoTask.pending))) return;
     taskOperationBusy = true;
     drawTaskOperationControls();
     if (!quiet) notice("workspace-task-operation-status", "正在刷新本机回执…");
@@ -1877,8 +2037,12 @@
     const task = context.task;
     const assignment = v2Snapshot?.assignments[purpose];
     const dialog = el("workspace-task-provider-confirm");
-    if (!task || context.page !== "poster" || taskOperationBusy || dialog.open ||
-        taskOperationList?.task_id !== task.id) return;
+    // Inline checks only: the CLI harness runs this function in an isolated VM.
+    const onVideoEntry = context.page === "video" && Boolean(el("workspace-video-new")?.checked);
+    const onTaskPage = context.page === "poster" || onVideoEntry;
+    const videoBindPending = typeof bindVideoTask === "function" && Boolean(bindVideoTask.pending);
+    if (!task || !onTaskPage || taskOperationBusy || videoBindPending || dialog.open ||
+        (onVideoEntry && purpose !== "video") || taskOperationList?.task_id !== task.id) return;
     const flow = !operation && typeof flowLaunchable === "function" && flowLaunchable(purpose, assignment);
     if (!operation && !flow && !cliTaskRunnable(purpose, assignment, taskOperationSupported)) return;
     if (purpose === "language" && (task.confirmed_copy || ordinaryChainEligible(task))) return;
@@ -1944,6 +2108,7 @@
     taskOperationApproval = {
       taskId: task.id, version: taskOperationList.version, revision: taskOperationList.revision,
       purpose, operation, account_id: operation?.account_id || assignment.account_id, model_id: model, prompt: text,
+      originPage: context.page, originVideoNew: onVideoEntry,
       cli: Boolean(gate.cli), confirmRequired: Boolean(gate.confirmRequired),
       cli_revision: gate.cli ? assignment.cli_revision : null, attempt_id: gate.cli ? cliAttemptId() : null
     };
@@ -1954,7 +2119,9 @@
   async function runTaskOperation(approval) {
     const {taskId, purpose, operation, account_id, model_id, prompt} = approval;
     const selection = v2Snapshot?.assignments[purpose];
-    if (taskOperationBusy || context.page !== "poster" || context.task?.id !== taskId ||
+    if (taskOperationBusy || (typeof bindVideoTask === "function" && Boolean(bindVideoTask.pending)) || !taskOperationsPage() || context.task?.id !== taskId ||
+        (approval.originPage && (context.page !== approval.originPage || videoEntryActive() !== Boolean(approval.originVideoNew))) ||
+        (videoEntryActive() && purpose !== "video") ||
         taskOperationList?.version !== approval.version || taskOperationList?.revision !== approval.revision ||
         (!operation && (selection?.account_id !== account_id || selection?.model_id !== model_id ||
           !(approval.flow ? typeof flowLaunchable === "function" && flowLaunchable(purpose, selection)
@@ -2050,7 +2217,7 @@
       const response = await request("/api/tasks/" + encodeURIComponent(taskId));
       if (response?.task?.id !== taskId || context.task?.id !== taskId) return;
       adoptTask(response.task);
-      if (context.page === "poster") loadTaskOperations(context.task, true);
+      if (taskOperationsPage()) loadTaskOperations(context.task, true);
     } catch {
       // The saved operation receipt remains readable. Reopening the task refreshes product data.
     }
@@ -2084,7 +2251,7 @@
       results.setAttribute("aria-live", "polite");
       section.append(title, model, scope, inputField, start, results);
       cards.append(section);
-      taskOperationActions[purpose] = {model, scope, inputField, prompt, start, results};
+      taskOperationActions[purpose] = {section, model, scope, inputField, prompt, start, results};
     }
     const chain = el("workspace-task-ordinary-chain-confirm");
     chain.querySelector("form").addEventListener("submit", (event) => {
@@ -2111,10 +2278,16 @@
   }
 
   function updateTaskOperations() {
-    const task = context.page === "poster" ? context.task : null;
-    el("workspace-task-provider-operations").hidden = !v2ModelWorkspace() || !task;
+    // A Video bind still in flight must not hold the lock once the user has left the Video entry.
+    if (!v2ModelWorkspace() || !videoEntryActive()) cancelVideoBind();
+    placeTaskOperations();
+    const task = taskOperationsPage() ? context.task : null;
+    const section = el("workspace-task-provider-operations");
+    const wasHidden = section.hidden;
+    section.hidden = !v2ModelWorkspace() || !task;
     if (!v2ModelWorkspace()) return;
-    const id = task?.id || null;
+    // Track the saved task, not the page, so a typed prompt survives Poster <-> Video Tasks navigation.
+    const id = context.task?.id || null;
     if (id !== taskOperationTaskId) {
       taskOperationTaskId = id;
       taskOperationList = null;
@@ -2123,7 +2296,10 @@
         if (prompt) prompt.value = "";
       }
       notice("workspace-task-operation-status");
-      if (id) loadTaskOperations(task, true);
+      if (task) loadTaskOperations(task, true);
+    } else if (task && wasHidden) {
+      // Reopening the entry restores saved progress from the local receipt.
+      loadTaskOperations(task, true);
     }
     drawTaskOperationControls();
   }
@@ -2180,6 +2356,8 @@
     el("workspace-video-local").hidden = newVideo;
     el("workspace-video-cloud").hidden = !newVideo;
     el("workspace-video-need").textContent = v2TaskLabel("video") + " 可改用已有视频继续剪辑。";
+    renderVideoTaskBar();
+    autoBindVideoTask();
     for (const [purpose, applicable] of [["language", !confirmedCopy], ["image", newImage], ["video", newVideo]]) {
       const control = document.querySelector("[data-v2-dispatch='" + purpose + "']");
       v2DispatchControl(control, purpose, applicable);
@@ -2387,10 +2565,16 @@
     if (event.detail === "poster") renderProductState();
     if (v2ModelWorkspace()) updateNeeds();
   });
-  document.addEventListener("dt-tasks", renderRecent);
+  document.addEventListener("dt-tasks", () => {
+    renderRecent();
+    if (v2ModelWorkspace()) updateNeeds();
+  });
   document.addEventListener("dt-task", () => {
     renderRecent();
     renderProductState();
+    // bindVideoTask clears pending before adopting. A different task adopted now came from elsewhere;
+    // a background refresh of the task held when the switch began (pollTask) leaves the switch alone.
+    if (bindVideoTask.pending && (context.task?.id || null) !== bindVideoTask.fromTaskId) cancelVideoBind();
     updateNeeds();
   });
   document.addEventListener("dt-saved-product", event => {
