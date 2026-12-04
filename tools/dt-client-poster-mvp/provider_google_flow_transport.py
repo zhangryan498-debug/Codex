@@ -19,6 +19,7 @@ _CLI_MODELS = {"image": "nano2", "video": "veo-lite"}
 _REVIEWED_VERSION = "0.111.0"
 _MAX_OUTPUT = 32 * 1024
 _TIMEOUT = 5
+_CLEANUP_TIMEOUT = 1
 
 
 def _read_schema(executable: Path, command: tuple[str, str]) -> object:
@@ -36,13 +37,15 @@ def _read_schema(executable: Path, command: tuple[str, str]) -> object:
     def capture() -> None:
         try:
             with process.stdout as pipe:
-                output.put_nowait(pipe.read(_MAX_OUTPUT + 1))
+                raw = pipe.read(_MAX_OUTPUT + 1)
         except OSError:
-            output.put_nowait(b"")
+            raw = b""
+        output.put_nowait(raw)
 
     reader_started = False
     try:
-        Thread(target=capture, daemon=True).start()
+        reader = Thread(target=capture, daemon=True)
+        reader.start()
         reader_started = True
         raw = output.get(timeout=max(0, deadline - monotonic()))
         if len(raw) > _MAX_OUTPUT:
@@ -52,15 +55,19 @@ def _read_schema(executable: Path, command: tuple[str, str]) -> object:
     except (Empty, subprocess.TimeoutExpired, ValueError, RecursionError):
         return None
     finally:
+        cleanup_deadline = monotonic() + _CLEANUP_TIMEOUT
         try:
             if process.poll() is None:
                 process.kill()
                 try:
-                    process.wait(timeout=1)
+                    process.wait(timeout=max(0, cleanup_deadline - monotonic()))
                 except subprocess.TimeoutExpired:
                     pass
         finally:
-            if not reader_started:
+            if reader_started:
+                # The reader owns stdout until the read unblocks after child termination.
+                reader.join(timeout=max(0, cleanup_deadline - monotonic()))
+            else:
                 process.stdout.close()
     return None
 
