@@ -402,9 +402,9 @@ async function checkB() {
   record("b", "Flow picks POST NARWHAL and omni-1.2-flash with credential not_connected",
     sent.length === 2 && payloadIs(sent[0].body, "image", "flow-ready", "NARWHAL") && payloadIs(sent[1].body, "video", "flow-ready", "omni-1.2-flash"), sent);
   const notes = await evaluate(`({image: window.__mc.text("mc-v2-note-image"), video: window.__mc.text("mc-v2-note-video")})`);
-  record("b", "#mc-v2-note-image: ready + quota + synthetic note",
-    notes.image.includes("已保存，可在商品任务中确认后使用。") && notes.image.includes("额度：合成额度 · 剩余 120 积分（替身）。")
-    && notes.image.includes("当前为协议替身步骤，不会发起真实调用。"), notes.image);
+  // S2 mixed-fixture: catalog-fixture workspace, but NARWHAL is a non-fixture Flow binding -> truthful non-runnable copy.
+  record("b", "#mc-v2-note-image: non-fixture Flow under catalog fixture is not runnable (S2 mixed-fixture)",
+    notes.image === "已保存。当前工作台尚未启用此用途的真实调用。", notes.image);
   // S2 (flow-launch-ui): fixture Video has no task entry in the Image slice, so it must not claim task use.
   record("b", "#mc-v2-note-video: synthetic note, no task-entry claim (S2)", !notes.video.includes("可在商品任务中确认后使用。")
     && notes.video.includes("当前为协议替身步骤，不会发起真实调用。") && notes.video.includes("商品任务暂未开放此用途的入口。"), notes.video);

@@ -124,10 +124,11 @@ class FlowUI(server.Handler):
         self._raw(200, json.dumps(reply, default=str).encode(), "application/json")
 
 
-def make_s2(tmp: Path):
-    path = tmp / "bava-tokenplan-new-test-customer-s2"
+def make_s2(tmp: Path, name="s2", catalog=None):
+    # catalog=<loopback origin> turns on the catalog fixture (snapshot.fixture true) while Flow stays non-fixture.
+    path = tmp / f"bava-tokenplan-new-test-customer-{name}"
     path.mkdir()
-    ws = ProviderModelWorkspace(path,
+    ws = ProviderModelWorkspace(path, catalog,
                                 flow_adapter=GoogleFlowAdapter(ProbeOnly(), None, lambda: 0), flow_fixture=False)
     with patch.object(ws, "close_account"), patch("provider_model_workspace.CatalogueChild"):
         acct = ws.mutate("open", dict(provider=pmw.FLOW_ROUTE[0], method=pmw.FLOW_ROUTE[1]))["accounts"][-1]
@@ -158,6 +159,7 @@ def main() -> int:
     flow.operations = app.provider_tasks
     fixture_models = app.customer_models
     s2_ws, s2_rows = make_s2(tmp)
+    mixed_ws, _ = make_s2(tmp, "mixed", "http://127.0.0.1:9")
     py = []
 
     def check(name, ok, detail=None):
@@ -193,7 +195,7 @@ def main() -> int:
                 S["web"] = WEB_BEFORE if body["which"] == "before" else WEB_AFTER
             elif path == "/__ctl/use":
                 S["use"] = body["name"]
-                app.customer_models = s2_ws if body["name"] == "s2" else fixture_models
+                app.customer_models = {"s2": s2_ws, "mixed": mixed_ws}.get(body["name"], fixture_models)
             elif path == "/__ctl/flow":
                 if "busy" in body:
                     flow.busy = body["busy"]
@@ -460,6 +462,21 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     const f2 = await evaluate("document.activeElement.id");
     rec("K3 Escape closes the dialog and focus returns to the launch button", f2 === "workspace-task-start-image", f2);
     rec("K4 Escape submitted nothing", count("/media-confirm") === 0, count("/media-confirm"));
+    // K5 (Role 1 R2 #2): Enter on the launch button while Flow is busy -> real media-offer 409; focus stays on the button.
+    await ctl("/__ctl/flow", {busy: true});
+    await evaluate(`document.getElementById("workspace-task-start-image").focus(), true`);
+    const k5o = count("/media-offer"), k5c = count("/media-confirm");
+    await keyPress("Enter");
+    const k5r = await nextResp("/media-offer", k5o);
+    const k5b = await respBody(k5r);
+    await waitFor(`(() => { const n = document.getElementById("workspace-task-start-image"); return n && !n.disabled; })()`, 8000);
+    await sleep(200);
+    const k5 = await evaluate(`({open: ${DIALOG}.open, focus: document.activeElement && document.activeElement.id,
+      notice: document.getElementById("workspace-task-operation-status").textContent})`);
+    await ctl("/__ctl/flow", {busy: false});
+    rec("K5 Enter on busy Flow: media-offer 409 flow_not_ready, guidance shown, dialog closed, focus back on launch button, 0 confirms",
+      k5r.status === 409 && k5b?.error?.code === "flow_not_ready" && !k5.open && k5.focus === "workspace-task-start-image"
+      && Boolean(k5.notice && k5.notice.trim()) && count("/media-confirm") === k5c, {status: k5r.status, code: k5b?.error?.code, ...k5});
 
     // ---- 390x844 + rejected confirms surfaced in the UI ----
     await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
@@ -554,15 +571,26 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     rec("S2 after: non-runnable copy, no launch, no 协议替身", a.notes.image === NR && a.notes.video === NR && !a.start_image && !a.start_video, a);
     rec("S2 before (c2d2ae7): live copy promises a launch that does not exist (bug reproduced)",
       b.notes.image.includes("可在商品任务中确认后使用") && !b.start_image, b);
+    // ---- M (Role 1 R2 #1): catalog fixture on (snapshot.fixture true) + non-fixture Flow -> no launch, no offer ----
+    await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "mixed"});
+    const m0 = count("/media-offer");
+    await load();
+    const mnotes = {image: await txt("mc-v2-note-image"), video: await txt("mc-v2-note-video")};
+    await gotoTask(info.task_id);
+    await sleep(400);
+    out.mixed = {notes: mnotes, start_image: await shownId("workspace-task-start-image"), offers: count("/media-offer") - m0};
+    rec("M1 mixed fixture: Image/Video notes are the non-runnable copy, no 协议替身, no task claim",
+      mnotes.image === NR && mnotes.video === NR, out.mixed);
+    rec("M2 mixed fixture: no Image launch control and 0 media-offer requests", !out.mixed.start_image && out.mixed.offers === 0, out.mixed);
     await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "fixture"});
 
     const external = requests.filter((u) => !u.startsWith(origin) && !/^(data|about|blob|chrome|devtools):/.test(u));
     rec("X0 zero external requests", external.length === 0, external);
-    // Chrome logs every non-2xx fetch; only the three 409s this run provokes on purpose are expected.
-    const expected = (e) => /favicon\.ico/.test(e) || /^log: Failed to load resource: .* 409 \(Conflict\) .*\/provider-operations\/media-confirm$/.test(e);
+    // Chrome logs every non-2xx fetch; only the four 409s this run provokes (3 confirms + 1 offer) on purpose are expected.
+    const expected = (e) => /favicon\.ico/.test(e) || /^log: Failed to load resource: .* 409 \(Conflict\) .*\/provider-operations\/media-(confirm|offer)$/.test(e);
     const appErrors = errors.filter((e) => !expected(e));
     rec("X1 zero console errors / page exceptions (deliberate 409 network logs excluded)",
-      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 3, errors);
+      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 4, errors);
     out.request_count = requests.length;
   } catch (error) {
     rec("driver", false, String(error.stack || error));

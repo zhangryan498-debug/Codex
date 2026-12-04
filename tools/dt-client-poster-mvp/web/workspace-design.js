@@ -905,7 +905,7 @@
     // S2: a Flow pick only claims runnable when this Workbench can actually launch it from a task.
     if (purpose !== "language" && (v2FlowProviders.has(assignment.provider) || assignment.execution === "flow_ready")
         && !flowLaunchable(purpose, assignment, ready)) {
-      return effectiveFixture || v2Snapshot?.fixture
+      return effectiveFixture
         ? "已保存。当前为协议替身步骤，不会发起真实调用。商品任务暂未开放此用途的入口。"
         : "已保存。当前工作台尚未启用此用途的真实调用。";
     }
@@ -1510,7 +1510,7 @@
   // Image launches in this slice; the standalone Video task entry is a separate slice.
   function flowLaunchable(purpose, assignment, ready) {
     return purpose === "image" && v2FlowProviders.has(assignment?.provider) &&
-      assignment.execution === "flow_ready" && Boolean(v2Snapshot?.fixture || v2EffectiveFixture(purpose, assignment, ready));
+      assignment.execution === "flow_ready" && Boolean(v2EffectiveFixture(purpose, assignment, ready));
   }
 
   function flowOperation(operation) {
@@ -1592,6 +1592,10 @@
     } finally {
       taskOperationBusy = false;
       drawTaskOperationControls();
+      if (!dialog.open && context.page === "poster" && context.task?.id === task.id
+          && (!document.activeElement || document.activeElement === document.body)) {
+        restoreTaskOperationFocus({purpose, operation: null});
+      }
     }
   }
   const taskOperationActions = {};
