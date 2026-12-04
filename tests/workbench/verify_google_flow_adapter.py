@@ -1,19 +1,27 @@
 """Run offline with python -B tests/workbench/verify_google_flow_adapter.py."""
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date, datetime, timezone
 from hashlib import sha256
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Lock
+import unittest
+from unittest.mock import Mock, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "dt-client-poster-mvp"))
 from provider_google_flow import (
     CONSENT_SECONDS, Claim, Consent, Evidence, GoogleFlowAdapter, ImageQuota,
-    MediaReceipt, Request, Result, Scope, VideoQuote,
+    KnownVideoBinding, MediaReceipt, OfflineVideoRecovery, Request, Result, Scope, VideoQuote,
+    _fingerprint,
 )
 
+
+from provider_google_flow_transport import GoogleFlowCliTransport
+from provider_task_state import FlowOperationState, OperationSpec, OperationStore
 
 NOW = datetime(2026, 12, 4, tzinfo=timezone.utc).timestamp()
 
@@ -386,6 +394,183 @@ def verify_blocked_results(request, consent):
             assert stub.submit_calls == len(stub.commands) == 1
 
 
+class KnownClipTests(unittest.TestCase):
+    """Replay the approved v0.113.0 envelopes against reopened D&T state."""
+
+    job = "fixture-exact-job"
+    media = "fixture-known-clip"
+    workflow = "fixture-known-workflow"
+    unresolved = "reconcile_required"
+
+    def replay(self, expected, *, response=None, surface="cli", reads=1, binding=None,
+               job=job, initial="unknown", modality="video", timeout=False, default=False):
+        digest = "a" * 64
+        model, mode, duration = ("veo_lite", "t2v", 8) if modality == "video" else (
+            "nano2", "t2i", None)
+        spec = OperationSpec("fixture-task", 1, digest, modality, "fixture-account", model,
+                             digest, digest, flow_attempt="1" * 32,
+                             flow_profile="fixture-owner", flow_project="fixture-project")
+        root = Path(__file__).resolve().parents[2]
+        with TemporaryDirectory(dir=root, prefix="flow-recovery-") as directory:
+            store = OperationStore(directory)
+            self.assertTrue(store.start(spec)[1])
+            state = FlowOperationState(store, spec)
+            scope = state.scope
+            request = Request(scope, modality, model, mode, "Synthetic studio shot", "9:16",
+                              duration=duration)
+            claim = Claim(scope, modality, _fingerprint(request))
+            media = (MediaReceipt(self.media, "video/mp4", 7, digest)
+                     if initial == "completed" else None)
+            saved = Result(scope, initial, self.unresolved if initial == "unknown" else None,
+                           job, media)
+            if timeout:
+                submit_stub = Stub(request, state)
+                submit_stub.timeout = True
+                adapter = GoogleFlowAdapter(submit_stub, state, lambda: NOW)
+                _, offer = adapter.offer(request)
+                self.assertEqual(adapter.submit(request, Consent(offer, True, NOW)), saved)
+                self.assertEqual(submit_stub.submit_calls, 1)
+                self.assertEqual(len(submit_stub.commands), 1)
+                self.assertFalse(submit_stub.lookups)
+                del adapter, submit_stub
+            else:
+                self.assertTrue(state.claim(claim))
+                self.assertTrue(state.compare_and_set_result(None, saved))
+
+            # Seed independent trusted fixture evidence before reconstructing recovery.
+            seed = KnownVideoBinding(claim, self.job, self.media, self.workflow)
+            rows = [seed] if binding is None else binding(seed)
+            path = Path(directory) / "trusted-video-bindings.json"
+            seed_bytes = json.dumps([asdict(row) for row in rows]).encode()
+            path.write_bytes(seed_bytes)
+            del state, store, seed, rows
+
+            reopened = FlowOperationState(OperationStore(directory), spec)
+            self.assertEqual(reopened.read(scope.operation_id), claim)
+            self.assertEqual(reopened.result(scope.operation_id), saved)
+
+            def read_binding(operation_id):
+                matches = [row for row in json.loads(path.read_bytes())
+                           if row["claim"]["scope"]["operation_id"] == operation_id]
+                if len(matches) != 1:
+                    return None
+                row = matches[0]
+                intent = row.pop("claim")
+                intent["scope"] = Scope(**intent["scope"])
+                return KnownVideoBinding(Claim(**intent), **row)
+
+            payload = {
+                "media_id": self.media, "profile": scope.profile, "project_id": scope.project_id,
+                "workflow_id": self.workflow, "state": "generated", "flow_status": 3,
+                "local_state": "stored", "local_files": ["fixture.mp4"],
+            }
+            if callable(response):
+                payload = response(payload)
+            status = (Mock(side_effect=payload) if isinstance(payload, Exception)
+                      else Mock(return_value=payload))
+            source = OfflineVideoRecovery(Mock(side_effect=read_binding), status, surface)
+            transport = (GoogleFlowCliTransport(Path(sys.executable).resolve()) if default else
+                         Mock(side_effect=AssertionError("unexpected transport call")))
+            adapter = GoogleFlowAdapter(transport, reopened, lambda: NOW,
+                                        offline_video=None if default else source)
+            result = adapter.recover(scope)
+            expected_result = Result(scope, expected, self.unresolved if expected == "unknown" else None,
+                                     job, media)
+            self.assertEqual(result, expected_result)
+            reread = FlowOperationState(OperationStore(directory), spec)
+            self.assertEqual(reread.result(scope.operation_id), result)
+            self.assertEqual(path.read_bytes(), seed_bytes)
+            self.assertEqual(status.call_args_list, [call(self.media, scope.profile)] * reads)
+            if default or timeout or modality != "video" or initial == "completed":
+                source.read_binding.assert_not_called()
+            else:
+                source.read_binding.assert_called_once_with(scope.operation_id)
+            if not default:
+                self.assertEqual(transport.mock_calls, [])
+            return reads
+
+    def test_exact_reopened_results(self):
+        cases = (
+            ("cli", {}, "pickup_pending"),
+            ("mcp", {"status": "ok", "state": "failed", "flow_status": 4}, "failed"),
+            ("cli", {"state": "still_running", "flow_status": 2}, "running"),
+            ("mcp", {"status": "ok", "state": "still_running", "flow_status": 6}, "running"),
+        )
+        reads = 0
+        for surface, changes, expected in cases:
+            with self.subTest(surface=surface, changes=changes):
+                reads += self.replay(expected, surface=surface,
+                                     response=lambda payload: {**payload, **changes})
+        print(f"exact reopened status: {reads} synthetic reads across {len(cases)} cases", flush=True)
+
+    def test_uncertain_responses(self):
+        cases = (
+            ("media mismatch", lambda p: {**p, "media_id": "other"}),
+            ("profile mismatch", lambda p: {**p, "profile": "other"}),
+            ("project mismatch", lambda p: {**p, "project_id": "other"}),
+            ("missing project", lambda p: {k: v for k, v in p.items() if k != "project_id"}),
+            ("older failed workflow", lambda p: {**p, "workflow_id": "older",
+                                                  "state": "failed", "flow_status": 4}),
+            ("missing workflow", lambda p: {k: v for k, v in p.items() if k != "workflow_id"}),
+            ("missing record", lambda p: {**p, "state": "not_found_on_flow", "flow_status": None}),
+            ("unknown status", lambda p: {**p, "state": "unknown", "flow_status": None}),
+            ("unknown numeric status", lambda p: {**p, "state": "failed", "flow_status": 99}),
+            ("unknown state", lambda p: {**p, "state": "unrecognized"}),
+            ("inconsistent state", lambda p: {**p, "flow_status": 4}),
+            ("malformed type", lambda p: {**p, "flow_status": 3.0}),
+            ("malformed state", lambda p: {**p, "state": []}),
+            ("absent envelope", lambda _p: None),
+            ("unreadable reply", lambda _p: OSError("fixture read error")),
+            ("source error", lambda _p: RuntimeError("fixture source error")),
+            ("MCP error", lambda p: {**p, "status": "error"}),
+            ("MCP missing success marker", lambda p: p),
+        )
+        reads = 0
+        for label, response in cases:
+            with self.subTest(case=label):
+                reads += self.replay("unknown", response=response,
+                                     surface="mcp" if label.startswith("MCP") else "cli")
+        print(f"uncertain status: {reads} synthetic reads across {len(cases)} cases", flush=True)
+
+    def test_untrusted_bindings_never_read_status(self):
+        cases = [
+            ("unlinked", lambda _b: []),
+            ("ambiguous", lambda b: [b, replace(b, workflow_id="other")]),
+            ("missing saved workflow", lambda b: [replace(b, workflow_id=None)]),
+            ("blank saved workflow", lambda b: [replace(b, workflow_id=" ")]),
+            ("missing saved media", lambda b: [replace(b, media_id=None)]),
+            ("claim modality", lambda b: [replace(b, claim=replace(b.claim, modality="image"))]),
+            ("claim fingerprint", lambda b: [replace(b, claim=replace(b.claim, fingerprint="other"))]),
+        ]
+        for field in ("task_id", "operation_id", "profile", "project_id"):
+            def changed_scope(b, field=field):
+                claim = replace(b.claim, scope=replace(b.claim.scope, **{field: "other"}))
+                return [replace(b, claim=claim)]
+
+            cases.append((field, changed_scope))
+        for label, binding in cases:
+            with self.subTest(case=label):
+                self.replay("unknown", reads=0, binding=binding)
+        for job in ("other-job", self.media, "a1234567-aaaa-bbbb-cccc-0123456789ab"):
+            with self.subTest(job=job):
+                self.replay("unknown", reads=0, job=job)
+        print(f"untrusted binding: 0 synthetic reads across {len(cases) + 3} cases", flush=True)
+
+    def test_ambiguous_submit_image_and_default_never_read_status(self):
+        self.replay("unknown", reads=0, timeout=True, job=None)
+        self.replay("unknown", reads=0, modality="image")
+        self.replay("unknown", reads=0, default=True)
+        print("timeout, Image and default: 0 synthetic reads, 1 original synthetic submit", flush=True)
+
+    def test_verified_progress_survives_uncertainty(self):
+        for initial, reads in (("running", 1), ("pickup_pending", 1), ("completed", 0)):
+            with self.subTest(initial=initial):
+                self.replay(initial, initial=initial, reads=reads,
+                            response=lambda _p: OSError("fixture read error"))
+        print("monotonic recovery: 2 synthetic reads across 3 cases", flush=True)
+
+
 if __name__ == "__main__":
     verify("image")
     verify("video")
+    unittest.main(verbosity=2)

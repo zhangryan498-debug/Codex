@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 import math
 import re
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 
 PROVIDER = "google-flow"
@@ -256,12 +256,69 @@ def _checked_result(scope: Scope, modality: str, result: Result,
     return _unknown(scope, provider_job_id)
 
 
+@dataclass(frozen=True)
+class KnownVideoBinding:
+    """Trusted fixture receipt. The claim's scope includes the owning profile and project."""
+
+    claim: Claim
+    job_id: str
+    media_id: str
+    workflow_id: str
+
+
+@dataclass(frozen=True)
+class OfflineVideoRecovery:
+    """Host-injected fixture reads. Neither callback can be supplied by a task."""
+
+    # Return the unique pre-existing binding, or None if missing or ambiguous.
+    read_binding: Callable[[str], KnownVideoBinding | None]
+    check_status: Callable[[str, str], object]
+    surface: Literal["cli", "mcp"]
+
+    def lookup(self, claim: Claim, saved: Result | None) -> Result:
+        scope = claim.scope
+        job_id = saved.provider_job_id if saved and saved.scope == scope else None
+        unknown = _unknown(scope, job_id)
+        if (claim.modality != "video" or not _valid_id(job_id)
+                or self.surface not in ("cli", "mcp")):
+            return unknown
+        try:
+            binding = self.read_binding(scope.operation_id)
+            if (not isinstance(binding, KnownVideoBinding)
+                    or binding.claim != claim or binding.job_id != job_id
+                    or not isinstance(binding.media_id, str) or not binding.media_id.strip()
+                    or not isinstance(binding.workflow_id, str) or not binding.workflow_id.strip()):
+                return unknown
+            answer = self.check_status(binding.media_id, scope.profile)
+        except (OSError, ValueError, RuntimeError):
+            return unknown
+        if not isinstance(answer, dict):
+            return unknown
+        if (self.surface == "mcp" or "status" in answer) and answer.get("status") != "ok":
+            return unknown
+        if (answer.get("media_id"), answer.get("profile"), answer.get("project_id"),
+                answer.get("workflow_id")) != (
+                binding.media_id, scope.profile, scope.project_id, binding.workflow_id):
+            return unknown
+        state, raw = answer.get("state"), answer.get("flow_status")
+        if not isinstance(state, str) or type(raw) is not int:
+            return unknown
+        status = {
+            ("generated", 3): "pickup_pending",
+            ("still_running", 2): "running",
+            ("still_running", 6): "running",
+            ("failed", 4): "failed",
+        }.get((state, raw))
+        return Result(scope, status, provider_job_id=job_id) if status else unknown
+
+
 class GoogleFlowAdapter:
     def __init__(self, transport: Transport, state: State,
-                 clock: Callable[[], float]):
+                 clock: Callable[[], float], *, offline_video: OfflineVideoRecovery | None = None):
         self.transport = transport
         self.state = state
         self.clock = clock
+        self._offline_video = offline_video
 
     def readiness(self, selection: Selection) -> Readiness:
         if not _valid_id(selection.profile):
@@ -379,11 +436,17 @@ class GoogleFlowAdapter:
         if claim is None or claim.scope != scope:
             return Result(scope, "blocked", "operation_not_found")
         saved = self.state.result(scope.operation_id)
+        if self._offline_video is not None and saved and saved.scope != scope:
+            return _unknown(scope)
         if saved and saved.status in ("completed", "failed", "blocked"):
             return saved
         job_id = saved.provider_job_id if saved else None
         try:
-            result = _checked_result(scope, claim.modality, self.transport.lookup(scope, job_id), job_id)
+            if self._offline_video is None:
+                observation = self.transport.lookup(scope, job_id)
+            else:
+                observation = self._offline_video.lookup(claim, saved)
+            result = _checked_result(scope, claim.modality, observation, job_id)
         except OSError:
             result = _unknown(scope, job_id)
         return self._persist(result)
