@@ -1507,9 +1507,9 @@
   const flowLabel = "协议替身 · 不会发起真实调用";
 
   // Only the synthetic protocol fixture has a reviewed task route; live Flow stays non-runnable.
-  // Image launches in this slice; the standalone Video task entry is a separate slice.
+  // Image and Video launch only against a binding-level fixture; S2 and mixed snapshots stay blocked.
   function flowLaunchable(purpose, assignment, ready) {
-    return purpose === "image" && v2FlowProviders.has(assignment?.provider) &&
+    return (purpose === "image" || purpose === "video") && v2FlowProviders.has(assignment?.provider) &&
       assignment.execution === "flow_ready" && Boolean(v2EffectiveFixture(purpose, assignment, ready));
   }
 
@@ -1571,7 +1571,7 @@
       if (context.page !== "poster" || context.task?.id !== task.id || dialog.open) return;
       if (!/^[0-9a-f]{32}$/.test(offer?.offer_id || "") || offer.fixture !== true || typeof offer.count !== "number") throw Object.assign(new Error("offer"), {code: "offer_invalid"});
       notice("workspace-task-operation-status");
-      el("workspace-task-provider-confirm-title").textContent = "确认生成图片 · " + flowLabel;
+      el("workspace-task-provider-confirm-title").textContent = (purpose === "video" ? "确认生成视频 · " : "确认生成图片 · ") + flowLabel;
       el("workspace-task-provider-confirm-details").textContent = (assignment.label || "所选账户") + " · " +
         assignment.model_id + " · " + taskOperationCopy[purpose].name + "。仅使用你填写的生成描述。" + flowOfferTerms(offer);
       el("workspace-task-provider-confirm-charges").textContent = flowLabel + "。本次不调用 Google Flow，不产生费用。";
