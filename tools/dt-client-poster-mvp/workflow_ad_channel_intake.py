@@ -115,7 +115,14 @@ def public_tools():
             site: {"site": site, "scope": SYNTHETIC, "job_id": f"{site}-AD-RESEARCH-DEMO",
                    "receiver": receiver, "owner": f"{site}-AD-TEST",
                    "alignment_task_id": "填入竞品分析任务号",
-                   "source_result_sha256": "填入原回执结果 SHA-256", "target": "填写原结果的 target 对象"}
+                   "source_result_sha256": "填入原回执结果 SHA-256",
+                   "target": {
+                       "site": site, "platform": ROUTES[site][0], "currency": ROUTES[site][1],
+                       "shop_id": f"SYN-{site}-SHOP", "product_id": f"SYN-{site}-PRODUCT",
+                       "sku_id": f"SYN-{site}-SKU", "cohort_id": "SYN-WEEK",
+                       "attribution_id": "SYN-SINGLE-ASSIGNMENT",
+                       "start": "2026-11-02T00:00:00+08:00", "end": "2026-11-09T00:00:00+08:00",
+                   }}
             for site, receiver in RECEIVERS.items()
         },
     }]
