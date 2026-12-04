@@ -141,6 +141,7 @@ MAX_IMAGE_BYTES = 4 * 1024 * 1024
 MAX_BODY = 6 * 1024 * 1024
 MAX_FOREGROUND_VISUAL_BODY = 28 * 1024 * 1024
 MAX_MEDIA_BODY = ((MAX_UPLOAD_BYTES + 2) // 3) * 4 + 8192
+MEDIA_FIXTURE_PATH = re.compile(r"/api/tasks/([0-9a-f]{32})/provider-operations/media-(offer|confirm)")
 MAX_WORKFLOW_BODY = MAX_MEDIA_BODY + 1024 * 1024 + 8192
 LOCAL_PACKET_MODULES = {tool: module for module in (workflow_ph_creator_card, workflow_cn_campaign_playbook, workflow_selection_trial, workflow_selection_screen, workflow_campaign_options, workflow_ad_experiment, workflow_cn_warehouse, workflow_shop_stock_handoff, workflow_director_review, workflow_director_topic, workflow_teardown_library, workflow_teardown_report, workflow_director_teardown_methods, workflow_director_version_intake, workflow_poster_delivery, workflow_channel_alignment, workflow_ad_channel_intake, workflow_live_program, workflow_ph_listing_library, workflow_cn_sales_plans, workflow_lead_delivery, workflow_offline_planning, workflow_offline_review, workflow_teardown_handoff, workflow_teardown_anchor, workflow_shop_period, workflow_director_preflight, workflow_cn_selection_lifecycle, workflow_local_insight, workflow_admission, workflow_ph_live_controller, workflow_ph_cert_intake, workflow_ad_creative_custody, workflow_ph_competitor_cod, workflow_shoot_handoff, workflow_ad_lead_plan, workflow_ad_mode_readback, workflow_ph_stock_readback, workflow_competitor_compare_readiness)
                         for tool in module.TOOLS}
@@ -331,7 +332,12 @@ class Workbench:
     def __init__(self, profile, project, engine, node, *, test_copy_executor=None,
                  poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, agent_fixture=None,
                  agent_role_fixture=False, foreground_token_plan=False,
-                 customer_model_workspace=False, account_catalog_fixture=None):
+                 customer_model_workspace=False, account_catalog_fixture=None, flow_fixture_adapter=None):
+        if flow_fixture_adapter is not None and (
+            not customer_model_workspace or not foreground_token_plan
+            or not profile.name.startswith("bava-tokenplan-new-test-customer-")
+        ):
+            raise ValueError("The Flow fixture requires a dedicated customer test profile.")
         self.foreground_token_plan = (foreground_token_plan and profile.name.startswith("bava-tokenplan-")
                                       and agent_fixture is None and cloud_fixture is None)
         self.foreground_active = None
@@ -368,7 +374,9 @@ class Workbench:
         self.root = profile
         self.model_workspace = (ModelWorkspace(profile) if self.fresh_fixture_profile
                                 and profile.name.startswith("bava-tokenplan-new-test-design") else None)
-        self.customer_models = (ProviderModelWorkspace(profile, account_catalog_fixture)
+        self.customer_models = (ProviderModelWorkspace(
+                                    profile, account_catalog_fixture, flow_adapter=flow_fixture_adapter,
+                                    flow_fixture=flow_fixture_adapter is not None)
                                 if customer_model_workspace else None)
         self.ordinary_visual_chain = self.customer_models is not None
         self.customer_page = customer_page() if self.customer_models is not None else None
@@ -3685,12 +3693,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.fresh_foreground and (path=="/api/tasks/poster"
                 or re.fullmatch(r"/api/tasks/[0-9a-f]{32}/detail-evidence",path)):
             limit = MAX_FOREGROUND_VISUAL_BODY
-        if self.app.provider_tasks and (provider_route := PROVIDER_TASK_PATH.fullmatch(path)):
+        media_route = MEDIA_FIXTURE_PATH.fullmatch(path)
+        provider_route = PROVIDER_TASK_PATH.fullmatch(path)
+        if media_route and not (self.app.customer_models and self.app.customer_models.flow_fixture):
+            raise APIError(404, "not_found", "找不到对应的本机功能。")
+        if self.app.provider_tasks and (provider_route or media_route):
             if self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
                 raise APIError(403, "model_workspace_origin", "请从本机任务页发起。")
-            ident, operation, action = provider_route.groups()
             data = self.payload(12288)
             try:
+                if media_route:
+                    ident, action = media_route.groups()
+                    if action == "offer":
+                        self.as_json(self.app.provider_tasks.media_offer(ident, data))
+                    else:
+                        result = self.app.provider_tasks.start_media(ident, data, interactive=True)
+                        self.as_json({"operation": result}, 202)
+                    return
+                ident, operation, action = provider_route.groups()
                 if action is None:
                     result = self.app.provider_tasks.start(ident, data, interactive=True)
                 elif action == "poll":
