@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from verify_google_flow_adapter import MemoryState, NOW
 
@@ -104,6 +104,20 @@ class TransportTests(unittest.TestCase):
             self.assertTrue(process.stdout.closed)
             if process.hangs:
                 self.assertTrue(process.killed)
+
+    def test_reader_start_failure_kills_and_reaps_child_and_closes_stdout(self):
+        request = next(self.requests()).request
+        child = FakeProcess(json.dumps(self.payload(request)).encode(), hangs=True)
+        process = Mock(wraps=child)
+        process.stdout = child.stdout
+        self.launch.return_value = process
+        with patch("provider_google_flow_transport.Thread.start", side_effect=RuntimeError):
+            evidence = self.transport.probe(request.selection)
+
+        self.launch.assert_called_once()
+        self.assertFalse(evidence.model_modes or evidence.operations)
+        self.assertEqual(process.mock_calls, [call.poll(), call.kill(), call.wait(timeout=1)])
+        self.assertTrue(child.stdout.closed)
 
     def test_no_launch_for_billing_denials_unsafe_inputs_expiry_or_recovery(self):
         for command in self.requests():

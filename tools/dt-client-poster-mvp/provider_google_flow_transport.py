@@ -40,8 +40,10 @@ def _read_schema(executable: Path, command: tuple[str, str]) -> object:
         except OSError:
             output.put_nowait(b"")
 
-    Thread(target=capture, daemon=True).start()
+    reader_started = False
     try:
+        Thread(target=capture, daemon=True).start()
+        reader_started = True
         raw = output.get(timeout=max(0, deadline - monotonic()))
         if len(raw) > _MAX_OUTPUT:
             return None
@@ -50,12 +52,16 @@ def _read_schema(executable: Path, command: tuple[str, str]) -> object:
     except (Empty, subprocess.TimeoutExpired, ValueError, RecursionError):
         return None
     finally:
-        if process.poll() is None:
-            process.kill()
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
+        try:
+            if process.poll() is None:
+                process.kill()
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if not reader_started:
+                process.stdout.close()
     return None
 
 
