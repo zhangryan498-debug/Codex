@@ -1,6 +1,7 @@
 """Device-local account selection with a native catalogue worker and scoped test routes."""
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from local_cli_subscription import (
 )
 from model_catalog_windows import CatalogError, catalog_endpoint, infer_token_plan_purpose
 from model_route_fixture import FixtureRouteError, dispatch_fixture
+from provider_google_flow import METHOD as FLOW_METHOD, PROVIDER as FLOW_PROVIDER, Selection
 from provider_inference_ipc import read_media
 from provider_inference_wire import (
     InferenceWireError, MODEL_ID, PROVIDER_METHOD, TOKEN_PLAN_MEDIA_REASON, TOKEN_PLAN_MEDIA_UNSUPPORTED,
@@ -32,6 +34,26 @@ from prototype_models import WorkspaceError
 APP = Path(__file__).resolve().parent
 PURPOSES = ("language", "image", "video")
 CLI_PROVIDER = "cli-subscription"
+FLOW_ROUTE = (FLOW_PROVIDER, FLOW_METHOD)
+FLOW_MODELS = {"image": ("nano2", "t2i"), "video": ("veo_lite", "t2v")}
+TEAM_TOKEN_PLAN = ("bailian", "team-token-plan")
+MEDIA_TOKEN_PLANS = {TOKEN_PLAN_METHOD, TEAM_TOKEN_PLAN}
+LOCAL_STATES = {"ready", "logged_out", "busy", "locked", "unknown"}
+FLOW_LOCAL_FAILURE = {"login_required": "logged_out", "profile_busy_or_unknown": "busy"}
+MEDIA_ERRORS = {
+    "caller_restricted": "当前连接无权执行此用途。请选择支持此用途的连接。",
+    "credential_required": "请在模型连接中重新连接此账户。",
+    "catalog_required": "请重新获取账户的模型目录后再选。",
+    "entitlement_rejected": "服务商拒绝了此账户的调用权限。请确认权限或改选账户。",
+    "model_retired": "此模型已停用或即将停用。请选择可用模型。",
+    "flow_not_ready": "尚未取得 Google Flow 的就绪信息。请检查本机连接后重试。",
+    "model_unavailable": "此模型当前不支持所选用途。请选择支持此用途的模型。",
+}
+FLOW_LOCAL_ERRORS = {
+    "locked": "Google Flow 本机配置已锁定。请在占用它的窗口或任务释放后重试。",
+    "busy": "Google Flow 本机配置正被占用或状态未确认。请稍后重试。",
+    "logged_out": "Google Flow 尚未登录。请先在本机登录后重试。",
+}
 CLI_EXECUTION = {"session_confirmed": "cli_session_confirmed", "login_unknown": "cli_login_unknown_forcible"}
 PUBLIC_ENV = {"APPDATA", "LOCALAPPDATA", "PATH", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "WINDIR"}
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:/._-]{0,127}")
@@ -76,6 +98,12 @@ PROVIDERS = [
                "用所填 HTTPS API 基础地址请求模型目录。部分对话兼容服务未实现目录。", base=True,
                reference="https://platform.claude.com/docs/en/api/models/list")]},
 ]
+PROVIDERS[1]["methods"].append(
+    method("team-token-plan", "Token Plan 团队版", "Token Plan", "unsupported", TOKEN_PLAN_MEDIA_REASON)
+)
+PROVIDERS.append({"id": FLOW_PROVIDER, "label": "Google Flow", "methods": [
+    method(FLOW_METHOD, "Google Flow CLI", "Flow", "unsupported", "使用本机 Google Flow 登录状态检查图片和视频模型。")
+]})
 PROVIDERS.append({"id": CLI_PROVIDER, "label": "本地 CLI 订阅", "methods": [
     method(ident, label, "CLI", "unsupported", "使用本机订阅，仅支持本人发起的语言任务。")
     for ident, label in zip(CLI_METHODS, ("Codex", "Claude", "Gemini"))
@@ -290,6 +318,52 @@ def clean_models(raw, source, *, token_plan=False):
     return result
 
 
+def media_block(*rows):
+    if any(r.get("caller_state") == "caller_restricted" for r in rows):
+        return "caller_restricted"
+    if any(r.get("protocol_state") == "unsupported" or r.get("execution") == "not_wired" for r in rows):
+        return "model_unavailable"
+    if any(r.get("entitlement_state") == "rejected_by_provider" for r in rows):
+        return "entitlement_rejected"
+    if any(r.get("lifecycle") in ("retiring", "retired") or r.get("retires_on") for r in rows):
+        return "model_retired"
+    for row in rows:
+        readiness = row.get("readiness")
+        if (row.get("runnable") is False or readiness is False or readiness in ("unsupported", "not_wired")
+                or (isinstance(readiness, dict) and (readiness.get("runnable") is False
+                    or readiness.get("state") in ("unsupported", "not_wired")))
+                or row.get("supported") is False):
+            return "model_unavailable"
+    return None
+
+
+def media_metadata(row, *, protocol, synthetic=False):
+    public = {
+        "caller_state": "caller_restricted" if row.get("caller_state") == "caller_restricted" else "ok",
+        "protocol_state": "unsupported" if protocol == "unsupported" or row.get("protocol_state") == "unsupported" else
+        "protocol_fixture" if synthetic else protocol,
+        "entitlement_state": "rejected_by_provider" if row.get("entitlement_state") == "rejected_by_provider" else
+        "unverified",
+        "lifecycle": row.get("lifecycle") if row.get("lifecycle") in ("retiring", "retired") else "active",
+    }
+    retirement = row.get("retires_on")
+    if isinstance(retirement, str):
+        with suppress(ValueError):
+            public["retires_on"] = date.fromisoformat(retirement).isoformat()
+    outcome = row.get("last_outcome")
+    if isinstance(outcome, str) and outcome in {
+        "ready", "submitted", "running", "pickup_pending", "completed", "failed", "blocked", "unknown",
+    }:
+        public["last_outcome"] = outcome
+    return public
+
+
+def media_reason(state, local=None):
+    if state == "flow_not_ready":
+        return FLOW_LOCAL_ERRORS.get(local, MEDIA_ERRORS[state])
+    return MEDIA_ERRORS[state]
+
+
 def cli_error(code):
     return WorkspaceError(code, recovery_message(code))
 
@@ -334,11 +408,13 @@ class CLILanguageChild:
 
 
 class ProviderModelWorkspace:
-    def __init__(self, profile, fixture=None):
+    def __init__(self, profile, fixture=None, *, flow_adapter=None, flow_fixture=False):
         self.path = profile / "provider-model-assignment.json"
         self.fixture = fixture_url(fixture) if fixture is not None else None
         self.lock = RLock()
         self.children = {}
+        self.flow_adapter = flow_adapter
+        self.flow_fixture = flow_fixture
         self.cli_probe = CLIWorkspaceProbe()
         self.cli_connections = {}
         self.cli_detections = {}
@@ -412,11 +488,18 @@ class ProviderModelWorkspace:
                 "catalog_state": "unsupported", "catalog_source": None, "code": None,
             }
         token_plan = (provider, mode) == TOKEN_PLAN_METHOD
-        configured = METHODS[provider, mode]
+        route = (provider, mode)
+        flow = route == FLOW_ROUTE
+        media_token_plan = route in MEDIA_TOKEN_PLANS
+        configured = METHODS[route]
         child = self.children.get(account["id"])
         if child:
             child.refresh()
         models = {m["id"]: m.copy() for m in child.models} if child else {}
+        if flow:
+            for purpose, (ident, _) in FLOW_MODELS.items():
+                models[ident] = {"id": ident, "capabilities": [purpose], "source": "curated",
+                                 "permission": "unverified", "capability_source": "official_reference"}
         for ident, caps in account["manual"].items():
             if token_plan and (ident in models or infer_token_plan_purpose(ident) != "language"):
                 continue
@@ -432,11 +515,12 @@ class ProviderModelWorkspace:
             except WorkspaceError as error:
                 endpoint, problem = None, error.code
         generation_reason = None
-        if token_plan:
+        if media_token_plan:
             generation_reason = TOKEN_PLAN_MEDIA_REASON
-        elif (provider, mode) != PROVIDER_METHOD:
+        elif route not in {PROVIDER_METHOD, FLOW_ROUTE}:
             generation_reason = "当前工作台未接入此连接方式的图片或视频生成。请选择支持相应用途的连接。"
-        return {**{k: v for k, v in account.items() if k != "manual"}, "models": list(models.values()),
+        public = {**{k: account.get(k) for k in ("id", "provider", "method", "label", "workspace_id", "base_url")},
+                  "models": list(models.values()),
                 "models_by_purpose": {p: [m["id"] for m in models.values()
                                           if p in m["capabilities"] or p in m.get("manual_purposes", [])]
                                       for p in PURPOSES},
@@ -447,7 +531,159 @@ class ProviderModelWorkspace:
                 "window_state": child.window_state if child and not problem else "closed",
                 "catalog_state": "failed" if problem else child.catalog_state if child else
                 "unsupported" if configured["catalog"] == "unsupported" else "not_requested",
-                "catalog_source": child.catalog_source if child else None, "code": problem or (child.code if child else None)}
+                "catalog_source": child.catalog_source if child else "curated" if flow else None,
+                "code": problem or (child.code if child else None)}
+        if flow:
+            public.pop("credential")
+            public["catalog_state"] = "listed"
+            public["models_by_purpose"]["language"] = []
+        self.project_media(account, public, route)
+        return public
+
+    def project_media(self, account, public, route):
+        flow = route == FLOW_ROUTE
+        token_plan = route in MEDIA_TOKEN_PLANS
+        synthetic = self.flow_fixture if flow else bool(self.fixture) or public["catalog_source"] == "fixture"
+        protocol = "wired" if route in {FLOW_ROUTE, PROVIDER_METHOD} else "unsupported"
+        synthetic = synthetic or account.get("source") == "fixture" or account.get("protocol_state") == "protocol_fixture"
+        public.update(media_metadata(account, protocol=protocol, synthetic=synthetic))
+        if token_plan:
+            public["caller_state"] = "caller_restricted"
+        local = account.get("local_readiness")
+        if flow and "local_readiness" in account:
+            public["local_readiness"] = local if isinstance(local, str) and local in LOCAL_STATES else "unknown"
+        overrides = account.get("media_readiness", {})
+        public["media_readiness"] = {}
+        for purpose, generation in public["generation_capabilities"].items():
+            override = overrides.get(purpose, {})
+            shared = public["media_readiness"][purpose] = media_metadata(override, protocol=protocol)
+            blockers = media_block(account, override, generation)
+            if token_plan:
+                blockers = "caller_restricted"
+            elif route == PROVIDER_METHOD and public["credential"] != "ready":
+                blockers = blockers or "credential_required"
+            if flow and ("local_readiness" in override or "local_readiness" in public):
+                values = [row["local_readiness"] for row in (public, override) if "local_readiness" in row]
+                local_state = next((value for value in values if value != "ready"), "ready")
+                shared["local_readiness"] = local_state if isinstance(local_state, str) and local_state in LOCAL_STATES else "unknown"
+                if shared["local_readiness"] != "ready":
+                    blockers = blockers or "flow_not_ready"
+            if blockers:
+                shared.update(state=blockers, execution="not_wired",
+                              reason=media_reason(blockers, shared.get("local_readiness")))
+        for model in public["models"]:
+            purposes = [p for p in FLOW_MODELS if p in model["capabilities"] + model.get("manual_purposes", [])]
+            if not purposes:
+                continue
+            model_synthetic = (synthetic or model["source"] == "fixture" or model.get("protocol_state") == "protocol_fixture"
+                               or any(overrides.get(p, {}).get("protocol_state") == "protocol_fixture" for p in purposes))
+            model_block = media_block(model)
+            wired_purpose = next((p for p in purposes if p in model["capabilities"] and
+                                  (model["id"] == FLOW_MODELS[p][0] if flow else supports_route(*route, p, model["id"]))), None)
+            metadata = media_metadata(model, protocol=protocol if wired_purpose else "unsupported", synthetic=model_synthetic)
+            raw_local = model.get("local_readiness", "ready")
+            for key in tuple(model):
+                if key not in {"id", "capabilities", "source", "permission", "capability_source", "manual_purposes"}:
+                    del model[key]
+            model.update(metadata)
+            if flow and raw_local != "ready":
+                model["local_readiness"] = raw_local if isinstance(raw_local, str) and raw_local in LOCAL_STATES else "unknown"
+            if model_synthetic:
+                model["source"] = "fixture"
+            states = {}
+            model["input_modes"] = []
+            for purpose in purposes:
+                shared = public["media_readiness"][purpose]
+                state = shared.get("state")
+                if not state or (flow and state == "flow_not_ready" and model_block):
+                    state = model_block
+                supported = purpose == wired_purpose
+                if supported:
+                    mode = FLOW_MODELS[purpose][1]
+                    model["input_modes"].append(mode)
+                    if flow:
+                        state = state or self.flow_model_state(account, model, purpose, mode)
+                states[purpose] = state or ("ready" if supported else "model_unavailable")
+            model["runnable"] = "ready" in states.values()
+            if not model["runnable"]:
+                model["readiness"] = {"runnable": False}
+            for purpose, state in states.items():
+                if state != "ready":
+                    model.setdefault("media_readiness", {})[purpose] = state
+                    if model["runnable"]:
+                        # The pinned menu reads one runnable flag per row; expose it only in the matching picker.
+                        public["models_by_purpose"][purpose].remove(model["id"])
+            if not model["runnable"]:
+                purpose = wired_purpose or purposes[0]
+                state = states[purpose]
+                local = model.get("local_readiness") or public["media_readiness"][purpose].get("local_readiness")
+                model["reason"] = media_reason(state, local)
+        if flow:
+            rows = [model for model in public["models"] if "local_readiness" in model]
+            states = {model["local_readiness"] for model in rows}
+            explicit = public.get("local_readiness")
+            observed_block = next((s for s in ("locked", "logged_out", "busy") if s in states), None)
+            public["local_readiness"] = (explicit if explicit and explicit != "ready" else observed_block
+                                         or ("ready" if "ready" in states else "unknown"))
+            if observed_block or (explicit and explicit != "ready"):
+                effective = public["local_readiness"]
+                reason = media_reason("flow_not_ready", effective)
+                for shared in public["media_readiness"].values():
+                    shared["local_readiness"] = effective
+                    if shared.get("state") in (None, "flow_not_ready"):
+                        shared.update(state="flow_not_ready", execution="not_wired", reason=reason)
+                for model in public["models"]:
+                    if model.get("runnable"):
+                        model.update(runnable=False, readiness={"runnable": False})
+                        model.setdefault("media_readiness", {}).update(
+                            dict.fromkeys(model["capabilities"], "flow_not_ready"))
+                    purpose = next(iter(model["capabilities"]), None)
+                    if model.get("media_readiness", {}).get(purpose) == "flow_not_ready":
+                        model.update(local_readiness=effective, reason=reason)
+
+    def flow_model_state(self, account, model, purpose, mode):
+        local = model.get("local_readiness", "ready")
+        if local != "ready":
+            model["local_readiness"] = local if isinstance(local, str) and local in LOCAL_STATES else "unknown"
+            return "flow_not_ready"
+        profile = account.get("flow_profile", account["id"])
+        verdict = self.flow_adapter.readiness(Selection(profile, purpose, model["id"], mode)) if self.flow_adapter else None
+        if verdict is None:
+            model["local_readiness"] = "unknown"
+            return "flow_not_ready"
+        if verdict.reason == "model_retired":
+            model["lifecycle"] = "retired"
+            if verdict.retires_on:
+                model["retires_on"] = verdict.retires_on.isoformat()
+            return "model_retired"
+        if verdict.reason in {"unsupported_model_mode", "model_mode_unavailable"}:
+            return "model_unavailable"
+        model["local_readiness"] = "ready" if verdict.ready else FLOW_LOCAL_FAILURE.get(verdict.reason, "unknown")
+        return None if verdict.ready else "flow_not_ready"
+
+    def media_assignment(self, account, model, purpose):
+        shared = account["media_readiness"][purpose]
+        flow = (account["provider"], account["method"]) == FLOW_ROUTE
+        state = shared.get("state")
+        model_state = (model or {}).get("media_readiness", {}).get(purpose)
+        if not state or (flow and state == "flow_not_ready" and model_state):
+            if model is None:
+                state = "model_unavailable" if flow else "catalog_required"
+            else:
+                state = model_state or (
+                    "ready" if model.get("runnable") is True and purpose in model["capabilities"] else "model_unavailable")
+        execution = "not_wired"
+        if state == "ready":
+            if flow:
+                execution = "flow_ready"
+            else:
+                execution = "provider_fixture_ready" if model["source"] == "fixture" else "provider_ready"
+        result = {"state": state, "execution": execution}
+        if state != "ready":
+            local = shared.get("local_readiness") or (model or {}).get("local_readiness") or account.get("local_readiness")
+            result["reason"] = media_reason(state, local)
+        return result
+
 
     def assignment(self, purpose, accounts):
         pick = self.state["assignments"].get(purpose)
@@ -466,6 +702,15 @@ class ProviderModelWorkspace:
                     "credential_required" if model else "capability_unverified",
                     "source": model["source"] if model else pick.get("source", "manual"), "execution": execution,
                     "cli_revision": account["cli_revision"]}
+        if purpose in FLOW_MODELS:
+            return {**pick, "provider": account["provider"], "method": account["method"], "label": account["label"],
+                    "source": model["source"] if model else pick.get("source", "manual"),
+                    **self.media_assignment(account, model, purpose)}
+        if (account["provider"], account["method"]) == FLOW_ROUTE:
+            return {**pick, "provider": account["provider"], "method": account["method"], "label": account["label"],
+                    "source": model["source"] if model else pick.get("source", "manual"),
+                    "state": "model_unavailable", "execution": "not_wired",
+                    "reason": media_reason("model_unavailable")}
         caps = model["capabilities"] if model else []
         token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
         supported = supports_route(account["provider"], account["method"], purpose, pick["model_id"])
@@ -683,18 +928,24 @@ class ProviderModelWorkspace:
             self.save()
             return
         account = self.account(payload["account_id"])
+        if (account["provider"], account["method"]) == FLOW_ROUTE and purpose == "language":
+            raise WorkspaceError("model_unavailable", media_reason("model_unavailable"))
         if account["provider"] == CLI_PROVIDER:
             try:
                 manual_candidate(ident, purpose)
             except CLIError as error:
                 raise cli_error(error.code) from None
         token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
-        if token_plan and purpose != "language":
+        if (account["provider"], account["method"]) in MEDIA_TOKEN_PLANS and purpose in FLOW_MODELS:
             raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
         if not usable_id(ident, token_plan=token_plan):
             raise WorkspaceError("invalid_model_id", "请填写准确模型 ID，勿填写地址或密钥。")
-        rows = self.public_account(account)["models"]
-        row = next((m for m in rows if m["id"] == ident), None)
+        public = self.public_account(account)
+        row = next((m for m in public["models"] if m["id"] == ident), None)
+        if action == "assign" and purpose in FLOW_MODELS:
+            readiness = self.media_assignment(public, row, purpose)
+            if readiness["state"] != "ready":
+                raise WorkspaceError(readiness["state"], readiness["reason"])
         if token_plan:
             if row and row["source"] != "manual":
                 is_language = "language" in row["capabilities"]
@@ -754,7 +1005,7 @@ class ProviderModelWorkspace:
             if cli_revision is not None:
                 raise cli_error("selection_changed")
             token_plan = (account["provider"], account["method"]) == TOKEN_PLAN_METHOD
-            if token_plan and purpose in {"image", "video"}:
+            if (account["provider"], account["method"]) in MEDIA_TOKEN_PLANS and purpose in FLOW_MODELS:
                 raise WorkspaceError(TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
             if token_plan and (not visual_session or continuation):
                 raise WorkspaceError("token_plan_interactive_only", "请在商品任务中本人确认开始，套餐仅用于本次交互。")
@@ -786,7 +1037,7 @@ class ProviderModelWorkspace:
             if not selected or selected["execution"] != "fixture_ready":
                 raise WorkspaceError("purpose_unavailable", "所选用途没有已验证的本机替身路线。")
             index = {a["id"]: {"fixture_origin": self.fixture, "models": {m["id"]: m["capabilities"] for m in a["models"]}}
-                     for a in snapshot["accounts"] if a["credential"] == "ready"}
+                     for a in snapshot["accounts"] if a.get("credential") == "ready"}
         fake = {"prompt": "Synthetic preview only"}
         if purpose == "language":
             fake = {"messages": [{"role": "user", "content": "Synthetic preview only"}],
