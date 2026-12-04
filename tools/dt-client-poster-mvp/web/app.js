@@ -464,7 +464,7 @@ function roleExample(tool) {
 }
 
 // C-10 role fields: begin
-const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation", "campaign-state-replay", "campaign-ledger-replay", "visual-poster-version-delivery", "lead-local-named-dispatch", "shop-visual-receive"]);
+const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation", "campaign-state-replay", "campaign-ledger-replay", "visual-poster-version-delivery", "lead-local-named-dispatch", "shop-visual-receive", "campaign-visual-receive"]);
 // Leaves whose example value is null but whose server contract is `int | None` ("*" matches any array index).
 const roleFieldNullableInts = {
   "fastmoss-stock-reconciliation": [
