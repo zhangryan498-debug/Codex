@@ -34,6 +34,8 @@ FIX = Path(os.environ.get("DT_FLOW_FIXTURE_ROOT") or ROOT.parent / "media-protoc
 WEB_AFTER = ROOT / "tools" / "dt-client-poster-mvp" / "web"
 WEB_BEFORE = Path(os.environ.get("DT_FLOW_BEFORE_WEB")
                   or ROOT.parent / "media-protocol-ui-slice1" / "tools" / "dt-client-poster-mvp" / "web")
+# Optional pre-fix web root (for example base 0c65b2d4) for the standalone Video Tasks reproduction.
+WEB_BASE = Path(os.environ["DT_VIDEO_ENTRY_BASE_WEB"]) if os.environ.get("DT_VIDEO_ENTRY_BASE_WEB") else None
 sys.path.insert(0, str(FIX / "tools" / "dt-client-poster-mvp"))
 sys.path.insert(0, str(FIX / "tests" / "workbench"))
 
@@ -105,6 +107,22 @@ class FlowUI(server.Handler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        time.sleep(S.get("delay", {}).get("GET " + path, 0))
+        if path in S.get("status", {}):
+            # Test-only: report an overridden task.status on GET /api/tasks/<id>; nothing persisted changes.
+            real, buf = self.wfile, BytesIO()
+            self.wfile = buf
+            try:
+                super().do_GET()
+            finally:
+                self.wfile = real
+            head, _, data = buf.getvalue().partition(b"\r\n\r\n")
+            if b" 200 " in head.split(b"\r\n", 1)[0]:
+                body = json.loads(data)
+                body["task"]["status"] = S["status"][path]
+                return self._raw(200, json.dumps(body).encode(), "application/json")
+            self.wfile.write(buf.getvalue())
+            return None
         if not path.startswith(("/api/", "/__ctl/")):
             web = S["web"]
             rel = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -116,6 +134,7 @@ class FlowUI(server.Handler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        time.sleep(S.get("delay", {}).get("POST " + path, 0))
         if not path.startswith("/__ctl/"):
             return super().do_POST()
         size = int(self.headers.get("Content-Length") or 0)
@@ -192,7 +211,7 @@ def main() -> int:
 
         def ctl(path, body):
             if path == "/__ctl/web":
-                S["web"] = WEB_BEFORE if body["which"] == "before" else WEB_AFTER
+                S["web"] = {"before": WEB_BEFORE, "base": WEB_BASE}.get(body["which"]) or WEB_AFTER
             elif path == "/__ctl/use":
                 S["use"] = body["name"]
                 app.customer_models = {"s2": s2_ws, "mixed": mixed_ws}.get(body["name"], fixture_models)
@@ -211,9 +230,19 @@ def main() -> int:
                     flow.now = time.time() + 3600
                 elif body.get("expire") is False:
                     flow.now = time.time()
+            elif path == "/__ctl/delay":
+                S["delay"] = {k: float(v) for k, v in body.items()}
+            elif path == "/__ctl/status":
+                S["status"] = {"/api/tasks/" + k: v for k, v in body.items()}
+            elif path == "/__ctl/task2":
+                if not S.get("task2"):
+                    made = http(port, "/api/tasks/poster", {
+                        "request_id": uuid4().hex, "site": "CN", "title": "Synthetic product B", "facts": "A second plain sample.",
+                        "image": {"data": b64encode(img.getvalue()).decode("ascii")}})[1]
+                    S["task2"] = made["task"]["id"]
             op = op_state() if S["use"] == "fixture" else {}
             vop = op_state("video") if S["use"] == "fixture" else {}
-            return {"task_id": task_id, "flow_account": flow_account, "plans": len(flow.plans),
+            return {"task_id": task_id, "task2": S.get("task2"), "flow_account": flow_account, "plans": len(flow.plans), "has_base": WEB_BASE is not None,
                     "pickups": len(flow.pickups), "op": {k: op.get(k) for k in (
                         "id", "state", "output_href", "size", "sha256", "job_id")},
                     "vop": {k: vop.get(k) for k in ("id", "state", "output_href", "size", "sha256", "job_id")},
@@ -318,7 +347,8 @@ def report_out(args, browser, res, s2_rows, py, tmp):
     results = browser.get("results", []) + py
     report = {"port_note": "isolated unreserved loopback", "results": results, "browser": browser,
               "node_exit": res.returncode, "node_stderr_tail": res.stderr[-2000:], "spawned": SPAWNED,
-              "inproc_connects": sorted(set(NET)), "web_before": str(WEB_BEFORE), "web_after": str(WEB_AFTER)}
+              "inproc_connects": sorted(set(NET)), "web_before": str(WEB_BEFORE), "web_after": str(WEB_AFTER),
+              "web_base": str(WEB_BASE)}
     if args.evidence_dir:
         Path(args.evidence_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.evidence_dir) / "flow-launch-ui.json").write_text(
@@ -352,9 +382,9 @@ const errors = [], requests = [], responses = [], flowResults = [];
 const rec = (name, ok, detail) => flowResults.push({name, ok: Boolean(ok), detail});
 const DIALOG = `document.getElementById("workspace-task-provider-confirm")`;
 async function keyPress(name) {
-  const map = {Tab: 9, Enter: 13, Escape: 27};
+  const map = {Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40};
   const base = {key: name, code: name, windowsVirtualKeyCode: map[name]};
-  await send("Input.dispatchKeyEvent", {type: "keyDown", ...base, ...(name === "Enter" ? {text: "\r"} : {})});
+  await send("Input.dispatchKeyEvent", {type: name.startsWith("Arrow") ? "rawKeyDown" : "keyDown", ...base, ...(name === "Enter" ? {text: "\r"} : {})});
   await send("Input.dispatchKeyEvent", {type: "keyUp", ...base});
   await sleep(100);
 }
@@ -707,6 +737,368 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
       output_bytes: vbuf.length, output_sha256: vhash, flow_sha256: vs2.flow_vsha,
       billing_changed: {status: vbr.status, code: vbb?.error?.code, notice: vbn}};
 
+    // ---- SV: standalone Video Tasks entry from a cold page (context.task === null), never via gotoTask ----
+    const navVideo = async () => {
+      await evaluate(`document.querySelector('button[data-view="video"]').click(), true`);
+      await waitFor(`!document.getElementById("video-view").hidden`, 8000);
+      await tclick("workspace-video-new");
+    };
+    const SVSTART = `(() => { const n = document.getElementById("workspace-task-start-video");
+      return Boolean(n && !n.hidden && !n.disabled && n.getClientRects().length && document.getElementById("workspace-video-cloud").contains(n)); })()`;
+    const SVNR = "已保存。当前工作台尚未启用此用途的真实调用。";
+    if (info.has_base) {
+      await ctl("/__ctl/web", {which: "base"}); await ctl("/__ctl/use", {name: "fixture"});
+      const b0 = count("/media-offer");
+      await load(); await navVideo(); await sleep(1500);
+      out.sv_base = {task: await evaluate(`context.task?.id || null`), start_video: await evaluate(SVSTART),
+        ops_shown: await shownId("workspace-task-provider-operations"), need: await txt("workspace-video-need"),
+        offers: count("/media-offer") - b0};
+      rec("SV0 pre-fix base 0c65b2d4: Video Tasks -> 生成新镜头 has no Video launch and no saved-task binding (gap reproduced)",
+        out.sv_base.task === null && !out.sv_base.start_video && !out.sv_base.ops_shown && out.sv_base.offers === 0, out.sv_base);
+    }
+    await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "fixture"});
+    await load();
+    const cold = await evaluate(`context.task === null`);
+    await navVideo();
+    await waitFor(SVSTART, 10000);
+    const sv1 = await evaluate(`({task: context.task?.id || null, select: document.getElementById("workspace-video-task-select")?.value,
+      ops_in_cloud: document.getElementById("workspace-video-cloud").contains(document.getElementById("workspace-task-provider-operations")),
+      image_start: window.__mc.shown("workspace-task-start-image"), page: context.page})`);
+    rec("SV1 cold load (context.task null) -> Video Tasks -> 生成新镜头 binds the owned saved task; Video launch in #workspace-video-cloud, Image card hidden",
+      cold && sv1.task === info.task_id && sv1.select === info.task_id && sv1.ops_in_cloud && !sv1.image_start && sv1.page === "video", {cold, ...sv1});
+    await fillPrompt("video", "Standalone synthetic clip");
+    await tclick("workspace-video-models");
+    await waitFor(`!document.getElementById("models-view").hidden`, 8000);
+    await tclick("mc-return");
+    await waitFor(`!document.getElementById("video-view").hidden`, 8000);
+    await waitFor(SVSTART, 8000);
+    const sv2 = await evaluate(`document.getElementById("workspace-task-prompt-video").value`);
+    rec("SV2 Video draft preserved across Video Tasks -> Model Connections -> 返回原任务", sv2 === "Standalone synthetic clip", sv2);
+    const opsUrl = origin + "/api/tasks/" + info.task_id + "/provider-operations";
+    const before = await (await fetch(opsUrl)).json();
+    const prevIds = new Set(before.operations.map((o) => o.id));
+    const newOp = async () => (await (await fetch(opsUrl)).json()).operations.find((o) => o.purpose === "video" && !prevIds.has(o.id)) || null;
+    const sp0 = (await ctl("/__ctl/state")).plans, so0 = count("/media-offer"), sc0 = count("/media-confirm");
+    await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
+    await keyPress("Enter");
+    await waitFor(`${DIALOG}.open`, 8000);
+    const sor = await nextResp("/media-offer", so0); const sob = await respBody(sor);
+    const sreq = await reqBody(sor);
+    const sotitle = await txt("workspace-task-provider-confirm-title");
+    await approve();
+    const scr = await nextResp("/media-confirm", sc0);
+    const sack = await txt("workspace-task-result-video");
+    const ss1 = await untilOp((s) => s.plans === sp0 + 1);
+    rec("SV3 Enter on the Video launch: one offer (200 fixture, veo_lite, count 1, prompt kept) and one confirm 202; immediate row ack; exactly one submit",
+      sor.status === 200 && sob?.fixture === true && sob?.count === 1 && sreq?.model_id === "veo_lite" && sreq?.prompt === "Standalone synthetic clip"
+      && sotitle.includes("协议替身") && scr.status === 202 && Boolean(sack && sack.trim()) && ss1.plans === sp0 + 1
+      && count("/media-offer") === so0 + 1 && count("/media-confirm") === sc0 + 1,
+      {offer: sor.status, confirm: scr.status, req: sreq, count: sob?.count, ack: sack, plans: [sp0, ss1.plans]});
+    let sop = null;
+    for (let i = 0; i < 40; i += 1) {
+      sop = await newOp();
+      if (sop?.state === "succeeded") break;
+      if (await shownId("workspace-task-poll-video")) {
+        await tclick("workspace-task-poll-video"); await waitFor(`${DIALOG}.open`, 8000); await approve(); await sleep(400);
+      } else { await evaluate(`document.getElementById("workspace-task-operations-refresh").click(), true`); await sleep(300); }
+    }
+    const sflow = await ctl("/__ctl/state");
+    const SLINK = (href) => `(() => { const a = Array.from(document.querySelectorAll('#workspace-video-cloud #workspace-task-result-video a[data-workspace-task-download="video"]')).find((n) => n.getAttribute("href") === ${lit(href)});
+      return a ? {href: a.getAttribute("href"), visible: a.getClientRects().length > 0} : null; })()`;
+    let sdom = null;
+    for (let i = 0; i < 30 && sop?.output_href && !sdom; i += 1) {
+      sdom = await evaluate(SLINK(sop.output_href));
+      if (!sdom) { await evaluate(`document.getElementById("workspace-task-operations-refresh").click(), true`); await sleep(300); }
+    }
+    const sres = await fetch(origin + (sdom ? sdom.href : "/__missing_download_link"));
+    const sbuf = Buffer.from(await sres.arrayBuffer());
+    const shash = require("crypto").createHash("sha256").update(sbuf).digest("hex");
+    rec("SV4 standalone Video op succeeded at the offered task version; visible pickup link in #video-view; bytes + SHA-256 match op and SyntheticFlow",
+      sop?.state === "succeeded" && sop.task_version === before.version && sdom?.visible && sres.status === 200
+      && sbuf.length === sop.size && sbuf.length === sflow.flow_vbytes && shash === sop.sha256 && shash === sflow.flow_vsha,
+      {op: sop, dom: sdom, status: sres.status, bytes: sbuf.length, sha256: shash, version: before.version});
+    await load();
+    const cold2 = await evaluate(`context.task === null`);
+    await navVideo();
+    let sreopen = null;
+    for (let i = 0; i < 30 && sop?.output_href && !sreopen; i += 1) { sreopen = await evaluate(SLINK(sop.output_href)); if (!sreopen) await sleep(300); }
+    rec("SV5 cold reload -> Video Tasks -> 生成新镜头 restores the completed op and its visible pickup link", cold2 && sreopen?.visible, {cold2, sreopen});
+    await evaluate(`document.querySelector('button[data-view="poster"]').click(), true`);
+    await waitFor(`!document.getElementById("poster-view").hidden`, 8000);
+    await sleep(500);
+    const sv7 = await evaluate(`({ops_in_poster: document.getElementById("poster-view").contains(document.getElementById("workspace-task-provider-operations")),
+      ops_in_cloud: document.getElementById("workspace-video-cloud").contains(document.getElementById("workspace-task-provider-operations")),
+      image_start: window.__mc.shown("workspace-task-start-image"),
+      image_enabled: !document.getElementById("workspace-task-start-image")?.disabled,
+      video_bar_hidden: !document.getElementById("workspace-video-task") || document.getElementById("workspace-video-task").hidden,
+      page: context.page})`);
+    rec("SV7 same session Video Tasks -> Poster: operations panel returns to #poster-view, Image launch visible + enabled, Video task bar hidden",
+      sv7.ops_in_poster && !sv7.ops_in_cloud && sv7.image_start && sv7.image_enabled && sv7.video_bar_hidden, sv7);
+    out.standalone_video = {request: sreq, offer: sob, op: sop, output_bytes: sbuf.length, output_sha256: shash, flow_sha256: sflow.flow_vsha};
+    out.sv_blocked = {};
+    for (const name of ["s2", "mixed"]) {
+      await ctl("/__ctl/use", {name});
+      const m0 = count("/media-offer"), c0 = count("/media-confirm"), p0 = (await ctl("/__ctl/state")).plans;
+      await load();
+      const note = await txt("mc-v2-note-video");
+      await navVideo(); await sleep(1500);
+      out.sv_blocked[name] = {note, need: await txt("workspace-video-need"), need_shown: await shownId("workspace-video-need"), start_video: await evaluate(SVSTART),
+        offers: count("/media-offer") - m0, confirms: count("/media-confirm") - c0, plans: (await ctl("/__ctl/state")).plans - p0};
+    }
+    rec("SV6 live-only (S2) and mixed snapshots: standalone Video entry shows the non-runnable reason, no launch, 0 offers / confirms / submits",
+      ["s2", "mixed"].every((k) => { const b = out.sv_blocked[k]; return b.note === SVNR && b.need_shown && String(b.need || "").includes(SVNR) && !b.start_video && !b.offers && !b.confirms && !b.plans; }),
+      out.sv_blocked);
+    await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "fixture"});
+    // SV8: a delayed A -> B switch locks Video actions; the next offer goes to B only.
+    const two = await ctl("/__ctl/task2", {});
+    await load(); await navVideo(); await waitFor(SVSTART, 10000);
+    // Start from the task holding SV4's completed Video op, with its pickup link on screen.
+    if (await evaluate(`context.task?.id || null`) !== info.task_id) {
+      await evaluate(`(() => { const s = document.getElementById("workspace-video-task-select"); s.value = ${lit(info.task_id)};
+        s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+      await waitFor(`context.task?.id === ${lit(info.task_id)}`, 10000);
+      await waitFor(SVSTART, 10000);
+    }
+    let sv8link = null;
+    for (let i = 0; i < 30 && sop?.output_href && !sv8link; i += 1) { sv8link = await evaluate(SLINK(sop.output_href)); if (!sv8link) await sleep(300); }
+    const svA = await evaluate(`context.task?.id || null`);
+    const svB = svA === two.task2 ? info.task_id : two.task2;
+    // Keyboard focus sits on A's pickup link when the switch starts.
+    await evaluate(`document.querySelector('#workspace-video-cloud a[data-workspace-task-download="video"]')?.focus(), true`);
+    await ctl("/__ctl/delay", {["GET /api/tasks/" + svB]: 3});
+    const d0 = count("/media-offer"), dl0 = count("/output");
+    await evaluate(`(() => { const s = document.getElementById("workspace-video-task-select"); s.value = ${lit(svB)};
+      s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+    await sleep(300);
+    const sv8lock = await evaluate(`({task: context.task?.id, select: document.getElementById("workspace-video-task-select").value,
+      start: document.getElementById("workspace-task-start-video").disabled, refresh: document.getElementById("workspace-task-operations-refresh").disabled,
+      version: document.getElementById("workspace-task-operation-version").textContent,
+      result_hidden: (() => { const r = document.getElementById("workspace-task-result-video"); return !r || r.hidden || !r.getClientRects().length; })(),
+      links: document.querySelectorAll('#workspace-video-cloud a[data-workspace-task-download]').length})`);
+    await keyPress("Enter");
+    await evaluate(`document.getElementById("workspace-task-start-video").click(), true`);
+    await sleep(400);
+    const sv8during = count("/media-offer") - d0, sv8dl = count("/output") - dl0;
+    await waitFor(`context.task?.id === ${lit(svB)}`, 10000);
+    await ctl("/__ctl/delay", {});
+    await waitFor(SVSTART, 10000);
+    await fillPrompt("video", "Switched task clip");
+    const d1 = count("/media-offer");
+    await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
+    await keyPress("Enter");
+    const d1r = await nextResp("/media-offer", d1);
+    await waitFor(`${DIALOG}.open`, 8000);
+    await evaluate(`${DIALOG}.close(), true`);
+    rec("SV8 delayed completed A -> B switch: A's version + pickup link gone from DOM/tab order, launch + refresh disabled, 0 offers / downloads; next offer targets B",
+      Boolean(svA && svB && svA !== svB) && svA === info.task_id && Boolean(sv8link?.visible) && sv8lock.version === "" && sv8lock.result_hidden && sv8lock.links === 0
+      && sv8dl === 0 && sv8lock.task === svA && sv8lock.select === svB && sv8lock.start && sv8lock.refresh && sv8during === 0
+      && Boolean(d1r?.url?.endsWith("/api/tasks/" + svB + "/provider-operations/media-offer")) && d1r?.status === 200,
+      {svA, svB, link: sv8link, lock: sv8lock, during: sv8during, downloads: sv8dl, url: d1r?.url, status: d1r?.status});
+    // SV10: binding another task while this task's Video offer is pending loads the new task's receipt once the offer settles.
+    const t10a = await evaluate(`context.task?.id || null`);
+    const t10b = t10a === svA ? svB : svA;
+    await waitFor(SVSTART, 10000);
+    await fillPrompt("video", "Pending offer clip");
+    await ctl("/__ctl/delay", {["POST /api/tasks/" + t10a + "/provider-operations/media-offer"]: 2.5});
+    const o10 = count("/media-offer"), c10 = count("/media-confirm"), g10 = count("/api/tasks/" + t10b + "/provider-operations");
+    await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
+    await keyPress("Enter");
+    await sleep(200);
+    await evaluate(`(() => { const s = document.getElementById("workspace-video-task-select"); s.value = ${lit(t10b)};
+      s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+    await waitFor(`context.task?.id === ${lit(t10b)}`, 8000);
+    const r10 = await nextResp("/media-offer", o10, 10000);
+    await ctl("/__ctl/delay", {});
+    let s10ready = true;
+    try { s10ready = (await waitFor(SVSTART, 6000)) !== false; } catch (e) { s10ready = false; }
+    const sv10 = await evaluate(`({task: context.task?.id, open: ${DIALOG}.open,
+      version: document.getElementById("workspace-task-operation-version").textContent.trim()})`);
+    const g10n = count("/api/tasks/" + t10b + "/provider-operations") - g10;
+    rec("SV10 pending Video offer, then bind another task: its receipt loads without refresh, launch re-enabled, no dialog, 0 confirms",
+      t10a !== t10b && r10?.status === 200 && Boolean(r10?.url?.endsWith("/api/tasks/" + t10a + "/provider-operations/media-offer"))
+      && sv10.task === t10b && g10n >= 1 && Boolean(sv10.version) && s10ready && !sv10.open && count("/media-confirm") === c10,
+      {from: t10a, to: t10b, status: r10?.status, url: r10?.url, receipt_loads: g10n, ready: s10ready, ...sv10, confirms: count("/media-confirm") - c10});
+    // SV9: a delayed Poster Image offer must not open its dialog after the user moved to Video Tasks -> 生成新镜头.
+    await evaluate(`document.querySelector('button[data-view="poster"]').click(), true`);
+    await waitFor(`!document.getElementById("poster-view").hidden`, 8000);
+    await waitFor(`window.__mc.shown("workspace-task-start-image") && !document.getElementById("workspace-task-start-image").disabled`, 10000);
+    await fillPrompt("image", "Delayed poster image");
+    const pid = await evaluate(`context.task?.id`);
+    await ctl("/__ctl/delay", {["POST /api/tasks/" + pid + "/provider-operations/media-offer"]: 2.5});
+    const e0 = count("/media-offer"), e1 = count("/media-confirm");
+    await evaluate(`document.getElementById("workspace-task-start-image").focus(), true`);
+    await keyPress("Enter");
+    await sleep(200);
+    await navVideo();
+    const er = await nextResp("/media-offer", e0, 10000);
+    await sleep(800);
+    await ctl("/__ctl/delay", {});
+    const sv9 = await evaluate(`({open: ${DIALOG}.open, page: context.page, video_new: document.getElementById("workspace-video-new").checked})`);
+    rec("SV9 delayed Poster Image offer resolving after Video Tasks -> 生成新镜头: no dialog opens there, 0 confirms",
+      er?.status === 200 && !sv9.open && sv9.page === "video" && sv9.video_new && count("/media-confirm") === e1,
+      {status: er?.status, url: er?.url, ...sv9, confirms: count("/media-confirm") - e1});
+    // SV11: a Poster Image offer rejected 409 after the user moved to Video Tasks -> 生成新镜头 clears its own loading notice there.
+    await evaluate(`document.querySelector('button[data-view="poster"]').click(), true`);
+    await waitFor(`!document.getElementById("poster-view").hidden`, 8000);
+    await waitFor(`window.__mc.shown("workspace-task-start-image") && !document.getElementById("workspace-task-start-image").disabled`, 10000);
+    await fillPrompt("image", "Busy poster image");
+    const p11 = await evaluate(`context.task?.id`);
+    await ctl("/__ctl/flow", {busy: true});
+    await ctl("/__ctl/delay", {["POST /api/tasks/" + p11 + "/provider-operations/media-offer"]: 2.5});
+    const o11 = count("/media-offer"), c11 = count("/media-confirm");
+    await evaluate(`document.getElementById("workspace-task-start-image").focus(), true`);
+    await keyPress("Enter");
+    await sleep(200);
+    const n11 = await evaluate(`document.getElementById("workspace-task-operation-status").textContent`);
+    await navVideo();
+    const r11 = await nextResp("/media-offer", o11, 10000);
+    await ctl("/__ctl/delay", {}); await ctl("/__ctl/flow", {busy: false});
+    await sleep(500);
+    const sv11 = await evaluate(`(() => { const s = document.getElementById("workspace-task-operation-status");
+      return {open: ${DIALOG}.open, page: context.page, video_new: document.getElementById("workspace-video-new").checked,
+        notice: s.textContent, notice_hidden: s.hidden || !s.getClientRects().length}; })()`);
+    rec("SV11 delayed Poster Image offer rejected 409 after Video Tasks -> 生成新镜头: its loading notice is cleared, no dialog, 0 confirms",
+      r11?.status === 409 && !sv11.open && sv11.page === "video" && sv11.video_new && (sv11.notice_hidden || !sv11.notice.trim())
+      && !sv11.notice.includes("正在向本机读取") && count("/media-confirm") === c11,
+      {status: r11?.status, url: r11?.url, notice_before_nav: n11, ...sv11, confirms: count("/media-confirm") - c11});
+    // SV12: opening B in Poster while Video's delayed bind of B is in flight cancels that bind; Poster loads B's receipt without refresh.
+    await waitFor(SVSTART, 10000);
+    const a12 = await evaluate(`context.task?.id || null`);
+    const b12 = a12 === two.task2 ? info.task_id : two.task2;
+    await ctl("/__ctl/delay", {["GET /api/tasks/" + b12]: 2.5});
+    const t12 = Date.now();
+    await evaluate(`(() => { const s = document.getElementById("workspace-video-task-select"); s.value = ${lit(b12)};
+      s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+    await sleep(200);
+    await ctl("/__ctl/delay", {});
+    const g12 = count("/api/tasks/" + b12 + "/provider-operations");
+    await evaluate(`document.querySelector('button[data-view="tasks"]').click(), true`);
+    const sel12 = `document.querySelector('button[data-task-id="' + ${lit(b12)} + '"]')`;
+    await waitFor(`Boolean(${sel12})`, 10000);
+    const before12 = await evaluate(`context.task?.id || null`), early12 = Date.now() - t12;
+    await evaluate(`${sel12}.click(), true`);
+    await waitFor(`!document.getElementById("poster-view").hidden`, 8000);
+    await sleep(Math.max(500, 3500 - (Date.now() - t12)));
+    const sv12 = await evaluate(`({page: context.page, task: context.task?.id || null,
+      version: document.getElementById("workspace-task-operation-version").textContent.trim(),
+      image: Boolean(window.__mc.shown("workspace-task-start-image") && !document.getElementById("workspace-task-start-image").disabled),
+      video: Boolean(window.__mc.shown("workspace-task-start-video") && !document.getElementById("workspace-task-start-video").disabled)})`);
+    const g12n = count("/api/tasks/" + b12 + "/provider-operations") - g12;
+    rec("SV12 delayed Video bind of B, then open B in Poster before it settles: bind cancelled, B's receipt loads without refresh, Image + Video launch enabled",
+      a12 !== b12 && before12 === a12 && early12 < 2300 && sv12.page === "poster" && sv12.task === b12 && g12n >= 1
+      && Boolean(sv12.version) && sv12.image && sv12.video,
+      {from: a12, to: b12, before_click: before12, click_ms: early12, receipt_loads: g12n, ...sv12});
+    // SV13: the real Poster pollTask(A) advances A (rendering -> ready) while Video's delayed switch to B is pending; the switch survives.
+    const a13 = info.task_id, b13 = two.task2;
+    await ctl("/__ctl/status", {[a13]: "rendering"});
+    await gotoTask(a13);
+    await navVideo();
+    await waitFor(`context.task?.id === ${lit(a13)} && Boolean(document.getElementById("workspace-video-task-select"))
+      && Boolean(document.getElementById("workspace-task-operation-version").textContent)`, 10000);
+    const pre13 = await evaluate(`({status: context.task?.status || null, polling: Boolean(context.pollId)})`);
+    await ctl("/__ctl/delay", {["GET /api/tasks/" + b13]: 3});
+    const g13 = count("/api/tasks/" + b13 + "/provider-operations"), t13 = Date.now();
+    await evaluate(`(() => { const s = document.getElementById("workspace-video-task-select"); s.value = ${lit(b13)};
+      s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+    await ctl("/__ctl/status", {[a13]: "ready"});
+    for (let i = 0; i < 30 && Date.now() - t13 < 2500; i += 1) {
+      if (await evaluate(`context.task?.status === "ready"`)) break;
+      await sleep(100);
+    }
+    await sleep(200);
+    const mid13 = await evaluate(`({task: context.task?.id || null, status: context.task?.status || null,
+      select: document.getElementById("workspace-video-task-select")?.value || null,
+      start: document.getElementById("workspace-task-start-video").disabled,
+      refresh: document.getElementById("workspace-task-operations-refresh").disabled,
+      version: document.getElementById("workspace-task-operation-version").textContent})`);
+    const ms13 = Date.now() - t13;
+    await waitFor(`context.task?.id === ${lit(b13)}`, 10000);
+    await ctl("/__ctl/delay", {}); await ctl("/__ctl/status", {});
+    await waitFor(SVSTART, 10000);
+    const end13 = await evaluate(`({task: context.task?.id || null,
+      version: document.getElementById("workspace-task-operation-version").textContent.trim()})`);
+    const g13n = count("/api/tasks/" + b13 + "/provider-operations") - g13;
+    rec("SV13 real Poster pollTask(A) refreshes A (rendering -> ready) during a delayed Video switch to B: B stays selected, controls stay locked, A's version not restored; B binds and loads its receipt without refresh",
+      a13 !== b13 && pre13.status === "rendering" && mid13.task === a13 && mid13.status === "ready" && ms13 < 2900
+      && mid13.select === b13 && mid13.start && mid13.refresh && mid13.version === ""
+      && end13.task === b13 && g13n >= 1 && Boolean(end13.version),
+      {from: a13, to: b13, before: pre13, during: mid13, during_ms: ms13, receipt_loads: g13n, after: end13, start_after: true});
+    // SV14: Video binds B while B is still rendering, then the user returns directly to Poster; B keeps polling to ready.
+    const sel14 = `document.getElementById("workspace-video-task-select")`;
+    const pick14 = (id) => evaluate(`(() => { const s = ${sel14}; s.value = ${lit(id)};
+      s.dispatchEvent(new Event("change", {bubbles: true})); return true; })()`);
+    const snap14 = () => evaluate(`({page: context.page, task: context.task?.id || null, status: context.task?.status || null,
+      tasks_hidden: document.getElementById("tasks-view")?.hidden ?? null,
+      subtitle: document.getElementById("workspace-product-subtitle").textContent})`);
+    await pick14(a13);
+    await waitFor(`context.task?.id === ${lit(a13)} && ${sel14}?.value === ${lit(a13)}`, 10000);
+    await ctl("/__ctl/status", {[b13]: "rendering"});
+    await pick14(b13);
+    await waitFor(`context.task?.id === ${lit(b13)} && context.task?.status === "rendering"`, 10000);
+    await evaluate(`document.querySelector('button[data-view="poster"]').click(), true`);
+    await waitFor(`!document.getElementById("poster-view").hidden`, 10000);
+    await sleep(200);
+    const pre14 = await snap14();
+    const g14 = count("/api/tasks/" + b13);
+    await ctl("/__ctl/status", {[b13]: "ready"});
+    let ok14 = true;
+    try {
+      await waitFor(`context.task?.status === "ready"
+        && document.getElementById("workspace-product-subtitle").textContent.includes("已完成")`, 4000);
+    } catch (e) { ok14 = false; }
+    await ctl("/__ctl/status", {});
+    const end14 = await snap14();
+    const g14n = count("/api/tasks/" + b13) - g14;
+    rec("SV14 Video binds rendering B, user returns directly to Poster: B keeps polling (follow-up GET) and shows 已完成 without reopening Task Records",
+      ok14 && pre14.page === "poster" && pre14.task === b13 && pre14.status === "rendering" && pre14.subtitle.includes("渲染中")
+      && end14.page === "poster" && end14.task === b13 && end14.status === "ready" && end14.subtitle.includes("已完成")
+      && end14.tasks_hidden === true && g14n >= 1,
+      {task: b13, before: pre14, after: end14, follow_up_gets: g14n});
+    // SV15: native arrow-key switch on the Video task selector. Case A: the user waits, focus returns to the selector.
+    // Case B: the user moves focus during the delayed bind, focus stays where they put it.
+    await navVideo();
+    await waitFor(SVSTART, 10000);
+    const sel15 = sel14;
+    const arm15 = async (delay) => {
+      const p = await evaluate(`(() => { const s = ${sel15}; s.focus();
+        const i = s.selectedIndex, j = i > 0 ? i - 1 : i + 1;
+        return {key: i > 0 ? "ArrowUp" : "ArrowDown", from: s.value, to: s.options[j]?.value || null,
+          focused: document.activeElement === s}; })()`);
+      if (p.to) await ctl("/__ctl/delay", {["GET /api/tasks/" + p.to]: delay});
+      return p;
+    };
+    const focus15 = () => evaluate(`({active: document.activeElement?.id || document.activeElement?.tagName || null,
+      task: context.task?.id || null, select: ${sel15}?.value || null, disabled: Boolean(${sel15}?.disabled)})`);
+    const pa15 = await arm15(0.7);
+    await keyPress(pa15.key);
+    const midA15 = await focus15();
+    await waitFor(`context.task?.id === ${lit(pa15.to)} && !${sel15}.disabled`, 10000);
+    await sleep(200);
+    await ctl("/__ctl/delay", {});
+    const endA15 = await focus15();
+    await keyPress("Tab");
+    const tabA15 = await evaluate(`({id: document.activeElement?.id || null,
+      in_video: Boolean(document.activeElement?.closest("#video-view")),
+      body: document.activeElement === document.body})`);
+    await waitFor(SVSTART, 10000);
+    const pb15 = await arm15(1.1);
+    await keyPress(pb15.key);
+    const midB15 = await focus15();
+    await evaluate(`document.getElementById("workspace-video-models").focus(), true`);
+    const movedB15 = await focus15();
+    await waitFor(`context.task?.id === ${lit(pb15.to)} && !${sel15}.disabled`, 10000);
+    await sleep(200);
+    await ctl("/__ctl/delay", {});
+    const endB15 = await focus15();
+    rec("SV15 native arrow-key Video task switch: focus returns to the selector after the delayed bind (next Tab stays in Video Tasks); focus the user moved during the wait is kept",
+      pa15.focused && Boolean(pa15.to) && midA15.disabled && midA15.select === pa15.to
+      && endA15.task === pa15.to && endA15.active === "workspace-video-task-select" && tabA15.in_video && !tabA15.body
+      && pb15.focused && Boolean(pb15.to) && midB15.disabled && movedB15.active === "workspace-video-models"
+      && endB15.task === pb15.to && endB15.active === "workspace-video-models",
+      {caseA: {...pa15, during: midA15, after: endA15, tab: tabA15},
+       caseB: {...pb15, during: midB15, moved: movedB15, after: endB15}});
+    await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "fixture"});
+
     // ---- S2: non-fixture flow_ready snapshot, after vs unchanged c2d2ae7 ----
     out.s2 = {};
     for (const which of ["after", "before"]) {
@@ -740,10 +1132,11 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     rec("X0 zero external requests", external.length === 0, external);
     // Chrome logs every non-2xx fetch; only the six 409s this run provokes on purpose are expected:
     // Image 3 confirms + 1 offer (K5), Video 1 offer (VK4) + 1 confirm (VB1 billing_changed).
+    // 7 deliberate 409s: K5 offer, N2 loop x3 confirms, VK4 offer, VB confirm, SV11 offer (flow_not_ready).
     const expected = (e) => /favicon\.ico/.test(e) || /^log: Failed to load resource: .* 409 \(Conflict\) .*\/provider-operations\/media-(confirm|offer)$/.test(e);
     const appErrors = errors.filter((e) => !expected(e));
     rec("X1 zero console errors / page exceptions (deliberate 409 network logs excluded)",
-      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 6, errors);
+      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 7, errors);
     out.request_count = requests.length;
   } catch (error) {
     rec("driver", false, String(error.stack || error));
