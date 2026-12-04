@@ -403,7 +403,8 @@ class KnownClipTests(unittest.TestCase):
     unresolved = "reconcile_required"
 
     def replay(self, expected, *, response=None, surface="cli", reads=1, binding=None,
-               job=job, initial="unknown", modality="video", timeout=False, default=False):
+               job=job, initial="unknown", modality="video", timeout=False, default=False,
+               serialize_binding=asdict):
         digest = "a" * 64
         model, mode, duration = ("veo_lite", "t2v", 8) if modality == "video" else (
             "nano2", "t2i", None)
@@ -441,7 +442,7 @@ class KnownClipTests(unittest.TestCase):
             seed = KnownVideoBinding(claim, self.job, self.media, self.workflow)
             rows = [seed] if binding is None else binding(seed)
             path = Path(directory) / "trusted-video-bindings.json"
-            seed_bytes = json.dumps([asdict(row) for row in rows]).encode()
+            seed_bytes = json.dumps([serialize_binding(row) for row in rows]).encode()
             path.write_bytes(seed_bytes)
             del state, store, seed, rows
 
@@ -450,14 +451,17 @@ class KnownClipTests(unittest.TestCase):
             self.assertEqual(reopened.result(scope.operation_id), saved)
 
             def read_binding(operation_id):
-                matches = [row for row in json.loads(path.read_bytes())
-                           if row["claim"]["scope"]["operation_id"] == operation_id]
-                if len(matches) != 1:
+                try:
+                    matches = [row for row in json.loads(path.read_bytes())
+                               if row["claim"]["scope"]["operation_id"] == operation_id]
+                    if len(matches) != 1:
+                        return None
+                    row = matches[0]
+                    intent = row.pop("claim")
+                    intent["scope"] = Scope(**intent["scope"])
+                    return KnownVideoBinding(Claim(**intent), **row)
+                except (KeyError, TypeError, ValueError):
                     return None
-                row = matches[0]
-                intent = row.pop("claim")
-                intent["scope"] = Scope(**intent["scope"])
-                return KnownVideoBinding(Claim(**intent), **row)
 
             payload = {
                 "media_id": self.media, "profile": scope.profile, "project_id": scope.project_id,
@@ -555,6 +559,21 @@ class KnownClipTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.replay("unknown", reads=0, job=job)
         print(f"untrusted binding: 0 synthetic reads across {len(cases) + 3} cases", flush=True)
+
+    def test_incomplete_persisted_binding_never_reads_status(self):
+        def omit_workflow(row):
+            fields = asdict(row)
+            del fields["workflow_id"]
+            return fields
+
+        def omit_profile(row):
+            fields = asdict(row)
+            del fields["claim"]["scope"]["profile"]
+            return fields
+
+        for serialize_binding in (omit_workflow, omit_profile):
+            with self.subTest(serialize=serialize_binding.__name__):
+                self.replay("unknown", reads=0, serialize_binding=serialize_binding)
 
     def test_ambiguous_submit_image_and_default_never_read_status(self):
         self.replay("unknown", reads=0, timeout=True, job=None)
