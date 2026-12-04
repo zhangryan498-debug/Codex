@@ -405,9 +405,9 @@ async function checkB() {
   // S2 mixed-fixture: catalog-fixture workspace, but NARWHAL is a non-fixture Flow binding -> truthful non-runnable copy.
   record("b", "#mc-v2-note-image: non-fixture Flow under catalog fixture is not runnable (S2 mixed-fixture)",
     notes.image === "已保存。当前工作台尚未启用此用途的真实调用。", notes.image);
-  // S2 (flow-launch-ui): fixture Video has no task entry in the Image slice, so it must not claim task use.
-  record("b", "#mc-v2-note-video: synthetic note, no task-entry claim (S2)", !notes.video.includes("可在商品任务中确认后使用。")
-    && notes.video.includes("当前为协议替身步骤，不会发起真实调用。") && notes.video.includes("商品任务暂未开放此用途的入口。"), notes.video);
+  // S2 (flow-launch-ui): fixture Video now has a task entry (flow-video-launch-ui), so it claims fixture task use only.
+  record("b", "#mc-v2-note-video: synthetic note claims fixture task use, no live-charge claim", notes.video.includes("可在商品任务中确认后使用。")
+    && notes.video.includes("当前为协议替身步骤，不会发起真实调用。") && !notes.video.includes("商品任务暂未开放此用途的入口。") && !notes.video.includes("每次生成前仍需本人确认"), notes.video);
   await scenario({fixture: false, assignments: {image: {account_id: "flow-ready", model_id: "NARWHAL"}, video: {account_id: "flow-ready", model_id: "veo-lite"}}});
   const live = await evaluate(`({image: window.__mc.text("mc-v2-note-image"), video: window.__mc.text("mc-v2-note-video")})`);
   // S2 (flow-launch-ui): live Flow has no reviewed launch route, so it must not promise generation.

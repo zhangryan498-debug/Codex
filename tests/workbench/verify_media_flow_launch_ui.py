@@ -153,7 +153,7 @@ def main() -> int:
     profile.mkdir()
     flow = SyntheticFlow()
     flow.now = time.time()
-    saved = {"now": flow.now, "quota": flow.image_quota}
+    saved = {"now": flow.now, "quota": flow.image_quota, "vquote": flow.video_quote}
     app = server.Workbench(profile, FIX, FIX, "node", foreground_token_plan=True, customer_model_workspace=True,
                            flow_fixture_adapter=GoogleFlowAdapter(flow, None, lambda: flow.now))
     flow.operations = app.provider_tasks
@@ -186,8 +186,8 @@ def main() -> int:
                 "workspace_id": None, "base_url": None})
         app.customer_models.save()
 
-        def op_state():
-            ops = [o for o in http(port, root)[1]["operations"] if o["purpose"] == "image"]
+        def op_state(purpose="image"):
+            ops = [o for o in http(port, root)[1]["operations"] if o["purpose"] == purpose]
             return ops[-1] if ops else {}
 
         def ctl(path, body):
@@ -203,14 +203,21 @@ def main() -> int:
                     flow.image_quota = ImageQuota("new-window", 19)
                 elif body.get("quota") == "restore":
                     flow.image_quota = saved["quota"]
+                if body.get("vquote") == "changed":
+                    flow.video_quote = type(saved["vquote"])(saved["vquote"].credits + 1, True)
+                elif body.get("vquote") == "restore":
+                    flow.video_quote = saved["vquote"]
                 if body.get("expire") is True:
                     flow.now = time.time() + 3600
                 elif body.get("expire") is False:
                     flow.now = time.time()
             op = op_state() if S["use"] == "fixture" else {}
+            vop = op_state("video") if S["use"] == "fixture" else {}
             return {"task_id": task_id, "flow_account": flow_account, "plans": len(flow.plans),
                     "pickups": len(flow.pickups), "op": {k: op.get(k) for k in (
                         "id", "state", "output_href", "size", "sha256", "job_id")},
+                    "vop": {k: vop.get(k) for k in ("id", "state", "output_href", "size", "sha256", "job_id")},
+                    "flow_vsha": sha256(flow.bytes["video"]).hexdigest(), "flow_vbytes": len(flow.bytes["video"]),
                     "flow_sha": sha256(flow.bytes["image"]).hexdigest(), "flow_bytes": len(flow.bytes["image"])}
 
         global CTL
@@ -316,6 +323,17 @@ def report_out(args, browser, res, s2_rows, py, tmp):
         Path(args.evidence_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.evidence_dir) / "flow-launch-ui.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        npass = sum(r["ok"] for r in results)
+        lines = ["# Flow fixture launch UI receipt (Image + Video)", "",
+                 f"- Result: {npass}/{len(results)} passed", f"- node exit: {res.returncode}",
+                 f"- gflow spawns: {sum('gflow' in s.lower() for s in SPAWNED)}",
+                 f"- In-process connects: {', '.join(sorted(set(NET)))}", "",
+                 "## Video journey", "```json",
+                 json.dumps(browser.get("video_journey"), ensure_ascii=False, indent=1, default=str), "```",
+                 "## Image journey", "```json",
+                 json.dumps(browser.get("journey"), ensure_ascii=False, indent=1, default=str), "```",
+                 "## Checks"] + [("- PASS " if r["ok"] else "- FAIL ") + r["name"] for r in results]
+        (Path(args.evidence_dir) / "receipt.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for r in results:
         print(("PASS " if r["ok"] else "FAIL ") + r["name"] + ("" if r["ok"] else "  " + json.dumps(
             r.get("detail"), ensure_ascii=False, default=str)[:600]))
@@ -375,17 +393,19 @@ async function gotoTask(taskId) {
     && Boolean(document.getElementById("workspace-task-operation-version").textContent)`, 10000);
   await sleep(300);
 }
-async function fillPrompt() {
-  await evaluate(`(() => { const t = document.getElementById("workspace-task-prompt-image"); t.value = ${lit("A plain synthetic sample")};
+async function fillPrompt(purpose = "image", value = "A plain synthetic sample") {
+  await evaluate(`(() => { const t = document.getElementById("workspace-task-prompt-" + ${lit(purpose)}); t.value = ${lit(value)};
     t.dispatchEvent(new Event("input", {bubbles: true})); return true; })()`);
 }
-async function openOffer() {
+const reqBody = async (r) => { try { return JSON.parse((await send("Network.getRequestPostData", {requestId: r.requestId})).postData); }
+  catch (e) { return String(e); } };
+async function openOffer(purpose = "image") {
   const n0 = count("/media-offer");
   // After a rejected confirm the app asks the user to refresh receipts before relaunching; do exactly that.
-  await evaluate(`(() => { const n = document.getElementById("workspace-task-start-image");
+  await evaluate(`(() => { const n = document.getElementById("workspace-task-start-" + ${lit(purpose)});
     if (n && n.disabled) document.getElementById("workspace-task-operations-refresh").click(); return true; })()`);
-  await waitFor(`(() => { const n = document.getElementById("workspace-task-start-image"); return n && !n.hidden && !n.disabled; })()`, 10000);
-  await tclick("workspace-task-start-image");
+  await waitFor(`(() => { const n = document.getElementById("workspace-task-start-" + ${lit(purpose)}); return n && !n.hidden && !n.disabled; })()`, 10000);
+  await tclick("workspace-task-start-" + purpose);
   await waitFor(`${DIALOG}.open`, 8000);
   const r = await nextResp("/media-offer", n0);
   return {r, b: await respBody(r), title: await txt("workspace-task-provider-confirm-title"),
@@ -440,10 +460,12 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     const vid = keyFor(await evaluate(OPTS("video")), info.flow_account, "veo_lite");
     const savedVid = await evaluate(`window.__mc.assign("video", ${lit(vid?.v || "")})`);
     const vnote = await txt("mc-v2-note-video");
-    rec("T1 fixture Video note: saved, no task entry in this slice",
-      savedVid.value === vid?.v && vnote.includes("商品任务暂未开放此用途的入口") && !vnote.includes("可在商品任务中确认后使用"), {savedVid, vnote});
+    rec("T1 fixture Video veo_lite selectable and saved; note offers the task launch with 协议替身, no live-charge claim",
+      vid && !vid.d && savedVid.value === vid?.v && vnote.includes("可在商品任务中确认后使用") && vnote.includes("协议替身")
+      && !vnote.includes("商品任务暂未开放此用途的入口") && !vnote.includes("每次生成前仍需本人确认"), {vid, savedVid, vnote});
     await gotoTask(info.task_id);
-    rec("T2 fixture Video has no launch control", !(await shownId("workspace-task-start-video")), null);
+    rec("T2 fixture Video prompt and launch control shown on the Poster task",
+      (await shownId("workspace-task-start-video")) && (await shownId("workspace-task-prompt-video")), null);
     rec("A3 Image launch control shown on the Poster task", await shownId("workspace-task-start-image"), null);
     await fillPrompt();
 
@@ -557,6 +579,134 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     rec("A11 one submit total for the UI journey", st2.plans === 1, st2.plans);
     out.journey = {offer: d.b, op: st2.op, output_sha256: hash, output_bytes: buf.length};
 
+    // ---- Fixture Video journey (veo_lite) ----
+    const DLG_STATE = `({open: ${DIALOG}.open, focus: document.activeElement && document.activeElement.id,
+      notice: document.getElementById("workspace-task-operation-status").textContent})`;
+    await fillPrompt("video", "");
+    const ve0 = count("/media-offer");
+    await tclick("workspace-task-start-video");
+    await sleep(300);
+    const ve = await evaluate(DLG_STATE);
+    rec("V0 empty Video prompt: no media-offer, guidance shown, focus on the Video prompt",
+      count("/media-offer") === ve0 && !ve.open && ve.focus === "workspace-task-prompt-video" && Boolean(ve.notice && ve.notice.trim()), ve);
+    await fillPrompt("video", "A plain synthetic clip");
+    await evaluate(`document.getElementById("workspace-task-prompt-video").focus(), true`);
+    await keyPress("Tab");
+    const vf1 = await evaluate("document.activeElement.id");
+    rec("VK1 Tab from the Video prompt reaches the Video launch button", vf1 === "workspace-task-start-video", vf1);
+    const vk0 = count("/media-offer"), vkc = count("/media-confirm");
+    await keyPress("Enter");
+    await waitFor(`${DIALOG}.open`, 8000);
+    const vkr = await nextResp("/media-offer", vk0);
+    const vreq = await reqBody(vkr);
+    rec("VK2 Enter opens the Video confirm after media-offer 200 with the exact 056c3db1 payload",
+      vkr.status === 200 && vreq.purpose === "video" && vreq.model_id === "veo_lite" && vreq.mode === "t2v" && vreq.aspect === "9:16"
+      && vreq.count === 1 && vreq.duration === 8 && Boolean(vreq.project_id) && vreq.task_version != null && vreq.revision != null
+      && vreq.prompt === "A plain synthetic clip", {status: vkr.status, request: vreq});
+    await keyPress("Escape");
+    await waitFor(`!${DIALOG}.open`, 5000);
+    const vf2 = await evaluate("document.activeElement.id");
+    rec("VK3 Escape closes the Video dialog, focus back on the Video launch button, 0 confirms",
+      vf2 === "workspace-task-start-video" && count("/media-confirm") === vkc, vf2);
+    await ctl("/__ctl/flow", {busy: true});
+    await evaluate(`document.getElementById("workspace-task-start-video").focus(), true`);
+    const vk4 = count("/media-offer");
+    await keyPress("Enter");
+    const vk4r = await nextResp("/media-offer", vk4);
+    const vk4b = await respBody(vk4r);
+    await waitFor(`(() => { const n = document.getElementById("workspace-task-start-video"); return n && !n.disabled; })()`, 8000);
+    await sleep(200);
+    const vk4s = await evaluate(DLG_STATE);
+    await ctl("/__ctl/flow", {busy: false});
+    rec("VK4 rejected Video offer (409 flow_not_ready): guidance, dialog closed, focus back on the Video launch button, 0 confirms",
+      vk4r.status === 409 && vk4b?.error?.code === "flow_not_ready" && !vk4s.open && vk4s.focus === "workspace-task-start-video"
+      && Boolean(vk4s.notice && vk4s.notice.trim()) && count("/media-confirm") === vkc, {status: vk4r.status, code: vk4b?.error?.code, ...vk4s});
+
+    await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+    await sleep(400);
+    const vo1 = await overflow();
+    const vplans0 = (await ctl("/__ctl/state")).plans;
+    const vb = await openOffer("video");
+    const vo2 = await overflow();
+    await ctl("/__ctl/flow", {vquote: "changed"});
+    const vc0 = count("/media-confirm");
+    await approve();
+    const vbr = await nextResp("/media-confirm", vc0);
+    const vbb = await respBody(vbr);
+    await ctl("/__ctl/flow", {vquote: "restore"});
+    await sleep(300);
+    const vbn = await txt("workspace-task-operation-status");
+    const vo3 = await overflow();
+    const vbPlans = (await ctl("/__ctl/state")).plans;
+    rec("VB1 video_quote changed between offer and confirm: media-confirm 409 billing_changed, guidance shown, 0 new submits",
+      vb.r.status === 200 && vbr.status === 409 && vbb?.error?.code === "billing_changed" && Boolean(vbn && vbn.trim()) && vbPlans === vplans0,
+      {offer: vb.r.status, status: vbr.status, code: vbb?.error?.code, notice: vbn, plans: [vplans0, vbPlans], quote: vb.b?.billing});
+    rec("VN1 390x844 Video task, Video confirm dialog and error notice: no horizontal overflow",
+      [vo1, vo2, vo3].every((o) => o.sw <= o.iw), [vo1, vo2, vo3]);
+    await send("Emulation.clearDeviceMetricsOverride", {});
+    await sleep(300);
+    const refreshNeeded = await evaluate(`document.getElementById("workspace-task-start-video").disabled`);
+    const r0 = count("/provider-operations");
+
+    const vd = await openOffer("video");
+    const vbill = vd.b?.billing || {};
+    rec("V1 media-offer 200; title 确认生成视频 + 协议替身; video_quote credits/exact_enforcement, count, readable expiry; fixture charges",
+      vd.r.status === 200 && vd.b?.fixture === true && vd.title.includes("确认生成视频") && vd.title.includes("协议替身")
+      && vbill.credits != null && vd.details.includes("预计 " + vbill.credits + " 积分") && vbill.exact_enforcement != null
+      && vd.details.includes(vbill.exact_enforcement ? "按确切额度执行" : "额度为估算") && vd.details.includes("生成数量 " + vd.b.count)
+      && /确认有效至 \d\d:\d\d:\d\d/.test(vd.details) && !vd.details.includes(String(vd.b?.expires_at))
+      && vd.charges.includes("协议替身") && !vd.charges.includes("费用按该服务商账户规则计算"),
+      {title: vd.title, details: vd.details, charges: vd.charges, offer: vd.b, refresh_needed: refreshNeeded, receipt_refreshes: count("/provider-operations") - r0});
+    const vc1 = count("/media-confirm");
+    await approve();
+    const vrc = await nextResp("/media-confirm", vc1);
+    const vs1 = await untilOp((s) => s.plans === vplans0 + 1 && s.vop.state);
+    rec("V2 media-confirm 202 and exactly one new submit", vrc.status === 202 && vs1.plans === vplans0 + 1,
+      {status: vrc.status, plans: vs1.plans, vplans0});
+    await untilOp(() => false, 600);
+    let vpoll = false;
+    for (let i = 0; i < 30 && !vpoll; i += 1) {
+      vpoll = await shownId("workspace-task-poll-video");
+      if (!vpoll) { await evaluate(`document.getElementById("workspace-task-operations-refresh").click(), true`); await sleep(300); }
+    }
+    const vrow = await txt("workspace-task-result-video");
+    rec("V3 #workspace-task-poll-video shown with the 协议替身 label", vpoll && vrow.includes("协议替身"), vrow);
+    const vp0 = count("/poll");
+    await tclick("workspace-task-poll-video");
+    await waitFor(`${DIALOG}.open`, 8000);
+    const vptitle = await txt("workspace-task-provider-confirm-title");
+    const vpcharges = await txt("workspace-task-provider-confirm-charges");
+    await approve();
+    const vrp = await nextResp("/poll", vp0);
+    rec("V4 poll 202; title 确认查询视频进度 + 协议替身; fixture charges, no live billing copy",
+      vrp.status === 202 && vptitle.includes("确认查询视频进度") && vptitle.includes("协议替身") && vpcharges.includes("协议替身")
+      && !vpcharges.includes("费用按该服务商账户规则计算"), {status: vrp.status, title: vptitle, charges: vpcharges});
+    const vs2 = await untilOp((s) => s.vop.state === "succeeded");
+    const VLINK = `document.querySelector('#workspace-task-result-video a[data-workspace-task-download="video"]')`;
+    let vdom = null;
+    for (let i = 0; i < 30; i += 1) {
+      vdom = await evaluate(`(() => { const a = ${VLINK}; const r = document.getElementById("workspace-task-result-video");
+        return a ? {href: a.getAttribute("href"), visible: a.getClientRects().length > 0, row: r.textContent} : null; })()`);
+      if (vdom) break;
+      await evaluate(`document.getElementById("workspace-task-operations-refresh").click(), true`);
+      await sleep(300);
+    }
+    rec("V5 Video succeeded; DOM shows 已返回结果 + 协议替身 and a visible download link === op.output_href",
+      vs2.vop.state === "succeeded" && vdom && vdom.visible && vdom.href === vs2.vop.output_href
+      && vdom.row.includes("已返回结果") && vdom.row.includes("协议替身"), {op: vs2.vop, dom: vdom});
+    const vres = await fetch(origin + (vdom ? vdom.href : "/__missing_download_link"));
+    const vbuf = Buffer.from(await vres.arrayBuffer());
+    const vhash = require("crypto").createHash("sha256").update(vbuf).digest("hex");
+    const vtype = vres.headers.get("content-type") || "", vdisp = vres.headers.get("content-disposition") || "";
+    rec("V6 video fetched via the rendered link: 200 video/mp4, video-v1.mp4, bytes and SHA-256 match op and SyntheticFlow",
+      vres.status === 200 && vtype.startsWith("video/mp4") && vdisp.includes("video-v1.mp4")
+      && vbuf.length === vs2.vop.size && vbuf.length === vs2.flow_vbytes && vhash === vs2.vop.sha256 && vhash === vs2.flow_vsha,
+      {status: vres.status, type: vtype, disposition: vdisp, bytes: vbuf.length, sha256: vhash});
+    rec("V7 Video journey added exactly one submit", vs2.plans === vplans0 + 1, [vplans0, vs2.plans]);
+    out.video_journey = {request: vreq, offer: vd.b, op: vs2.vop, content_type: vtype, content_disposition: vdisp,
+      output_bytes: vbuf.length, output_sha256: vhash, flow_sha256: vs2.flow_vsha,
+      billing_changed: {status: vbr.status, code: vbb?.error?.code, notice: vbn}};
+
     // ---- S2: non-fixture flow_ready snapshot, after vs unchanged c2d2ae7 ----
     out.s2 = {};
     for (const which of ["after", "before"]) {
@@ -578,19 +728,22 @@ const OPTS = (p) => `Array.from(window.__mc.sel(${lit(p)}).options).map((o) => (
     const mnotes = {image: await txt("mc-v2-note-image"), video: await txt("mc-v2-note-video")};
     await gotoTask(info.task_id);
     await sleep(400);
-    out.mixed = {notes: mnotes, start_image: await shownId("workspace-task-start-image"), offers: count("/media-offer") - m0};
+    out.mixed = {notes: mnotes, start_image: await shownId("workspace-task-start-image"),
+      start_video: await shownId("workspace-task-start-video"), offers: count("/media-offer") - m0};
     rec("M1 mixed fixture: Image/Video notes are the non-runnable copy, no 协议替身, no task claim",
       mnotes.image === NR && mnotes.video === NR, out.mixed);
-    rec("M2 mixed fixture: no Image launch control and 0 media-offer requests", !out.mixed.start_image && out.mixed.offers === 0, out.mixed);
+    rec("M2 mixed fixture: no Image or Video launch control and 0 media-offer requests",
+      !out.mixed.start_image && !out.mixed.start_video && out.mixed.offers === 0, out.mixed);
     await ctl("/__ctl/web", {which: "after"}); await ctl("/__ctl/use", {name: "fixture"});
 
     const external = requests.filter((u) => !u.startsWith(origin) && !/^(data|about|blob|chrome|devtools):/.test(u));
     rec("X0 zero external requests", external.length === 0, external);
-    // Chrome logs every non-2xx fetch; only the four 409s this run provokes (3 confirms + 1 offer) on purpose are expected.
+    // Chrome logs every non-2xx fetch; only the six 409s this run provokes on purpose are expected:
+    // Image 3 confirms + 1 offer (K5), Video 1 offer (VK4) + 1 confirm (VB1 billing_changed).
     const expected = (e) => /favicon\.ico/.test(e) || /^log: Failed to load resource: .* 409 \(Conflict\) .*\/provider-operations\/media-(confirm|offer)$/.test(e);
     const appErrors = errors.filter((e) => !expected(e));
     rec("X1 zero console errors / page exceptions (deliberate 409 network logs excluded)",
-      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 4, errors);
+      appErrors.length === 0 && errors.filter((e) => !appErrors.includes(e) && !/favicon/.test(e)).length === 6, errors);
     out.request_count = requests.length;
   } catch (error) {
     rec("driver", false, String(error.stack || error));
