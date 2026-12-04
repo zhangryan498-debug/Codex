@@ -1,20 +1,30 @@
 """Provider operations scoped to a saved local workbench task."""
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict
 from hashlib import sha256
 import json
 import re
 from threading import Event, Thread, current_thread
+from uuid import uuid4
 
 from copy_constraints import copy_schema, model_width_guidance, normalize_copy
 from local_cli_subscription import CLIError
+from provider_google_flow import CONSENT_SECONDS, Consent, GoogleFlowAdapter, Request
 from provider_inference_wire import InferenceWireError
-from provider_model_workspace import KEY_LIKE, PURPOSES
-from provider_task_state import OperationSpec, OperationStateError, OperationStore
+from provider_model_workspace import (
+    FLOW_MODELS, FLOW_ROUTE, KEY_LIKE, MEDIA_TOKEN_PLANS, PURPOSES,
+    TOKEN_PLAN_MEDIA_REASON, TOKEN_PLAN_MEDIA_UNSUPPORTED, WorkspaceError,
+)
+from provider_task_state import (
+    MAX_OUTPUT_BYTES, FlowJobConflict, FlowOperationState, OperationSpec, OperationStateError, OperationStore,
+)
 
 PATH = re.compile(r"/api/tasks/([0-9a-f]{32})/provider-operations(?:/([0-9a-f]{64})/(poll|output|stop))?")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 NONCE = re.compile(r"[0-9a-f]{32}")
 START_FIELDS = {"approved", "purpose", "account_id", "model_id", "prompt", "task_version", "revision"}
 CLI_START_FIELDS = {"attempt_id", "cli_revision"}
+MEDIA_FIELDS = (START_FIELDS - {"approved"}) | {"mode", "aspect", "count", "duration", "project_id"}
 LANGUAGE_TOOL = "dt_propose_selling_points"
 BUSY_STATES = {"submitting", "submitted", "pending", "unknown"}
 REJECTIONS = {"provider_permission_denied", "provider_rate_limited", "invalid_payload", "unsupported_route"}
@@ -97,6 +107,199 @@ class TaskModelOperations:
         self.active = {}
         self.cli_workers = set()
         self.poll_errors = {}
+        self.media_offers = {}
+
+    def media_request(self, task_id, data, offer_id):
+        if (set(data) != MEDIA_FIELDS or type(data["task_version"]) is not int
+                or any(not isinstance(data[key], str) for key in
+                       MEDIA_FIELDS - {"task_version", "count", "duration"})
+                or data["purpose"] not in FLOW_MODELS
+                or type(data["count"]) is not int
+                or (data["duration"] is not None and type(data["duration"]) is not int)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", data["project_id"])):
+            raise TaskModelError(400, "invalid_media_request", "Use a valid saved-task media selection.")
+        task = self.task_lookup(task_id)
+        purpose = data["purpose"]
+        version, revision = task_binding(task)
+        if (data["task_version"], data["revision"]) != (version, revision):
+            raise TaskModelError(409, "task_changed", "Confirm the current saved task version.")
+        asset = task["source"].get("sha256", "")
+        if (task["source"].get("kind") != "local_upload" or not DIGEST.fullmatch(asset)
+                or task.get("site") not in {"CN", "PH"} or task.get("kind")):
+            raise TaskModelError(400, "task_scope", "Save an owned local product task before generating.")
+        self.models.cli_language_only(purpose, data["account_id"])
+        try:
+            account = self.models.account(data["account_id"])
+        except WorkspaceError as error:
+            raise TaskModelError(409, error.code, str(error)) from None
+        route = (account["provider"], account["method"])
+        if route in MEDIA_TOKEN_PLANS:
+            raise TaskModelError(409, TOKEN_PLAN_MEDIA_UNSUPPORTED, TOKEN_PLAN_MEDIA_REASON)
+        if route != FLOW_ROUTE or not self.models.flow_fixture or self.models.flow_adapter is None:
+            raise TaskModelError(409, "unsupported_route", "This media operation requires the Flow fixture.")
+        if (data["model_id"], data["mode"]) != FLOW_MODELS[purpose]:
+            raise TaskModelError(409, "model_unavailable", "Select an available model and mode.")
+        options = {key: data[key] for key in ("prompt", "aspect", "mode", "count", "duration")}
+        if not 0 < len(data["prompt"]) <= 4000 or KEY_LIKE.search(data["prompt"]):
+            raise TaskModelError(400, "invalid_prompt", "Use a media prompt without credentials.")
+        try:
+            spec = OperationSpec(
+                task_id, version, revision, purpose, account["id"], data["model_id"],
+                sha256(packed(options)).hexdigest(), asset, flow_attempt=offer_id,
+                flow_profile=account.get("flow_profile", account["id"]), flow_project=data["project_id"],
+            )
+        except ValueError:
+            raise TaskModelError(400, "invalid_selection", "Use a valid Flow profile and project.") from None
+        state = FlowOperationState(self.db, spec)
+        return spec, Request(state.scope, purpose, spec.model, **options)
+
+    def media_account(self, spec):
+        try:
+            account = self.models.account(spec.provider_account)
+        except WorkspaceError:
+            raise TaskModelError(409, "selection_changed", "Reconnect the original Flow account and profile.") from None
+        adapter = self.models.flow_adapter
+        if (not self.models.flow_fixture or adapter is None
+                or (account["provider"], account["method"]) != FLOW_ROUTE
+                or account.get("flow_profile", account["id"]) != spec.flow_profile):
+            raise TaskModelError(409, "selection_changed", "Reconnect the original Flow account and profile.")
+        return account, adapter
+
+    @contextmanager
+    def media_claim_guard(self, spec, request):
+        with self.gate, self.models.lock:
+            try:
+                task = self.task_lookup(spec.task_id)
+            except Exception as error:
+                if not isinstance(error, LookupError) and getattr(error, "code", None) != "missing_task":
+                    raise
+                task = None
+            if task is None or task_binding(task) != (int(spec.task_version), spec.task_revision):
+                raise TaskModelError(409, "task_changed", "Confirm the current saved task version.")
+            self.media_account(spec)
+            pick = self.models.state["assignments"].get(spec.purpose) or {}
+            if ((pick.get("account_id"), pick.get("model_id")) != (spec.provider_account, spec.model)
+                    or (request.model, request.mode) != FLOW_MODELS[spec.purpose]):
+                raise TaskModelError(409, "selection_changed", "Confirm the current Flow assignment.")
+            yield
+
+    def media_adapter(self, spec, *, launch=False, request=None):
+        account, adapter = self.media_account(spec)
+        if launch:
+            public = self.models.public_account(account)
+            selected = self.models.assignment(spec.purpose, [public])
+            if (not selected or selected["model_id"] != spec.model or selected["account_id"] != spec.provider_account):
+                raise TaskModelError(409, "selection_changed", "Confirm the current Flow assignment.")
+            if selected["execution"] != "flow_ready":
+                raise TaskModelError(409, selected["state"], selected["reason"])
+        guard = nullcontext if request is None else lambda: self.media_claim_guard(spec, request)
+        return GoogleFlowAdapter(adapter.transport, FlowOperationState(self.db, spec, guard), adapter.clock)
+
+    def media_offer(self, task_id, data):
+        """Return short-lived, server-owned terms for one synthetic operation."""
+        offer_id = uuid4().hex
+        with self.gate, self.models.lock:
+            spec, request = self.media_request(task_id, data, offer_id)
+            adapter = self.media_adapter(spec, launch=True)
+            readiness, offer = adapter.offer(request)
+            if not offer:
+                raise TaskModelError(409, readiness.reason, "Flow terms are unavailable.")
+            self.media_offers = {key: saved for key, saved in self.media_offers.items()
+                                 if offer.issued_at < saved.issued_at + CONSENT_SECONDS}
+            self.media_offers[spec.operation_id] = offer
+            return {"offer_id": offer_id, "count": request.count, "billing": asdict(offer.billing),
+                    "expires_at": offer.issued_at + CONSENT_SECONDS, "fixture": True}
+
+    def start_media(self, task_id, data, *, interactive=False):
+        """Confirm exact offered terms and start through the saved task lifecycle."""
+        offer_id = data.get("offer_id")
+        if (not interactive or data.get("approved") is not True
+                or not isinstance(offer_id, str) or not NONCE.fullmatch(offer_id)):
+            raise TaskModelError(400, "approval_required", "Confirm one Flow job in the workbench.")
+        request_data = {key: value for key, value in data.items() if key not in {"offer_id", "approved"}}
+        with self.gate, self.models.lock:
+            spec, request = self.media_request(task_id, request_data, offer_id)
+            existing = self.db.get(spec)
+            if existing:
+                return self.public(existing)
+            adapter = self.media_adapter(spec, launch=True)
+            offer = self.media_offers.get(spec.operation_id)
+            if offer is None:
+                raise TaskModelError(409, "consent_required", "Request terms for this exact job.")
+            now = adapter.clock()
+            if not offer.issued_at <= now < offer.issued_at + CONSENT_SECONDS:
+                raise TaskModelError(409, "consent_stale", "Request fresh Flow terms.")
+            readiness, current = adapter.offer(request)
+            if current is None or current.billing != offer.billing:
+                raise TaskModelError(409, readiness.reason if current is None else "billing_changed",
+                                     "Confirm current Flow terms before submitting.")
+            try:
+                row, created = self.db.start(spec)
+            except OperationStateError as error:
+                if str(error) != "media_operation_busy":
+                    raise
+                raise TaskModelError(409, "media_operation_busy", "Recover the existing media operation.") from None
+            if created:
+                del self.media_offers[spec.operation_id]
+                self.launch_media(spec, request, Consent(offer, True, now))
+            return self.public(row)
+
+    def launch_media(self, spec, request=None, consent=None):
+        ident = spec.operation_id
+        self.active[ident] = None
+        try:
+            Thread(target=self.execute_media, args=(spec, request, consent), daemon=True).start()
+        except RuntimeError:
+            self.active.pop(ident)
+            if request is not None:
+                self.db.failed(spec, "worker_start_failed")
+            raise
+
+    def execute_media(self, spec, request, consent):
+        ident = spec.operation_id
+        error = None
+        try:
+            with self.gate, self.models.lock:
+                adapter = self.media_adapter(spec, request=request)
+            if request is None and adapter.state.close_unclaimed():
+                return
+            result = adapter.submit(request, consent) if request is not None else adapter.recover(adapter.state.scope)
+            if result.status == "completed":
+                if result.provider_job_id is None:
+                    self.db.failed(spec, "flow_job_id_required")
+                    return
+                media = result.media
+                if media.size > MAX_OUTPUT_BYTES:
+                    raise ValueError("asset too large")
+                data = adapter.transport.pickup(result.scope, media, result.provider_job_id, max_bytes=media.size)
+                signature_ok = (data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9")
+                                if spec.purpose == "image" else len(data) >= 12 and data[4:8] == b"ftyp")
+                if not signature_ok or len(data) != media.size or sha256(data).hexdigest() != media.sha256:
+                    raise ValueError("asset mismatch")
+                self.db.finish(spec, data, media_type=media.content_type)
+            elif result.status in {"blocked", "failed"}:
+                self.db.failed(spec, result.reason or "flow_job_failed")
+            else:
+                error = result.reason
+        except TaskModelError as exc:
+            error = exc.code
+            if request is not None:
+                self.db.failed(spec, error)
+        except FlowJobConflict:
+            self.db.failed(spec, "provider_job_already_bound")
+        except (OSError, ValueError, TypeError, AttributeError, OperationStateError):
+            saved = self.flow_result(spec)
+            error = "media_pickup_pending" if saved and saved.status == "completed" else "submission_uncertain"
+        finally:
+            with self.gate:
+                if error:
+                    self.poll_errors[ident] = error
+                else:
+                    self.poll_errors.pop(ident, None)
+                self.active.pop(ident)
+
+    def flow_result(self, spec):
+        return FlowOperationState(self.db, spec).result(spec.operation_id)
 
     def summary(self, task_id):
         with self.gate:
@@ -108,7 +311,14 @@ class TaskModelOperations:
     def public(self, record):
         spec = OperationSpec(**record["binding"])
         state = record["state"]
-        if state == "submitting" and spec.operation_id not in self.active:
+        flow = self.flow_result(spec) if spec.flow_attempt else None
+        if spec.flow_attempt and state == "submitting":
+            if flow:
+                state = {"completed": "pending", "running": "pending", "pickup_pending": "pending",
+                         "submitted": "submitted"}.get(flow.status, "unknown")
+            elif spec.operation_id not in self.active:
+                state = "unknown"
+        elif state == "submitting" and spec.operation_id not in self.active:
             record = (self.db.failed(spec, "cli_interrupted") if spec.cli_attempt is not None
                       else self.db.unknown(spec, "operation_interrupted"))
             state = record["state"]
@@ -121,6 +331,12 @@ class TaskModelOperations:
         }
         if spec.cli_attempt is not None:
             result["submission_may_have_started"] = record["submission_may_have_started"]
+        if spec.flow_attempt:
+            result.update(fixture=True, job_id=flow.provider_job_id if flow else None)
+            if flow and not result["error"]:
+                result["error"] = flow.reason
+            if state == "done":
+                result.update(media_type=record["media_type"], size=record["output_bytes"])
         if state == "done":
             result["sha256"] = record["output_sha256"]
             result["output_href"] = f"/api/tasks/{spec.task_id}/provider-operations/{spec.operation_id}/output"
@@ -193,6 +409,10 @@ class TaskModelOperations:
             raise TaskModelError(400, "approval_required", "请在本机任务中确认查询。")
         with self.gate:
             row, spec = self.find(task_id, ident)
+            if spec.flow_attempt:
+                if row["state"] == "submitting" and ident not in self.active:
+                    self.launch_media(spec)
+                return self.public(row)
             if spec.purpose != "video" or not row["job_id"] or row["state"] not in {"submitted", "pending"}:
                 raise TaskModelError(409, "no_pollable_video", "当前没有可查询的视频任务号。")
             if ident not in self.active:
@@ -330,4 +550,5 @@ class TaskModelOperations:
             if row["state"] != "done":
                 raise TaskModelError(409, "output_unavailable", "任务尚无可取回的结果。")
             data, mime = self.db.read_output(spec)
-            return data, mime, f"{spec.purpose}-v{spec.task_version}.{EXTENSIONS[spec.purpose]}"
+            extension = "jpg" if spec.flow_attempt and mime == "image/jpeg" else EXTENSIONS[spec.purpose]
+            return data, mime, f"{spec.purpose}-v{spec.task_version}.{extension}"
