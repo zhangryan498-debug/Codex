@@ -1,6 +1,6 @@
 """Durable, local workbench provider-operation receipts. No HTTP or credentials."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+
+from provider_google_flow import Claim, MediaReceipt, Result, Scope
 
 
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -40,6 +42,18 @@ CREATE TABLE IF NOT EXISTS operations (
 CREATE TABLE IF NOT EXISTS cli_submissions (
     operation_id TEXT PRIMARY KEY
 );
+CREATE TABLE IF NOT EXISTS flow_operations (
+    operation_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    result_json TEXT
+);
+CREATE TABLE IF NOT EXISTS flow_jobs (
+    profile TEXT NOT NULL,
+    project TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    PRIMARY KEY (profile, project, job_id)
+);
 CREATE INDEX IF NOT EXISTS operation_task ON operations(task_id, created_at, operation_id);
 CREATE UNIQUE INDEX IF NOT EXISTS provider_job
     ON operations(provider_account, job_id) WHERE job_id IS NOT NULL;
@@ -48,6 +62,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS provider_job
 
 class OperationStateError(RuntimeError):
     """A local state transition failed; never use it as a signal to submit again."""
+
+
+class FlowJobConflict(OperationStateError):
+    """Another operation already owns the job in this Flow profile and project."""
 
 
 def sha256(data):
@@ -74,6 +92,9 @@ class OperationSpec:
     prompt_sha256: str
     source_sha256: str
     cli_attempt: str | None = None
+    flow_attempt: str | None = None
+    flow_profile: str | None = None
+    flow_project: str | None = None
 
     def __post_init__(self):
         for key in ("task_id", "task_version", "provider_account", "model"):
@@ -89,6 +110,11 @@ class OperationSpec:
                 self.purpose != "language" or not isinstance(self.cli_attempt, str)
                 or not re.fullmatch(r"[0-9a-f]{32}", self.cli_attempt)):
             raise ValueError("invalid CLI attempt")
+        if any(value is not None for value in (self.flow_attempt, self.flow_profile, self.flow_project)):
+            if (self.purpose not in {"image", "video"} or not isinstance(self.flow_attempt, str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", self.flow_attempt)
+                    or not _ident(self.flow_profile) or not _ident(self.flow_project)):
+                raise ValueError("invalid Flow binding")
         for key in ("task_revision", "prompt_sha256", "source_sha256"):
             value = getattr(self, key)
             if not isinstance(value, str) or not _HASH.fullmatch(value):
@@ -103,9 +129,7 @@ class OperationSpec:
 
     def binding(self):
         binding = asdict(self)
-        if self.cli_attempt is None:
-            del binding["cli_attempt"]
-        return binding
+        return {key: value for key, value in binding.items() if value is not None}
 
 
 class OperationStore:
@@ -124,6 +148,41 @@ class OperationStore:
         self.path = root / "provider_operations.sqlite3"
         with closing(self._connect()) as db:
             db.executescript(_SCHEMA)
+        self.recover_flow_receipts()
+
+    def recover_flow_receipts(self):
+        with self._write() as db:
+            # Older receipts have no ownership row. Claim order breaks historical ties.
+            db.execute(
+                """INSERT OR IGNORE INTO flow_jobs (profile, project, job_id, operation_id)
+                   SELECT json_extract(o.spec_json, '$.flow_profile'),
+                          json_extract(o.spec_json, '$.flow_project'),
+                          json_extract(f.result_json, '$.provider_job_id'), f.operation_id
+                   FROM flow_operations f JOIN operations o USING (operation_id)
+                   WHERE json_extract(f.result_json, '$.provider_job_id') IS NOT NULL
+                   ORDER BY f.rowid"""
+            )
+            db.execute(
+                """UPDATE operations AS o
+                   SET state = 'failed', reason_code = 'provider_job_already_bound', updated_at = ?
+                   FROM flow_operations AS f JOIN flow_jobs AS j
+                     ON j.job_id = json_extract(f.result_json, '$.provider_job_id')
+                   WHERE o.operation_id = f.operation_id AND j.operation_id <> o.operation_id
+                     AND j.profile = json_extract(o.spec_json, '$.flow_profile')
+                     AND j.project = json_extract(o.spec_json, '$.flow_project')
+                     AND o.state <> 'failed'""",
+                (_timestamp(),),
+            )
+            db.execute(
+                """UPDATE operations AS o
+                   SET state = 'failed', reason_code = json_extract(f.result_json, '$.reason'), updated_at = ?
+                   FROM flow_operations AS f
+                   WHERE o.operation_id = f.operation_id AND o.state = 'submitting'
+                     AND json_extract(f.result_json, '$.status') = 'blocked'
+                     AND json_extract(f.result_json, '$.reason') IN ('billing_changed', 'consent_stale')
+                     AND json_extract(f.result_json, '$.provider_job_id') IS NULL""",
+                (_timestamp(),),
+            )
 
     @staticmethod
     def _reject_links(path):
@@ -212,6 +271,17 @@ class OperationStore:
     def start(self, spec):
         """Durably reserve a single initial request before accessing the provider."""
         with self._write() as db:
+            if spec.flow_attempt:
+                existing = self._record(db, spec)
+                if existing:
+                    return existing, False
+                rows = db.execute(
+                    """SELECT operation_id, spec_json FROM operations
+                       WHERE task_id = ? AND state IN ('submitting', 'submitted', 'pending', 'unknown')""",
+                    (spec.task_id,),
+                )
+                if any(self._stored_spec(row, spec.task_id).purpose == spec.purpose for row in rows):
+                    raise OperationStateError("media_operation_busy")
             now = _timestamp()
             added = db.execute(
                 """INSERT INTO operations
@@ -261,7 +331,10 @@ class OperationStore:
         if (not isinstance(data, bytes) or not 0 < len(data) <= MAX_OUTPUT_BYTES
                 or not isinstance(media_type, str) or media_type not in _PURPOSE_MEDIA[spec.purpose]):
             raise ValueError("invalid operation output")
-        allowed = {"submitted", "pending"} if spec.purpose == "video" else {"submitting"}
+        if spec.flow_attempt:
+            allowed = {"submitting", "unknown"}
+        else:
+            allowed = {"submitted", "pending"} if spec.purpose == "video" else {"submitting"}
         return self._transition(
             spec, allowed, "done", job_id=job_id, media_type=media_type, output=data,
         )
@@ -288,7 +361,8 @@ class OperationStore:
 
     def _transition(self, spec, allowed, state, *, job_id=None, reason_code=None,
                     media_type=None, output=None):
-        if spec.purpose == "video" and state in {"submitted", "pending", "done"} and not job_id:
+        if (not spec.flow_attempt and spec.purpose == "video"
+                and state in {"submitted", "pending", "done"} and not job_id):
             raise ValueError("video operation requires a job ID")
         if job_id is not None and (spec.purpose != "video" or not _ident(job_id)):
             raise ValueError("invalid operation job ID")
@@ -324,3 +398,76 @@ class OperationStore:
             except sqlite3.IntegrityError:
                 raise OperationStateError("provider_job_already_bound") from None
             return self._record(db, spec)
+
+
+class FlowOperationState:
+    """Persist the adapter's claim and reconciliation receipt beside its task operation."""
+
+    def __init__(self, store, spec, claim_guard=nullcontext):
+        self.store, self.spec = store, spec
+        self.claim_guard = claim_guard
+        self.scope = Scope(spec.flow_profile, spec.task_id, spec.operation_id, spec.flow_project)
+
+    def claim(self, intent):
+        if intent.scope != self.scope or intent.modality != self.spec.purpose:
+            raise OperationStateError("operation_binding_mismatch")
+        with self.claim_guard(), self.store._write() as db:
+            record = self.store._record(db, self.spec)
+            if not record or record["state"] != "submitting":
+                return False
+            return db.execute(
+                "INSERT OR IGNORE INTO flow_operations (operation_id, fingerprint) VALUES (?, ?)",
+                (self.scope.operation_id, intent.fingerprint),
+            ).rowcount == 1
+
+    def close_unclaimed(self):
+        """Fence a recovered reservation that never claimed the right to send."""
+        with self.store._write() as db:
+            return db.execute(
+                """UPDATE operations SET state = 'failed', reason_code = 'submission_not_started', updated_at = ?
+                   WHERE operation_id = ? AND state = 'submitting'
+                   AND NOT EXISTS (SELECT 1 FROM flow_operations WHERE operation_id = ?)""",
+                (_timestamp(), self.scope.operation_id, self.scope.operation_id),
+            ).rowcount == 1
+
+    def _row(self, operation_id):
+        if operation_id != self.scope.operation_id:
+            return None
+        with closing(self.store._connect()) as db:
+            return db.execute("SELECT * FROM flow_operations WHERE operation_id = ?", (operation_id,)).fetchone()
+
+    def read(self, operation_id):
+        row = self._row(operation_id)
+        return Claim(self.scope, self.spec.purpose, row["fingerprint"]) if row else None
+
+    def result(self, operation_id):
+        row = self._row(operation_id)
+        if row and row["result_json"]:
+            data = json.loads(row["result_json"])
+            receipt = data.pop("media")
+            return Result(self.scope, **data, media=MediaReceipt(**receipt) if receipt else None)
+        return None
+
+    @staticmethod
+    def _encode(result):
+        data = asdict(result)
+        del data["scope"]
+        return json.dumps(data, sort_keys=True)
+
+    def compare_and_set_result(self, expected, result):
+        if result.scope != self.scope or (expected and expected.scope != self.scope):
+            raise OperationStateError("operation_binding_mismatch")
+        with self.store._write() as db:
+            changed = db.execute(
+                "UPDATE flow_operations SET result_json = ? WHERE operation_id = ? AND result_json IS ?",
+                (self._encode(result), self.scope.operation_id, self._encode(expected) if expected else None),
+            ).rowcount == 1
+            if changed and result.provider_job_id is not None:
+                key = (self.scope.profile, self.scope.project_id, result.provider_job_id)
+                db.execute("INSERT OR IGNORE INTO flow_jobs VALUES (?, ?, ?, ?)", (*key, self.scope.operation_id))
+                owner = db.execute(
+                    "SELECT operation_id FROM flow_jobs WHERE profile = ? AND project = ? AND job_id = ?", key,
+                ).fetchone()
+                if owner["operation_id"] != self.scope.operation_id:
+                    raise FlowJobConflict("provider_job_already_bound")
+            return changed
