@@ -301,6 +301,7 @@ function storeTask(task) {
 
 function pageForTask(task) {
   if (task?.kind === "transcription") return "transcription";
+  if (task?.kind === "role_tool" && task?.source?.tool_id === "douyin-own-post-review") return "video";
   if (task?.kind === "role_tool") return "role";
   return "poster";
 }
@@ -1893,7 +1894,14 @@ async function openTask(id, navigate, {control, version, returnTo} = {}) {
     if (navigation !== context.navigation || active && active !== context.taskOpen) return;
     if (body.task?.id !== id) throw new Error("未找到此任务。");
     const page = pageForTask(body.task);
-    if (page === "poster") {
+    if (page === "video") {
+      // Own-post review reopen (role_tool douyin-own-post-review): the review module loads /own-post, verifies the
+      // evidence pin (profile_ref, account_ref, revision, snapshot_sha256) plus recomputed digest, and fails closed.
+      if (!navigate) return;
+      const reopened = await window.DTDouyinReview?.reopen?.(body.task);
+      if (navigation !== context.navigation || active && active !== context.taskOpen) return;
+      if (!reopened?.mounted) throw new Error("当前配置不能打开抖音作品复盘任务。");
+    } else if (page === "poster") {
       if (!navigate && context.task) return;
       if (version != null && !orderedVersions(body.task).some(entry => entry.version === version)) {
         throw new Error("原任务的这一版暂时无法读取。请保留当前收件，稍后重试。");
