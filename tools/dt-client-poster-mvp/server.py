@@ -18,6 +18,7 @@ import re
 import shutil
 from tempfile import TemporaryDirectory
 import threading
+from time import monotonic
 from zipfile import BadZipFile, ZipFile
 import webbrowser
 from urllib.parse import parse_qs, urlsplit
@@ -82,6 +83,7 @@ import workflow_ad_experiment
 import workflow_cn_warehouse
 import workflow_shop_stock_handoff
 import workflow_director_review
+import douyin_own_post
 import workflow_director_topic
 import workflow_teardown_library
 import workflow_teardown_report
@@ -202,6 +204,8 @@ STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("ap
                 "/cli-subscription-strings.js": ("cli-subscription-strings.js", "application/javascript; charset=utf-8"),
                 "/workspace-design.js": ("workspace-design.js", "application/javascript; charset=utf-8"),
                 "/workspace-design.css": ("workspace-design.css", "text/css; charset=utf-8"),
+                "/douyin-review.js": ("douyin-review.js", "application/javascript; charset=utf-8"),
+                "/douyin-review.css": ("douyin-review.css", "text/css; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8")}
 # A customer workspace gets the same page without synthetic samples or preview/test wording.
 CUSTOMER_PAGE_EDITS = (
@@ -332,7 +336,8 @@ class Workbench:
     def __init__(self, profile, project, engine, node, *, test_copy_executor=None,
                  poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, agent_fixture=None,
                  agent_role_fixture=False, foreground_token_plan=False,
-                 customer_model_workspace=False, account_catalog_fixture=None, flow_fixture_adapter=None):
+                 customer_model_workspace=False, account_catalog_fixture=None, flow_fixture_adapter=None,
+                 douyin_own_post_fixture=False):
         if flow_fixture_adapter is not None and (
             not customer_model_workspace or not foreground_token_plan
             or not profile.name.startswith("bava-tokenplan-new-test-customer-")
@@ -372,6 +377,14 @@ class Workbench:
             raise ValueError("Copy substitution requires a dedicated test profile.")
         self.test_copy_executor = test_copy_executor
         self.root = profile
+        self.own_post = None
+        if douyin_own_post_fixture:
+            if (not profile.name.startswith(douyin_own_post.PREFIX)
+                    or any((foreground_token_plan, customer_model_workspace, agent_fixture, cloud_fixture,
+                            test_copy_executor, poster_copy_runner, account_catalog_fixture, flow_fixture_adapter))):
+                raise ValueError("Own-post fixtures require a dedicated isolated profile.")
+            self.own_post = douyin_own_post.Review(
+                self, read_json(APP / "fixtures" / "douyin_own_post.json"))
         self.model_workspace = (ModelWorkspace(profile) if self.fresh_fixture_profile
                                 and profile.name.startswith("bava-tokenplan-new-test-design") else None)
         self.customer_models = (ProviderModelWorkspace(
@@ -423,6 +436,9 @@ class Workbench:
             if not path.is_file():
                 continue
             task = read_json(path)
+            own_post_task = task.get("source", {}).get("tool_id") == douyin_own_post.TOOL
+            if own_post_task != (self.own_post is not None):
+                continue
             if task["id"] != folder.name:
                 raise ValueError("Stored task identity mismatch")
             if (task.get("copy_gate", {}).get("execution_kind") == visual_copy.TEST
@@ -552,6 +568,7 @@ class Workbench:
             saved = self.settings()
         return {"profile": self.root.name, "settings": public_model(saved), "copy_limits": public_limits(),
                 "poster_copy_capability": self.poster_copy_scope(saved),
+                **({"douyin_own_post": self.own_post.capability()} if self.own_post else {}),
                 "poster_agent_fixture": self.agent_fixture is not None,
                 "model_workspace_preview": self.model_workspace is not None,
                 "model_workspace_customer": self.customer_models is not None,
@@ -620,7 +637,8 @@ class Workbench:
                 "reason":agent.get("reason") if foreground else None}
 
     def serialize(self, task):
-        private = {"request_id", "request_hash", "revision_requests", "local_files", "token_plan_acceptance"}
+        private = {"request_id", "request_hash", "revision_requests", "local_files", "token_plan_acceptance",
+                   "own_post_evidence", "own_post_draft"}
         output = {k: v for k, v in task.items() if k not in private}
         if token_plan := self.token_plan_poster_status(task):
             output["token_plan_acceptance"] = token_plan
@@ -3573,14 +3591,16 @@ class Handler(BaseHTTPRequestHandler):
     def as_json(self, body, status=200):
         self.send_bytes(json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", status)
 
-    def payload(self, limit=MAX_BODY):
+    def payload(self, limit=MAX_BODY, *, body=None):
         if self.headers.get("X-DT-Local") != "1" or self.headers.get_content_type() != "application/json":
             raise APIError(403, "invalid_request", "请求必须由本机工作台提交。")
         try:
             length = int(self.headers["Content-Length"])
             if not 2 <= length <= limit or self.headers.get("Transfer-Encoding"):
                 raise ValueError
-            value = json.loads(self.rfile.read(length))
+            if body is not None and len(body) != length:
+                raise ValueError
+            value = json.loads(self.rfile.read(length) if body is None else body)
             if not isinstance(value, dict):
                 raise ValueError
             return value
@@ -3591,6 +3611,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.allowed_origin()
             action()
+        except douyin_own_post.OwnPostError as error:
+            detail = {"code": error.code, "message": str(error)}
+            if error.retry_after is not None:
+                detail["retry_after_seconds"] = error.retry_after
+            self.as_json({"error": detail, "manual_fallback": douyin_own_post.FALLBACK}, error.status)
         except (APIError, TaskModelError) as error:
             self.as_json({"error": {"code": error.code, "message": str(error)}}, error.status)
         except ConnectorError as error:
@@ -3618,6 +3643,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path in STATIC_FILES:
             file, mime = STATIC_FILES[path]
             self.send_bytes((APP / "web" / file).read_bytes(), mime)
+        elif match := douyin_own_post.ROUTE.fullmatch(path):
+            self.own_post_route(match)
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3685,8 +3712,59 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.guarded(self.post)
 
+    def own_post_route(self, match, read_payload=None):
+        if not self.app.own_post:
+            raise APIError(404, "not_found", "找不到对应的本机功能。")
+        data, status = self.app.own_post.route(*match.groups(), read_payload,
+                                               self.headers.get("X-DT-Own-Post-Session"))
+        if isinstance(data, bytes):
+            self.send_bytes(data, "image/png", status)
+        else:
+            self.as_json(data, status)
+
+    def fixture_post_body(self):
+        lengths = self.headers.get_all("Content-Length", ())
+        if (len(lengths) != 1 or self.headers.get_all("Transfer-Encoding")
+                or not re.fullmatch(r"[0-9]+", lengths[0].strip())):
+            return b""
+        try:
+            length = int(lengths[0])
+        except ValueError:
+            return b""
+        if length > douyin_own_post.MAX_BODY:
+            return b""
+
+        # Unread body bytes can reset the connection on Windows after the response.
+        deadline = monotonic() + 2
+        original_timeout = self.connection.gettimeout()
+        body = bytearray()
+        try:
+            while len(body) < length:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    return b""
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(length - len(body))
+                if not chunk:
+                    return b""
+                body.extend(chunk)
+        except TimeoutError:
+            return b""
+        finally:
+            self.connection.settimeout(original_timeout)
+        return body
+
     def post(self):
         path = urlsplit(self.path).path
+        match = douyin_own_post.ROUTE.fullmatch(path)
+        if match or self.app.own_post:
+            body = self.fixture_post_body()
+            if match:
+                return self.own_post_route(match, lambda: self.payload(douyin_own_post.MAX_BODY, body=body))
+            if path != "/api/tasks/role":
+                raise APIError(404, "not_found", "找不到对应的本机功能。")
+            payload = self.payload(douyin_own_post.MAX_BODY, body=body)
+            return self.as_json({"task": self.app.own_post.create(payload)}, 202)
         limit = {"/api/tasks/transcription": MAX_MEDIA_BODY, "/api/tasks/role": MAX_WORKFLOW_BODY,
                  main_images.ENDPOINT: main_images.MAX_BODY,
                  long_detail.ENDPOINT: long_detail.MAX_BODY}.get(path, MAX_BODY)
@@ -3812,6 +3890,7 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
     parser.add_argument("--customer-model-workspace", action="store_true")
     parser.add_argument("--customer-protocol-fixture")
     parser.add_argument("--account-catalog-fixture")
+    parser.add_argument("--douyin-own-post-fixture", action="store_true")
     option = parser.parse_args()
     if not option.node:
         parser.error("Node runtime not found. Provide its local path.")
@@ -3821,7 +3900,15 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
     preview = root.name.startswith("bava-tokenplan-new-test-design-")
     customer_test = root.name.startswith("bava-tokenplan-new-test-customer-")
     customer_live = root.name.startswith("bava-tokenplan-new-customer-")
-    if not option.foreground_token_plan or (not (customer_live or customer_test) if option.customer_model_workspace else not preview):
+    if option.douyin_own_post_fixture:
+        if (not root.name.startswith(douyin_own_post.PREFIX) or option.port != 0 or option.open_browser
+                or any((option.foreground_token_plan, option.customer_model_workspace,
+                        option.customer_protocol_fixture, option.account_catalog_fixture, agent_fixture,
+                        cloud_fixture, agent_role_fixture, poster_copy_runner, poster_copy_kind))):
+            parser.error("Use a dedicated ab-test-douyin-own-post-* profile and disposable port 0.")
+        if (root / "model.json").exists():
+            parser.error("Use a fixture profile without model settings.")
+    elif not option.foreground_token_plan or (not (customer_live or customer_test) if option.customer_model_workspace else not preview):
         parser.error("Use a dedicated preview or customer workspace profile and the matching foreground flags.")
     if option.customer_protocol_fixture is not None:
         parser.error("The old Token Plan substitute route is disabled in this checkout.")
@@ -3839,8 +3926,11 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
                         poster_copy_kind=poster_copy_kind, cloud_fixture=cloud_fixture, agent_fixture=agent_fixture,
                         agent_role_fixture=agent_role_fixture, foreground_token_plan=option.foreground_token_plan,
                         customer_model_workspace=option.customer_model_workspace,
-                        account_catalog_fixture=option.account_catalog_fixture)
-        if app.model_workspace is not None or app.customer_models is not None:
+                        account_catalog_fixture=option.account_catalog_fixture,
+                        douyin_own_post_fixture=option.douyin_own_post_fixture)
+        if app.own_post:
+            sys.addaudithook(douyin_own_post.guard_offline)
+        elif app.model_workspace is not None or app.customer_models is not None:
             # The web service remains local. An explicitly approved native child owns any model transport.
             def loopback_only(event, args):
                 if event == "socket.getaddrinfo" and args[0] not in (None, "localhost", "127.0.0.1", "::1"):
@@ -3860,6 +3950,8 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
                 except KeyboardInterrupt:
                     pass
         finally:
+            if app.own_post:
+                app.own_post.close()
             if app.customer_models is not None:
                 app.customer_models.close()
             if app.provider_tasks is not None:

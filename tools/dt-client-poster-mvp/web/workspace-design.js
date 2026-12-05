@@ -115,8 +115,10 @@
     el("workspace-image-summary").textContent = newImage ? "新图生成暂不可用" : "可使用现有商品图";
     el("workspace-image-need").textContent = "当前本人模式暂未接入图片生成。可以换用现有商品图，也可以稍后再做。";
     const newVideo = el("workspace-video-new").checked;
-    el("workspace-video-local").hidden = newVideo;
-    el("workspace-video-cloud").hidden = !newVideo;
+    const douyinReview = Boolean(el("workspace-video-douyin-review")?.checked);
+    el("workspace-video-local").hidden = newVideo || douyinReview;
+    el("workspace-video-cloud").hidden = !newVideo || douyinReview;
+    if (el("workspace-video-douyin")) el("workspace-video-douyin").hidden = !douyinReview;
     el("workspace-video-need").textContent = "当前本人模式暂未接入视频生成。可用现有视频继续剪辑。";
   }
 
@@ -2353,8 +2355,10 @@
     el("workspace-image-gate").hidden = !newImage;
     el("workspace-image-summary").textContent = newImage ? v2TaskLabel("image") : "商品图和版式在本机处理，无需生图";
     el("workspace-image-need").textContent = v2TaskLabel("image") + " 可改用已有商品图继续。";
-    el("workspace-video-local").hidden = newVideo;
-    el("workspace-video-cloud").hidden = !newVideo;
+    const douyinReview = Boolean(el("workspace-video-douyin-review")?.checked);
+    el("workspace-video-local").hidden = newVideo || douyinReview;
+    el("workspace-video-cloud").hidden = !newVideo || douyinReview;
+    if (el("workspace-video-douyin")) el("workspace-video-douyin").hidden = !douyinReview;
     el("workspace-video-need").textContent = v2TaskLabel("video") + " 可改用已有视频继续剪辑。";
     renderVideoTaskBar();
     autoBindVideoTask();
@@ -2393,8 +2397,10 @@
       ? "已选图片生成模型。此预览还无法发起生图，可先用已有图片或稍后处理。"
       : "生成新产品图需要选择图片生成模型。可以先改用已有图片或稍后处理。";
     const newVideo = el("workspace-video-new").checked;
-    el("workspace-video-local").hidden = newVideo;
-    el("workspace-video-cloud").hidden = !newVideo;
+    const douyinReview = Boolean(el("workspace-video-douyin-review")?.checked);
+    el("workspace-video-local").hidden = newVideo || douyinReview;
+    el("workspace-video-cloud").hidden = !newVideo || douyinReview;
+    if (el("workspace-video-douyin")) el("workspace-video-douyin").hidden = !douyinReview;
     el("workspace-video-need").textContent = currentModel("video")
       ? "已选视频生成模型。此预览还无法生成新镜头，可先使用已有视频或稍后处理。"
       : "生成新镜头需要配置视频生成模型。已有视频可直接剪辑。";
