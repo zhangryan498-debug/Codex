@@ -36,7 +36,7 @@ Or drop it into your skills directory:
 
 ```bash
 git clone https://github.com/forest-USTC/ecommerce-visual-planning-skill.git \
-  ~/.claude/skills/ecommerce-visual-planning
+  .agents/skills/ecommerce-visual-planning-skill
 ```
 
 Works with Claude Code, Codex, Cursor, and other agents supporting custom skills.
