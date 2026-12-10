@@ -88,8 +88,6 @@ def fetch_monid(post, provider, endpoint, body, required):
                 or not isinstance(price, dict)
                 or price.get("type") not in ("PER_CALL", "PER_RESULT")):
             return None, "Monid price unconfirmed"
-        if price["type"] == "PER_RESULT" and "flatFee" not in price:
-            return None, "Monid price unconfirmed"
         currency = price.get("currency")
         amount = usd_amount(price.get("amount"), currency)
         flat_fee = price.get("flatFee")

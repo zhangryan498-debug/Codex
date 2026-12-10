@@ -33,13 +33,28 @@ class TikTokRoutingTest(unittest.TestCase):
         return result, post, fallback, log.getvalue()
 
     def test_zero_is_valid_data_from_monid(self):
-        result, post, fallback, log = self.route(output={"views": 0})
-        self.assertEqual(result, {"source": "Monid", "data": {"views": 0}, "fallback_reason": None})
-        self.assertEqual([call.args[0] for call in post.call_args_list], ["inspect", "run"])
-        self.assertEqual(post.call_args.args[1],
-                         {**self.identity, "input": {"queryParams": {"videoId": "123"}}})
-        self.assertIn("price=0 confirmed", log)
-        fallback.assert_not_called()
+        argv = ["tiktok_data_source.py", "run", "--provider", self.identity["provider"],
+                "--endpoint", self.identity["endpoint"], "--require", "/views"]
+        scalar_quote = {"type": "PER_RESULT", "currency": "USD", "amount": 0}
+        for quote in (scalar_quote, {**scalar_quote, "flatFee": None},
+                      {**self.video_quote, "type": "PER_RESULT"}):
+            with self.subTest(quote=quote):
+                replies = [{**self.identity, "price": quote},
+                           {"status": "COMPLETED", "providerResponse": {"httpStatus": 200},
+                            "output": {"views": 0}}]
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch("sys.argv", argv), patch("sys.stdin", io.StringIO('{"query":{"videoId":"123"}}')),
+                      patch("tiktok_data_source.read_key", return_value="fixture"),
+                      patch("tiktok_data_source.request", side_effect=replies) as request,
+                      contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+                    self.assertEqual(main(), 0)
+                self.assertEqual(request.call_args_list, [
+                    call("fixture", "inspect", self.identity),
+                    call("fixture", "run", {**self.identity, "input": {"queryParams": {"videoId": "123"}}}),
+                ])
+                self.assertEqual(json.loads(stdout.getvalue()),
+                                 {"source": "Monid", "data": {"views": 0}, "fallback_reason": None})
+                self.assertIn("price=0 confirmed", stderr.getvalue())
 
     def test_missing_data_and_errors_fall_back_with_reason(self):
         for args, reason in (
@@ -65,7 +80,6 @@ class TikTokRoutingTest(unittest.TestCase):
             ({"price": {**self.video_quote, "amount": {"value": 0, "currency": "EUR"}}}, "Monid price unconfirmed"),
             ({"price": {**self.video_quote, "flatFee": {"value": 1, "currency": "USD"}}}, "paid endpoint, skipped"),
             ({"price": {**self.video_quote, "flatFee": {"value": False, "currency": "USD"}}}, "Monid price unconfirmed"),
-            ({"price": {**self.video_quote, "type": "PER_RESULT"}}, "Monid price unconfirmed"),
         ):
             with self.subTest(args=args):
                 result, post, fallback, log = self.route(**args)
