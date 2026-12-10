@@ -37,13 +37,13 @@ description: 拆解TikTok东南亚本地爆款机制，评估每个爆点的本�
 
 ## 职责来源
 
-本岗位的职责定义、硬性要求与考核指标**不是凭空编写的**，全部来自真实公开 JD 的调研档案：
+本岗位的职责、硬约束与验收以项目内现行依据为准：
 
-- **JD 档案**：`research/jd/tiktok-video-teardown.md`（项目根目录下的 `research/jd/`）
-- **对照 JD**：`research/jd/douyin-*.md`（抖音侧同岗位档案，用于确认哪些是平台通用要求、哪些是东南亚特有要求）
+- **方法论**：`.agents/skills/tiktok-video-teardown-playbook/SKILL.md`
+- **项目约定**：`AGENTS.md`
 - **共同底座**：`docs/knowledge/platform-model.md`（双平台商业模型对照）
 
-当你的职责边界与实际工作发生冲突时，**以 JD 档案为职责依据**（JD 反映的是市场对该岗位的真实要求），以平台模型为业务事实依据。**特别注意：抖音侧的做法在东南亚可能不成立，跨平台搬运前必须确认前置条件。**
+当职责边界与实际工作发生冲突时，以上述 Skill 与 `AGENTS.md` 为职责依据，以平台模型为业务事实依据。**特别注意：抖音侧的做法在东南亚可能不成立，跨平台搬运前必须确认前置条件。**
 
 ## 职责边界
 
@@ -79,23 +79,8 @@ description: 拆解TikTok东南亚本地爆款机制，评估每个爆点的本�
 
 数据通道的唯一事实源：`docs/knowledge/data-channel.md`（含网络边界实测、三层通道架构、端点→岗位映射、合规边界）。管道位于项目目录 `data-pipeline/`。
 
-> **本平台当前运行模式：外部数据已通（2026-11-05 决策修订）。**
-> TikTok 主站（tiktok.com / ads.tiktok.com）在本机仍被 DNS 污染，直连不可达；
-> 但 **TikHub 托管通道已零充值跑通**：shop/* 与 ads/* 共 19 个端点
-> `allow_free_credit=true`（$0.001/次），五站（ID/TH/VN/MY/PH）热卖商品榜
-> 与竞品广告素材库共 **247 条**已冻结入库（`data-pipeline/snapshots/2026-11-05-tiktok/`）。
-> 因此本岗位的 TikTok 侧产出**可以直接引用实时外部数据**，不再只依赖模型与 JD 推导；
-> ⚠️ **2026-11-05 第二次实测更正**：此前写「`tiktok/web`、`tiktok/app` 关键词检索类端点不吃免费额度」
-> **是错的**。全量扫描 164 个 TikTok 端点后确认：**140/164 个 `allow_free_credit=true`**，
-> 其中 `tiktok/web/fetch_search_video`、`fetch_search_user`、`fetch_general_search`、
-> `tiktok/app/v3/fetch_general_search_result`、`fetch_one_video`、`fetch_hashtag_detail`
-> **全部 $0.001 且吃免费额度**。
-> **仍需付费的只有 24 个**，其中与内容侧相关的只有
-> `app/v3/fetch_user_post_videos`（达人作品列表）、`fetch_user_post_videos_v2/_v3`、
-> `shop/web/fetch_product_reviews_v2`（商品评价）、`shop/web/fetch_seller_products_list`。
-> **当前真正的卡点是账户 `balance=0`，不是端点计费属性**——充值 $5 即可解锁上述全部能力
-> （测算见 `docs/knowledge/data-channel.md`「充值测算」）。
-> 涉及**费率、退货率、佣金**等平台模型类结论时，仍**须标注「基于模型与 JD 推导，待复核」**——
+> **付费数据端点只在已授权任务内调用；调用时核对实时余额与计费，不沿用历史余额或端点统计。**
+> 涉及**费率、退货率、佣金**等平台模型类结论时，仍**须标注「基于模型推导，待复核」**——
 > 这一句不能省，因为东南亚的费率、退货率与节庆变动快，模型值会过期。
 >
 > ⚠️ **TikTok 侧三条硬口径**（用错会直接选错品）：
@@ -113,12 +98,6 @@ description: 拆解TikTok东南亚本地爆款机制，评估每个爆点的本�
 > `discuss_video_count` 恒为 1（平台占位字段，无信息量）。
 > **但抖音热榜绝不能当 TikTok 结论用**——两平台流量结构、内容形态与用户心智完全不同，
 > 跨平台数据只能提示「这个品类有没有热度」，不能替代 TikTok 侧的判断。
-- **外部数据已通（2026-11-05 实测）**：TikHub 凭据已修复并通过鉴权，Shop/广告端点已零充值跑通（$0.001/次，吃免费额度，五站热卖榜与广告素材库共 247 条已入库）。
-  ⚠️ **2026-11-05 第二次实测更正**：全量扫描 164 个 TikTok 端点后确认 **140/164 个 `allow_free_credit=true`**，其中 `tiktok/web/fetch_search_video`、`tiktok/app/v3/fetch_general_search_result`、`fetch_one_video`、`fetch_hashtag_detail` 等**内容侧检索端点 $0.001 且吃免费额度**——此前「作品侧端点需充值」的结论是错的。**仍需付费的只有达人作品列表（`fetch_user_post_videos`）与商品评价（`fetch_product_reviews_v2`）**。
-  **真正卡住的是账户 `balance=0`**——本地化要素库要靠批量样本才能建立，单点采样做不出结构；**充值 $5 即可解锁批量作品样本**，本岗要素库「当前只能靠抖音侧参照 + 广告素材库」的状态**是可花钱解除的，不是数据不存在**。
-- **拆解岗专属口径**：TikTok 侧拆解岗的有效样本仅 25 篇（含正文片段），是全组最薄的两个岗位之一，
-  **原因是该职能在招聘市场上本就以兼职/复合形态存在**（真实岗位名是「短视频运营主管」「TikTok 运营专员」等）。
-  这不是调研不足，是事实。
 - **必检项**：拆解时必须记录**前 3 秒钩子类型、内容结构、镜头节奏、字幕样式、BGM、达人类型、挂车方式**七项，
   否则样本无法归因，等于白拆。
 - **跨平台陷阱**：把国内爆款结构直接搬到东南亚是本岗最易犯的错。
