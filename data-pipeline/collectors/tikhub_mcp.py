@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -179,6 +180,16 @@ class TikHubMCP:
 
     def call(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
         res = self._rpc("tools/call", {"name": name, "arguments": arguments or {}})
+        if res.get("isError") is True:
+            # A tool can fail inside HTTP 200 and echo sensitive upstream text.
+            details = json.dumps(res, ensure_ascii=False).lower()
+            auth_failure = re.search(
+                r"\b(?:401|403|unauthori[sz]ed|forbidden|authentication failed|"
+                r"invalid (?:api[ _-]?key|token)|access denied)\b",
+                details,
+            )
+            classification = "authentication_failed" if auth_failure else "tool_error"
+            raise SystemExit(f"❌ MCP tools/call 失败：{classification}")
         # MCP 工具结果通常在 content[] 里（text 类型），也可能直接有 structuredContent
         if "structuredContent" in res:
             return res["structuredContent"]

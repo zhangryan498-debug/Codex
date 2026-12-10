@@ -21,7 +21,7 @@ Check FastMoss MCP availability before relying on its data. If unavailable, mark
 1. Check FastMoss MCP readiness. When access is missing, report which metrics are pending and continue the approved work using available, attributed evidence.
 2. Read `references/PRINCIPLES.md` first. It defines the shared answer structure, data-transparency rules, FastMoss hyperlink rules, language behavior, and preference handling.
 3. Match the user's intent to one primary business workflow below and read that reference file.
-4. Follow `PRINCIPLES.md` plus the selected workflow reference. If the request spans multiple workflows, start with the closest match and follow any hand-off guidance in the reference.
+4. Follow `PRINCIPLES.md` plus the selected workflow reference. Their FastMoss source labels and FastMoss detail-link requirements apply only to results retrieved from FastMoss. For approved alternate evidence, name the actual source, use its verified links when available, and retain the metric definitions, site, filters, sort order, and time window used for comparison. Mark FastMoss-only metrics as pending. If the request spans multiple workflows, start with the closest match and follow any hand-off guidance in the reference.
 5. When you need a FastMoss or TikTok Shop term, metric, lifecycle label, L0-L6 tier, creator-Level rule, channel-attribution rule, or the shared leading-indicator judgment method, read `references/GLOSSARY.md`.
 
 ## Business Workflow Routing
@@ -39,7 +39,7 @@ Check FastMoss MCP availability before relying on its data. If unavailable, mark
 - Use FastMoss MCP tools for live business data. Search or resolve IDs first, then call detail, trend, list, and analysis tools.
 - If FastMoss MCP is missing, disabled, unauthenticated, or unreachable, state the observed reason and mark the affected FastMoss-only metrics pending. Preserve the identity and definition of metrics from other sources.
 - For category work, call `search_category_by_words` before category-specific product, market, or leaderboard tools.
-- For object links, prefer any returned `fastmoss_url`; otherwise call `fastmoss_detail_url_examples` and build FastMoss-site links from the returned templates.
+- For objects returned by FastMoss, prefer any returned `fastmoss_url`; otherwise call `fastmoss_detail_url_examples` and build FastMoss-site links from the returned templates.
 - Treat empty tool results as "data not retrieved" rather than proof that no market activity exists; retry with another window or tool when useful.
 - Respond in the user's language unless the user asks otherwise.
 
