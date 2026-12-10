@@ -1,6 +1,7 @@
 """Fetch TikTok data from a confirmed free Monid endpoint, with a fallback reason."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -65,6 +66,18 @@ def read_pointer(value, pointer):
     return value
 
 
+def usd_amount(amount, currency):
+    if isinstance(amount, dict):
+        if currency not in (None, "USD"):
+            return None
+        currency, amount = amount.get("currency"), amount.get("value")
+    if currency != "USD" or type(amount) not in (int, float):
+        return None
+    if type(amount) is float and not math.isfinite(amount):
+        return None
+    return amount
+
+
 def fetch_monid(post, provider, endpoint, body, required):
     """Return (payload, fallback_reason). Callers supply endpoint-specific input and fields."""
     identity = {"provider": provider, "endpoint": endpoint}
@@ -72,15 +85,18 @@ def fetch_monid(post, provider, endpoint, body, required):
         details = post("inspect", identity)
         price = details.get("price")
         if (details.get("provider") != provider or details.get("endpoint") != endpoint
-                or not isinstance(price, dict) or price.get("currency") != "USD"
+                or not isinstance(price, dict)
                 or price.get("type") not in ("PER_CALL", "PER_RESULT")):
             return None, "Monid price unconfirmed"
-        amount, fee = price.get("amount"), price.get("flatFee")
-        if type(amount) not in (int, float) or (
-            fee is not None and type(fee) not in (int, float)
-        ):
+        if price["type"] == "PER_RESULT" and "flatFee" not in price:
             return None, "Monid price unconfirmed"
-        if amount != 0 or fee not in (None, 0):
+        currency = price.get("currency")
+        amount = usd_amount(price.get("amount"), currency)
+        flat_fee = price.get("flatFee")
+        fee = 0 if flat_fee is None else usd_amount(flat_fee, currency)
+        if amount is None or fee is None:
+            return None, "Monid price unconfirmed"
+        if amount != 0 or fee != 0:
             return None, "paid endpoint, skipped"
         print("Monid price=0 confirmed", file=sys.stderr, flush=True)
         inputs = {
@@ -122,17 +138,16 @@ def fetch_content_video(video_id, monid_post, fastmoss_fetch):
         if monid_post is None:
             return None, "Monid unavailable"
         payload, reason = fetch_monid(
-            monid_post, "litescrape", "/free/tiktok/video",
-            {"query": {"video_id": video_id}}, ["/item/id", "/item/stats/playCount"],
+            monid_post, "sft", "/free/tiktok/video",
+            {"input": {"video": video_id}}, ["/id", "/views"],
         )
         if reason is not None:
             return None, reason
-        item = payload["item"]
-        if str(item["id"]) != video_id:
+        if str(payload["id"]) != video_id:
             return None, "Monid video ID mismatch"
-        if not re.fullmatch(r"[0-9]+", str(item["stats"]["playCount"])):
+        if type(payload["views"]) is not int or payload["views"] < 0:
             return None, "Monid field invalid"
-        return item, None
+        return payload, None
 
     return fetch_tiktok(from_monid, fastmoss_fetch, "FastMoss")
 

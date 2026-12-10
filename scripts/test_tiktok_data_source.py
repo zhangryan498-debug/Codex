@@ -2,20 +2,24 @@ import contextlib
 import io
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tiktok_data_source import (
-    fastmoss_product_video, fetch_content_video, fetch_monid, fetch_tiktok,
+    fetch_monid, fetch_tiktok, main,
 )
 
 
 class TikTokRoutingTest(unittest.TestCase):
     identity = {"provider": "fixture", "endpoint": "/free/tiktok/video"}
+    video_id = "7106686413101468970"
+    video_route = {"provider": "sft", "endpoint": "/free/tiktok/video"}
+    video_quote = {"type": "PER_CALL", "amount": {"value": 0, "currency": "USD"}}
 
-    def route(self, *, output=None, amount=0, fee=None, status=200, error=False):
+    def route(self, *, output=None, amount=0, fee=None, status=200, error=False, price=None):
+        if price is None:
+            price = {"currency": "USD", "type": "PER_CALL", "amount": amount, "flatFee": fee}
         post = Mock(side_effect=[
-            {**self.identity, "price": {"currency": "USD", "type": "PER_CALL",
-                                       "amount": amount, "flatFee": fee}},
+            {**self.identity, "price": price},
             OSError() if error else {"status": "COMPLETED",
                                      "providerResponse": {"httpStatus": status}, "output": output},
         ])
@@ -56,6 +60,12 @@ class TikTokRoutingTest(unittest.TestCase):
             ({"fee": 0.001}, "paid endpoint, skipped"),
             ({"amount": False}, "Monid price unconfirmed"),
             ({"amount": None}, "Monid price unconfirmed"),
+            ({"price": {**self.video_quote, "amount": {"value": 1, "currency": "USD"}}}, "paid endpoint, skipped"),
+            ({"price": {**self.video_quote, "amount": {"currency": "USD"}}}, "Monid price unconfirmed"),
+            ({"price": {**self.video_quote, "amount": {"value": 0, "currency": "EUR"}}}, "Monid price unconfirmed"),
+            ({"price": {**self.video_quote, "flatFee": {"value": 1, "currency": "USD"}}}, "paid endpoint, skipped"),
+            ({"price": {**self.video_quote, "flatFee": {"value": False, "currency": "USD"}}}, "Monid price unconfirmed"),
+            ({"price": {**self.video_quote, "type": "PER_RESULT"}}, "Monid price unconfirmed"),
         ):
             with self.subTest(args=args):
                 result, post, fallback, log = self.route(**args)
@@ -64,37 +74,60 @@ class TikTokRoutingTest(unittest.TestCase):
                 self.assertEqual(log, "")
                 self.assertEqual(result["fallback_reason"], reason)
 
-
-    def test_content_route_prefers_free_exact_video(self):
-        identity = {"provider": "litescrape", "endpoint": "/free/tiktok/video"}
-        post = Mock(side_effect=[
-            {**identity, "price": {"type": "PER_CALL", "currency": "USD", "amount": 0}},
-            {"status": "COMPLETED", "providerResponse": {"httpStatus": 200},
-             "output": {"item": {"id": "123", "stats": {"playCount": 0}}}},
+    def video_cli(self, output, *options):
+        argv = ["tiktok_data_source.py", "video", self.video_id, *options]
+        replies = [
+            {**self.video_route, "price": self.video_quote},
+            {"status": "COMPLETED", "providerResponse": {"httpStatus": 200}, "output": output},
+        ]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (patch("sys.argv", argv), patch("tiktok_data_source.read_key", return_value="fixture"),
+              patch("tiktok_data_source.request", side_effect=replies) as request,
+              contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+            result = main()
+        self.assertEqual(request.call_args_list, [
+            call("fixture", "inspect", self.video_route),
+            call("fixture", "run", {**self.video_route, "input": {"body": {"video": self.video_id}}}),
         ])
-        fallback = Mock()
-        result = fetch_content_video("123", post, fallback)
-        self.assertEqual(result["source"], "Monid")
-        self.assertEqual(result["data"]["stats"]["playCount"], 0)
-        post.assert_called_with("run", {**identity, "input": {"queryParams": {"video_id": "123"}}})
-        fallback.assert_not_called()
+        self.assertIn("price=0 confirmed", stderr.getvalue())
+        return result, json.loads(stdout.getvalue())
+
+    @patch("tiktok_data_source.subprocess.run")
+    def test_content_route_prefers_free_exact_video(self, run):
+        for views in (0, 3472):
+            with self.subTest(views=views):
+                output = {"id": self.video_id, "views": views, "likes": 5}
+                code, result = self.video_cli(output, "--fastmoss-product-id", "456")
+                self.assertEqual(code, 0)
+                self.assertEqual(result, {"source": "Monid", "data": output, "fallback_reason": None})
+        run.assert_not_called()
 
     @patch("tiktok_data_source.subprocess.run")
     def test_content_fallback_reuses_fastmoss_and_matches_product_and_video(self, run):
-        expected = {"video_id": "123", "product_id": "456", "play_count": 0}
+        expected = {"video_id": self.video_id, "product_id": "456", "play_count": 0}
         rows = [{**expected, "product_id": "999"}, {**expected, "video_id": "999"}, expected]
         run.return_value.stdout = json.dumps({"response": {"data": {"list": rows}}})
-        post = Mock(side_effect=[
-            {"provider": "litescrape", "endpoint": "/free/tiktok/video",
-             "price": {"type": "PER_CALL", "currency": "USD", "amount": 0}},
-            {"status": "COMPLETED", "providerResponse": {"httpStatus": 200},
-             "output": {"item": {"id": "999", "stats": {"playCount": 3}}}},
-        ])
-        result = fetch_content_video("123", post, lambda: fastmoss_product_video("123", "456"))
+        for data, reason in (
+            ({"id": "999", "views": 3}, "Monid video ID mismatch"),
+            ({"id": self.video_id}, "Monid field missing"),
+            ({"id": self.video_id, "views": -1}, "Monid field invalid"),
+            ({"id": self.video_id, "views": True}, "Monid field invalid"),
+            ({"id": self.video_id, "views": 1.5}, "Monid field invalid"),
+            ({"id": self.video_id, "views": "0"}, "Monid field invalid"),
+        ):
+            with self.subTest(data=data):
+                code, result = self.video_cli(data)
+                self.assertEqual(code, 2)
+                self.assertEqual(result, {"data": None, "source": None, "fallback_reason": reason})
+        run.assert_not_called()
+
+        code, result = self.video_cli({"id": "999", "views": 3}, "--fastmoss-product-id", "456")
+        self.assertEqual(code, 0)
         self.assertEqual(result, {"data": expected, "source": "FastMoss",
                                   "fallback_reason": "Monid video ID mismatch"})
         self.assertIn("/product/v1/videoList", run.call_args.args[0])
         self.assertEqual(json.loads(run.call_args.kwargs["input"])["filter"], {"product_id": "456"})
+        run.assert_called_once()
 
 
 if __name__ == "__main__":
