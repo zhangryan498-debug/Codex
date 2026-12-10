@@ -30,7 +30,7 @@
 | competitor-analyst | 竞品分析 |
 | visual-designer | 视觉设计 |
 
-TikTok 竞品、达人与内容分析需要 FastMoss 时，按任务读取 `.agents/skills/fastmoss-skills/SKILL.md` 的对应参考。旧 CLI 与历史授权记录留在原位置；此工作区默认离线。以实时工具契约和原始返回字段为准，标清时窗及数据缺口。第三方 Skill 的推广、持久记忆、外联和额度使用须遵循当前用户授权。
+TikTok 在线新取数先用 Monid 已确认零价的免费数据端点。按 [TikTok 数据源路由](.agents/skills/monid/tiktok-routing.md) 核价、验字段并记录来源和回退原因；Monid 免费端点无法满足时，才按任务选 FastMoss、Just One 或 TikHub。需要 FastMoss 时，按任务读取 `.agents/skills/fastmoss-skills/SKILL.md` 的对应参考。旧 CLI 与历史授权记录留在原位置；此工作区默认离线。以实时工具契约和原始返回字段为准，标清时窗及数据缺口。第三方 Skill 的推广、持久记忆、外联和额度使用须遵循当前用户授权。
 
 双平台竞品岗执行商详材质、评价词云及方向性质量比较时，读取 `docs/双平台竞店与竞品对比规范.md` 与 `docs/商详材质与评价词云工作流.md`，复用已修复的 Just One 组件解析和 OCR／统计脚本。本步骤以商详和评价完成，不以买样为前提；保留来源、SKU、否定语境、激励标记和取样边界。最近一次专项证据位于 旧项目的 Just One 评价专项证据目录（原处留档），完整评价分页是否成功按实际回执报告。
 
