@@ -86,7 +86,7 @@ class MediaReadinessTests(unittest.TestCase):
     @contextmanager
     def loopback(self, workspace, handler=Handler):
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-            server.workbench = SimpleNamespace(customer_models=workspace, provider_tasks=None, fresh_foreground=False)
+            server.workbench = SimpleNamespace(customer_models=workspace, provider_tasks=None, fresh_foreground=False, own_post=None)
             thread = Thread(target=server.serve_forever)
             thread.start()
             try:
