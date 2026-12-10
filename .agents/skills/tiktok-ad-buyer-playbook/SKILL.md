@@ -6,6 +6,8 @@ description: TikTok Ads东南亚投手的方法论手册，含跨站点账户结
 <!-- CODEX-ADAPTER-BEGIN -->
 ## Codex 执行适配（2026-11-08）
 
+在线新取数先用 Monid 已确认零价的免费数据端点；无法取得必要数据时，依据项目根 `.agents/skills/monid/tiktok-routing.md` 回退至适用的既有来源，记录来源与原因。此规则优先于本手册的历史取数顺序。
+
 本段限定下方原方法论在当前项目中的适用范围；保留原正文以便追溯，不把历史政策或阈值当作实时事实。
 
 - 正常项目任务先运行本 Skill 的 `scripts/resolve_project.py`，从 Skill 所在位置向上找到同时含 `runtime-agents/`、`docs/`、`templates/`、`data-pipeline/` 的项目根目录。正文内 `docs/`、`templates/`、`research/`、`data-pipeline/` 等路径均相对于该根目录，不是当前工作目录或 Skill 目录。可给解析脚本传入正文路径取得绝对路径；找不到资源须报告，不能臆造。

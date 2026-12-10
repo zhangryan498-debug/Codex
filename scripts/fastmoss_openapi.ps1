@@ -8,7 +8,9 @@ param(
     [string]$Endpoint,
 
     [Parameter(ParameterSetName = 'Call')]
-    [string]$BodyPath
+    [string]$BodyPath,
+    [Parameter(ParameterSetName = 'Call')]
+    [switch]$ReadBodyFromStdin
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +26,9 @@ if ($Configure) {
     return
 }
 
-$body = if ($BodyPath) { Get-Content -LiteralPath $BodyPath -Encoding UTF8 -Raw } else { '{}' }
+if ($ReadBodyFromStdin -and $BodyPath) { throw 'Choose one request body source.' }
+$body = if ($ReadBodyFromStdin) { [Console]::In.ReadToEnd() }
+elseif ($BodyPath) { Get-Content -LiteralPath $BodyPath -Encoding UTF8 -Raw } else { '{}' }
 if (-not $body.TrimStart().StartsWith('{')) { throw 'Request body must be a JSON object.' }
 $null = ConvertFrom-Json -InputObject $body
 if (-not (Test-Path -LiteralPath $credentialFile -PathType Leaf)) {
@@ -49,6 +53,7 @@ try {
     try { $result = ConvertFrom-Json -InputObject ($raw.Replace($key, '[redacted]')) }
     catch { [Console]::Error.WriteLine("FastMoss returned a non-JSON response (HTTP $status)."); exit 1 }
     $ok = $status -eq 200 -and $null -ne $result.code -and $result.code -eq 0
+    if ($ReadBodyFromStdin) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
     [ordered]@{ http_status = $status; endpoint = $Endpoint; response = $result } |
         ConvertTo-Json -Depth 50
     if (-not $ok) { exit 1 }
