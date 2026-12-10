@@ -36,7 +36,7 @@ npx skills add forest-USTC/ecommerce-visual-planning-skill
 
 ```bash
 git clone https://github.com/forest-USTC/ecommerce-visual-planning-skill.git \
-  ~/.claude/skills/ecommerce-visual-planning
+  .agents/skills/ecommerce-visual-planning-skill
 ```
 
 兼容 Claude Code、Codex、Cursor 等支持自定义 Skill 的 Agent。
