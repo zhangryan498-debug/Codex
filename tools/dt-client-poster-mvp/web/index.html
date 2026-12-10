@@ -13,6 +13,16 @@
   <script src="/douyin-review.js" defer></script>
 </head>
 <body>
+  <svg class="icon-sprite" hidden aria-hidden="true" focusable="false" width="0" height="0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <symbol id="icon-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></symbol>
+    <symbol id="icon-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></symbol>
+    <symbol id="icon-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="12" height="12" rx="2"/><path d="m15.5 10.5 5-3v9l-5-3"/></symbol>
+    <symbol id="icon-time" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="icon-tools" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5a4 4 0 0 0-5 5l-5 5a2.1 2.1 0 0 0 3 3l5-5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="icon-setup" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  </svg>
   <a class="skip" href="#workspace">跳到工作区</a>
   <div class="shell">
     <aside class="rail">
@@ -20,16 +30,16 @@
         <strong>D&amp;T 工作台</strong><span>D&amp;T Workbench</span>
       </a>
       <nav class="nav" aria-label="工作区">
-        <button type="button" data-view="home" aria-current="page"><span class="nav-icon home-icon" aria-hidden="true"></span>首页</button>
-        <button type="button" data-view="poster"><span class="nav-icon image-icon" aria-hidden="true"></span>商品任务</button>
-        <button type="button" data-view="video"><span class="nav-icon video-icon" aria-hidden="true"></span>视频任务</button>
-        <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"></span>任务记录</button>
-        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"></span>岗位工具</button>
-        <button type="button" data-view="models"><span class="nav-icon link-icon" aria-hidden="true"></span>模型连接</button>
-        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"></span>设置</button>
+        <button type="button" data-view="home" aria-current="page"><span class="nav-icon home-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-home"/></svg></span>首页</button>
+        <button type="button" data-view="poster"><span class="nav-icon image-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span>商品任务</button>
+        <button type="button" data-view="video"><span class="nav-icon video-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-video"/></svg></span>视频任务</button>
+        <button type="button" data-view="tasks"><span class="nav-icon time-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-time"/></svg></span>任务记录</button>
+        <button type="button" data-view="role"><span class="nav-icon tools-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-tools"/></svg></span>岗位工具</button>
+        <button type="button" data-view="models"><span class="nav-icon link-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-link"/></svg></span>模型连接</button>
+        <button type="button" data-view="settings"><span class="nav-icon setup-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-setup"/></svg></span>设置</button>
       </nav>
       <div class="rail-footer">
-        <span class="nav-icon folder-icon" aria-hidden="true"></span><span>本机工作区</span>
+        <span class="nav-icon folder-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-folder"/></svg></span><span>本机工作区</span>
         <span id="profile-name"></span>
       </div>
     </aside>
@@ -44,13 +54,13 @@
         <section class="ws-stack" id="home-view" aria-labelledby="home-title">
           <div class="ws-intro"><h2 id="home-title">今天要做什么？</h2><p>从一件商品或一段视频开始。</p></div>
           <div class="ws-start-grid">
-            <article class="ws-start"><span class="ws-tile-icon image-icon" aria-hidden="true"></span><div>
+            <article class="ws-start"><span class="ws-tile-icon image-icon" aria-hidden="true"><svg width="28" height="28" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span><div>
               <h3>商品海报与详情页</h3><p>用自己的商品图做海报，也可一起制作主图和详情页。</p>
               <button type="button" id="workspace-new-product" class="button primary">新建商品任务 <span aria-hidden="true">→</span></button>
             </div></article>
-            <article class="ws-start video-start"><span class="ws-tile-icon video-icon" aria-hidden="true"></span><div>
+            <article class="ws-start video-start"><span class="ws-tile-icon video-icon" aria-hidden="true"><svg width="28" height="28" aria-hidden="true" focusable="false"><use href="#icon-video"/></svg></span><div>
               <h3>视频任务</h3><p>剪辑已有视频，或查看生成新镜头需要什么。</p>
-              <button type="button" id="workspace-open-video" class="button primary">打开视频任务 <span aria-hidden="true">→</span></button>
+              <button type="button" id="workspace-open-video" class="button outline">打开视频任务 <span aria-hidden="true">→</span></button>
             </div></article>
           </div>
           <section class="panel ws-recent" aria-labelledby="home-task-title">
@@ -59,8 +69,8 @@
             <div id="workspace-recent" class="ws-task-list" hidden></div>
           </section>
           <div class="ws-start-grid ws-shortcuts">
-            <button type="button" class="panel" id="workspace-open-roles"><span class="nav-icon tools-icon" aria-hidden="true"></span><span><strong>岗位工具</strong><small>打开原有岗位和商城收件工具</small></span><span aria-hidden="true">→</span></button>
-            <button type="button" class="panel" id="workspace-open-models"><span class="nav-icon link-icon" aria-hidden="true"></span><span><strong>模型连接</strong><small id="workspace-model-shortcut">检查语言与工具调用</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" class="panel" id="workspace-open-roles"><span class="nav-icon tools-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-tools"/></svg></span><span><strong>岗位工具</strong><small>打开原有岗位和商城收件工具</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" class="panel" id="workspace-open-models"><span class="nav-icon link-icon" aria-hidden="true"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#icon-link"/></svg></span><span><strong>模型连接</strong><small id="workspace-model-shortcut">检查语言与工具调用</small></span><span aria-hidden="true">→</span></button>
           </div>
         </section>
         <section class="ws-stack" id="video-view" aria-labelledby="ws-video-title" hidden>
@@ -97,7 +107,7 @@
                 <p class="ws-help">Key 只在本机连接窗口输入，仅供本次会话使用。打开窗口、选模型或取消都不会发出供应商请求。开始商品任务并授权后才可能使用你的套餐或产生费用。</p>
                 <div class="ws-actions">
                   <button type="submit" id="mc-customer-connect" class="button primary" disabled>打开本机连接窗口</button>
-                  <button type="button" id="mc-customer-disconnect" class="button neutral" hidden>移除本次凭据</button>
+                  <button type="button" id="mc-customer-disconnect" class="button danger" hidden>移除本次凭据</button>
                   <button type="button" id="mc-customer-refresh" class="button outline">刷新本机状态</button>
                 </div>
                 <p id="mc-customer-status" class="notice" role="status" data-state="not_loaded">正在读取本机连接状态。</p>
@@ -264,7 +274,7 @@
             <div class="form-bottom model-access-actions">
               <button type="button" class="button outline" id="poster-form-model-access">接入我的模型</button>
               <button type="submit" class="button primary" id="make-poster" disabled>保存商品资料</button>
-              <button type="button" class="button neutral" id="workspace-clear-product" hidden>清空草稿</button>
+              <button type="button" class="button danger" id="workspace-clear-product" hidden>清空草稿</button>
               <button type="button" class="button outline" id="workspace-undo-product" hidden>撤回清空</button>
             </div>
           </form>
@@ -349,11 +359,16 @@
               <p id="planned-status" class="notice" role="status" hidden></p>
             </section>
             <div id="preview-area" class="preview-area">
+              <div id="preview-toggle" class="preview-toggle" role="group" aria-label="预览方式" hidden>
+                <button type="button" class="preview-seg" data-preview-mode="png" aria-pressed="true" aria-controls="poster-preview">成品预览</button>
+                <button type="button" class="preview-seg" data-preview-mode="review" aria-pressed="false" aria-controls="poster-review-preview">编号对照</button>
+              </div>
               <div class="empty" id="preview-empty">
-                <span class="preview-icon image-icon" aria-hidden="true"></span>
+                <span class="preview-icon image-icon" aria-hidden="true"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#icon-image"/></svg></span>
                 <p id="preview-empty-text">提交商品信息后在这里查看海报</p>
               </div>
               <img id="poster-preview" alt="" hidden>
+              <img id="poster-review-preview" alt="" hidden>
             </div>
             <div id="output-tools" class="output-tools" hidden>
               <div class="version-picker">
@@ -525,13 +540,16 @@
   </div>
 
   <dialog id="workspace-task-ordinary-chain-confirm" aria-labelledby="workspace-task-ordinary-chain-title"
-      aria-describedby="workspace-task-ordinary-chain-target workspace-task-ordinary-chain-scope workspace-task-ordinary-chain-cost">
+      aria-describedby="workspace-task-ordinary-chain-account workspace-task-ordinary-chain-target workspace-task-ordinary-chain-scope workspace-task-ordinary-chain-cost">
     <form method="dialog" class="field">
       <h2 id="workspace-task-ordinary-chain-title">确认制作商品三件套</h2>
-      <p id="workspace-task-ordinary-chain-target"></p>
-      <p id="workspace-task-ordinary-chain-scope"></p>
-      <p id="workspace-task-ordinary-chain-cost"></p>
-      <div class="ws-actions">
+      <dl class="dialog-facts">
+        <dt>调用账户</dt><dd id="workspace-task-ordinary-chain-account"></dd>
+        <dt>模型与用途</dt><dd id="workspace-task-ordinary-chain-target"></dd>
+        <dt>外发数据范围</dt><dd id="workspace-task-ordinary-chain-scope"></dd>
+        <dt>本机文件与计费</dt><dd id="workspace-task-ordinary-chain-cost"></dd>
+      </dl>
+      <div class="dialog-actions">
         <button type="submit" value="cancel" class="button outline" autofocus>取消</button>
         <button type="submit" value="approve" id="workspace-task-ordinary-chain-approve" class="button primary">用此模型开始</button>
       </div>
@@ -539,27 +557,34 @@
   </dialog>
 
   <dialog id="workspace-task-provider-confirm" aria-labelledby="workspace-task-provider-confirm-title"
-      aria-describedby="workspace-task-provider-confirm-details workspace-task-provider-confirm-charges workspace-task-provider-confirm-cli">
+      aria-describedby="workspace-task-provider-confirm-account workspace-task-provider-confirm-model workspace-task-provider-confirm-details workspace-task-provider-confirm-charges">
     <form method="dialog" class="field">
       <h2 id="workspace-task-provider-confirm-title">确认调用所选模型</h2>
-      <p id="workspace-task-provider-confirm-details" class="cli-sub-sent"></p>
-      <p id="workspace-task-provider-confirm-charges"></p>
+      <dl class="dialog-facts">
+        <dt>调用账户</dt><dd id="workspace-task-provider-confirm-account"></dd>
+        <dt>模型与用途</dt><dd id="workspace-task-provider-confirm-model"></dd>
+        <dt>外发数据范围</dt><dd id="workspace-task-provider-confirm-details" class="cli-sub-sent"></dd>
+        <dt>本机文件与计费</dt><dd id="workspace-task-provider-confirm-charges"></dd>
+      </dl>
       <p id="workspace-task-provider-confirm-cli" class="notice cli-sub-uncertainty" hidden></p>
-      <label id="workspace-task-provider-confirm-ack-row" class="cli-sub-ack" hidden><input type="checkbox" id="workspace-task-provider-confirm-ack"> 我已了解：登录状态未确认，提交后可能消耗本次订阅用量。</label>
-      <div class="ws-actions">
+      <label id="workspace-task-provider-confirm-ack-row" class="cli-sub-ack" hidden><input type="checkbox" id="workspace-task-provider-confirm-ack" aria-describedby="workspace-task-provider-confirm-cli"> 我已了解：登录状态未确认，提交后可能消耗本次订阅用量。</label>
+      <div class="dialog-actions">
         <button type="submit" value="cancel" class="button outline" autofocus>取消</button>
         <button type="submit" value="approve" id="workspace-task-provider-approve" class="button primary">确认开始</button>
       </div>
     </form>
   </dialog>
-  <dialog id="cloud-consent-dialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-detail cloud-consent-target cloud-consent-cost">
+  <dialog id="cloud-consent-dialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-account cloud-consent-target cloud-consent-detail cloud-consent-cost">
     <form method="dialog">
       <h2 id="cloud-consent-title"></h2>
-      <p id="cloud-consent-detail"></p>
-      <p id="cloud-consent-target"></p>
-      <p id="cloud-consent-cost">本次会发出一次请求，模型服务商可能依账户套餐收费。</p>
-      <div class="consent-actions">
-        <button type="submit" value="cancel" class="button neutral" autofocus>取消</button>
+      <dl class="dialog-facts">
+        <dt>调用账户</dt><dd id="cloud-consent-account"></dd>
+        <dt>模型与用途</dt><dd id="cloud-consent-target"></dd>
+        <dt>外发数据范围</dt><dd id="cloud-consent-detail"></dd>
+        <dt>本机文件与计费</dt><dd id="cloud-consent-cost"></dd>
+      </dl>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="button outline" autofocus>取消</button>
         <button type="submit" value="confirm" class="button primary" id="cloud-consent-confirm"></button>
       </div>
     </form>
@@ -567,13 +592,12 @@
   <dialog id="model-access-dialog" aria-labelledby="model-access-title">
     <form method="dialog" class="field">
       <h2 id="model-access-title">连接模型</h2>
-      <label for="model-access-provider">模型服务</label>
-      <select id="model-access-provider"><option>阿里云百炼 · Token Plan</option></select>
+      <p class="dialog-provider"><span class="muted">模型服务</span> <strong id="model-access-provider">阿里云百炼 · Token Plan</strong></p>
       <p class="muted">打开这个窗口不需要先填商品详情页信息。你可以在本机连接窗选自己的模型和填写凭据。</p>
       <p id="model-access-reason" class="notice" role="status"></p>
-      <div class="form-bottom model-access-actions">
-        <button type="button" class="button primary" id="model-access-next"></button>
-        <button type="submit" class="button outline">关闭</button>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="button outline" autofocus>关闭</button>
+        <button type="button" class="button primary" id="model-access-next">回到工作台</button>
       </div>
     </form>
   </dialog>
