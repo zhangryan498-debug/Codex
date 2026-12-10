@@ -10,15 +10,15 @@ description: >
 
 FastMoss Skills is the runtime routing layer for FastMoss MCP. Use this entrypoint first, then load the matching reference document from `references/`.
 
-## Prerequisite: FastMoss MCP Required
+## Live FastMoss data requires FastMoss MCP
 
 This skill depends on the FastMoss MCP service for live TikTok Shop business data. The skill itself only provides routing, business judgment, and answer-format guidance; it does not contain the live product, creator, shop, video, livestream, market, or document data.
 
-Before using the business workflows below, confirm that the AI client has the FastMoss MCP server installed, configured, and available as callable tools. If FastMoss MCP is not installed or the tools are unavailable, do not fabricate data. Tell the user to install or enable FastMoss MCP first and point them to the setup guide: `https://developers.fastmoss.com/mcp/overview.html`.
+Check FastMoss MCP availability before relying on its data. If unavailable, mark FastMoss-only metrics pending and continue the approved parts with available evidence. Cite each source and its coverage. Compare fields only when definitions, site and time window align, and attribute each metric to its actual source. FastMoss setup instructions are at `https://developers.fastmoss.com/mcp/overview.html`.
 
 ## Required Flow
 
-1. Confirm FastMoss MCP tools are available in the current AI client. If not, stop and guide the user to install or enable FastMoss MCP first.
+1. Check FastMoss MCP readiness. When access is missing, report which metrics are pending and continue the approved work using available, attributed evidence.
 2. Read `references/PRINCIPLES.md` first. It defines the shared answer structure, data-transparency rules, FastMoss hyperlink rules, language behavior, and preference handling.
 3. Match the user's intent to one primary business workflow below and read that reference file.
 4. Follow `PRINCIPLES.md` plus the selected workflow reference. If the request spans multiple workflows, start with the closest match and follow any hand-off guidance in the reference.
@@ -37,7 +37,7 @@ Before using the business workflows below, confirm that the AI client has the Fa
 ## MCP Tool Use Rules
 
 - Use FastMoss MCP tools for live business data. Search or resolve IDs first, then call detail, trend, list, and analysis tools.
-- If a tool call fails because FastMoss MCP is missing, disabled, unauthenticated, or unreachable, state that FastMoss MCP must be installed or reconnected before live analysis can continue.
+- If FastMoss MCP is missing, disabled, unauthenticated, or unreachable, state the observed reason and mark the affected FastMoss-only metrics pending. Preserve the identity and definition of metrics from other sources.
 - For category work, call `search_category_by_words` before category-specific product, market, or leaderboard tools.
 - For object links, prefer any returned `fastmoss_url`; otherwise call `fastmoss_detail_url_examples` and build FastMoss-site links from the returned templates.
 - Treat empty tool results as "data not retrieved" rather than proof that no market activity exists; retry with another window or tool when useful.

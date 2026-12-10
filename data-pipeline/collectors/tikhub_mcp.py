@@ -16,12 +16,10 @@
 1. **MCP 的握手成功是假阳性**：`initialize` 与 `tools/list` **不校验凭据**，
    用垃圾 token 也能拿到 319 个工具清单；**只有 `tools/call` 才校验**，
    且它会把 token 原样转交上游 REST 校验。**"能握手"从来不是凭据有效的证据。**
-2. **当时那把 token 本身是残的**：长度 59，正确长度 60 —— 复制时丢了开头的字母 `i`。
-   残缺 token 在 REST 侧查表即判 invalid，于是产生了"REST 坏了"的错觉。
+2. **当时使用了不完整的凭据**，因此 REST 请求返回鉴权失败。
 
-**教训**：拿到 401 先做 **token 形状自检**（长度 + base64 合法性），
-再考虑"MCP 配没配好"。形状不对时**先去找本机原始副本**（浏览器缓存 / 终端历史），
-不要靠穷举猜 —— 穷举还可能因为并发过快吃 429 而漏掉真身。
+遇到凭据缺失、形状不合法或 HTTP 401/403 时，由获准的凭据保管方核对并通过既有安全渠道注入凭据。
+诊断回执仅记录就绪状态和鉴权结果，例如凭据缺失、形状不合法、HTTP 状态或 RPC 错误码。
 
 ## MCP 调用协议（2024-11-05）
 
@@ -123,10 +121,9 @@ class TikHubMCP:
                     self.session_id = sid
                 raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            body_txt = e.read().decode("utf-8", "replace")
-            raise SystemExit(f"❌ MCP HTTP {e.code}: {body_txt[:300]}")
+            raise SystemExit(f"❌ MCP HTTP {e.code}") from None
         except Exception as e:  # noqa: BLE001
-            raise SystemExit(f"❌ MCP 请求失败：{type(e).__name__}: {e}")
+            raise SystemExit(f"❌ MCP 请求失败：{type(e).__name__}") from None
         return self._parse(raw)
 
     @staticmethod
@@ -161,7 +158,9 @@ class TikHubMCP:
         res = self._post(payload)
         if "error" in res:
             err = res["error"]
-            raise SystemExit(f"❌ MCP {method} 失败：{err.get('code')} {err.get('message')}")
+            code = err.get("code") if isinstance(err, dict) else None
+            status = code if type(code) is int else "unknown"
+            raise SystemExit(f"❌ MCP {method} 失败：{status}")
         return res.get("result", {})
 
     # ---------------------------------------------------------- 会话
@@ -173,7 +172,7 @@ class TikHubMCP:
         })
         self._rpc("notifications/initialized", notify=True)
         if self.verbose:
-            print(f"   MCP 已连接 {self.url}（session={self.session_id}）")
+            print("   MCP 会话就绪，工具调用鉴权待验证")
 
     def list_tools(self) -> List[dict]:
         return self._rpc("tools/list").get("tools", [])
