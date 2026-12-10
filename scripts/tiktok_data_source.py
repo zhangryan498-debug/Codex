@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -114,16 +116,67 @@ def fetch_tiktok(monid, fallback, fallback_source):
     }
 
 
+def fetch_content_video(video_id, monid_post, fastmoss_fetch):
+    """Return single-video metadata with the source of the matched record."""
+    def from_monid():
+        if monid_post is None:
+            return None, "Monid unavailable"
+        payload, reason = fetch_monid(
+            monid_post, "litescrape", "/free/tiktok/video",
+            {"query": {"video_id": video_id}}, ["/item/id", "/item/stats/playCount"],
+        )
+        if reason is not None:
+            return None, reason
+        item = payload["item"]
+        if str(item["id"]) != video_id:
+            return None, "Monid video ID mismatch"
+        if not re.fullmatch(r"[0-9]+", str(item["stats"]["playCount"])):
+            return None, "Monid field invalid"
+        return item, None
+
+    return fetch_tiktok(from_monid, fastmoss_fetch, "FastMoss")
+
+
+def fastmoss_product_video(video_id, product_id):
+    """Search one FastMoss product-video page for an exact video match."""
+    try:
+        response = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "RemoteSigned", "-File",
+             str(ROOT / "scripts/fastmoss_openapi.ps1"),
+             "-Endpoint", "/product/v1/videoList", "-ReadBodyFromStdin"],
+            input=json.dumps({"filter": {"product_id": product_id}, "page": 1, "pagesize": 10}),
+            capture_output=True, encoding="utf-8", timeout=45, check=True,
+        )
+        rows = read_pointer(json.loads(response.stdout), "/response/data/list")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("FastMoss video lookup failed", file=sys.stderr)
+        return None
+    if not isinstance(rows, list):
+        return None
+    return next((row for row in rows if isinstance(row, dict)
+                 and str(row.get("video_id")) == video_id
+                 and str(row.get("product_id")) == product_id
+                 and re.fullmatch(r"[0-9]+", str(row.get("play_count")))), None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     discover = commands.add_parser("discover")
     discover.add_argument("need", help="Short TikTok data need and site")
+    video = commands.add_parser("video", help="Collect one public TikTok video by ID")
+    video.add_argument("video_id")
+    video.add_argument("--fastmoss-product-id", help="Allow one FastMoss fallback call for this product")
     run = commands.add_parser("run")
     run.add_argument("--provider", required=True)
     run.add_argument("--endpoint", required=True)
     run.add_argument("--require", action="append", required=True, help="Required JSON pointer in output")
     args = parser.parse_args()
+    if args.command == "video":
+        for label, identifier in (("video ID", args.video_id), ("product ID", args.fastmoss_product_id)):
+            if identifier is not None and not re.fullmatch(r"[0-9]{1,25}", identifier):
+                parser.error(f"{label} must contain 1 to 25 digits")
     body = {}
     if args.command == "run":
         if any(not field.startswith("/") for field in args.require):
@@ -136,14 +189,21 @@ def main():
                 or not all(isinstance(value, dict) for value in body.values())):
             parser.error("stdin accepts input, query and path objects only")
     key = read_key()
-    if not key:
+    if not key and args.command != "video":
         print(json.dumps({"data": None, "source": None, "fallback_reason": "Monid unavailable"}))
         return 2
 
     def post(operation, payload):
         return request(key, operation, payload)
 
-    if args.command == "discover":
+    if args.command == "video":
+        def fallback():
+            if args.fastmoss_product_id is not None:
+                return fastmoss_product_video(args.video_id, args.fastmoss_product_id)
+            return None
+
+        result = fetch_content_video(args.video_id, post if key else None, fallback)
+    elif args.command == "discover":
         try:
             print(json.dumps(post("discover", {"query": f"TikTok {args.need}", "tags": ["free"]})))
             return 0

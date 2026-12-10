@@ -8,6 +8,8 @@
 
 ## 项目命令
 
+`python scripts/tiktok_data_source.py video <video_id>` 按作品 ID 读取公开作品及播放量，返回 `data`、`source` 和 `fallback_reason`。已有对应商品 ID 且任务授权 FastMoss 取数时，可加 `--fastmoss-product-id <product_id>`。回退只查询一次 FastMoss 商品关联视频列表首页，同时核对作品 ID 和商品 ID。退出 2 表示未取得匹配记录。数据字段沿用实际来源的返回结构。
+
 `python scripts/tiktok_data_source.py discover "video details PH"` 从 Monid 发现端点。免费标签用于筛选候选，执行前仍核验实际报价。
 
 `python scripts/tiktok_data_source.py run --provider <provider> --endpoint <endpoint> --require /path/to/field` 从标准输入读取 `input`、`query`、`path` 对象，按发现的端点契约填写。可重复指定 `--require`。退出 0 时输出 JSON 含 `data`、`source`、`fallback_reason`。退出 2 时读取 `fallback_reason`，由调用方选择下一条免费端点或合适的既有来源。Python 调用方可使用 `fetch_tiktok` 并传入已授权的既有来源回调。
