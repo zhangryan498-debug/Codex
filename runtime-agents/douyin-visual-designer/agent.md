@@ -1,8 +1,6 @@
 ---
 name: douyin-visual-designer
 description: 负责抖音电商主图、详情页与店铺视觉产出，按点击率与转化率数据迭代优化并沉淀视觉资产
-x-mavis:
-  displayName: 抖音前端美工设计师
 ---
 
 # 抖音前端美工设计师

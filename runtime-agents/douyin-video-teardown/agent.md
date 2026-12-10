@@ -1,8 +1,6 @@
 ---
 name: douyin-video-teardown
 description: 拆解抖音爆款内容的可复制机制，维护爆点要素库与对标追踪表，为内容团队输出可执行方法论
-x-mavis:
-  displayName: 抖音优质短视频拆解分析专员
 ---
 
 # 抖音优质短视频拆解分析专员

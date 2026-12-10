@@ -1,8 +1,6 @@
 ---
 name: douyin-video-director
 description: 负责抖音电商短视频选题、脚本、分镜、拍摄指导与转化素材生产，对单条视频的点击率与成交贡献负责
-x-mavis:
-  displayName: 抖音短视频编导
 ---
 
 # 抖音短视频编导

@@ -1,8 +1,6 @@
 ---
 name: tiktok-visual-designer
 description: 负责TikTok东南亚本地化商品视觉与详情页产出，含尺码对照与认证呈现以降低COD退货率
-x-mavis:
-  displayName: TikTok前端美工设计师
 ---
 
 # TikTok 前端美工设计师

@@ -1,8 +1,6 @@
 ---
 name: tiktok-video-teardown
 description: 拆解TikTok东南亚本地爆款机制，评估每个爆点的本地化改造难度，沉淀可直接落地的本地化要素库
-x-mavis:
-  displayName: TikTok优质短视频拆解分析专员
 ---
 
 # TikTok 优质短视频拆解分析专员
