@@ -4,6 +4,7 @@
 // Every check here only reads. Callers must finish refuseUnsafe() before their first write.
 
 const {spawn} = require("node:child_process");
+const {randomInt} = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -15,6 +16,7 @@ const REGISTRY_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "workb
 const SERVER_PATH = path.join(PROJECT, "tools", "dt-client-poster-mvp", "server.py");
 const ENGINE_PATH = path.join(PROJECT, "tools", "psd-engine", "engine.cjs");
 const caseless = process.platform === "win32";
+const cancelStart = Symbol("cancelStart");
 
 class IsolationRefused extends Error {
   constructor(code, message) {
@@ -213,18 +215,33 @@ function createProfile(plan, runTag) {
   return {dir, name: path.basename(dir), owned: true};
 }
 
-function freePort(registry) {
-  return new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.unref();
-    probe.once("error", reject);
-    probe.listen({host: "127.0.0.1", port: 0, exclusive: true}, () => {
-      const {port} = probe.address();
-      probe.close(() => {
-        try { resolve(checkPort(port, registry)); } catch (error) { reject(error); }
+function selectPort(registry) {
+  // The OS dynamic range can include protected ports. Pick an explicit port before any bind.
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const port = randomInt(49152, 65536);
+    if (!registry.reservedPorts.includes(port)) return port;
+  }
+  refuse("port_unavailable", "Could not select a non-reserved QA port.");
+}
+
+async function freePort(registry) {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const port = selectPort(registry);
+    try {
+      await new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.unref();
+        probe.once("error", reject);
+        probe.listen({host: "127.0.0.1", port, exclusive: true}, () => {
+          probe.close(error => error ? reject(error) : resolve());
+        });
       });
-    });
-  });
+      return port;
+    } catch (error) {
+      if (error.code !== "EADDRINUSE" && error.code !== "EACCES") throw error;
+    }
+  }
+  refuse("port_unavailable", "Could not bind a non-reserved QA port.");
 }
 
 function projectPython() {
@@ -257,15 +274,36 @@ function standInOrigin(value, registry) {
 // Default: preview mode, unchanged. customer: {catalogFixture} opts into the ordinary customer
 // model workspace with the loopback catalogue stand-in (profile must carry the customer QA prefix).
 function startServer({python, profile, port, registry, customer = null}) {
-  const args = ["-B", "-X", "utf8", SERVER_PATH, "--project", PROJECT, "--engine", ENGINE_PATH,
-    "--node", process.execPath, "--profile", profile, "--port", String(port), "--foreground-token-plan"];
+  checkPort(port, registry);
+  const customerArgs = [];
   if (customer) {
     const name = path.basename(profile);
     if (!registry.qaCustomerPrefix || !name.startsWith(registry.qaCustomerPrefix)) {
       refuse("profile_prefix", "Customer mode needs a " + registry.qaCustomerPrefix + "<run> profile.");
     }
-    args.push("--customer-model-workspace", "--account-catalog-fixture", standInOrigin(customer.catalogFixture, registry));
+    customerArgs.push("--customer-model-workspace", "--account-catalog-fixture", standInOrigin(customer.catalogFixture, registry));
   }
+  if (port !== 0) return launchServer(python, profile, port, registry, customerArgs);
+
+  let server = null;
+  let cancelled = false;
+  const started = freePort(registry).then(selected => {
+    if (cancelled) refuse("launch_cancelled", "The QA server was stopped before launch.");
+    server = launchServer(python, profile, selected, registry, customerArgs);
+    return server;
+  });
+  // Keep the synchronous handle while the default port probe runs.
+  return {
+    get child() { return server ? server.child : null; },
+    ready: started.then(server => server.ready),
+    exited: started.then(server => server.exited, () => null),
+    [cancelStart]() { cancelled = true; },
+  };
+}
+
+function launchServer(python, profile, port, registry, customerArgs) {
+  const args = ["-B", "-X", "utf8", SERVER_PATH, "--project", PROJECT, "--engine", ENGINE_PATH,
+    "--node", process.execPath, "--profile", profile, "--port", String(port), "--foreground-token-plan", ...customerArgs];
   const child = spawn(python, args,
   {cwd: path.dirname(SERVER_PATH), stdio: ["ignore", "pipe", "pipe"], windowsHide: true});
   const exited = new Promise(resolve => child.once("exit", code => resolve(code)));
@@ -309,8 +347,15 @@ function getJson(origin, pathname) {
 }
 
 async function stopServer(server) {
-  if (!server || server.child.exitCode !== null) return true;
-  server.child.kill();
+  if (!server) return true;
+  const child = server.child;
+  if (child === null) {
+    server[cancelStart]();
+    await server.exited;
+    return true;
+  }
+  if (child.exitCode !== null || child.signalCode) return true;
+  child.kill();
   const code = await Promise.race([server.exited, new Promise(resolve => setTimeout(() => resolve("timeout"), 10000))]);
   return code !== "timeout";
 }
