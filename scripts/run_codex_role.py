@@ -603,7 +603,12 @@ def read_task(task=None, task_file=None, offline_evidence_text=False):
         task = path.read_bytes().decode("utf-8-sig")
     task_limit = 786432 if offline_evidence_text else 262144
     if isinstance(task,str) and len(task.encode("utf-8")) > task_limit:
-        raise ValueError("Task exceeds 768KiB UTF-8 limit" if offline_evidence_text else "Task exceeds 256KiB UTF-8 limit")
+        if offline_evidence_text:
+            raise ValueError("Task exceeds 768KiB UTF-8 limit")
+        raise ValueError(
+            "Task exceeds 256KiB UTF-8 limit. Keep the brief under the limit and "
+            "reference readable evidence files by path and source in the brief."
+        )
     if not isinstance(task, str) or not task.strip():
         raise ValueError("Task must be non-empty UTF-8 text")
     return task
@@ -616,8 +621,12 @@ def main():
     ap.add_argument("--reasoning-effort", choices=["low","medium","high","xhigh","max","ultra"], help="Per-run reasoning effort override")
     ap.add_argument("--role", required=True)
     tg = ap.add_mutually_exclusive_group(required=True)
-    tg.add_argument("--task")
-    tg.add_argument("--task-file")
+    tg.add_argument("--task", help="UTF-8 brief, up to 256 KiB in normal runs")
+    tg.add_argument(
+        "--task-file",
+        help="UTF-8 brief file, with the same size limit as --task. "
+        "Reference larger evidence by readable file path and source in the brief.",
+    )
     ap.add_argument("--validate-only", action="store_true", help="Validate inputs without model calls or run evidence writes")
     ap.add_argument("--sandbox", choices=["read-only", "workspace-write"], default="read-only")
     ap.add_argument("--image", action="append", default=[])

@@ -23,7 +23,7 @@
   {
     "role": "douyin-lead",
     "source": "runtime-agents/douyin-lead/agent.md",
-    "source_sha256": "a98c9a1c4e477f6e0444fbd1baa4da92af5c2f26956dfd51714ec40fcd1ed569",
+    "source_sha256": "a222efa1081b5d1a5af516374657189a92a4a9274a34503440b696826d516ce2",
     "config": ".codex/agents/douyin-lead.toml",
     "skill": ".agents/skills/douyin-lead-playbook/SKILL.md"
   },
