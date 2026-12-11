@@ -865,7 +865,7 @@ class ProviderModelWorkspace:
             account = self.account(payload["account_id"])
             revision = payload["cli_revision"]
             if self.cli_tests.get(account["id"]) == revision:
-                raise WorkspaceError("cli_test_already_requested", "本次连接确认已提交验证。")
+                raise WorkspaceError("cli_test_already_requested", "本机已记录验证请求，本次未重复提交；请点击「刷新本机状态」查看连接状态。")
             child = self.acquire_cli(account, "language", payload["model_id"], revision, test_only=True)
             self.cli_tests[account["id"]] = revision
         try:
