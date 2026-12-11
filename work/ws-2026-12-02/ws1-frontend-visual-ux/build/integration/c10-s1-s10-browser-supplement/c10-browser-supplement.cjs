@@ -114,7 +114,7 @@ async function stopServer(s) { if (!s) return; try { s.child.kill(); } catch {} 
           await page.locator("#role-tool").selectOption(toolId); await page.waitForTimeout(100);
           const numPath = rec.ui.numberFields[0];
           if (numPath) {
-            const sel = '#role-fields [data-role-path="' + numPath + '"]';
+            const sel = '#role-fields [data-role-path="' + numPath.replace(/[\\"]/g, "\\$&") + '"]';
             await page.locator(sel).fill("");
             const meta = await page.evaluate((s) => { const e = document.querySelector(s); return {required: e.required, nullableAttr: e.getAttribute("data-role-nullable"), validity: e.validity.valid}; }, sel);
             const b = rec.blankInt = {path: numPath, ...meta, ...(await submitOnce(page, "blank-int"))};
