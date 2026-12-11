@@ -135,6 +135,37 @@ class TestR30(Base):
             {"id": "M6", "copy_lines": [], "asset_source": "photo"}]
         self.assertOnly(p, "R30", "M9")
 
+    # Role 2 r1 item 1: module ids are validated, never a TypeError
+    def test_duplicate_module_fails_for_emotion(self):
+        p = base_plan()
+        p["driver"]["primary"] = "emotion"
+        p["detail_modules"] = [{"id": m, "copy_lines": [], "asset_source": "photo"}
+                               for m in ("M1", "M2", "M3", "M5", "M11", "M11")]
+        self.assertOnly(p, "R30", "M11 is a duplicate")
+
+    def test_emotion_without_duplicate_passes(self):
+        p = base_plan()
+        p["driver"]["primary"] = "emotion"
+        p["detail_modules"] = [{"id": m, "copy_lines": [], "asset_source": "photo"}
+                               for m in ("M1", "M2", "M3", "M5", "M11", "M4")]
+        self.assertPass(p)
+
+    def test_unknown_module_fails(self):
+        p = base_plan(); p["detail_modules"][4]["id"] = "M99"
+        self.assertOnly(p, "R30", "'M99' is not one of M1-M11")
+
+    def test_blank_module_id_fails(self):
+        p = base_plan(); p["detail_modules"][4]["id"] = "  "
+        self.assertOnly(p, "R30", "non-empty string")
+
+    def test_list_module_id_fails_without_traceback(self):
+        p = base_plan(); p["detail_modules"][0]["id"] = ["M1"]
+        self.assertOnly(p, "R30", "non-empty string")
+
+    def test_list_driver_fails_without_traceback(self):
+        p = base_plan(); p["driver"]["primary"] = ["rational"]
+        self.assertOnly(p, "R30", "driver.primary")
+
 
 class TestR32(Base):
     def test_six_main_lines_fail(self):
@@ -204,6 +235,24 @@ class TestR33(Base):
         p = base_plan(); del p["main_images"][4]["asset_source"]
         self.assertOnly(p, "R33", "asset_source")
 
+    # Role 2 r1 item 5: whitespace inside a line does not hide a claim; lines are never joined
+    def test_spaced_chinese_claim_fails(self):
+        p = base_plan(); p["main_images"][3].update(asset_source="ai", copy_lines=["精细 分色"])
+        self.assertOnly(p, "R33", "精细分色")
+
+    def test_double_spaced_english_claim_fails(self):
+        p = base_plan(); p["detail_modules"][1].update(asset_source="cg", copy_lines=["fine  color separation"])
+        self.assertOnly(p, "R33", "fine color separation")
+
+    def test_claim_split_across_lines_passes(self):
+        p = base_plan(); p["main_images"][3].update(asset_source="ai", copy_lines=["精致细节", "丰富质感"])
+        self.assertPass(p)
+
+    def test_spaced_concept_label_passes(self):
+        p = base_plan()
+        p["main_images"][3].update(asset_source="ai", copy_lines=["精细分色"], on_image_label="概念图， 以实物为准")
+        self.assertPass(p)
+
 
 class TestR34(Base):
     def cite(self, **kw):
@@ -249,6 +298,37 @@ class TestR34(Base):
     def test_platform_host_not_valid_for_law(self):
         p = self.cite(conclusion_type="law")
         self.assertOnly(p, "R34", "law allowlist")
+
+    # Role 2 r1 item 2: a malformed URL is a FAIL, not a traceback
+    def test_bad_ipv6_url_fails_without_traceback(self):
+        p = self.cite(url="https://[bad", source_domain="[bad")
+        self.assertOnly(p, "R34", "not an http(s) URL")
+
+    # Role 2 r1 item 3: an invalid conclusion_type has no allowlist and no TypeError
+    def test_list_conclusion_type_fails_without_traceback(self):
+        for bad in (["law"], {}):
+            with self.subTest(bad=bad):
+                failures = run(self.cite(conclusion_type=bad))
+                self.assertEqual({r for r, _ in failures}, {"R34"}, failures)
+                self.assertTrue(any("conclusion_type" in m for _, m in failures), failures)
+                self.assertFalse(any("allowlist" in m for _, m in failures), failures)
+
+    # Role 2 r1 item 4: trailing-dot hosts and note casing
+    def test_trailing_dot_blocklisted_host_fails(self):
+        for host in ("www.canva.com.", "www.chuangkit.com."):
+            with self.subTest(host=host):
+                p = self.cite(url=f"https://{host}/learn", source_domain=host.rstrip("."))
+                self.assertOnly(p, "R34", "rejected source")
+
+    def test_trailing_dot_only_host_fails(self):
+        p = self.cite(url="https://./x", source_domain=".")
+        self.assertOnly(p, "R34", "not an http(s) URL")
+
+    def test_sentence_case_english_note_passes(self):
+        p = self.cite(url="https://sellerblog.example.com/rules", source_domain="sellerblog.example.com",
+                      status="unverified_reference",
+                      note="Unverified. Defer to the latest rules in your seller backend.")
+        self.assertPass(p)
 
 
 class TestCli(unittest.TestCase):

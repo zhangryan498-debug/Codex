@@ -52,6 +52,7 @@ MAX_COLOURS = 3  # D19 L117
 RATIO_MIN, RATIO_MAX, AESTHETIC_RATIO_MIN = 60, 80, 50  # D19 L118
 KV_IDS = ("KV1", "KV2", "KV3", "KV4", "KV5")
 MIN_MODULES, MAX_MODULES = 6, 9  # D19 L259
+VALID_MODULES = tuple(f"M{i}" for i in range(1, 12))  # M1-M11, D18 L250-262 / D19 L242-254
 REQUIRED_MODULES = {  # D19 L252-257, "Required" column
     "aesthetic": ("M1", "M2", "M3", "M5", "M10", "M11"),
     "pain_point": ("M1", "M2", "M6", "M7", "M10", "M11"),
@@ -165,10 +166,21 @@ def r30(data: dict, fail) -> None:
     if not isinstance(modules, list) or not MIN_MODULES <= len(modules) <= MAX_MODULES:
         count = len(modules) if isinstance(modules, list) else "no"
         fail("R30", f"detail_modules has {count} modules (need {MIN_MODULES}-{MAX_MODULES})")
-    present = {as_dict(m).get("id") for m in as_list(modules)}
-    missing = [m for m in REQUIRED_MODULES.get(primary, ()) if m not in present]
-    if missing:
-        fail("R30", f"detail_modules missing required {', '.join(missing)} for {primary}")
+    present = set()
+    for n, module in enumerate(as_list(modules), 1):
+        mid = as_dict(module).get("id")
+        if not text(mid):
+            fail("R30", f"detail module {n} id must be a non-empty string")
+        elif mid not in VALID_MODULES:
+            fail("R30", f"detail module {n} id {mid!r} is not one of M1-M11")
+        elif mid in present:
+            fail("R30", f"detail module {n} id {mid} is a duplicate")
+        else:
+            present.add(mid)
+    if primary in DRIVERS:
+        missing = [m for m in REQUIRED_MODULES[primary] if m not in present]
+        if missing:
+            fail("R30", f"detail_modules missing required {', '.join(missing)} for {primary}")
 
 
 def copy_lines(frame: dict, fid: str, row: str, fail):
@@ -240,10 +252,10 @@ def r33(data: dict, fail) -> None:
         parts = [x for x in as_list(lines) if isinstance(x, str)]
         if isinstance(frame.get("on_image_label"), str):
             parts.append(frame["on_image_label"])
-        shown = "\n".join(parts)
-        if any(label.casefold() in shown.casefold() for label in CONCEPT_LABELS):
+        shown = [norm(part) for part in parts]  # per line; lines are never joined
+        if any(norm(label) in line for label in CONCEPT_LABELS for line in shown):
             continue
-        hits = [c for c in CRAFT_CLAIMS if c.casefold() in shown.casefold()]
+        hits = [c for c in CRAFT_CLAIMS if any(norm(c) in line for line in shown)]
         if hits:
             fail("R33", f"{fid} is {source} imagery with craft claim(s) {', '.join(hits)} "
                         "and no physical sample or concept label")
@@ -262,13 +274,17 @@ def r34(data: dict, fail) -> None:
         if ctype not in CONCLUSION_TYPES:
             fail("R34", f"citation {n} conclusion_type must be one of {', '.join(CONCLUSION_TYPES)}")
         url = cite.get("url")
-        parts = urlsplit(url) if isinstance(url, str) else None
-        host = (parts.hostname or "") if parts else ""
+        try:
+            parts = urlsplit(url) if isinstance(url, str) else None
+            host = (parts.hostname or "") if parts else ""
+        except ValueError:
+            parts, host = None, ""
+        host = host.rstrip(".")  # "canva.com." is the same host as "canva.com"
         if not parts or parts.scheme not in ("http", "https") or not host:
             fail("R34", f"citation {n} url is not an http(s) URL")
             continue
         domain = cite.get("source_domain")
-        if not text(domain) or domain.strip().casefold() != host:
+        if not text(domain) or domain.strip().casefold().rstrip(".") != host:
             fail("R34", f"citation {n} source_domain must state the URL host {host}")
         if not text(cite.get("recency_note")):
             fail("R34", f"citation {n} has no recency note")
@@ -276,14 +292,15 @@ def r34(data: dict, fail) -> None:
             fail("R34", f"citation {n} host {host} is a rejected source")
             continue
         status = cite.get("status")
-        allowed = any(host_matches(host, d) for d in ALLOWLIST.get(ctype, ()))
         if status == "verified":
-            if not allowed:
+            # an invalid conclusion_type is already reported above; it has no allowlist to test
+            if ctype in CONCLUSION_TYPES and not any(host_matches(host, d) for d in ALLOWLIST[ctype]):
                 fail("R34", f"citation {n} host {host} is not on the {ctype} allowlist; "
                             "downgrade it to unverified_reference")
         elif status == "unverified_reference":
             note = cite.get("note")
-            if not (isinstance(note, str) and any(d in note for d in DOWNGRADE_NOTES)):
+            if not (isinstance(note, str)
+                    and any(d.casefold() in note.casefold() for d in DOWNGRADE_NOTES)):
                 fail("R34", f"citation {n} is unverified_reference without the seller-backend note")
         else:
             fail("R34", f"citation {n} status must be verified or unverified_reference")
