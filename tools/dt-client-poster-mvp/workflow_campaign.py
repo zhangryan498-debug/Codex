@@ -15,7 +15,7 @@ class WorkflowError(ValueError):
 TOOL_ID = "campaign-ledger-replay"
 SUITE_ID = "DT_FRESH_COMPOSITE_B7E91D_20261111"
 LABEL = "活动价格与优惠账本回放"
-SOURCE = "work/fresh-composite-blind-20261111"
+SOURCE = "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay"
 MARKETS = {"CN": ("douyin_cn", "CNY"), "PH": ("tiktok_ph", "PHP")}
 EXAMPLES = {
     "CN": {"case_ids": ["CN-62A4D7", "CN-9F017B", "CN-8D21AF", "CN-7B905E"]},
