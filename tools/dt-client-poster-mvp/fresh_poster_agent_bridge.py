@@ -12,6 +12,8 @@ from interactive_agent_bridge import SessionError, require
 from interactive_agent_runtime import SHOP, WORD, digest
 import planned_poster
 import poster_copy_executor
+
+COPY_REJECTION_CODES = frozenset({"role_source_unreadable", "copy_executor_rejected"})
 from poster_workflow import _RESTRICTED, _SKILLS, _role, _skill
 from workflow_poster_delivery import dimensions
 import foreground_detail_outputs
@@ -129,7 +131,7 @@ class NewPosterSession(ForegroundSession):
             safe = {"wrong_task_binding","tool_binding_or_copy_mismatch","layout_text_obstruction","layout_low_contrast",
                     "local_skill_rejected","mall_decision_held","poster_quality_rejected","customer_review_timeout",
                     "reviewed_source_changed","mall_receipt_unavailable","runtime_stopped","visual_material_missing",
-                    "visual_source_mismatch","visual_product_not_ready"}
+                    "visual_source_mismatch","visual_product_not_ready",*COPY_REJECTION_CODES}
             reason = code if code in safe else "local_tool_rejected"
             result.update(status="failed",code=reason)
             self.note("fresh_tool_rejected",call_id=call,code=reason)
@@ -166,6 +168,9 @@ class NewPosterSession(ForegroundSession):
         with self.bench.gate:
             actual = self.bench.task(task["id"])
             receipt = actual["run"]["workflow"]
+            specific = (actual.get("copy_intake") or {}).get("error_code")
+            require(actual["status"]==planned_poster.AWAITING_PLAN or specific not in COPY_REJECTION_CODES,
+                    str(specific))
             require(actual["status"]==planned_poster.AWAITING_PLAN and receipt.get("invocation_id")==call
                     and receipt.get("execution_kind")==kind,"local_skill_rejected")
         self.sell_nonce = uuid4().hex
