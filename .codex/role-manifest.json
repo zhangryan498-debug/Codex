@@ -2,7 +2,7 @@
   {
     "role": "douyin-ad-buyer",
     "source": "runtime-agents/douyin-ad-buyer/agent.md",
-    "source_sha256": "d76c1589acf28fa490692aff1b472aa276a8ca35d15304ec423a6c0c8278ff80",
+    "source_sha256": "235f86a93d2847b0358b301cf9392fe6e9340892c649a9ebd525b7640aaa0560",
     "config": ".codex/agents/douyin-ad-buyer.toml",
     "skill": ".agents/skills/douyin-ad-buyer-playbook/SKILL.md"
   },
