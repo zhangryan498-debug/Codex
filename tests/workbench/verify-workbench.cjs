@@ -223,19 +223,46 @@ async function isolate() {
 // G6: fail fast, before the browser starts, when the PSD engine or role sources cannot load.
 function preLaunchDiagnostics() {
   const root = path.resolve(__dirname, "..", "..");
-  const pins = {"ag-psd":"34.2.1", "sharp":"0.35.5", "@napi-rs/canvas":"0.1.100"};
-  const deps = process.env.DT_PSD_DEPENDENCIES || path.join(root, "tools", "psd-engine", "node_modules");
-  const missing = Object.entries(pins).filter(([name, version]) => {
-    try { return JSON.parse(fs.readFileSync(path.join(deps, name, "package.json"), "utf8")).version !== version; }
-    catch { return true; }
-  }).map(([name, version]) => name + "@" + version);
-  if (missing.length) throw new Error("DT_PSD_DEPENDENCY missing or wrong pins " + missing.join(", ") +
-    " in " + deps + (process.env.DT_PSD_DEPENDENCIES ? "" : " (DT_PSD_DEPENDENCIES is not set)"));
+  const engineDir = path.join(root, "tools", "psd-engine");
+  // Same contract as tools/psd-engine/engine.cjs:16-46: pins from its package.json, roots =
+  // [engine node_modules, ...DT_PSD_DEPENDENCIES split on path.delimiter], absolute local entries only,
+  // first root holding the package wins and must carry the exact name and version.
+  const pins = JSON.parse(fs.readFileSync(path.join(engineDir, "package.json"), "utf8")).dependencies;
+  const isLocalAbsolute = dir => process.platform === "win32" ? /^[a-z]:[\\/]/i.test(dir) : path.isAbsolute(dir);
+  const configured = (process.env.DT_PSD_DEPENDENCIES || "").split(path.delimiter).filter(Boolean);
+  const unset = configured.length ? "" : " (DT_PSD_DEPENDENCIES is not set)";
+  const dependencyError = message => {
+    const error = new Error("DT_PSD_DEPENDENCY " + message);
+    error.code = "DT_PSD_DEPENDENCY";
+    return error;
+  };
+  if (configured.some(dir => !isLocalAbsolute(dir)))
+    throw dependencyError("DT_PSD_DEPENDENCIES must contain absolute local node_modules paths: " + configured.join(path.delimiter));
+  const roots = [path.join(engineDir, "node_modules"), ...configured];
+  const resolved = Object.entries(pins).map(([name, version]) => {
+    for (const dependencyRoot of roots) {
+      const packageDirectory = path.join(dependencyRoot, name);
+      let metadata;
+      try {
+        if (!isLocalAbsolute(fs.realpathSync(packageDirectory)))
+          throw dependencyError("PSD dependency must resolve to a local drive: " + name);
+        metadata = JSON.parse(fs.readFileSync(path.join(packageDirectory, "package.json"), "utf8"));
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
+        if (error.code === "DT_PSD_DEPENDENCY") throw error;
+        throw dependencyError("unable to read the manifest for " + name + " in " + dependencyRoot);
+      }
+      if (metadata.name !== name || metadata.version !== version)
+        throw dependencyError(name + " in " + dependencyRoot + " must be exactly " + name + "@" + version + unset);
+      return name + "@" + version + " from " + dependencyRoot;
+    }
+    throw dependencyError("missing " + name + "@" + version + " in " + roots.join(path.delimiter) + unset);
+  });
   const roleSources = ["templates/美工设计/主图需求单.md", "templates/美工设计/视觉验收清单.md"];
   const unreadable = roleSources.filter(rel => !fs.existsSync(path.join(root, ...rel.split("/"))));
   if (unreadable.length) throw new Error("DT_ROLE_SOURCE_UNREADABLE " + unreadable.join(", ") +
     " - extract the package with UTF-8 path names (non-UTF-8 tar codepages garble them)");
-  proof.checks.push("pre-launch: PSD engine pins present in " + deps + "; role sources readable");
+  proof.checks.push("pre-launch: PSD engine pins " + resolved.join("; ") + "; role sources readable");
 }
 
 async function teardown() {
@@ -456,6 +483,7 @@ async function teardown() {
   proof.pass = true;
 })().catch(error => {
   proof.error = String(error.stack).replace(/demo-local-(?:ok|empty|denied|failed)/g,"<fixture-scenario>");
+  if (/^Error: DT_(?:PSD_DEPENDENCY|ROLE_SOURCE_UNREADABLE) /.test(proof.error)) console.error(proof.error.split("\n")[0]);
   proof.pass = false;
 }).finally(async () => {
   if (browser) await browser.close();

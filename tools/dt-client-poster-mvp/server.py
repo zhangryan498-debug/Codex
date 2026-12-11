@@ -32,6 +32,7 @@ from model_connector import (
 from poster import PosterError, render_initial, render_revision
 from copy_constraints import CopyConstraintError, LAYER_FIELDS, normalize_copy, public_limits
 from poster_workflow import WorkflowError, run_poster_workflow, run_user_poster_workflow
+import poster_workflow
 import planned_poster
 import poster_copy_executor
 import interactive_agent_bridge
@@ -219,6 +220,21 @@ CUSTOMER_PAGE_EDITS = (
      "任务、账户配置与产物保存在这台电脑的本机工作区。"),
     ("商品照片和成品存在本机。当前预览的模型也只在本机运行。", "商品照片和成品保存在本机。"),
 )
+
+
+def _role_source_unreadable(error):
+    """G6: true only for poster_workflow._read_source's read/decode failure (its lines 61-62).
+
+    The marker is where the error was raised (the innermost traceback frame is _read_source's own
+    code object), not the cause type: image (_image_evidence) and gate (_run_gate) OSErrors also
+    arrive as WorkflowError with an OSError cause and must stay copy_executor_rejected.
+    """
+    if not isinstance(error, WorkflowError) or not isinstance(error.__cause__, (OSError, UnicodeError)):
+        return False
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    return frame is not None and frame.tb_frame.f_code is poster_workflow._read_source.__code__
 
 
 def customer_page():
@@ -3402,7 +3418,7 @@ class Workbench:
             if isinstance(error, ConnectorError):
                 intake["error_code"] = error.code
                 message = str(error)
-            elif isinstance(error, WorkflowError) and isinstance(error.__cause__, (OSError, UnicodeError)):
+            elif _role_source_unreadable(error):
                 # A role source (template / skill) under the project root is unreadable, e.g. a package
                 # extracted with a non-UTF-8 path codepage. Name it instead of a generic rejection (G6).
                 intake["error_code"] = "role_source_unreadable"
