@@ -46,6 +46,8 @@ const MAIN = "88b3b1dfb66f9661220d4fd16b10939167430988";
 const TARGET_REF = "refs/heads/feat/ws1-integration-c10-remaining"; // integration target ref (strict)
 const SOURCE_REF = "refs/heads/feat/ws1-c10-role-fields"; // source branch (observed/attributed only)
 const TOOL = "cn-director-teardown-method-intake";
+// --target only (Wen slice 2d ruling): the ONLY role tools allowed to differ from the c6a3f8d baseline; any other added/removed tool fails.
+const TARGET_ALLOW = ["ph-local-listing-draft-intake", "ph-live-stage-talkbook-intake"], TARGET_ALLOW_PAIRS = TARGET_ALLOW.map(id => id + ":PH");
 const SITE = "CN";
 const APP = "tools/dt-client-poster-mvp/web/app.js";
 const RULING = "Keep 填入示例 for empty examples";
@@ -312,6 +314,14 @@ async function main() {
     const cv = proof.coverage = {roleFieldTools: roleFieldTools.length, toolGated: roleFieldTools.includes(TOOL), coveredPairs: covered.length, rootEmptyPairs: emptyPairs.length,
       remainingPairs: remaining.length, overlap, emptyListSha: sha(listRaw), emptyListCount: listedPairs.length, emptyListMatchesCatalog: deep([...listedPairs].sort(), [...emptyPairs].sort()),
       toolAbsentFromList: !listedPairs.some(x => x.startsWith(TOOL + ":")), runtimeProjection: "69 / 165 / 66 (projection only)", sourceTally: "68 / 165 / 67 accepted source tally (unchanged by this QA)"};
+    if (TARGET_DIR) { // baseline = c6a3f8d roleFieldTools; delta must be exactly the named allow-list (added only), then counts = baseline + allow-list
+      const baseTools = setOf(git(["show", QA_SHA + ":" + APP]));
+      const added = roleFieldTools.filter(id => !baseTools.includes(id)).sort(), removed = baseTools.filter(id => !roleFieldTools.includes(id)).sort();
+      const extraPairs = covered.filter(p => !baseTools.includes(p.id)).map(p => p.id + ":" + p.site).sort();
+      cv.targetBaseline = {sha: QA_SHA, baseTools: baseTools.length, allowList: TARGET_ALLOW_PAIRS, added, removed, extraPairs};
+      check("[target] role-tool delta vs c6a3f8d baseline (41) == exactly allow-list [" + TARGET_ALLOW_PAIRS.join(", ") + "]: added only, removed [], no other pair", baseTools.length === 41 && deep(added, [...TARGET_ALLOW].sort()) && removed.length === 0 && deep(extraPairs, [...TARGET_ALLOW_PAIRS].sort()), cv.targetBaseline);
+      check("[target] runtime coverage " + (69 + TARGET_ALLOW_PAIRS.length) + " covered / 165 empty / " + (66 - TARGET_ALLOW_PAIRS.length) + " remaining (= c6a3f8d 69/165/66 + allow-list), tool gated", cv.toolGated && cv.roleFieldTools === 41 + TARGET_ALLOW.length && cv.coveredPairs === 69 + TARGET_ALLOW_PAIRS.length && cv.rootEmptyPairs === 165 && cv.remainingPairs === 66 - TARGET_ALLOW_PAIRS.length, cv);
+    } else
     check("runtime coverage 69 covered / 165 empty / 66 remaining (projection; source tally 68/165/67 unchanged), tool gated", cv.toolGated && cv.roleFieldTools === 41 && cv.coveredPairs === 69 && cv.rootEmptyPairs === 165 && cv.remainingPairs === 66, cv);
     check("R2 list sealed digest, 165 entries, matches catalog, tool absent, overlap []", cv.emptyListSha === PINNED["slice26-draft/C10-slice26a-empty-pairs.txt"] && listedPairs.length === 165 && cv.emptyListMatchesCatalog && cv.toolAbsentFromList && overlap.length === 0, cv);
 
@@ -511,10 +521,15 @@ async function main() {
         const norm = x => x && {fields: x.fields, text: x.text, number: x.number, select: x.select ?? 0, textarea: x.textarea ?? 0};
         const base = f1b ? null : norm(b), baseInt = norm(bi);
         const uiOk = ui.unlabeled === 0 && ui.labelForUnresolved === 0 && ui.fields === leaves(exp).length;
+        if (TARGET_DIR && TARGET_ALLOW_PAIRS.includes(key)) reg.results[key] = {pass: uiOk, got, baseline: null, intBaseline: null, pin: "[target] allow-list pair: no c6a3f8d / Slice 30 baseline exists; uiOk (0 unlabeled, 0 unresolved label[for], fields == example leaves)", uiOk, allowList: true};
+        else
         reg.results[key] = {pass: Boolean(baseInt) && deep(got, baseInt) && (f1b || (Boolean(base) && deep(got, base))) && uiOk, got, baseline: base, intBaseline: baseInt, pin: f1b ? "P30_INT only (F1b/S12 integrated 17-text-field baseline)" : "P30 + P30_INT", uiOk};
       } catch (e) { reg.results[key] = {pass: false, error: String(e.message).slice(0, 200)}; }
       if (!reg.results[key].pass) reg.failed.push(key);
     }
+    if (TARGET_DIR) { const allowSeen = Object.keys(reg.results).filter(k => reg.results[k].allowList).sort(); reg.allowList = allowSeen;
+      check("[target] R1 " + (68 + TARGET_ALLOW_PAIRS.length) + "/" + (68 + TARGET_ALLOW_PAIRS.length) + " prior covered pairs: 68 c6a3f8d pairs exact control signatures == sealed c10-s30-local integrated attempt-1 proof AND sealed Slice 30c attempt-1 proof (66 non-F1b/S12) [Role 2 dual-pin] + allow-list [" + TARGET_ALLOW_PAIRS.join(", ") + "] uiOk", reg.pairs === 68 + TARGET_ALLOW_PAIRS.length && deep(allowSeen, [...TARGET_ALLOW_PAIRS].sort()) && reg.failed.length === 0 && reg.baselineSha === PINNED["slice30-draft/C10-slice30c-proof-attempt1.json"] && reg.intBaselineSha === P30_INT_SHA, {pairs: reg.pairs, allowList: allowSeen, failed: reg.failed.slice(0, 10)});
+    } else
     check("R1 68/68 prior covered pairs: exact control signatures == sealed c10-s30-local integrated attempt-1 proof (68) and sealed Slice 30c attempt-1 proof (66 non-F1b/S12) [Role 2 dual-pin]", reg.pairs === 68 && reg.failed.length === 0 && reg.baselineSha === PINNED["slice30-draft/C10-slice30c-proof-attempt1.json"] && reg.intBaselineSha === P30_INT_SHA, {pairs: reg.pairs, failed: reg.failed.slice(0, 10)});
 
     // ---- R2: 165/165 ruling sweep ----
