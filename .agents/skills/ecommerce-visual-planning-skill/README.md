@@ -28,18 +28,7 @@
 
 ## 安装
 
-```bash
-npx skills add forest-USTC/ecommerce-visual-planning-skill
-```
-
-或手动放进 skills 目录：
-
-```bash
-git clone https://github.com/forest-USTC/ecommerce-visual-planning-skill.git \
-  .agents/skills/ecommerce-visual-planning-skill
-```
-
-兼容 Claude Code、Codex、Cursor 等支持自定义 Skill 的 Agent。
+本 Skill 已本地集成在项目目录 `.agents/skills/ecommerce-visual-planning-skill` 中，无需远程安装。
 
 ## 怎么用
 

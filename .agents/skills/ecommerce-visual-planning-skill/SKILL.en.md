@@ -152,10 +152,6 @@ Each frame must specify: visual task / composition (ratio, angle, eye flow) / pr
 >
 > Typical error: Rational-Driven KV3 should answer "how does it compare"; built as "before vs after" it answers a Pain-Point-Driven question instead.
 
-> **Task names are fixed.** Use the names below verbatim. Do not rename, merge, or borrow a task from another driver.
->
-> Frequent violation: rewriting Rational-Driven "spec comparison" as "pain-point comparison", or "compatibility" as "material detail". **Renaming the task changes the driver**, and the logic of the whole set collapses.
-
 **Aesthetic-Driven:**
 
 | # | Task | Notes |

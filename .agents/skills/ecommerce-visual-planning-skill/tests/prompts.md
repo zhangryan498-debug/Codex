@@ -8,8 +8,6 @@
 
 桌面端读不到仓库文件，`references/` 引用会失效，合规测试会失真。
 
-**每个新会话的第一条消息**，先粘贴 [paste-bundle.md](paste-bundle.md) 分隔线以下的全部内容（SKILL.md + 合规规则库合并版），等它回复「已加载」，再发下面的话术。
-
 CLI 端在仓库目录里启动则不需要，[AGENTS.md](../AGENTS.md) 会自动加载。
 
 ---
