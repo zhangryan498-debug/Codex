@@ -9,6 +9,7 @@ this script. Canonical files (D-numbers from the audit inventory):
   D06 = .agents/skills/tiktok-video-teardown-playbook/SKILL.md
   D29 = .agents/skills/hook-master-review/SKILL.md
   D35 = docs/双平台短视频编导可拍脚本工作流.md
+  D_STATUS = docs/竞品交接提案状态与事实用途规范.md (canonical handoff statuses)
 
 The audit line numbers were taken at 717ba91; later cleanups moved the text, so the pins below
 use the lines on dt-project 8da56c1 (same wording). Every term list is either copied from its
@@ -43,8 +44,9 @@ Script fields:
   "render": {"tool", "output_dirs"}, "competitor_handoff": {"upstream_status", "status"},
   "localization" + "structural_diff" + "festival": {"date", "start_date"} (tiktok),
   "acceptance": {"script_design", "trial_shoot", "native_signoff", "published"}, "live_metrics".
-R41 (D03 L10, L14): render tool is scripts/render_real_footage.py with unique output dirs; the
-  received handoff status is never looser than upstream (BLOCKED > PENDING > READY).
+R41 (D03 L10, L14; D_STATUS L7-11): render tool is scripts/render_real_footage.py with unique
+  output dirs; the received handoff status is never looser than upstream. Strictness:
+  BLOCKED = BLOCK_COMPARISON > PENDING = PENDING_EVIDENCE > RESEARCH_ONLY = PASS_RESEARCH > READY.
 R42 (D03 L49-59, L74, L89, L96, L106, L149; D35 L32-34, L40): topic source is one of the seven;
   scheduled scripts need certainty >= 3; >= 3 hooks (0-3 s) per product; every storyboard shot has
   the 7 columns; one CTA; douyin has 3 distinct candidate search words; asset names match
@@ -67,8 +69,8 @@ R48 (D29 L10, L12-13), hook reviews: reviewed_modalities stated; observed timest
 Not mechanised (stays human review): creative hook quality (R49), whether a fact is true, native
 speaker quality, whether a structural difference is real rather than renamed.
 
-A field of the wrong JSON type, an unhashable value or a malformed URL is a FAIL for its row,
-never a traceback. No network, no installs, standard library only.
+A field of the wrong JSON type, an unhashable value, a non-finite number (Infinity/NaN), an empty
+required list or a malformed URL is a FAIL for its row, never a traceback. No network, no installs, standard library only.
 
 Usage: python -B scripts/rule_checks/check_video_script_and_teardown.py [--root <dir>]
        [--file <f> ...] [--sources-root <repo root holding .agents/ and docs/>]
@@ -80,6 +82,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -96,7 +99,8 @@ D05 = ".agents/skills/douyin-video-teardown-playbook/SKILL.md"
 D06 = ".agents/skills/tiktok-video-teardown-playbook/SKILL.md"
 D29 = ".agents/skills/hook-master-review/SKILL.md"
 D35 = "docs/双平台短视频编导可拍脚本工作流.md"
-DOCS = (D01, D03, D04, D05, D06, D29, D35)
+D_STATUS = "docs/竞品交接提案状态与事实用途规范.md"
+DOCS = (D01, D03, D04, D05, D06, D29, D35, D_STATUS)
 
 # (doc, line, phrase) -- every piece (split on 、，, and spaces) must be on that line.
 PINS = [
@@ -121,6 +125,9 @@ PINS = [
     (D35, 36, "中文不超过5字/秒、印尼语不超过3词/秒"), (D35, 38, "“[价格]”“待补材质”"),
     (D35, 40, "3个搜索词候选、不称已定坑"), (D35, 48, "到样、实拍、母语签字、发布、指标提升"),
     (D35, 54, "真实结果均null"),
+    (D_STATUS, 9, "BLOCK_COMPARISON、BLOCKED"),
+    (D_STATUS, 10, "PENDING_EVIDENCE、PENDING、RESEARCH_ONLY"),
+    (D_STATUS, 11, "PASS_RESEARCH、RESEARCH_ONLY"),
 ]
 # (doc, header line, expected row count) -- first-column cells are parsed at run time.
 TABLES = {"topic_sources": (D03, 51, 7), "structural_diff": (D04, 86, 6),
@@ -133,7 +140,12 @@ LOCAL_LAYERS = {"language": "语言", "currency_units": "货币", "scene_people"
                 "cultural_symbols": "文化符号"}  # D04 L176 layer -> pinned word
 SCOPES = {"catalog": 23, "visible_material": 24, "merchant_claims": 25, "our_production": 26}
 RENDER_TOOL = "scripts/render_real_footage.py"
-STATUS_RANK = {"READY": 0, "PENDING": 1, "BLOCKED": 2}
+# Strictness, loosest first. Proposal statuses (D_STATUS L9-11) rank with the handoff minimum
+# they map to: BLOCK_COMPARISON = BLOCKED, PENDING_EVIDENCE = PENDING, PASS_RESEARCH = RESEARCH_ONLY.
+# PENDING may never relax to RESEARCH_ONLY (D_STATUS L10), so PENDING ranks stricter.
+STATUS_RANK = {"READY": 0, "RESEARCH_ONLY": 1, "PASS_RESEARCH": 1, "PENDING": 2,
+               "PENDING_EVIDENCE": 2, "BLOCKED": 3, "BLOCK_COMPARISON": 3}
+STATUS_NAMES = "BLOCKED|PENDING|READY|RESEARCH_ONLY|BLOCK_COMPARISON|PENDING_EVIDENCE|PASS_RESEARCH"
 PLATFORMS = ("douyin", "tiktok")
 KINDS = ("script", "teardown", "hook_review")
 STAGES = ("design", "trial_shoot", "live")
@@ -150,11 +162,19 @@ PLACEHOLDER = re.compile(r"[\[【［][^\]】］]{0,24}[\]】］]|待\s*补|待\s
 CJK = re.compile(r"[㐀-鿿]")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
 WS = re.compile(r"\s+")
+# Matched on whitespace-free casefolded text. Numbers may carry separators and currency signs
+# ("100,000", "$10,000", "10万"), so the gap between verb and object allows them.
+NUM = r"[0-9.,，$€£¥￥%+万千百亿wk]"
 PROMISES = [re.compile(p) for p in (
-    r"(保证|确保|包|必定|一定|稳)能?(上热门|爆|火|出单|卖爆|百万播放|播放破|销量|涨粉)",
-    r"(guarantee[ds]?|promise[ds]?|willgo|willbe|surefire)\w{0,16}?(viral|views|sales|virality|million)",
+    rf"(保证|确保|包|必定|一定|稳)能?{NUM}{{0,12}}?(上热门|爆|火|出单|卖爆|百万播放|播放破|播放|销量|涨粉)",
+    rf"(guarantee[ds]?|promise[ds]?|willgo|willbe|surefire)[\w.,$€£¥￥%+]{{0,24}}?"
+    rf"(viral|views|sales|virality|million)",
+    r"(guarantee[ds]?|promise[ds]?)[$€£¥￥]\d",
 )]
-NEGATION = re.compile(r"(不|不能|不会|未|无|never|not|no|cannot|don't|doesnot)\W{0,2}$")
+# Negation must sit right before the promise: only whitespace between, never clause punctuation
+# ("不，确保出单" is a promise). English words need a word boundary ("casino" is not "no").
+NEGATION_ZH = re.compile(r"(不|不能|不会|未|无|绝不|并不)$")
+NEGATION_EN = re.compile(r"(?<![a-z0-9'’])(no|not|never|cannot|dont|doesnt|wont|cant|[a-z]+n['’]t)\s*$")
 
 
 class SourceError(Exception):
@@ -238,7 +258,12 @@ def clean(v):
 
 
 def number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """A finite JSON number. json.loads accepts Infinity/-Infinity/NaN; those are never numbers here."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def non_finite(v):
+    return isinstance(v, float) and not math.isfinite(v)
 
 
 def obj(doc, key, fails, row, required=True):
@@ -321,7 +346,7 @@ def check_r06(doc, fails):
             if v is None:
                 continue
             if not isinstance(v, dict) or not number(v.get("value")) or blank(v.get("source")):
-                fails.append(f"FAIL {row} {key}.{name} is not null and lacks a numeric value + source "
+                fails.append(f"FAIL {row} {key}.{name} is not null and lacks a finite numeric value + source "
                              f"(unmeasured KPIs stay null, {D01} L16)")
 
 
@@ -368,9 +393,11 @@ def check_r41(doc, fails):
         up_k = up.strip().upper() if isinstance(up, str) else None
         own_k = own.strip().upper() if isinstance(own, str) else None
         if up_k not in STATUS_RANK or own_k not in STATUS_RANK:
-            fails.append(f"FAIL {row} handoff statuses {up!r}/{own!r} must be BLOCKED|PENDING|READY")
+            fails.append(f"FAIL {row} handoff statuses {up!r}/{own!r} must be one of {STATUS_NAMES} "
+                         f"({D_STATUS} L7-11)")
         elif STATUS_RANK[own_k] < STATUS_RANK[up_k]:
-            fails.append(f"FAIL {row} handoff status {own_k} is looser than upstream {up_k} ({D03} L14)")
+            fails.append(f"FAIL {row} handoff status {own_k} is looser than upstream {up_k} "
+                         f"({D03} L14; {D_STATUS} L13)")
 
 
 def shot_time(shot):
@@ -394,9 +421,14 @@ def check_r42(doc, rules, fails, product_ids):
     if not isinstance(doc.get("scheduled"), bool):
         fails.append(f"FAIL {row} scheduled must be true or false")
     hooks = obj_list(doc, "hooks", fails, row)
+    if isinstance(doc.get("hooks"), list) and not doc["hooks"]:
+        fails.append(f"FAIL {row} hooks is empty; every product needs >= 3 hooks ({D03} L89)")
     per_product = {}
     for i, h in enumerate(hooks):
         pid = h.get("product_id")
+        if isinstance(pid, str) and not pid.strip():
+            fails.append(f"FAIL {row} hooks[{i}].product_id is blank")
+            continue
         if blank(h.get("shot_action")) or blank(h.get("line")):
             fails.append(f"FAIL {row} hooks[{i}] needs shot_action and line ({D35} L32)")
         end = h.get("end_s")
@@ -432,6 +464,8 @@ def check_r42(doc, rules, fails, product_ids):
             fails.append(f"FAIL {row} douyin needs exactly 3 distinct search_words ({D03} L106)")
         if clean(doc.get("search_words_status")) != "candidate":
             fails.append(f"FAIL {row} search_words_status must be 'candidate', never claimed ({D35} L40)")
+    if isinstance(doc.get("asset_names"), list) and not doc["asset_names"]:
+        fails.append(f"FAIL {row} asset_names is empty; name every asset ({D03} L149)")
     for i, name in enumerate(str_list(doc, "asset_names", fails, row)):
         m = ASSET_NAME.fullmatch(name.strip())
         if not m or parse_date(f"{m.group(1)[:4]}-{m.group(1)[4:6]}-{m.group(1)[6:]}") is None:
@@ -507,7 +541,11 @@ def check_r51(doc, fails):
     for i, s in enumerate(shots):
         st = shot_time(s)
         if st is None:
-            continue  # reported by R42
+            t_raw = s.get("时间")
+            if isinstance(t_raw, dict) and any(non_finite(t_raw.get(k)) for k in ("start", "end")):
+                fails.append(f"FAIL {row} storyboard[{i}].时间 is not finite (Infinity/NaN would bypass "
+                             f"the speech-rate cap, {D35} L36)")
+            continue  # other shapes are reported by R42
         start, end = st
         if start != t:
             fails.append(f"FAIL {row} storyboard[{i}] starts at {start}, expected {t} (cuts must run "
@@ -577,6 +615,9 @@ def check_r45(doc, rules, fails, baselines):
                 fails.append(f"FAIL {row} section {name!r} is missing or blank ({D05} L40-51)")
     fields = rules["fields_tiktok"] if platform == "tiktok" else rules["fields_douyin"]
     elements = obj_list(doc, "elements", fails, row)
+    if isinstance(doc.get("elements"), list) and not doc["elements"]:
+        fails.append(f"FAIL {row} elements is empty; a teardown lists at least one element "
+                     f"({D05} L61 / {D06} L159)")
     buzz = [norm(b).casefold() for b in rules["buzz"]]
     for i, e in enumerate(elements):
         given = {norm(k): v for k, v in e.items()}
@@ -644,12 +685,34 @@ def check_r48(doc, fails):
         if clean(s.get("label")) != "reshoot_proposal":
             fails.append(f"FAIL {row} new_shots[{i}] must be labelled reshoot_proposal ({D29} L12)")
     for path, text in strings(doc):
-        flat = norm(text).casefold()
+        flat, where = flatten(text)
+        hit = False
         for rx in PROMISES:
             for m in rx.finditer(flat):
-                if not NEGATION.search(flat[:m.start()]):
-                    fails.append(f"FAIL {row} {path} promises views/sales/virality: {text!r} ({D29} L13)")
+                if not negated(text[:where[m.start()]]):
+                    hit = True
                     break
+            if hit:
+                break
+        if hit:
+            fails.append(f"FAIL {row} {path} promises views/sales/virality: {text!r} ({D29} L13)")
+
+
+def flatten(text):
+    """Whitespace-free casefolded text plus, per flat char, its index in the original text."""
+    out, where = [], []
+    for i, ch in enumerate(text):
+        if not ch.isspace():
+            folded = ch.casefold()
+            out.append(folded)
+            where += [i] * len(folded)
+    return "".join(out), where
+
+
+def negated(prefix):
+    """True when the text right before a promise is a negation word (whitespace only between)."""
+    low = prefix.casefold()
+    return bool(NEGATION_ZH.search(norm(low)) or NEGATION_EN.search(low))
 
 
 # ---------- driver ----------

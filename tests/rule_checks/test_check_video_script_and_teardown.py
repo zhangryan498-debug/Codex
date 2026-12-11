@@ -343,6 +343,125 @@ class HookReview(Base):
         self.assertFails(d, "R48", "promises")
 
 
+class Role2R1(Base):
+    """Role 2 r1 rejection of PR #73 at b436036: one block per item."""
+
+    # item 1 -- R45 empty elements
+    def test_r45_empty_elements_fails_both_platforms(self):
+        for platform in ("douyin", "tiktok"):
+            d = teardown(platform); d["elements"] = []
+            self.assertFails(d, "R45", "elements is empty")
+
+    # item 2 -- R42 empty asset_names, empty hooks, blank hook product_id
+    def test_r42_empty_asset_names(self):
+        d = script(); d["asset_names"] = []
+        self.assertFails(d, "R42", "asset_names is empty")
+
+    def test_r42_empty_hooks(self):
+        d = script(); d["hooks"] = []
+        self.assertFails(d, "R42", "hooks is empty")
+
+    def test_r42_empty_hooks_and_no_fact_cards(self):
+        d = script(); d["hooks"] = []; d["fact_cards"] = []
+        self.assertFails(d, "R42", "hooks is empty")
+
+    def test_r42_blank_hook_product_id(self):
+        for blank_id in ("", "   "):
+            d = script()
+            for h in d["hooks"]:
+                h["product_id"] = blank_id
+            self.assertFails(d, "R42", "product_id is blank")
+
+    # item 3 -- R41 canonical statuses from docs/竞品交接提案状态与事实用途规范.md L7-11
+    def test_r41_canonical_statuses_accepted(self):
+        ok = [("BLOCK_COMPARISON", "BLOCKED"), ("PENDING_EVIDENCE", "PENDING"),
+              ("PASS_RESEARCH", "RESEARCH_ONLY"), ("RESEARCH_ONLY", "RESEARCH_ONLY"),
+              ("PASS_RESEARCH", "PENDING"), ("PENDING_EVIDENCE", "BLOCKED"), ("BLOCKED", "BLOCK_COMPARISON")]
+        for up, own in ok:
+            d = script(); d["competitor_handoff"] = {"upstream_status": up, "status": own}
+            code, out = self.run_docs(d)
+            self.assertEqual(code, 0, f"{up}->{own}: {out}")
+
+    def test_r41_canonical_statuses_looser_fail(self):
+        bad = [("BLOCK_COMPARISON", "PENDING"), ("BLOCK_COMPARISON", "RESEARCH_ONLY"),
+               ("PENDING_EVIDENCE", "RESEARCH_ONLY"), ("PENDING", "PASS_RESEARCH"),
+               ("PASS_RESEARCH", "READY"), ("BLOCKED", "PENDING_EVIDENCE")]
+        for up, own in bad:
+            d = script(); d["competitor_handoff"] = {"upstream_status": up, "status": own}
+            self.assertFails(d, "R41", "looser")
+
+    def test_r41_status_pin_moved_exits_2(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for doc in M.DOCS:
+            (tmp / doc).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / doc, tmp / doc)
+        lines = (tmp / M.D_STATUS).read_text(encoding="utf-8").splitlines()
+        lines[9] = "| 已删除 | 无 | 无 |"
+        (tmp / M.D_STATUS).write_text("\n".join(lines), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(M.main(["--root", str(tmp), "--sources-root", str(tmp)]), 2)
+        self.assertIn("ERROR pinned phrase", out.getvalue())
+
+    # item 4 -- R48 promise regex and negation
+    def test_r48_formatted_numbers(self):
+        for text in ("guaranteed 100,000 views", "We guarantee $10,000 in sales", "guaranteed $10,000",
+                     "promised 1.5 million views", "保证 10万 播放", "确保 100,000 销量"):
+            d = review(); d["conclusion"] = text
+            self.assertFails(d, "R48", "promises")
+
+    def test_r48_clause_punctuation_is_not_negation(self):
+        for text in ("不，确保出单", "不。保证上热门", "No, guaranteed viral", "not! guaranteed 1M views"):
+            d = review(); d["conclusion"] = text
+            self.assertFails(d, "R48", "promises")
+
+    def test_r48_no_inside_word_is_not_negation(self):
+        for text in ("casino guaranteed viral", "piano promised views"):
+            d = review(); d["conclusion"] = text
+            self.assertFails(d, "R48", "promises")
+
+    def test_r48_contractions_negate(self):
+        for text in ("This doesn't guarantee views", "We won't promise sales", "I can't guarantee virality",
+                     "We do not guarantee 100,000 views", "不保证上热门", "不 能 保证出单", "never guaranteed viral"):
+            d = review(); d["conclusion"] = text
+            code, out = self.run_docs(d)
+            self.assertEqual(code, 0, f"{text}: {out}")
+
+    # item 5 -- R51 / R06 non-finite numbers
+    def test_r51_infinite_shot_end_fails(self):
+        for value in (float("inf"), float("nan")):
+            d = script(); d["storyboard"][1]["时间"]["end"] = value
+            d["storyboard"][1]["口播/字幕"] = "这个杯子真的特别好用保温效果十分出色真的真的真的"
+            self.assertFails(d, "R51", "not finite")
+
+    def test_r51_infinite_start_fails(self):
+        d = script(); d["storyboard"][0]["时间"]["start"] = float("-inf")
+        self.assertFails(d, "R51", "not finite")
+
+    def test_r06_non_finite_metric_fails(self):
+        for value in (float("inf"), float("-inf"), float("nan")):
+            for key in ("metrics", "live_metrics"):
+                d = script(); d["stage"] = "live"
+                d["acceptance"].update(trial_shoot=True, native_signoff=True, published=True)
+                d[key]["ctr"] = {"value": value, "source": "后台", "definition": "点击/曝光"}
+                self.assertFails(d, "R06", f"{key}.ctr")
+
+    def test_non_finite_raw_json_never_passes(self):
+        d = script()
+        raw = json.dumps(d, ensure_ascii=False).replace('"end": 10', '"end": Infinity')
+        self.assertIn("Infinity", raw)
+        code, out = self.run_docs(raw=raw)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("Traceback", out)
+
+    def test_non_finite_hook_and_certainty(self):
+        d = script(); d["hooks"][0]["end_s"] = float("nan")
+        self.assertFails(d, "R42", "first 3 s")
+        d = script(); d["certainty_score"] = float("inf")
+        self.assertFails(d, "R42", "certainty_score")
+
+
 class Robustness(Base):
     def test_wrong_types_never_traceback(self):
         cases = [("kind", ["script"]), ("platform", {"x": 1}), ("topic_source", ["爆款拆解"]),
