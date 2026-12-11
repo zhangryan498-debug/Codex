@@ -128,6 +128,20 @@ AD_REVIEW_CONTRACT = '''
 '''
 
 
+AD_PROPOSAL_STATE = '''
+### 广告当前提案的主状态（2026-11-16）
+
+对本岗当前提案（包括追加／探索试验），主 `research_state` 按本次动作适用的关键 `gate` 取最严格限制：已知硬失败为 `BLOCKED`；无硬失败但关键证据未齐为 `PENDING`；仅在本次限定研究条件均满足时为 `RESEARCH_ONLY`。当前 `decision`、计划中的拟执行动作及下游交接状态须一致，不能一面将当前成本或损失门禁列为待核，一面以“只是模拟／待批／开前再确认”为由写成现已可进入试验或扩量。历史逐窗动作按当时证据另列。
+
+`facts`／`analysis` 可保留有出处的已知原观察及同原范围内的复盘算术；历史、外站或后来才到达的数据不能支持当前提案时，标 `decision_eligible=false`，保留原站点、币种、对象、时窗和限制，不强删有效原数。跨币种、量纲、对象或窗口不相容的目标计算仍留空，明确零与缺失不混。无关观察不可用，不应单独否定另有完整适用证据的安全研究方案。
+
+附条件设计可另列补证、负责人和复核条件，但前置条件写进方案不等于已经满足。预算／花费帽、旧批次成熟利润、`complete` 或“成本完整”声明，均不能补齐新增批次的全成本与最大总损失证据，也不证明真实成本或权限可信；沿用上述风险预算、底价、库存及权限门禁，关键未知未解则当前提案保持待核。证据补齐后另版复评；条件完整的限定离线研究可接收，真实执行授权与工具范围仍按本任务已有授权分别核定，不由研究状态授予。
+'''
+
+TIKTOK_AD_ROUTING = '''
+在线新取数先用 Monid 已确认零价的免费数据端点；无法取得必要数据时，依据项目根 `.agents/skills/monid/tiktok-routing.md` 回退至适用的既有来源，记录来源与原因。此规则优先于本手册的历史取数顺序。
+'''
+
 AD_HANDOFF_CONTRACT = {'douyin-ad-buyer': '### 竞品交接的当前提案状态\n\n仅在处理带当前比较／使用提案及结构化状态的竞品交接时，读取 `docs/竞品交接提案状态与事实用途规范.md`。主状态指当前提案；历史或分站事实可另列 `allowed_claims`／`allowed_use`，不得据此放宽当前提案的阻断或待核状态。接收主状态不得比上游主提案和本路交接更宽松；反证交回上游另版复核，保留本次状态。此约束不扩大为否定所有事实或改写无关经营逻辑；完整状态对应与边界仅见共用规范。\n', 'tiktok-ad-buyer': '### 竞品交接的当前提案状态\n\n仅在处理带当前提案状态的竞品交接时，读取项目 `docs/竞品交接提案状态与事实用途规范.md`。主状态指当前提案；历史或分站事实可另列 `allowed_claims`／`allowed_use`，不得据此放宽 `BLOCK_COMPARISON`／`BLOCKED` 或 `PENDING_EVIDENCE`／`PENDING` 的限制。\n\n接收主状态不得比上游当前提案和本路交接状态更宽松；发现反证交回上游另版复核。具体映射、动作与边界由该规范单处维护；此约束不等于否定所有事实，也不扩展到无关业务。\n'}
 
 AD_REVIEW_METHOD = '\n### 复盘口径、覆盖与增量验证（2026-11-16）\n\n做广告或整体经营复盘时，读取 `docs/双平台广告复盘口径与增量验证规范.md` 并用 `templates/广告投手/复盘口径与增量验证表.md` 交付。至少输出 facts、measurement_basis、coverage_and_gaps、findings、next_actions、experiment_plan：缺失不作零，按同币种/同成熟窗口/同分母聚合比率，分别列整体经营与广告归因；销售同步上涨或渠道替代只作观察线索，需可靠对照才能估广告增量。不能执行实验时列可行方案、缺口和待授权事项，不伪造回执。\n\n本节补充通用测量方法，不改变上述可复现决策契约、当前竞品提案状态或价格/库存/预算/权限门禁；不因复盘指标良好而破底价、把字段标记当可信成本或放行未知权限。TikTok 特有归因与控件不得套抖音。仅学习方法，不新增 Coupler 连接、外传、记忆写回或报告插件依赖。\n'
@@ -147,7 +161,12 @@ def adapted(text, role):
     if role.endswith('-ad-buyer'):
         block = block.replace('- 先运行本 Skill', '- 正常项目任务先运行本 Skill', 1)
         block = block.replace('- 开始对应任务前读取', '- 正常项目任务开始前读取', 1)
-        block += AD_BUYER + (DOUYIN_AD_BUYER if role == 'douyin-ad-buyer' else TIKTOK_AD_BUYER) + AD_REVIEW_CONTRACT + "\n" + AD_HANDOFF_CONTRACT[role] + AD_REVIEW_METHOD
+        if role == 'tiktok-ad-buyer':
+            heading = '## Codex 执行适配（2026-11-08）\n'
+            block = block.replace(heading, heading + TIKTOK_AD_ROUTING, 1)
+        platform = DOUYIN_AD_BUYER if role == 'douyin-ad-buyer' else TIKTOK_AD_BUYER
+        block += AD_BUYER + platform + AD_REVIEW_CONTRACT + AD_PROPOSAL_STATE
+        block += "\n" + AD_HANDOFF_CONTRACT[role] + AD_REVIEW_METHOD
     if role.endswith('-video-director'):
         block += VIDEO_DIRECTOR
     i = header.end()

@@ -6,7 +6,7 @@ import migrate_codex_skills as m
 class AdMigrationTests(unittest.TestCase):
     def test_review_rebuild_and_idempotence(self):
         for role in ("douyin-ad-buyer", "tiktok-ad-buyer"):
-            source=(m.ROOT/f"runtime-agents/{role}/skills/{role}-playbook/SKILL.md").read_text(encoding="utf-8")
+            source=(m.ROOT/f".agents/skills/{role}-playbook/SKILL.md").read_text(encoding="utf-8")
             with self.subTest(role=role):
                 self.assertIn("二次审查修订：可复现决策契约",source)
                 self.assertEqual(m.adapted(source,role),source)
