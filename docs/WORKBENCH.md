@@ -54,7 +54,7 @@ Windows 启动器默认选择新版客户配置。直接调用 `launch.py` 时�
 
 ## 复验
 
-`node tools/psd-engine/test-synthetic.cjs` 做一次本机合成 PSD 可编辑文字层与回读检查。预览线的 `tests/workbench/verify-workbench.cjs` 自行新建一次性 profile 和端口，不接受外部地址，用法见 `tests/workbench/README.md`。它会在指定工作台创建合成任务和模型配置，只对空白测试 profile 使用。岗位配置可用 `python -B scripts/build_codex_agents.py` 在本项目重建。
+`node tools/psd-engine/test-synthetic.cjs` 做一次本机合成 PSD 可编辑文字层与回读检查。预览线的 `tests/workbench/verify-workbench.cjs` 自行新建一次性 profile 和端口，不接受外部地址，用法见 `tests/workbench/README.md`。它会在这次一次性工作台创建合成任务和模型配置，只对空白测试 profile 使用。岗位配置可用 `python -B scripts/build_codex_agents.py` 在本项目重建。
 
 
 ### 普通百炼任务调用
