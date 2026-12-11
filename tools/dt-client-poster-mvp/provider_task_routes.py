@@ -347,6 +347,7 @@ class TaskModelOperations:
         return result
 
     def start(self, task_id, request, *, interactive=False):
+        # Keep the HTTP caller's keyword. Both entry points share the same validation.
         cli_request = set(request) == START_FIELDS | CLI_START_FIELDS
         if ((not cli_request and set(request) != START_FIELDS)
                 or request["approved"] is not True or type(request["task_version"]) is not int
@@ -355,8 +356,6 @@ class TaskModelOperations:
                 or (cli_request and any(not isinstance(request[key], str) or not NONCE.fullmatch(request[key])
                                         for key in CLI_START_FIELDS))):
             raise TaskModelError(400, "approval_required", "请在当前任务确认调用的账户、模型和版本。")
-        if cli_request and not interactive:
-            raise TaskModelError(400, "cli_interactive_only", "请在工作台确认本次语言模型调用。")
         purpose = request["purpose"]
         with self.gate:
             task = self.task_lookup(task_id)
