@@ -1,6 +1,5 @@
 """Advertising review rules must survive the existing migration generator."""
 import unittest
-from pathlib import Path
 import migrate_codex_skills as m
 
 class AdMigrationTests(unittest.TestCase):
@@ -13,7 +12,17 @@ class AdMigrationTests(unittest.TestCase):
                 self.assertEqual(m.adapted(m.adapted(source,role),role),source)
     def test_four_ad_mirrors(self):
         for role in ("douyin-ad-buyer", "tiktok-ad-buyer"):
-            files=[m.ROOT/f"{prefix}/{role}-playbook/SKILL.md" for prefix in (f"runtime-agents/{role}/skills",f"agents/{role}/skills","skills",".agents/skills")]
+            skill = f"{role}-playbook/SKILL.md"
+            legacy_locations = (
+                (m.ROOT / f"runtime-agents/{role}/skills", skill),
+                (m.ROOT / "agents", f"{role}/skills/{skill}"),
+                (m.ROOT / "skills", skill),
+            )
             with self.subTest(role=role):
-                self.assertTrue(all(f.read_bytes()==files[0].read_bytes() for f in files))
+                canonical = (m.ROOT / ".agents/skills" / skill).read_bytes()
+                # Standalone checkouts omit entire archived mirror directories.
+                for directory, relative_path in legacy_locations:
+                    if directory.exists() or directory.is_symlink():
+                        mirror = directory / relative_path
+                        self.assertTrue(mirror.read_bytes() == canonical, str(mirror))
 if __name__=="__main__": unittest.main()
