@@ -431,13 +431,22 @@ async function run() {
 
     stage("H1 disposable detached checkout");
     resolved = TARGET_DIR || path.resolve(checkout);
-    if (TARGET_DIR) proof.target = {dir: TARGET_DIR, sha: TARGET_SHA, wantDigest: TARGET_DIGEST, before: treeDigest(TARGET_DIR)};
+    // Role 1 P2 (PR #79): validate the extraction location before hashing it; a failed location or digest aborts here,
+    // before qa-isolation.cjs is required, before any profile or server; teardown never re-reads a rejected location.
+    const gateAbort = why => { proof.target.rejected = why;
+      proof.targetGate = {rejected: why, qaIsolationLoaded: Object.keys(require.cache).some(k => /qa-isolation\.cjs$/i.test(k)), isolation: !!isolation, profile: !!profile, server: !!server};
+      return new Error("target " + why + " rejected: abort before qa-isolation, profile and server"); };
+    if (TARGET_DIR) proof.target = {dir: TARGET_DIR, sha: TARGET_SHA, wantDigest: TARGET_DIGEST, locationOk: targetInPlaceOk(TARGET_DIR)};
     check(TARGET_DIR ? "target extraction dir exists outside repo, no .git" : "checkout parent == c10-s33-local",
-      TARGET_DIR ? targetInPlaceOk(TARGET_DIR) : path.dirname(resolved) === OUT && !fs.existsSync(resolved));
+      TARGET_DIR ? proof.target.locationOk : path.dirname(resolved) === OUT && !fs.existsSync(resolved));
+    if (TARGET_DIR && !proof.target.locationOk) throw gateAbort("location");
+    if (TARGET_DIR) proof.target.before = treeDigest(TARGET_DIR);
     if (!TARGET_DIR) { git(["worktree", "add", "--detach", resolved, QA_SHA]); checkoutRegistered = true;
     proof.checkoutHead = git(["rev-parse", "HEAD"], resolved).trim(); }
     check(TARGET_DIR ? "H1 target tree digest == --target-digest (before)" : "H1 checkout detached at exact QA_SHA",
       TARGET_DIR ? proof.target.before.digest === TARGET_DIGEST : proof.checkoutHead === QA_SHA && git(["rev-parse", "--abbrev-ref", "HEAD"], resolved).trim() === "HEAD");
+    if (TARGET_DIR && proof.target.before.digest !== TARGET_DIGEST) throw gateAbort("digest");
+    if (proof.failures.length) throw new Error("checkout gate failed: " + proof.failures.join("; "));
 
     stage("H1 qa-isolation");
     process.env.DT_POSTER_PYTHON = PY;
@@ -876,6 +885,8 @@ async function run() {
     await cleanup("checkoutRemoved", () => {
       if (TARGET_DIR) { // target mode: the extraction is kept, never removed; it must be byte-identical after the run
         proof.target = proof.target || {dir: TARGET_DIR, sha: TARGET_SHA, wantDigest: TARGET_DIGEST};
+        if (!proof.target.locationOk || !proof.target.before || proof.target.before.digest !== TARGET_DIGEST) { // unvalidated or rejected: never re-read
+          proof.target.afterSkipped = proof.target.rejected ? "rejected (" + proof.target.rejected + "): not re-read" : "not validated: not re-read"; return proof.target.rejected ? false : null; }
         proof.target.after = treeDigest(TARGET_DIR); return proof.target.after.digest === TARGET_DIGEST; }
       if (!checkoutRegistered) return !fs.existsSync(checkout);
       const r = path.resolve(checkout);
