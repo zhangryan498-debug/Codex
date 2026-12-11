@@ -78,6 +78,7 @@ def harness(profile, runner, state="session_confirmed", *, probe=None):
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
             assert http.server_port != 8788
             http.workbench = SimpleNamespace(customer_models=models, model_workspace=None,
+                                             own_post=None,
                                              provider_tasks=service, fresh_foreground=True)
             worker = Thread(target=http.serve_forever, daemon=True)
             worker.start()

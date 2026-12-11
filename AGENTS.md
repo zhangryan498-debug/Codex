@@ -52,6 +52,8 @@ TikTok 在线新取数先用 Monid 已确认零价的免费数据端点。按 [T
 
 ## 兼容运行及验收
 
+凡需在线搜索项目相关信息或资料，交由 Google Gemini 网页版通过 Gemlatch-w2 执行。推进项目时允许在线收集信息，并可自主安装符合项目开发需求的 GitHub Skill 和工具，须同时满足「开发成熟」与「对项目无负面影响」两项准入标准。派单、核验与登记见 `docs/rules/online-research-and-tool-admission.md`。
+
 Windows 单岗入口：`powershell -NoProfile -File scripts/run_codex_role.ps1 -Role douyin-selection -Task "具体任务"`。默认只读；确需本地写文件用 `-Sandbox workspace-write`。该入口通过显式加载原岗位与 Skill 运行 Codex CLI，不等同于原生子 Agent 委派；日志保存至 `work/codex-runs/`。新配置可能需新会话发现，应分别报告配置完整性、单岗实际执行、原生子 Agent 调用与业务验收。
 
 离线冻结验收用 `run_offline.ps1`，不得联网或变更冻结快照。在线业务只在用户授权任务范围内使用现有连接；不得把第三方销售估算、缺失字段或数据延迟伪装为实际经营数据。原 Skill 中平台规则与政策数字须在实际经营前重新核实。
