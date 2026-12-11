@@ -18,11 +18,9 @@ CHECKS = ROOT / "scripts" / "rule_checks"
 PLANNING = ".agents/skills/ecommerce-visual-planning-skill"
 DESIGNER = ".agents/skills/douyin-visual-designer-playbook"
 
-# Known violations on dt-project 52249167 (see receipt). Fixing them is later prose work.
-KNOWN_MISSING_PATHS = {
-    "agents/openai.yaml", "assets/icon.svg", "douyin_feed.py", "paste-bundle.md", "research",
-    "scripts/resolve_project.py",
-}
+# Known violations on dt-project 17ca8261 + PR #58 (X01-X23 removed the other 4).
+# Fixing these two is later prose work.
+KNOWN_MISSING_PATHS = {"douyin_feed.py", "research"}
 KNOWN_PACKAGE_FAILS = {
     "FAIL R35 CN/EN out of sync: README.md has 11 H2 sections, README.en.md has 9",
     "FAIL R37 media output targets a folder inside the repo at "
