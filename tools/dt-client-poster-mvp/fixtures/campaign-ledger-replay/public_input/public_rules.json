@@ -1,0 +1,448 @@
+{
+  "suite_id": "DT_FRESH_COMPOSITE_B7E91D_20261111",
+  "snapshot_date": "2026-11-11",
+  "source_report": {
+    "library_file_id": "libfile_fde3_f-a9b28c3085148191bee6546f851f93cb_ffd1fea1d92c819196f4f27de040381e",
+    "version_id": "0",
+    "filename": "抖音与TikTok菲律宾活动规则及离线验收_20261111.docx",
+    "sha256": "230e77dbdb9dd8ec0ab0430dceb6f234c69b392b934c098cf2ae1e81ce4d79da"
+  },
+  "provenance_limit": "下列是已交Word的规则卡转录和来源目录，未新增官方结论；页面日期不等于有效期。",
+  "rule_cards": [
+    {
+      "id": "DY01",
+      "title": "商城入池和活动准入分层",
+      "scope": "抖音电商 中国区 商城猜你喜欢 2026双11 商城混资",
+      "time": "商城规范页2026-07-30，附则列最新修订生效2026-01-30。双11页2026-09-30，活动2026-10-15至11-11。混资手册最新修改11-10。",
+      "status": "公开门槛已核 具体店铺及类目待核",
+      "rules": [
+        "猜你喜欢基础体验分为60分；本期双11正式或成长阶段要求70分，还区分近7日均值、保证金和店铺类型。基础入池不等于大促准入，更不等于获平台补贴。",
+        "本期双11排除个人店。混资手册允许部分个人店报名，与平台券通则的个人店范围存在差异，只能确认入口可能允许报名，不能保证获平台出资。类目质量阈值不得用统一数字代替。"
+      ],
+      "pending": "低价玩具具体类目、店铺阶段、定向资格、补贴禁用状态、混资评分口径。",
+      "sources": [
+        "S01 第三章3.1至3.4及7.3",
+        "S02 2.2和3.3",
+        "S03 2.3",
+        "S04 第二章2"
+      ]
+    },
+    {
+      "id": "DY02",
+      "title": "券的承担主体和发放渠道",
+      "scope": "抖音电商 商家券 主播券 平台券",
+      "time": "承担图解页2026-03-17；商家券手册2026-07-22；平台券通则页2026-09-15。未单列统一截止日。",
+      "status": "承担分类已核 具体平台券出资待核",
+      "rules": [
+        "商家券由商家承担，主播券由达人承担。平台券可能由平台、商家或双方承担，不能根据券名或前台标签判定成本。",
+        "商家达人渠道券由商家承担，不等于主播券；领到后可全域使用。客服渠道券、自有渠道券、领券中心券有不同曝光路径，应分别记录领取场景和使用场景。"
+      ],
+      "pending": "具体券ID、商品及人群范围、领取期、核销有效期、商家与平台金额。",
+      "sources": [
+        "S05 分类承担图表",
+        "S06 第二章及FAQ",
+        "S04 第二章"
+      ]
+    },
+    {
+      "id": "DY03",
+      "title": "商家单品直降不连续叠加单品价",
+      "scope": "抖音电商 商家单品直降 非大促一件直降",
+      "time": "页面头2025-02-14；内容更新记录2026-09-11。活动有效期取创建配置，本文未取得。",
+      "status": "公开工具规则已核",
+      "rules": [
+        "同商品同时段不能生效两个单品直降。已参加平台单品活动等商品有使用限制；普通降价、限时或限量抢购属于该工具的不同配置。",
+        "可叠符合条件的店铺优惠，不代表店铺券、新人礼金、多件优惠彼此全叠。活动价计入历史最低价。规格、商品维度和渠道品限制需分别识别。"
+      ],
+      "pending": "SKU、活动时段、优惠维度、预售或区域库存限制、最低价历史。",
+      "sources": [
+        "S07 二及四 叠加和互斥 是否计入最低价"
+      ]
+    },
+    {
+      "id": "DY04",
+      "title": "通用优惠生效与门槛顺序",
+      "scope": "抖音电商 小店 全球购 不含抖音支付和月付",
+      "time": "正式规则页2026-09-15。正文未另列生效日，且明确可分批放量。",
+      "status": "正式公开规则已核 实际放量待核",
+      "rules": [
+        "同SKU同时段一般只生效一个单品活动；平台单品级高于商家自建单品级，平台内部看招商规则。单件子订单在店铺券、新人礼金、多件优惠中择优。",
+        "多件子订单比较两类可行组合：①多张店铺券加1次满N件优惠加1次新人礼金；②1次第N件优惠。上述组合中每件最多分配一次相关店铺级优惠；单件及多件订单均可另享其他类型店铺优惠，每类型按规则仅一次。",
+        "门槛分五层：单品价；店铺级与部分跨店级按单品价；平台通用券及限时惊喜加补券按前两层后金额；金卡95折按前三层后金额；其他类按前四层后金额。"
+      ],
+      "pending": "特殊活动覆盖条款、店铺优惠可行分配、订单所在灰度版本。",
+      "sources": [
+        "S08 1.1 第三章第二节 第三节门槛表 第四章4.1"
+      ]
+    },
+    {
+      "id": "DY05",
+      "title": "混资按类目入口和当月政策建卡",
+      "scope": "抖音商城混资 长期入口及会场入口 不外推豆包",
+      "time": "手册最新修改2026-11-10。11-10信息速览的下一波计划为11-12至17，不能视为11-11已生效。",
+      "status": "最新出资机制已核 实际入口待核",
+      "rules": [
+        "商家比例取类目入口标题的固定值；平台按活动效果动态加补，上限是商家出资两倍，不是承诺固定1比2或最低补贴。",
+        "报名不保证立即发券或人人有券。同意增发商家全资券是独立选项，不得默认为已同意。商城与搜索、猜你喜欢等入口应分别保留场景和发券期。"
+      ],
+      "pending": "活动ID、当月政策、类目比例、发券日历、全资券选项、实际券型和补贴。",
+      "sources": [
+        "S03 信息速览 4.1 活动发券日历"
+      ]
+    },
+    {
+      "id": "DY06",
+      "title": "混资商家出资基数和凑单分摊",
+      "scope": "抖音商城混资 仅对应入口和券型",
+      "time": "手册4.2及4.5明确2026-09-20更新；最新整篇修改11-10。",
+      "status": "基数规则已核 逐单分摊和舍入待核",
+      "rules": [
+        "以5%入口为例，折扣券及个性化无需凑单满减券，商家承担按报名价乘5%，不是再按普惠券后价乘5%。其他入口须替换实际比例。",
+        "商城会场可凑单满X减Y券，商家出资不高于X乘入口比例，并按符合条件子订单金额占比分摊。报名降价让利与券的商家承担是两笔成本。"
+      ],
+      "pending": "分摊分母明细、税运费口径、舍入和尾差、具体券额与出资金额。",
+      "sources": [
+        "S03 4.2 4.5 4.7及4.8"
+      ]
+    },
+    {
+      "id": "DY07",
+      "title": "混资与其他平台券互斥核销",
+      "scope": "抖音商城混资 消费券 千川智能券 UG混资",
+      "time": "手册最新修改2026-11-10；4.3仍夹有618历史片段，使用时需保留日期边界。",
+      "status": "明确互斥已核 个别活动覆盖待核",
+      "rules": [
+        "可同时报名、同时领取，不代表同一订单能同时核销。混资与列示其他平台券互斥，按到手价最低择优，不写固定券优先级。",
+        "可叠符合条件的单品、店铺优惠和部分直降货补。豆包参数不默认共用；部分商城池商品可依当期规则自动复用到豆包，仍须另核端、资格、出资和时段。"
+      ],
+      "pending": "券子类型、活动覆盖规则、端内商品资格和实际可行组合。",
+      "sources": [
+        "S03 4.3及4.8",
+        "S08 1.1"
+      ]
+    },
+    {
+      "id": "DY08",
+      "title": "本期双11立减和一件直降分别建模",
+      "scope": "2026抖音商城双11 仅本届活动",
+      "time": "报名2026-09-14 14:00至11-11 23:59:59；活动10-15 00:00至11-11 23:59:59；价格校验08-31至11-11。时间按原页，不转换时区。",
+      "status": "当期公开规则已核 到期不外推",
+      "rules": [
+        "本期立减折扣为跨店级、商家承担，规则列全类目15%；一件直降为平台单品级、商家承担。两者报名二选一。立减虽为跨店级，仍明确与超值购活动价、秒杀活动价、1分购互斥。",
+        "本期消费券FAQ说明券成本由平台承担，前提是商品及活动具备补贴资格。不能从该结论推导所有平台券零商家成本。"
+      ],
+      "pending": "真实报名记录、价格校验结果、消费券商品资格和APP批次。",
+      "sources": [
+        "S02 2.1 3.1及3.2",
+        "S09 第一部分准入 出资 叠加问题"
+      ]
+    },
+    {
+      "id": "DY09",
+      "title": "消费者实付不等于技术服务费基数",
+      "scope": "抖音电商 技术服务费及优惠承担",
+      "time": "规范页2026-09-28；附则写拟于2026-09-30最新修订生效。保留原措辞，不据此猜测店铺实际费率。",
+      "status": "公开基数定义已核 具体费率待核",
+      "rules": [
+        "计算技术服务费需读取规范定义的结算基数，包括应计的主播、平台补贴等，不能只拿买家实付乘费率。商家券及平台券中的商家承担部分不计入基数。",
+        "基础技术费、特定渠道补充费、达人推广费及其他服务费分别记账。优惠金额或GMV不能直接代替利润。"
+      ],
+      "pending": "低价玩具所属类目费率、渠道、佣金、税费、退款状态和结算字段。",
+      "sources": [
+        "S10 2.2 2.4及4.1"
+      ]
+    },
+    {
+      "id": "PH01",
+      "title": "菲律宾单品价格优先级和秒杀边界",
+      "scope": "TikTok Shop 菲律宾 Product Discount Seller Flash Sale LIVE Flash Sale",
+      "time": "Product Discount页06/30/2025；Seller Flash Sale页03/12/2026，后者日期格式待核。具体活动时段另取配置。",
+      "status": "本地工具规则已核 版本冲突保留",
+      "rules": [
+        "专文列 Creator LIVE Flash Sale与LIVE Flash Sale同级，其后为Campaign Price、Seller Flash Sale、Product Discount。它们不是连续相乘的折扣，也不是总选最低数值。",
+        "秒杀FAQ列与平台货补、共资货补、共资券及若干单品工具不叠。2023共资手册曾允许共资券叠秒杀，不能拿旧文解除较新限制。FAQ没有点名MDV，Seller Flash Sale与MDP的组合另列待核。"
+      ],
+      "pending": "确切日期格式、秒杀子类型、当前活动ID、MDV组合、类目价格历史。",
+      "sources": [
+        "S11 FAQ2至3",
+        "S12 FAQ5至6",
+        "S21 历史冲突"
+      ]
+    },
+    {
+      "id": "PH02",
+      "title": "菲律宾卖家券互斥与渠道人群",
+      "scope": "菲律宾 Regular New Customer Chat Voucher",
+      "time": "普通券页08/11/2026；新客券和聊天券页08/21/2026。各券实际领取期和有效期未取得。",
+      "status": "本地卖家券规则已核 配置待核",
+      "rules": [
+        "卖家出资；不同卖家券不叠，普通券默认每单一张卖家券，不扩大成每单只能有一张任何平台券。普通券商城渠道展示不等于商城限定核销，符合商品和有效期可跨渠道使用。",
+        "新客券只面向该店从未下单的用户，退过货也计下单。聊天券向指定用户私聊发放；领取期和用券有效期是不同字段。核销总量耗尽后，已领取也不保证能用。"
+      ],
+      "pending": "实际券配置、用户资格、领取与核销余额、有效期和指定商品。",
+      "sources": [
+        "S13 What is FAQ2至3",
+        "S14 New Store Buyer",
+        "S15 Basic information"
+      ]
+    },
+    {
+      "id": "PH03",
+      "title": "菲律宾BMSM和卖家券门槛",
+      "scope": "菲律宾 Buy More Save More 与普通卖家券",
+      "time": "BMSM页12/04/2025；Pricing Insights页12/18/2025。有效起止按活动配置，未列永久有效。",
+      "status": "门槛和叠加规则已核",
+      "rules": [
+        "BMSM由卖家出资，可叠活动价、商品折扣、Seller Flash Sale和卖家券。卖家券门槛看单品级优惠后、BMSM前的金额，不能用BMSM后的余额判断。",
+        "官方算例为8件乘8美元共64，BMSM20%后51.20，满60减10仍生效，最终41.20。预算耗尽会提前失效；同品同期仅一个BMSM。"
+      ],
+      "pending": "本店活动预算、数量档位、折扣率和有效期。",
+      "sources": [
+        "S16 FAQ1至2及FAQ5",
+        "S17 Promotion Simulator三层表"
+      ]
+    },
+    {
+      "id": "PH04",
+      "title": "菲律宾MDP券的叠加范围",
+      "scope": "菲律宾 Mega Discount Program 基础Mega Discount Voucher",
+      "time": "MDP页09/07/2026；正文写限时商品券权益自2026年5月引入，未列计划统一截止日。",
+      "status": "基础MDV明示关系已核 子券组合待核",
+      "rules": [
+        "基础MDV可叠Bonus Cashback Voucher、Free Shipping Voucher及适用卖家促销；不叠BMSM、共资券。系统选择最高优惠券，但未给出MDV与BMSM两种工具的完整胜出算法。",
+        "限时商品券段落支持一单多券、组合动态优化，不能与基础MDV规则混成所有平台券任意相加。虚拟商品、婴配粉及黄金为列示不适用品。"
+      ],
+      "pending": "券子类型、门槛、上限、人群、玩具商品资格及Flash Sale组合。",
+      "sources": [
+        "S18 Limited-time Voucher FAQ voucher stackable logic及eligible products"
+      ]
+    },
+    {
+      "id": "PH05",
+      "title": "菲律宾MDP服务费独立核算",
+      "scope": "菲律宾 基础MDP计划 不是券面固定分摊比例",
+      "time": "MDP页09/07/2026。日常和活动日按具体活动日历识别，本文未取得本店日历。",
+      "status": "公开费率与算例已核 订单资格待核",
+      "rules": [
+        "含VAT服务费日常4%、活动日5%，按商家优惠后的商品价计费，不再扣平台优惠或加运费；每件封顶PHP200。",
+        "所有符合成功条件的订单收费，即使没有用MDP券。成功条件包括已送达且买家收到、无售后请求；后续售后退款如何回冲仍待核。券面减免、商家降价和计划费分别列账，不将4%或5%当券面分摊。"
+      ],
+      "pending": "活动日历、订单状态、退款影响、费率豁免和结算科目。",
+      "sources": [
+        "S18 Fee Bill calculation及charges all successful orders"
+      ]
+    },
+    {
+      "id": "PH06",
+      "title": "菲律宾MDP PLUS不可覆盖基础计划新版本",
+      "scope": "菲律宾 MDP PLUS 与基础MDP 分别记录",
+      "time": "PLUS页06/18/2026；基础MDP页09/07/2026。没有取得两者当期联合费用表。",
+      "status": "计划区分已核 联合费用和叠加待核",
+      "rules": [
+        "PLUS是基础MDP上的可选层级。6月版本写基础4%另加PLUS1%，并列各费用封顶；未用券的符合成功条件订单也收费。",
+        "不能用6月版本的基础4%覆盖页示09/07/2026基础MDP的活动日5%，也不能未经核验计算大促PLUS总费6%或合并封顶。PLUS所称可叠其他促销不能自动解除基础MDV与BMSM互斥。"
+      ],
+      "pending": "本店是否加入PLUS、当前联合收费表、两项封顶口径和券组合。",
+      "sources": [
+        "S19 Fee及FAQ2和5",
+        "S18 Fee及stackable logic"
+      ]
+    },
+    {
+      "id": "PH07",
+      "title": "预测价格与运费门槛保留缺口",
+      "scope": "菲律宾 Pricing Insights Shipping Fee Discount",
+      "time": "价格工具页12/18/2025；运费工具页01/22/2025；门槛旧指南页05/10/2023。",
+      "status": "预测限制已核 当前运费门槛待核",
+      "rules": [
+        "Price Forecast不含平台出资优惠及共资券，展示只是估算，不能作为买家最终实付或商家结算保证。",
+        "当前运费工具页只写订单总金额门槛，没有细述扣券顺序。2023旧指南曾写扣商家及平台商品优惠后判断，不能把它当已核2026规则，也不能套用美国不同口径。"
+      ],
+      "pending": "具体运费券或商家运费优惠的门槛基数、物流区域、抵扣先后和有效期。",
+      "sources": [
+        "S17 Price Forecast Note",
+        "S20 Conditions",
+        "S22 历史门槛指南"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "S01",
+      "title": "抖音商城管理规范",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aHRK3WaAk7AN",
+      "date": "页2026-07-30；7.3列最新修订生效2026-01-30",
+      "locator": "3.1至3.4及7.3",
+      "type": "官方规范"
+    },
+    {
+      "id": "S02",
+      "title": "2026年抖音商城双11招商规则",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aJqWoaCZesUW",
+      "date": "页2026-09-30；本届活动10-15至11-11",
+      "locator": "2.1 2.2 3.1 3.2 3.3及4.1.9",
+      "type": "当期官方招商规则"
+    },
+    {
+      "id": "S03",
+      "title": "2026年抖音商城混资玩法报名手册",
+      "url": "https://school.jinritemai.com/doudian/web/lark-doc/fdJNrm7GLABrN",
+      "deep_url": "https://bytedance.larkoffice.com/docx/CxN8d3IsxoZx4DxcouDckoM2nH7",
+      "date": "最新修改2026-11-10；基数更新2026-09-20",
+      "locator": "信息速览 2.3 4.1至4.8；直接文档可按标题定位",
+      "type": "官方入口嵌入公开手册 新旧段落并存"
+    },
+    {
+      "id": "S04",
+      "title": "小店优惠券规则",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/113696",
+      "date": "页2026-09-15；未另取得截止日",
+      "locator": "第二章2 5 12及第三章退券",
+      "type": "官方通则"
+    },
+    {
+      "id": "S05",
+      "title": "优惠券的功能含义和承担属性",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aJgXEE67pBJv",
+      "date": "页2026-03-17",
+      "locator": "正文长图 分类详解表 承担主体列",
+      "type": "官方图解"
+    },
+    {
+      "id": "S06",
+      "title": "商家优惠券一文读懂全部商家券",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aHMhiryxgp62",
+      "date": "页2026-07-22",
+      "locator": "第二章券类型及第六章FAQ",
+      "type": "官方工具手册"
+    },
+    {
+      "id": "S07",
+      "title": "商家营销工具单品直降",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/108102",
+      "date": "页面头2025-02-14；记录含2026-09-11更新",
+      "locator": "二适用商家 四营销规则 更新记录",
+      "type": "官方工具手册"
+    },
+    {
+      "id": "S08",
+      "title": "营销优惠叠加规则正式版",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aHwMeX7MccpH",
+      "date": "页2026-09-15；非公示稿；未另列生效日",
+      "locator": "1.1 第三章生效规则和门槛表 4.1",
+      "type": "正式官方通则"
+    },
+    {
+      "id": "S09",
+      "title": "2026双11平台消费券官方FAQ",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/aJrKfrcWpVEL",
+      "date": "页2026-10-12；仅本届活动",
+      "locator": "第一部分1.1问题3 4 6 8 9及第二部分Q1",
+      "type": "当期官方FAQ"
+    },
+    {
+      "id": "S10",
+      "title": "商家技术服务费管理规范",
+      "url": "https://school.jinritemai.com/doudian/web/articlev0/106833",
+      "date": "页2026-09-28；4.1措辞拟于09-30修订生效",
+      "locator": "2.2 2.4及4.1",
+      "type": "官方费用规范"
+    },
+    {
+      "id": "S11",
+      "title": "PH Product Discount",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654200012031746&lang=en",
+      "date": "页示06/30/2025；Applies to Philippines",
+      "locator": "Create及FAQ2至3",
+      "type": "菲律宾官方工具手册"
+    },
+    {
+      "id": "S12",
+      "title": "PH Seller Flash Sale",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654208162023170",
+      "date": "页示03/12/2026；月日格式待核；含PH列",
+      "locator": "Eligible Criteria PH列及FAQ5至6",
+      "type": "菲律宾适用官方工具手册"
+    },
+    {
+      "id": "S13",
+      "title": "PH Seller Regular Voucher",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654200012310274",
+      "date": "页示08/11/2026；Applies Philippines",
+      "locator": "What is Settings Ongoing FAQ2至3",
+      "type": "菲律宾官方卖家券手册"
+    },
+    {
+      "id": "S14",
+      "title": "PH Seller New Customer Voucher",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=2958938954368770",
+      "date": "页示08/21/2026；Applies Philippines",
+      "locator": "What is New Store Buyer及叠加说明",
+      "type": "菲律宾官方卖家券手册"
+    },
+    {
+      "id": "S15",
+      "title": "PH Chat Voucher",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=5480411077887745",
+      "date": "页示08/21/2026；Applies Philippines",
+      "locator": "What is Basic information Claim period Voucher validity",
+      "type": "菲律宾官方卖家券手册"
+    },
+    {
+      "id": "S16",
+      "title": "PH Buy More Save More",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=4234536246511361&lang=en",
+      "date": "页示12/04/2025；Applies Philippines",
+      "locator": "What is Create FAQ1至2及FAQ5门槛算例",
+      "type": "菲律宾官方工具手册"
+    },
+    {
+      "id": "S17",
+      "title": "PH Pricing Insights",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=2963775331321602&lang=en",
+      "date": "页示12/18/2025",
+      "locator": "Price Forecast Note Promotion Simulator三层表 Stacking Rules",
+      "type": "菲律宾官方价格工具手册"
+    },
+    {
+      "id": "S18",
+      "title": "PH Mega Discount Program",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7667308975130369",
+      "date": "页示09/07/2026；Applies to Philippines",
+      "locator": "Limited-time Voucher Fee及FAQ 计费 叠加 商品范围 退出",
+      "type": "菲律宾官方计划说明"
+    },
+    {
+      "id": "S19",
+      "title": "PH Mega Discount Program PLUS",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=5153692707604241&lang=en",
+      "date": "页示06/18/2026；Applies Philippines",
+      "locator": "Fee及FAQ2和5；基础费用与S18新版本并存",
+      "type": "菲律宾官方计划说明"
+    },
+    {
+      "id": "S20",
+      "title": "PH Shipping Fee Discount",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654200012474114",
+      "date": "页示01/22/2025；Applies Philippines",
+      "locator": "What is Eligibility Conditions及order total amount条件",
+      "type": "菲律宾官方运费工具手册"
+    },
+    {
+      "id": "S21",
+      "title": "PH 共资活动历史操作手册",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654205943138050",
+      "date": "页示05/10/2023；仅历史冲突依据",
+      "locator": "出资比及Campaign details 叠加seller coupons和flash sale段",
+      "type": "历史官方资料 不用于解除新限制"
+    },
+    {
+      "id": "S22",
+      "title": "PH 优惠门槛历史指南",
+      "url": "https://seller-ph.tiktok.com/university/essay?knowledge_id=7654208161629954",
+      "date": "页示05/10/2023；仅历史依据",
+      "locator": "平台券门槛及运费优惠顺序算例",
+      "type": "历史官方资料 当前适用待核"
+    }
+  ]
+}

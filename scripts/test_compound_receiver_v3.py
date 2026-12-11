@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 from types import SimpleNamespace
-sys.path.append(str(Path.cwd()/'scripts'))
+sys.path.append(str(Path(__file__).resolve().parent))
 import campaign_price_handoff as gate
 from compound_receiver_v3 import pack
 
