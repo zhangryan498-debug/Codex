@@ -1713,7 +1713,7 @@
       };
       const fixture = Boolean(v2Snapshot.fixture);
       const tokenPlan = selection.provider === "bailian" && selection.method === "personal-token-plan";
-      const accountLabel = selection.label || "当前测试账户";
+      const accountLabel = selection.label || "所选账户";
       el("workspace-task-ordinary-chain-account").textContent = fixture
         ? accountLabel + "（本机测试接口）"
         : tokenPlan ? accountLabel + "（阿里云百炼 · Token Plan）" : accountLabel;
