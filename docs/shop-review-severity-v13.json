@@ -1,0 +1,20 @@
+{
+  "schema_version": "shop_severity_policy/1.0",
+  "provided_conflict": {
+    "critical_transaction": "P0",
+    "high_risk_claim": "P0",
+    "material_information": "P1",
+    "minor_presentation": "P2"
+  },
+  "mandatory_evidence_missing": {
+    "critical_transaction": "P1",
+    "high_risk_claim": "P0_if_claim_present_else_invalid",
+    "material_information": "P1",
+    "minor_presentation": "P2"
+  },
+  "presentation_defect": {
+    "material_information": "P1",
+    "minor_presentation": "P2"
+  },
+  "release_decision_is_not_severity": true
+}

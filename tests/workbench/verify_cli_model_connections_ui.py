@@ -21,6 +21,9 @@ FIXTURES = "tests/workbench/fixtures/cli_model_connections_ui"
 BASE = "06b0069d34b525e689f2ccac6eefb587388d4736"
 B3_SLICE2B = "fd666c10c0e312413685dfabc4d4c10ad378bbc3"
 SLICE1 = "b73840470b5269616f807c927ec702cda699d107"
+# Last CLI-owned commit touching the CSS (cfcb914 -> dbaf4c0 -> b6a681e). Later approved design commits rewrite
+# workspace-design.css, so the append-only checks cover BASE..CSS_CLI_END and the live file is checked rule by rule.
+CSS_CLI_END = "b6a681e85ab6d2d2dc32bc4c6f1ab021f4d52ee9"
 JS = f"{WEB}/workspace-design.js"
 HTML = f"{WEB}/index.html"
 
@@ -170,6 +173,7 @@ function runCase(c) {
   askTaskOperation("language");
   const view = (id) => ({text: el(id).textContent, hidden: Boolean(el(id).hidden), disabled: Boolean(el(id).disabled)});
   const out = {opened: shown === 1 && el("workspace-task-provider-confirm").open, details: view("workspace-task-provider-confirm-details"),
+    account: view("workspace-task-provider-confirm-account"), model: view("workspace-task-provider-confirm-model"),
     charges: view("workspace-task-provider-confirm-charges"), cli: view("workspace-task-provider-confirm-cli"),
     ackRow: view("workspace-task-provider-confirm-ack-row"), approve: view("workspace-task-provider-approve"),
     approvalPrompt: taskOperationApproval ? taskOperationApproval.prompt : null};
@@ -268,19 +272,138 @@ def walk_keys(node):
             yield from walk_keys(item)
 
 
-def css_selectors(text):
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    selectors, at_rules, buf, stack = [], [], "", []
-    for ch in text:
-        if ch == "{":
+def _css_skip_string(text, i):
+    """Index just past the string that opens at text[i] (quote char); backslash escapes are honoured."""
+    q, j = text[i], i + 1
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == q:
+            return j + 1
+        j += 1
+    return len(text)
+
+
+_CSS_URL_UNQUOTED = re.compile(r"url\(\s*(?=[^\s\"'])", re.I)
+
+
+def _css_atom(text, i):
+    """End index of an atomic token at text[i] (escape, string or unquoted url(...)), else None."""
+    ch = text[i]
+    if ch == "\\":
+        return min(i + 2, len(text))
+    if ch in "\"'":
+        return _css_skip_string(text, i)
+    if ch in "uU" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "-_")):
+        m = _CSS_URL_UNQUOTED.match(text, i)
+        if m:
+            j = m.end()
+            while j < len(text):
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == ")":
+                    return j + 1
+                j += 1
+            return len(text)
+    return None
+
+
+def _css_strip_comments(text):
+    """Drop /* */ comments outside strings, escapes and unquoted url(...)."""
+    out, i = [], 0
+    while i < len(text):
+        a = _css_atom(text, i)
+        if a is not None:
+            out.append(text[i:a])
+            i = a
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = len(text) if end < 0 else end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def _css_block_end(text, i):
+    """Index of the "}" that closes the "{" at text[i]; braces inside atoms or ()/[] do not count."""
+    depth, nest, j = 0, 0, i
+    while j < len(text):
+        a = _css_atom(text, j)
+        if a is not None:
+            j = a
+            continue
+        ch = text[j]
+        if ch in "([":
+            nest += 1
+        elif ch in ")]":
+            nest = max(0, nest - 1)
+        elif nest == 0 and ch == "{":
+            depth += 1
+        elif nest == 0 and ch == "}":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return len(text)
+
+
+def _css_split_selectors(prelude):
+    """Split a selector list on top-level commas (outside atoms, () and [])."""
+    parts, cur, nest, i = [], "", 0, 0
+    while i < len(prelude):
+        a = _css_atom(prelude, i)
+        if a is not None:
+            cur += prelude[i:a]
+            i = a
+            continue
+        ch = prelude[i]
+        if ch in "([":
+            nest += 1
+        elif ch in ")]":
+            nest = max(0, nest - 1)
+        if ch == "," and nest == 0:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    parts.append(cur.strip())
+    return parts
+
+
+def _css_walk(text):
+    """(at-rule context tuple, prelude, body) per style rule and (context, prelude, None) per at-rule block.
+    ; { } delimit only at ()/[] depth 0 and outside strings, escapes and unquoted url(...)."""
+    text = _css_strip_comments(text)
+    out, stack, buf, nest, i = [], [], "", 0, 0
+    while i < len(text):
+        a = _css_atom(text, i)
+        if a is not None:
+            buf += text[i:a]
+            i = a
+            continue
+        ch = text[i]
+        if ch in "([":
+            nest += 1
+            buf += ch
+        elif ch in ")]":
+            nest = max(0, nest - 1)
+            buf += ch
+        elif nest > 0:
+            buf += ch
+        elif ch == "{":
             prelude = " ".join(buf.split())
             buf = ""
             if prelude.startswith("@"):
-                at_rules.append(prelude)
-                stack.append("at")
+                out.append((tuple(stack), prelude, None))
+                stack.append(prelude)
             else:
-                selectors.append(prelude)
-                stack.append("rule")
+                end = _css_block_end(text, i)
+                out.append((tuple(stack), prelude, text[i + 1:end]))
+                i = end
         elif ch == "}":
             buf = ""
             if stack:
@@ -289,19 +412,23 @@ def css_selectors(text):
             buf = ""
         else:
             buf += ch
-    parts = []
-    for sel in selectors:
-        depth, cur = 0, ""
-        for ch in sel:
-            depth += ch in "(["
-            depth -= ch in ")]"
-            if ch == "," and depth == 0:
-                parts.append(cur.strip())
-                cur = ""
-            else:
-                cur += ch
-        parts.append(cur.strip())
-    return parts, at_rules
+        i += 1
+    return out
+
+
+def css_selectors(text):
+    selectors, at_rules = [], []
+    for _, prelude, body in _css_walk(text):
+        if body is None:
+            at_rules.append(prelude)
+        else:
+            selectors.extend(_css_split_selectors(prelude))
+    return selectors, at_rules
+
+
+def css_rules(text):
+    """(at-rule context tuple, full selector tuple, declaration body) for every style rule."""
+    return [(ctx, tuple(_css_split_selectors(prelude)), body) for ctx, prelude, body in _css_walk(text) if body is not None]
 
 
 def main():
@@ -494,23 +621,36 @@ def main():
         bad = sorted(k for k in walk_keys(json.loads(text)) if key_words(k) & FORBIDDEN_KEY_WORDS)
         check(f"{path.name}: no forbidden key names", not bad, bad)
 
-    # 5. CSS is append-only and scoped.
-    diff = git("diff", BASE, "--", CSS)
-    removed = [ln for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---")]
-    check("CSS diff has no removed lines", not removed, removed[:3])
+    # 5. CSS: the CLI-owned commits (BASE..CSS_CLI_END) are append-only and scoped; the live file keeps every
+    #    .cli-sub- rule self-contained (Role 2 ruling D1 on 41247e72). dbaf4c0's EOL normalization of "}" is
+    #    tolerated by comparing with CRLF folded to LF. A rule counts as .cli-sub- when any selector in its list
+    #    mentions .cli-sub-; then every selector in that list must start with .cli-sub- (no grouped siblings).
+    #    css_rules()/css_selectors() skip strings, escapes and unquoted url(...) and track ()/[] depth, so delimiters
+    #    inside them cannot hide a selector, an at-rule or a colour.
     original = git("show", f"{BASE}:{CSS}").replace("\r\n", "\n")
-    current = (ROOT / CSS).read_text(encoding="utf-8").replace("\r\n", "\n")
-    check("CSS original content is an untouched prefix", current.startswith(original))
-    appended = current[len(original):]
+    cli_end = git("show", f"{CSS_CLI_END}:{CSS}").replace("\r\n", "\n")
+    diff = git("diff", "--ignore-cr-at-eol", BASE, CSS_CLI_END, "--", CSS)
+    removed = [ln for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---")]
+    check("CSS diff has no removed lines (BASE..CSS_CLI_END)", not removed, removed[:3])
+    check("CSS original content is an untouched prefix (at CSS_CLI_END)", cli_end.startswith(original))
+    appended = cli_end[len(original):]
     selectors, at_rules = css_selectors(appended)
     check("CSS appended block has selectors", len(selectors) > 0)
     stray = [sel for sel in selectors if not sel.startswith(".cli-sub-")]
     check(f"every added selector starts with .cli-sub- ({len(selectors)})", not stray, stray[:3])
-    check("appended CSS has prefers-reduced-motion", any("prefers-reduced-motion" in a for a in at_rules))
-    check("appended CSS has a max-width media query", any(re.search(r"max-width\s*:", a) for a in at_rules))
-    check("appended CSS has :focus-visible", any(":focus-visible" in sel for sel in selectors))
-    check("appended CSS has a prefers-color-scheme:dark block", any(re.search(r"prefers-color-scheme\s*:\s*dark", a) for a in at_rules))
     check("appended CSS adds no hard-coded colours", not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", re.sub(r"/\*.*?\*/", "", appended, flags=re.S)))
+    current = (ROOT / CSS).read_text(encoding="utf-8").replace("\r\n", "\n")
+    live = [r for r in css_rules(current) if any(".cli-sub-" in sel for sel in r[1])]
+    check(f"live CSS has .cli-sub- rules ({len(live)})", len(live) > 0)
+    mixed = [sel for _, sels, _ in live for sel in sels if not sel.startswith(".cli-sub-")]
+    check("live CSS: every selector in a .cli-sub- rule starts with .cli-sub-", not mixed, mixed[:3])
+    check("live CSS: .cli-sub- rules have prefers-reduced-motion", any(any("prefers-reduced-motion" in a for a in ctx) for ctx, _, _ in live))
+    check("live CSS: .cli-sub- rules have a max-width media query", any(any(re.search(r"max-width\s*:", a) for a in ctx) for ctx, _, _ in live))
+    check("live CSS: .cli-sub- rules have :focus-visible", any(":focus-visible" in sel for _, sels, _ in live for sel in sels))
+    check("live CSS: .cli-sub- rules have a prefers-color-scheme:dark block",
+          any(any(re.search(r"prefers-color-scheme\s*:\s*dark", a) for a in ctx) for ctx, _, _ in live))
+    colours = [", ".join(sels) for _, sels, body in live if re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", body)]
+    check("live CSS: .cli-sub- rules use no hard-coded colours", not colours, colours[:3])
 
     # 6. Branch touches only allowed frontend files (Stop fixture and verifier included); fixtures carry no CR bytes.
     scope_base = B3_SLICE2B if subprocess.run(
@@ -534,6 +674,11 @@ def main():
                    "cliPurposeAccounts(v2Snapshot?.accounts, purpose)", "cliStoredReason(operation.error, cliStrings())",
                    'account.provider !== cliProvider || key === "language"', "cliAutoDetect();", "未自动替换"):
         check(f"workspace-design.js wires {needle}", needle in js)
+    strings_src = (ROOT / STRINGS).read_text(encoding="utf-8")
+    check("L41 GL-02: 订阅账号 absent from workspace-design.js and strings",
+          "订阅账号" not in js and "订阅账号" not in strings_src)
+    check("L41 GL-02: provider charges note uses 订阅账户",
+          "使用你本机命令行工具登录的订阅账户运行，会占用该订阅的额度。" in js)
 
     # 8. F1 part 1 behaviour: evaluate the shipped gating block under node vm.
     views = []
@@ -743,10 +888,13 @@ def main():
               and not view["ackRow"]["hidden"] and view["approve"]["disabled"] and view["approveAfterAck"])
     check("dialog generic login_unknown (not_wired): dialog never opens", not d[4]["opened"])
     api = d[5]
-    api_expected = ((api_acct.get("label") or "所选账户") + " · R2-Model-api · 语言模型。"
-                    "将发送此任务已保存的商品文字及完成当前步骤所需的工具消息。原图和成品留在本机。")
-    check("dialog API Key provider_ready: opens with unchanged non-CLI copy", api["opened"] and api["details"]["text"] == api_expected
-          and api["charges"]["text"] == "费用按该服务商账户规则计算。本次使用你选定的模型。")
+    api_fields = {k: api[k]["text"] for k in ("account", "model", "details", "charges")}
+    api_expected = {"account": api_acct.get("label") or "所选账户",
+                    "model": "R2-Model-api · 语言模型 · 任务版本 3",
+                    "details": "发送此任务已保存的商品文字及完成当前步骤所需的工具消息。",
+                    "charges": "原图和成品留在本机；本次使用所选模型，费用按该服务商账户规则计算。"}
+    check("dialog API Key provider_ready: opens with the four C-4 fields (account, model, details, charges)",
+          api["opened"] and api_fields == api_expected, api_fields)
     check("dialog API Key provider_ready: no CLI uncertainty/ack, approve enabled",
           api["cli"]["hidden"] and api["ackRow"]["hidden"] and not api["approve"]["disabled"])
     check("confirm details paragraph keeps line breaks via static class",

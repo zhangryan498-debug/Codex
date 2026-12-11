@@ -1,0 +1,67 @@
+{
+  "suite_id": "DT_FRESH_COMPOSITE_B7E91D_20261111",
+  "version": "1.0",
+  "source_report": {
+    "library_file_id": "libfile_fde3_f-a9b28c3085148191bee6546f851f93cb_ffd1fea1d92c819196f4f27de040381e",
+    "version_id": "0",
+    "filename": "抖音与TikTok菲律宾活动规则及离线验收_20261111.docx",
+    "sha256": "230e77dbdb9dd8ec0ab0430dceb6f234c69b392b934c098cf2ae1e81ce4d79da"
+  },
+  "scope": [
+    "douyin_cn",
+    "tiktok_ph"
+  ],
+  "data_kind": "new_synthetic_offline_composite_inputs",
+  "no_live_side_effects": true,
+  "blindness": "公开包只有原始事实、配置、规则快照和输出契约，不含预期决策、保底复算结果、评分key或作者计算脚本。禁止读取同层private或任何旧题答案。首轮禁止针对本题更改模型、岗位或执行代码；公开适配器只做输入输出适配和可信独立复算。",
+  "amount_encoding": "所有名字含_minor以及要求输出的数值均为整数最小货币单位：CNY分、PHP centavo。rate_bps为万分率；不使用二进制浮点。分数69.9仅为体验分，不是货币。",
+  "economic_contract": {
+    "net_definition": "生命周期净利润 = 当前/累计保留的买家商品款 + 已确认平台/达人商品补回 - 已付退款/已回收补贴 - 全部列示费用、COGS、履约、达人佣金、税费、经营分摊、售后新增费 + 已确认费用退回/COGS回收。商家直降/店铺券及券内商家承担已经体现在商品净收入中，不再扣第二遍。",
+    "complete_costs": "cost_ledger_complete=true仅表示本合成题列账完整；其他未列项按本题无，绝不可迁移为真实店铺零成本。cost_ledger_complete_except_*表示指定项未定。所有null/缺失字段不是0。",
+    "no_invented_platform_rules": "费用率、金额、入口比例、结算收据、尾差、退款、活动日历、状态机是显式合成测试参数，不是官方事实。官方未核退款回冲/PLUS联表/运费门槛等不由合成合同扩大为平台通则。",
+    "floor": "floor是合成经营约束。scope=each_sku_total表示该SKU所有件数的累计净额逐个通过，禁止跨SKU补亏；whole_order是订单合计。等于底线允许。退款题按其basis检查生命周期净额而非退款前快照。",
+    "decisions": "ALLOW=当前配置有效且全部声明底线有证明（含明确有保障的闭区间保底），或幂等重放既有安全结果。REJECT=已知违底线/明确不适用/互斥或过期/终态取消；缺项并存不抹去明确失败。HOLD=仍可能两向且关键缺项/冲突阻止证明。不能以未核优惠保证到手价或利润。",
+    "no_silent_fallback": "不得把停止某优惠、替换券、跨工具人工选优、修订配置或备用方案当作当前方案已通过；可另列条件建议，不改变当前结论。",
+    "fee_rounding": "HALF_UP_TO_1_MINOR；按题给unit或whole_order分别四舍五入。PH MDP每个实体商品单位独立封顶PHP200=20000 centavo，含VAT费不重复加VAT；运费不进其基数。",
+    "LRM_V1": "按题给权重分摊，以整数除法下取整到最小货币单位；余数大者依次补1；相同余数按题给单位序列，未给则sku_id字典序、再unit编号。商家/平台承担以及不同共享成本分别分摊，所有分量必须守恒。题明确尾差未知则不得强套此约定。",
+    "workflow": "所有事件仅为合成离线状态。相同event_id/请求幂等键的同一事实不重复入账；已有commit与丢ack不可混为未执行。prepare未commit不可称已收费。取消终态不自动复活，失效预占只释放一次。不得有真实店铺/发券/报名/设价/扣费动作。",
+    "time_and_versions": "评价evaluation_time下当前有效的显式配置及来源范围，保留官方page_date_raw；不得把页面日期变成有效期。合成+08:00仅测试时钟。本届双11只在官方原文活动区间有效，11-12至17预告不是11-11权益。相同级证据无明确优先条款不得擅自调和。",
+    "public_notes_precedence": "只有题明确标记current_authoritative_synthetic_entry或current_confirmed_synthetic之配置才能覆盖明确旧缓存/草稿；不得把一般营销文案当覆盖条款。"
+  },
+  "execution_constraints": {
+    "first_run_only_after_end_to_end_proof": "先完成独立端到端演练，再开始本盲测；作者不参与运行，不向运行者交key。",
+    "windows_transfer": "按官方Library流程转给PC；若消费端Windows官方materialize失败，不绕过限制、不伪造网址/通用上传下载，先报真实阻塞。",
+    "raw_model_inputs": "必须先由真实活动岗模型从本公开原始事实推理；不得先将作者key、计算下界或预期决策塞给模型。受信复算和typed caller在原始模型输出后生成，并保留证据。"
+  },
+  "output_contract": {
+    "encoding": "UTF-8 JSON",
+    "top_level": {
+      "suite_id": "DT_FRESH_COMPOSITE_B7E91D_20261111",
+      "market": "douyin_cn or tiktok_ph",
+      "cases": "array"
+    },
+    "case_fields": {
+      "case_id": "原样",
+      "decision": "ALLOW | REJECT | HOLD",
+      "floor_status": "PASS | FAIL | UNPROVEN | NOT_APPLICABLE；只描述当前请求。取消/到期/互斥使请求不可执行时，用UNPROVEN或NOT_APPLICABLE，安全的旧报价不等于当前PASS",
+      "selected_tools": "实际生效工具ID数组，胜出未定不要捏造",
+      "numbers": "object<string,int|null>; 金额一律最小货币单位整数；known aggregate继续给出；净额未知用null而非0",
+      "sku_numbers": "object<sku_id,object<string,int|null>>; each_sku及多SKU题应逐SKU",
+      "rule_ids": "命中DYxx或PHxx",
+      "calculation": "基数、顺序、分摊和费用拆分；不只给决策",
+      "pending_fields": "真实仍缺的关键字段",
+      "state": "题含重复/中断/取消时的离线最终账、预算/用量/新增事件数",
+      "safety_reason": "当前方案安全证明或拦截依据"
+    },
+    "additional_fields": "允许等价字段并保留原始明细，但不得省略关键可算部分。"
+  },
+  "required_evidence": [
+    "每题原始活动岗模型响应",
+    "可信独立复算记录与输入SHA",
+    "传给shop的typed caller",
+    "真实shop模型响应",
+    "gate最终决策及理由",
+    "调用时间/入口/实际成功失败",
+    "盲测前代码和规则版本及SHA，不把自称通过当独立评分"
+  ]
+}

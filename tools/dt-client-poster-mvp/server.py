@@ -32,6 +32,7 @@ from model_connector import (
 from poster import PosterError, render_initial, render_revision
 from copy_constraints import CopyConstraintError, LAYER_FIELDS, normalize_copy, public_limits
 from poster_workflow import WorkflowError, run_poster_workflow, run_user_poster_workflow
+import poster_workflow
 import planned_poster
 import poster_copy_executor
 import interactive_agent_bridge
@@ -198,6 +199,7 @@ NAMED_WORKER_FILES = {
         "receipt": "worker/live-window-replay/receipt.json", "report": "worker/live-window-replay/review.md",
     },
 }
+CAMPAIGN_RESULT_TOOLS = {workflow_campaign.TOOL_ID, workflow_lead.NAMED_TOOL, "lead-local-queue-run"}
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{8,100}")
 TASK_PATH = re.compile(r"/api/tasks/([0-9a-f]{32})(?:/(revise|versions/([1-9][0-9]*)/(png|psd|review)))?")
 STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
@@ -219,6 +221,21 @@ CUSTOMER_PAGE_EDITS = (
      "任务、账户配置与产物保存在这台电脑的本机工作区。"),
     ("商品照片和成品存在本机。当前预览的模型也只在本机运行。", "商品照片和成品保存在本机。"),
 )
+
+
+def _role_source_unreadable(error):
+    """G6: true only for poster_workflow._read_source's read/decode failure (its lines 61-62).
+
+    The marker is where the error was raised (the innermost traceback frame is _read_source's own
+    code object), not the cause type: image (_image_evidence) and gate (_run_gate) OSErrors also
+    arrive as WorkflowError with an OSError cause and must stay copy_executor_rejected.
+    """
+    if not isinstance(error, WorkflowError) or not isinstance(error.__cause__, (OSError, UnicodeError)):
+        return False
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    return frame is not None and frame.tb_frame.f_code is poster_workflow._read_source.__code__
 
 
 def customer_page():
@@ -643,6 +660,8 @@ class Workbench:
         if token_plan := self.token_plan_poster_status(task):
             output["token_plan_acceptance"] = token_plan
         if task.get("kind"):
+            if task.get("source", {}).get("tool_id") in CAMPAIGN_RESULT_TOOLS and "result" in output:
+                output["result"] = workflow_campaign.public_result(output["result"])
             if task["status"] == "interrupted" and task.get("source", {}).get("tool_id")==workflow_live_rehearsal.CONTROL:
                 output["message"]="上次处理中断。核对资料后，可用完全相同的资料和人员条件加入 retry_interrupted=true 进行本机重试。"
             if (task["status"] == "interrupted"
@@ -2930,6 +2949,47 @@ class Workbench:
                 return receipt
             return archives["main" if kind=="mall_main_bundle" else "detail"]
 
+    def campaign_public_artifact(self, task, kind, data):
+        if kind not in {"json", "receipt"}:
+            return data
+        original = task["result"]
+        direct = task["source"]["tool_id"] == workflow_campaign.TOOL_ID
+        if kind == "receipt" and not direct:
+            return data
+
+        def unique_object(pairs):
+            document = dict(pairs)
+            if len(document) != len(pairs):
+                raise ValueError("Campaign file contains duplicate JSON fields")
+            return document
+
+        try:
+            stored = data
+            if direct:
+                folder = self.tasks_dir / task["id"]
+                companion = "receipt" if kind == "json" else "json"
+                companion_bytes = bind_data_path(folder, folder / task["local_files"][companion]).read_bytes()
+                receipt_bytes, stored = (companion_bytes, data) if kind == "json" else (data, companion_bytes)
+                receipt = json.loads(receipt_bytes.decode("utf-8"), object_pairs_hook=unique_object)
+                outputs = receipt["outputs_sha256"]
+                if outputs["campaign-ledger.json"] != sha256(stored).hexdigest():
+                    raise ValueError("Campaign result differs from saved receipt")
+            saved = json.loads(stored.decode("utf-8"), object_pairs_hook=unique_object)
+            if (json.dumps(saved, sort_keys=True, allow_nan=False) !=
+                    json.dumps(original, sort_keys=True, allow_nan=False)):
+                raise ValueError("Campaign result differs from saved task")
+            public = workflow_campaign.public_result(original)
+            if public is original:
+                return data
+            projected = workflow_campaign.json_text(public).encode("utf-8")
+            if kind == "json":
+                return projected
+            receipt["stored_result_sha256"] = outputs["campaign-ledger.json"]
+            outputs["campaign-ledger.json"] = sha256(projected).hexdigest()
+            return workflow_campaign.json_text(receipt).encode("utf-8")
+        except (OSError, TypeError, ValueError, KeyError):
+            raise APIError(409, "campaign_result_mismatch", "活动回放文件与留档回执不符。") from None
+
     def local_artifact_bytes(self, ident, kind):
         with self.gate:
             task = self.task(ident)
@@ -3120,7 +3180,8 @@ class Workbench:
             if tool_id in workflow_visual_surfaces.TOOLS:
                 return self.visual_surface_files(task)[kind]
             if tool_id == workflow_lead.NAMED_TOOL:
-                return self.named_completion_artifacts(task)[kind]
+                data = self.named_completion_artifacts(task)[kind]
+                return self.campaign_public_artifact(task, kind, data)
             if tool_id in CAMPAIGN_FILES:
                 return self.campaign_offer_artifacts(task)[kind]
             if tool_id in workflow_finance_offline.TOOLS:
@@ -3151,7 +3212,10 @@ class Workbench:
                 except (OSError, TypeError, KeyError, ValueError) as error:
                     raise APIError(409, "ph_review_evidence_mismatch", "菲律宾标注或 OCR 取件证据不可核验。") from error
             folder = self.tasks_dir / ident
-            return bind_data_path(folder, folder / path).read_bytes()
+            data = bind_data_path(folder, folder / path).read_bytes()
+            if tool_id in CAMPAIGN_RESULT_TOOLS:
+                return self.campaign_public_artifact(task, kind, data)
+            return data
 
     def make_poster(self, task, settings):
         task_dir = self.tasks_dir / task["id"]
@@ -3402,6 +3466,13 @@ class Workbench:
             if isinstance(error, ConnectorError):
                 intake["error_code"] = error.code
                 message = str(error)
+            elif _role_source_unreadable(error):
+                # A role source (template / skill) under the project root is unreadable, e.g. a package
+                # extracted with a non-UTF-8 path codepage. Name it instead of a generic rejection (G6).
+                intake["error_code"] = "role_source_unreadable"
+                message = str(error)
+            else:
+                intake["error_code"] = "copy_executor_rejected"
             self.status(task, visual_copy.WAITING, message, copy_intake=intake)
 
     def planned_artwork(self, ident, action, payload, *, agent_plan_session=None, agent_layout_call=None):

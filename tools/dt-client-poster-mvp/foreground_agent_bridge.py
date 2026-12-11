@@ -254,7 +254,7 @@ class ForegroundSession(CustomerSession):
             elif event == "failed":
                 reason = row.get("code")
                 allowed = {"foreground_session_closed","desktop_required","model_did_not_call_tool","invalid_tool_call",
-                           "tool_binding_or_copy_mismatch","local_tool_rejected","model_did_not_acknowledge_tools",
+                           "tool_binding_or_copy_mismatch","local_tool_rejected","role_source_unreadable","copy_executor_rejected","model_did_not_acknowledge_tools",
                            "provider_auth_rejected","provider_limit","provider_response_rejected"}
                 raise SessionError(reason if reason in allowed else "foreground_runtime_error")
             else:

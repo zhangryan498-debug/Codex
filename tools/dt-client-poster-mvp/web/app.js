@@ -206,6 +206,19 @@ function setSettings(settings) {
   updateModeBadge();
 }
 
+function showDialog(dialog) {
+  const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement : null;
+  dialog.showModal();
+  dialog.addEventListener("close", () => {
+    const active = document.activeElement;
+    if (opener?.isConnected && !dialog.contains(opener) &&
+        (!active || active === document.body || dialog.contains(active))) {
+      opener.focus({preventScroll: true});
+    }
+  }, {once: true});
+}
+
 function confirmCloudAction(settings, action) {
   if (typeof settings.revision !== "string" || !settings.revision) {
     throw new ServiceError("missing_settings_revision", "无法核对已保存的云端配置，请刷新工作台后再试。", 0);
@@ -215,13 +228,19 @@ function confirmCloudAction(settings, action) {
   const posterCopy = action === "poster-copy";
   const fixture = posterCopy && settings.posterCopyScope === "customer_cloud_http_mock";
   el("cloud-consent-title").textContent = testing ? "确认测试云端连接" : "确认使用云端模型生成海报";
-  el("cloud-consent-cost").textContent = fixture
-    ? "此隔离实例只向本机模拟接口发送请求，无实际云端调用或费用。"
-    : "本次会发出一次请求，模型服务商可能依账户套餐收费。";
+  el("cloud-consent-account").textContent = (fixture ? "本机模拟接口 " : "云端接口 ") + settings.base_url;
+  el("cloud-consent-target").textContent = settings.model + " · " +
+    (testing ? "云端连接测试" : fixture ? "海报文案模拟测试" : "生成海报文案");
   el("cloud-consent-detail").textContent = testing
-    ? "本次仅发送一条固定的简短验证提示。商品信息、图片和文件留在本机。"
-    : "本次发送商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。原图、项目文件及海报留在本机。";
-  el("cloud-consent-target").textContent = "发送至 " + settings.base_url + "，模型 " + settings.model + "。";
+    ? "仅发送 1 条固定的简短验证提示。"
+    : fixture
+      ? "仅发往本机模拟接口：商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。"
+      : "发送商品名称、至多两条已填商品事实、站点、简短卖点指令及文案 JSON 格式要求。";
+  el("cloud-consent-cost").textContent = testing
+    ? "商品信息、图片和文件留在本机；发出 1 次请求，模型服务商可能依账户套餐收费。"
+    : fixture
+      ? "原图、项目文件及海报留在本机；此隔离实例只向本机模拟接口发送请求，无实际云端调用或费用。"
+      : "原图、项目文件及海报留在本机；发出 1 次请求，模型服务商可能依账户套餐收费。";
   el("cloud-consent-confirm").textContent = testing ? "确认并测试" : "确认并生成";
   dialog.returnValue = "";
   return new Promise((resolve, reject) => {
@@ -229,7 +248,7 @@ function confirmCloudAction(settings, action) {
       reject(new ServiceError("confirmation_in_progress", "请先完成当前确认。", 0));
       return;
     }
-    dialog.showModal();
+    showDialog(dialog);
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), { once: true });
   });
 }
@@ -443,6 +462,188 @@ function selectedRoleTool() {
 
 function roleExample(tool) {
   return tool?.input_examples?.[el("role-site").value] ?? tool?.input_example;
+}
+
+// C-10 role fields: begin
+const roleFieldTools = new Set(["price-review", "ad-decision", "campaign-handoff", "justone-search-projection", "fastmoss-stock-reconciliation", "campaign-state-replay", "campaign-ledger-replay", "visual-poster-version-delivery", "lead-local-named-dispatch", "shop-visual-receive", "campaign-visual-receive", "live-visual-receive", "cn-shop-image-review", "ph-shop-image-review", "ad-competitor-channel-intake", "live-brand-evidence", "live-recorded-evidence", "live-referral-director-intake", "live-referral-lead-intake", "live-listening-review-receive", "cn-shop-poster-version-receive", "ph-shop-poster-archive-takeout", "cn-ads-director-version-intake", "cn-live-director-version-intake", "cn-campaign-director-version-intake", "director-subtitle-preflight", "director-media-visual-intake", "visual-video-cover", "lead-quarter-resource-review", "warehouse-listing-stock-record", "shop-listing-stock-intake", "onsite-shoot-checklist-intake", "director-shoot-evidence-intake", "creative-offline-custody-dispatch", "ad-creative-offline-custody-intake", "live-window-replay", "selection-shop-intake", "lead-local-queue-run", "ad-period-review", "ph-director-eight-section-intake", "cn-director-teardown-method-intake", "ph-local-listing-draft-intake", "ph-live-stage-talkbook-intake"]);
+// Leaves whose example value is null but whose server contract is `int | None` ("*" matches any array index).
+const roleFieldNullableInts = {
+  "fastmoss-stock-reconciliation": [
+    ["snapshot", "sku_variants", "*", "stock_units"],
+    ["warehouse_readback", "receipt", "reported_units"],
+    ["warehouse_readback", "receipt", "reserved_units"],
+  ],
+  "lead-quarter-resource-review": [["budget", "expected_receivables_minor"]],
+};
+let roleFieldsKey = "";
+
+function roleFieldNullableInt(tool, path) {
+  return (roleFieldNullableInts[tool?.id] || []).some((pattern) => pattern.length === path.length &&
+    pattern.every((key, i) => key === "*" ? typeof path[i] === "number" : key === path[i]));
+}
+let roleFieldsSkeleton = null;
+// Only the director-subtitle-preflight `srt` leaf renders multiline; every other string leaf stays input[type=text].
+function roleFieldMultiline(tool, path, type) {
+  return tool?.id === "director-subtitle-preflight" && type === "string" && path.length === 1 && path[0] === "srt";
+}
+
+function roleFieldLeaves(value, path = [], leaves = []) {
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) roleFieldLeaves(value[key], [...path, Array.isArray(value) ? Number(key) : key], leaves);
+  } else if (path.length) {
+    leaves.push({path, value});
+  }
+  return leaves;
+}
+
+function roleFieldType(value) {
+  return value === null ? "null" : typeof value;
+}
+
+function roleFieldSchemaType(schema, path) {
+  let value = schema;
+  for (const key of path) {
+    if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, key)) return undefined;
+    value = value[key];
+  }
+  return value && typeof value === "object" ? undefined : roleFieldType(value);
+}
+
+function roleFieldText(value) {
+  return value === null ? "" : String(value);
+}
+
+function roleFieldRead(control) {
+  const text = control.value;
+  switch (control.dataset.roleType) {
+    case "boolean": return text === "true";
+    case "number": {
+      const num = Number(text);
+      return text.trim() === "" || !Number.isFinite(num) ? null : num;
+    }
+    case "null": return text === "" ? null : text;
+    default: return text;
+  }
+}
+
+function roleFieldsInput(skeleton, form) {
+  const value = structuredClone(skeleton);
+  for (const control of form.querySelectorAll("[data-role-path]")) {
+    const path = JSON.parse(control.dataset.rolePath);
+    let target = value;
+    for (const key of path.slice(0, -1)) target = target[key];
+    target[path[path.length - 1]] = roleFieldRead(control);
+  }
+  return value;
+}
+// C-10 role fields: end
+
+function renderRoleFieldControls(box, tool = selectedRoleTool()) {
+  let value = null;
+  try { value = JSON.parse(el("role-input").value); } catch { value = null; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    // Unrenderable raw draft: drop generated controls and their skeleton so no stale field can overwrite the raw text.
+    // Clear the skeleton first: detaching a focused dirty control fires its pending change synchronously.
+    roleFieldsSkeleton = null;
+    box.replaceChildren();
+    const details = el("role-raw-json");
+    if (details) details.open = true;
+    return false;
+  }
+  // Keep the skeleton unset while old controls detach (their pending change must not read into the new tool's shape).
+  roleFieldsSkeleton = null;
+  const schema = roleExample(tool);
+  box.replaceChildren(...roleFieldLeaves(value).map(({path, value: sample}, index) => {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const label = document.createElement("label");
+    label.htmlFor = `role-field-${index}`;
+    label.textContent = path.join(" › ");
+    const schemaType = roleFieldSchemaType(schema, path);
+    const type = roleFieldNullableInt(tool, path) && (schemaType === "null" || schemaType === "number" || sample === null || typeof sample === "number")
+      ? "number" : schemaType ?? roleFieldType(sample);
+    let control;
+    if (type === "boolean") {
+      control = document.createElement("select");
+      control.add(new Option("是", "true"));
+      control.add(new Option("否", "false"));
+    } else if (roleFieldMultiline(tool, path, type)) {
+      // Multiline SRT leaf: Enter inserts a newline; the value binds back as one string.
+      control = document.createElement("textarea");
+      control.rows = 8;
+      control.spellcheck = false;
+    } else {
+      control = document.createElement("input");
+      control.type = type === "number" ? "number" : "text";
+      if (type === "number") control.step = "any";
+      if (type === "null" || schemaType === "null") control.placeholder = "未提供（留空）";
+    }
+    control.id = label.htmlFor;
+    control.value = roleFieldText(sample);
+    control.dataset.rolePath = JSON.stringify(path);
+    control.dataset.roleType = type;
+    control.disabled = el("role-input").disabled;
+    wrap.append(label, control);
+    return wrap;
+  }));
+  roleFieldsSkeleton = value;
+  return true;
+}
+
+function syncRoleRawFromFields() {
+  const box = el("role-fields");
+  if (!box || !roleFieldsSkeleton || roleFieldsKey !== roleDraftKey) return;
+  roleFieldsSkeleton = roleFieldsInput(roleFieldsSkeleton, box);
+  const input = el("role-input");
+  input.value = JSON.stringify(roleFieldsSkeleton, null, 2);
+  input.removeAttribute("aria-invalid");
+  roleExampleUndo = null;
+  el("role-example").textContent = "填入示例";
+}
+
+function updateRoleFields(tool, busy) {
+  const field = el("role-input-field");
+  const input = el("role-input");
+  const generated = Boolean(tool && roleFieldTools.has(tool.id) && roleExample(tool) && !field.hidden);
+  let details = el("role-raw-json");
+  let box = el("role-fields");
+  const rawNodes = [input.labels[0], input, el("role-input-help"), el("role-example")];
+  if (generated && !details) {
+    box = document.createElement("div");
+    box.id = "role-fields";
+    box.addEventListener("input", syncRoleRawFromFields);
+    box.addEventListener("change", syncRoleRawFromFields);
+    details = document.createElement("details");
+    details.id = "role-raw-json";
+    const summary = document.createElement("summary");
+    summary.textContent = "直接编辑 JSON（可选）";
+    rawNodes[0].before(box, details);
+    details.append(summary, ...rawNodes);
+  } else if (!generated && details) {
+    // Clear state before detaching so a blur-change from a dirty generated control cannot clobber the raw input.
+    roleFieldsKey = "";
+    roleFieldsSkeleton = null;
+    details.replaceWith(...rawNodes);
+    box?.remove();
+  }
+  input.required = !generated;
+  if (!generated) return;
+  if (roleFieldsKey !== roleDraftKey) {
+    if (!input.value.trim()) {
+      const example = roleExample(tool);
+      input.value = typeof example === "string" ? example : JSON.stringify(example, null, 2);
+    }
+    details.open = !renderRoleFieldControls(box, tool);
+    roleFieldsKey = roleDraftKey;
+  }
+  for (const control of box.querySelectorAll("[data-role-path]")) control.disabled = busy;
+}
+
+function flagRoleInput() {
+  const details = el("role-raw-json");
+  if (details) details.open = true;
+  el("role-input").setAttribute("aria-invalid", "true");
+  el("role-input").focus();
 }
 
 function availableRoleTools() {
@@ -725,6 +926,7 @@ function updateRoleControls() {
   const isLongDetail = tool?.id === longDetailTool.id;
   el("role-input-field").hidden = !tool || isMainImage || isLongDetail;
   el("role-input").disabled = el("role-input-field").hidden || busy;
+  updateRoleFields(tool, busy);
   updateMainImageControls(isMainImage, busy);
   updateLongDetailControls(isLongDetail, busy);
   el("role-description").textContent = tool?.description ||
@@ -1118,14 +1320,12 @@ async function submitWorkflow(event, page) {
     try { data.input = JSON.parse(el("role-input").value); }
     catch {
       notice(status, "任务材料有 JSON 格式错误，请检查引号、逗号和括号。", true);
-      el("role-input").setAttribute("aria-invalid", "true");
-      el("role-input").focus();
+      flagRoleInput();
       return;
     }
     if (!data.input || typeof data.input !== "object" || Array.isArray(data.input)) {
       notice(status, "任务材料须为 JSON 对象，例如 { \"商品\": \"示例\" }。", true);
-      el("role-input").setAttribute("aria-invalid", "true");
-      el("role-input").focus();
+      flagRoleInput();
       return;
     }
     const mediaLimits = roleMediaLimits(tool);
@@ -1527,24 +1727,13 @@ function showTokenPlan(task) {
   }
   const hint = status.state === "disabled" || !Object.hasOwn(descriptions, status.state)
     ? evidence[status.evidence] || "" : "";
-  const messages = {
-    foreground_session_closed: "本人关闭确认窗或等待确认超时。",
-    desktop_required: "此 Windows 桌面无法显示本机确认窗。",
-    provider_auth_rejected: "模型服务未通过本次凭据校验。",
-    provider_limit: "本次会话触及所选服务的额度或限流。",
-    provider_response_rejected: "所选模型接口未返回可用结果。",
-    tool_binding_or_copy_mismatch: "模型选择的内容与已审稿件或任务版本不一致。",
-    model_did_not_call_tool: "模型未调用本轮要求的受限工具。",
-    local_tool_rejected: "本机工具拒绝执行或无法核验收件。",
-    interrupted: "工作台已关闭，会话已终止。",
-  };
   let detail = descriptions[status.state] ?? descriptions.disabled;
   if (status.state === "completed" && ["local_model_simulation", "http_simulation"].includes(status.proof_scope)) {
     detail = "本机模型替身通过工具回合与同版取件。真人点验尚无结果。";
   } else if (status.state === "completed" && status.proof_scope === "foreground_provider_response") {
     detail += " 本次选定的语言模型已返回工具结果。请人工核对成品和同版收件。";
-  } else if (status.state === "blocked" && messages[status.reason]) {
-    detail = messages[status.reason];
+  } else if (blockedReasonCopy(status)) {
+    detail = blockedReasonCopy(status);
   }
   el("poster-token-plan-detail").textContent = combined && status.state === "ready_for_customer" && !status.detail.ready ? "" : hint + detail;
   el("poster-token-plan-launch").hidden = v2ModelWorkspace() || isWorkspace && ["completed", "starting", "drafting", "waiting_for_review", "receiving"].includes(status.state);
@@ -1553,6 +1742,30 @@ function showTokenPlan(task) {
   el("poster-token-plan-start").disabled = Boolean(context.tokenPlanStarting || context.detailSaving);
   el("poster-token-plan-receipt").hidden = status.state !== "completed" ||
     !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
+}
+
+// The single blocked-reason copy map. showTokenPlan() above and showOrdinaryVisualChain() in
+// workspace-design.js (customer mode) both read it through blockedReasonCopy(); do not copy these
+// strings anywhere else (tests/workbench/verify-g6-workspace-design-reason.cjs checks this).
+const BLOCKED_REASON_COPY = Object.freeze({
+  foreground_session_closed: "本人关闭确认窗或等待确认超时。",
+  desktop_required: "此 Windows 桌面无法显示本机确认窗。",
+  provider_auth_rejected: "模型服务未通过本次凭据校验。",
+  provider_limit: "本次会话触及所选服务的额度或限流。",
+  provider_response_rejected: "所选模型接口未返回可用结果。",
+  tool_binding_or_copy_mismatch: "模型选择的内容与已审稿件或任务版本不一致。",
+  model_did_not_call_tool: "模型未调用本轮要求的受限工具。",
+  local_tool_rejected: "本机工具拒绝执行或无法核验收件。",
+  role_source_unreadable: "本机岗位资料无法读取，文案未生成。请重新解压安装包后用原任务重试。",
+  copy_executor_rejected: "文案回执未通过校验，未进入排版。可确认当前配置后用原任务重试。",
+  interrupted: "工作台已关闭，会话已终止。",
+});
+
+// Copy for a blocked task's own reason code, or "" when the task is not blocked or the code is
+// unknown, so each caller keeps its own fallback text.
+function blockedReasonCopy(status) {
+  return status?.state === "blocked" && Object.hasOwn(BLOCKED_REASON_COPY, status.reason || "")
+    ? BLOCKED_REASON_COPY[status.reason] : "";
 }
 
 function canOpenModelForTask(status) {
@@ -1601,7 +1814,7 @@ function showModelAccess(task) {
       el("product-title").focus();
     }
   };
-  if (!modal.open) modal.showModal();
+  if (!modal.open) showDialog(modal);
 }
 
 async function startTokenPlan(event) {
@@ -1805,8 +2018,39 @@ function renderResult() {
   el("result-usage").hidden = !usage;
   if (preview && img.getAttribute("src") !== preview) img.setAttribute("src", preview);
   if (!preview) img.removeAttribute("src");
-  img.hidden = !preview;
   img.alt = preview ? (task.title || "商品海报") + " v" + version.version : "";
+  // C6-1 (F-11, FA-3): inline 成品预览 | 编号对照 toggle. Shown only when this version has both png and review;
+  // otherwise reset to png. Switching only swaps the two images, so #edit-form / #element-select keep focus and state.
+  // #download-review in #output-tools stays as the keyboard / new-tab path.
+  const reviewImg = el("poster-review-preview");
+  const review = localFile(version?.files?.review);
+  const toggle = el("preview-toggle");
+  const both = Boolean(preview && review);
+  if (!both) context.previewMode = "png";
+  toggle.hidden = !both;
+  if (review && reviewImg.getAttribute("src") !== review) reviewImg.setAttribute("src", review);
+  if (!review) reviewImg.removeAttribute("src");
+  reviewImg.alt = review ? (task?.title || "商品海报") + " v" + version.version + " 编号对照" : "";
+  const applyPreviewMode = () => {
+    const mode = both && context.previewMode === "review" ? "review" : "png";
+    img.hidden = !preview || mode !== "png";
+    reviewImg.hidden = mode !== "review";
+    toggle.querySelectorAll("[data-preview-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.previewMode === mode)));
+  };
+  // C6 R2: a pointer press on a segment must not pull focus out of an open #edit-form (switch in 1 click without losing
+  // its focus); the click still fires. Keyboard Tab / Enter / Space on .preview-seg are untouched (no mousedown there).
+  toggle.onmousedown = (event) => {
+    if (event.button !== 0 || !event.target.closest("[data-preview-mode]")) return;
+    const editForm = el("edit-form");
+    if (editForm && !editForm.hidden && editForm.contains(document.activeElement)) event.preventDefault();
+  };
+  toggle.onclick = (event) => {
+    const button = event.target.closest("[data-preview-mode]");
+    if (!button) return;
+    context.previewMode = button.dataset.previewMode;
+    applyPreviewMode();
+  };
+  applyPreviewMode();
   el("preview-empty").hidden = Boolean(preview);
   el("preview-empty-text").textContent = task && activeStates.has(task.status) ? "正在生成海报" :
     task && ["failed", "interrupted"].includes(task.status) ? "本次任务没有可预览的成品" : "提交商品信息后在这里查看海报";
@@ -2263,6 +2507,14 @@ el("role-input").addEventListener("input", () => {
   el("role-example").textContent = "填入示例";
   if (el("role-input").getAttribute("aria-invalid") === "true") notice("role-form-status");
   el("role-input").removeAttribute("aria-invalid");
+});
+el("role-input").addEventListener("input", () => {
+  const box = el("role-fields");
+  if (box) renderRoleFieldControls(box);
+});
+el("role-example").addEventListener("click", () => {
+  const box = el("role-fields");
+  if (box) renderRoleFieldControls(box);
 });
 el("settings-form").addEventListener("submit", saveSettings);
 el("settings-form").addEventListener("input", () => { context.settingsDirty = true; });

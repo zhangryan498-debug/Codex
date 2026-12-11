@@ -80,6 +80,8 @@ const CUSTOMER_ALLOWED = new Map([
   ["没有可预览的成品", "functional: result area says a failed task has no output image to show (app.js)"],
   ["模板预览", "functional: confirmed-copy poster laid out on a template, formal design pending (app.js, server.py)"],
   ["Manila 预览", "functional: the launch-preview date a planner fills in (workflow_portfolio_handoff.py)"],
+  ["预览方式", "functional: accessible name of the result-area view toggle (index.html)"],
+  ["成品预览", "functional: toggle button that shows the finished poster PNG (index.html)"],
   ["不同测试值", EXPERIMENT], ["测试假设", EXPERIMENT], ["单变量测试", EXPERIMENT], ["测试许可", EXPERIMENT],
   ["本地制作测试", EXPERIMENT], ["测试组", EXPERIMENT], ["可复用测试", EXPERIMENT], ["可比测试口径", EXPERIMENT],
   ["测试物料", EXPERIMENT], ["测试的对照组", EXPERIMENT], ["测试草案", EXPERIMENT], ["测试未执行", EXPERIMENT],
@@ -149,10 +151,17 @@ const PREVIEW_MODELS = "no: preview model workspace (model_workspace_preview) on
 const FIXTURE_ONLY = "no: v2Snapshot.fixture is set only for test-customer fixture profiles";
 const ISOLATED_COPY = "no: isolated copy-test path, ab-test- profiles only; such stored tasks are skipped at load";
 const INVENTORY = [
+  {file: "fixtures/campaign-ledger-replay/public_input/CN_raw_cases.json",
+    re: /^"official_campaign_end_raw": "2026-11-11 23:59:59；本题明确将此原样时间置于合成\+08:00测试时钟",$/, action: "not-a-page",
+    reach: "no: calculation-only clock annotation is removed from public results and rule traces; checked by the CN campaign surface replay"},
+  {file: "fixtures/campaign-ledger-replay/public_input/execution_contract.json",
+    re: /^"no_invented_platform_rules": "费用率、金额、入口比例、结算收据、尾差、退款、活动日历、状态机是显式合成测试参数，不是官方事实。官方未核退款回冲\/PLUS联表\/运费门槛等不由合成合同扩大为平台通则。",$/, action: "not-a-page",
+    reach: "no: used only in the frozen execution contract; checked by the CN campaign surface replay"},
+  {file: "fixtures/campaign-ledger-replay/public_input/execution_contract.json",
+    re: /^"time_and_versions": "评价evaluation_time下当前有效的显式配置及来源范围，保留官方page_date_raw；不得把页面日期变成有效期。合成\+08:00仅测试时钟。本届双11只在官方原文活动区间有效，11-12至17预告不是11-11权益。相同级证据无明确优先条款不得擅自调和。",$/, action: "not-a-page",
+    reach: "no: used only in the frozen execution contract; checked by the CN campaign surface replay"},
   {file: "README.md", has: null, action: "not-a-page", reach: "no: README is not served (STATIC_FILES lists only web files)"},
   {file: "launch.py", has: ["只做本机测试时"], action: "not-a-page", reach: "no: command-line message of the launcher"},
-  {file: "native_customer_runtime.py", has: ["本机协议测试"], action: "not-a-page",
-    reach: "no: native Tk window label for the protocol fixture, not a browser page"},
   {file: "resume_cn_draft.py", has: ["测试|回归"], action: "not-a-page", reach: "no: regular expression that detects fixture titles"},
   {file: "prototype_models.py", has: ["本机测试凭据", "不能用于此预览"], action: "not-in-customer", reach: PREVIEW_MODELS},
   {file: "role_tools_extra.py", has: ["按 D&T 内部测试口径"], action: "at-source", reach: CUSTOMER_REPLY},
@@ -164,6 +173,9 @@ const INVENTORY = [
   {file: "web/app.js", has: ["隔离测试。使用模拟模型"], action: "not-in-customer", reach: "no: panel hidden in customer mode"},
   {file: "web/app.js", has: ["下载商详预览", "转写文本预览", "模板预览", "没有可预览的成品"], action: "allowed",
     reach: "yes: shown after a long-detail, transcription, confirmed-copy or failed poster task"},
+  {file: "web/douyin-review.js", has: ["模拟授权二维码（离线测试用，不可扫码）"], action: "not-in-customer",
+    reach: "no: mounting requires the enabled fixture-mode douyin_own_post capability (web/douyin-review.js:239-243, 318-329). " +
+      "The server advertises it only for --douyin-own-post-fixture with an ab-test-douyin-own-post-* profile, port 0 and no auto-open (server.py:566-574, 3886-3910)."},
   {file: "web/index.html", has: ["这份预览暂时没有已保存任务", "当前预览的模型也只在本机运行", "当前为原工作台的独立预览"],
     action: "customer-page", reach: "yes: replaced by CUSTOMER_PAGE_EDITS in the customer page"},
   {file: "web/index.html", has: ["仅本机测试凭据", "测试替身返回", "预览尚未启用系统安全保存"], action: "not-in-customer",
@@ -220,6 +232,15 @@ const INVENTORY = [
   {file: "server.py", has: ["poster_test_copy_source", "poster_cloud_mock_source", "隔离文案测试队列", "隔离测试回执",
     "isolated_copy_test_only"], action: "not-in-customer", reach: ISOLATED_COPY},
   {file: "server.py", has: ["prototype_new_task_only"], action: "not-in-customer", reach: PREVIEW_MODELS},
+  {file: "web/app.js", has: ['"云端连接测试" : fixture ? "海报文案模拟测试"'], action: "not-in-customer",
+    reach: "no: testing = settings connection test (" + SETTINGS_HIDDEN.slice(4) + "); fixture = CLOUD_TEST scope, set only when " +
+      "the server starts with cloud_fixture (server.py poster_copy_scope)"},
+  {file: "web/app.js", has: ["// C6-1 (F-11, FA-3): inline 成品预览"], action: "not-a-page", reach: "no: code comment"},
+  {file: "web/workspace-design.css", has: ["segmented toggle (成品预览 | 编号对照)"], action: "not-a-page", reach: "no: CSS comment"},
+  {file: "web/index.html", has: ['aria-label="预览方式"', ">成品预览</button>"], action: "allowed",
+    reach: "yes: result-area toggle between the finished PNG and the numbered review (C6-1)"},
+  {file: "web/workspace-design.js", has: ['accountLabel + "（本机测试接口）"', 'account + "（本机测试接口）"'], action: "not-in-customer",
+    reach: FIXTURE_ONLY + " (or a fixture operation: operation.fixture / source fixture)"},
 ];
 const TOOL_DIR = path.join(__dirname, "..", "..", "tools", "dt-client-poster-mvp");
 const TEXT_FILE = /\.(py|js|cjs|mjs|html|css|md|json|txt|cs|cmd|ps1)$/i;
@@ -610,7 +631,7 @@ async function pageSweep() {
   return {rows: [...rows.values()], views, scopes};
 }
 
-async function browserSweep(kind, origin) {
+async function browserSweep(kind, origin, evaluate = pageSweep, args = []) {
   const devtools = browser.devtools;
   const {targetId} = await devtools.send("Target.createTarget", {url: "about:blank"});
   const {sessionId} = await devtools.send("Target.attachToTarget", {targetId, flatten: true});
@@ -624,7 +645,7 @@ async function browserSweep(kind, origin) {
     await devtools.send("Page.enable", {}, sessionId);
     const navigation = await devtools.send("Page.navigate", {url: new URL("/", origin).href}, sessionId);
     assert(!navigation.errorText, kind + ": navigation failed " + navigation.errorText);
-    const evaluated = await devtools.send("Runtime.evaluate", {expression: "(" + pageSweep.toString() + ")()",
+    const evaluated = await devtools.send("Runtime.evaluate", {expression: "(" + evaluate.toString() + ")(..." + JSON.stringify(args) + ")",
       awaitPromise: true, returnByValue: true}, sessionId, 180000);
     if (evaluated.exceptionDetails) {
       throw new Error(kind + ": page sweep failed " + JSON.stringify(evaluated.exceptionDetails.exception?.description ||
@@ -787,6 +808,122 @@ async function roleToolFidelity(kind, origin, session, profile) {
     download_equals_stored: Object.keys(names), result_matches_page: true});
 }
 
+async function expandedCampaignResult(id) {
+  const waitFor = async (read, label) => {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const value = read();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error("Campaign result did not render " + label);
+  };
+  const visible = selector => waitFor(() => {
+    const node = document.querySelector(selector);
+    return node?.getClientRects().length ? node : null;
+  }, selector);
+  await waitFor(() => typeof context === "object" && context.session, "workbench session");
+  (await visible('button[data-view="tasks"]')).click();
+  (await visible('#task-rows [data-task-id="' + id + '"]')).click();
+  (await visible('#role-result details summary')).click();
+  const pre = await visible('#role-result details[open] pre');
+  return {text: pre.textContent, html: document.documentElement.outerHTML};
+}
+
+async function customerCampaignSurfaces(origin, profile) {
+  const tool = "campaign-ledger-replay";
+  const caseId = "CN-7B905E";
+  const created = await call(origin, "POST", "/api/tasks/role", {tool_id: tool, site: "CN", input: {case_ids: [caseId]},
+    media: [], request_id: "qa-l41-campaign-" + crypto.randomUUID()});
+  assert.equal(created.status, 202);
+  const id = created.json.task.id;
+  let api;
+  const deadline = Date.now() + 30000;
+  do {
+    api = await call(origin, "GET", "/api/tasks/" + id);
+    assert.equal(api.status, 200);
+    if (api.json.task.status === "ready") break;
+    await sleep(100);
+  } while (Date.now() < deadline);
+  const task = api.json.task;
+  assert.equal(task.status, "ready", task.message);
+  assert.deepEqual(task.result.cases.map(row => [row.case_id, row.decision]), [[caseId, "REJECT"]]);
+  assert(task.result.cases[0].rule_trace.some(rule => rule.rule_id === "DY08"));
+  const files = {};
+  for (const kind of ["json", "report", "receipt"]) {
+    const response = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+    assert.equal(response.status, 200);
+    files[kind] = response.buffer;
+  }
+  assert.deepEqual(JSON.parse(files.json), task.result);
+  const receipt = JSON.parse(files.receipt);
+  assert.equal(receipt.outputs_sha256["campaign-ledger.json"], sha(files.json));
+  assert.equal(receipt.outputs_sha256["campaign-ledger.md"], sha(files.report));
+  assert.deepEqual(receipt.calls, {model: 0, shop: 0, external_api: 0});
+  const dom = await browserSweep("customer campaign", origin, expandedCampaignResult, [id]);
+  assert.deepEqual(JSON.parse(dom.text), task.result);
+  const fixtureRoot = "fixtures/campaign-ledger-replay/public_input/";
+  const raw = JSON.parse(sourceOf(fixtureRoot + "CN_raw_cases.json"));
+  const contract = JSON.parse(sourceOf(fixtureRoot + "execution_contract.json")).economic_contract;
+  const annotations = {official_campaign_end_raw: raw.cases.find(row => row.case_id === caseId).facts.official_campaign_end_raw,
+    no_invented_platform_rules: contract.no_invented_platform_rules, time_and_versions: contract.time_and_versions};
+  const searches = {};
+  for (const [surface, bytes] of Object.entries({api: api.buffer, json: files.json, markdown: files.report,
+    receipt: files.receipt, expanded: Buffer.from(dom.text), dom: Buffer.from(dom.html)})) {
+    for (const needle of [...Object.keys(annotations), ...Object.values(annotations)]) {
+      assert.equal(bytes.indexOf(Buffer.from(needle)), -1, surface + " contains an internal campaign annotation");
+    }
+    searches[surface] = {bytes: bytes.length, sha256: sha(bytes), matches: 0};
+  }
+  pass("customer campaign annotations absent", {case_id: caseId, searches, browser_requests: dom.requests});
+
+  const dir = path.join(profile.dir, "tasks", id);
+  const jsonName = path.join(dir, "campaign-ledger.json");
+  const receiptName = path.join(dir, "campaign-ledger-receipt.json");
+  const archived = JSON.parse(files.json);
+  archived.cases[0].source_case.facts.official_campaign_end_raw = annotations.official_campaign_end_raw;
+  const archivedBytes = Buffer.from(JSON.stringify(archived));
+  const receiptFor = bytes => Buffer.from(JSON.stringify({...receipt,
+    outputs_sha256: {...receipt.outputs_sha256, "campaign-ledger.json": sha(bytes)}}));
+  assert.equal(task.result.campaign_started, false);
+  const wrongType = Buffer.from(JSON.stringify({...task.result, campaign_started: 0}));
+  const duplicateField = Buffer.from('{"campaign_started":0,' + JSON.stringify(task.result).slice(1));
+  const utf16 = bytes => Buffer.from("\uFEFF" + bytes.toString("utf8"), "utf16le");
+  const utf16Result = utf16(files.json);
+  const archivedReceipt = receiptFor(archivedBytes);
+  const refusals = [];
+  try {
+    for (const [scenario, resultBytes, receiptBytes] of [
+      ["archived_pair", archivedBytes, archivedReceipt],
+      ["mismatched_receipt", files.json, archivedReceipt],
+      ["boolean_as_number", wrongType, receiptFor(wrongType)],
+      ["duplicate_field", duplicateField, receiptFor(duplicateField)],
+      ["utf16_result", utf16Result, receiptFor(utf16Result)],
+      ["utf16_receipt", files.json, utf16(files.receipt)],
+    ]) {
+      fs.writeFileSync(jsonName, resultBytes);
+      fs.writeFileSync(receiptName, receiptBytes);
+      for (const kind of ["json", "receipt"]) {
+        const response = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+        assert.equal(response.status, 409, scenario + " " + kind);
+        assert.equal(response.json.error.code, "campaign_result_mismatch");
+        assert(!response.buffer.includes(Buffer.from(annotations.official_campaign_end_raw)));
+        refusals.push({scenario, kind, status: response.status, code: response.json.error.code});
+      }
+    }
+  } finally {
+    fs.writeFileSync(jsonName, files.json);
+    fs.writeFileSync(receiptName, files.receipt);
+  }
+  for (const kind of ["json", "receipt"]) {
+    const restored = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+    assert.equal(restored.status, 200);
+    assert(restored.buffer.equals(files[kind]), kind + " changed after restoring the saved files");
+  }
+  assert.deepEqual((await readback(origin, id)).result, task.result);
+  pass("customer campaign same-version download enforced", {refusals, restored_byte_identical: true});
+}
+
 async function previewBrowserChecks(origin) {
   const sweep = await browserSweep("preview", origin);
   const keys = new Set(sweep.rows.map(([kind, text]) => kind + "|" + text));
@@ -864,6 +1001,7 @@ async function customerRun() {
   // After the sweep, so the customer's own entries are not read as app wording.
   await confirmedCopyFidelity(origin);
   await roleToolFidelity("customer", origin, session, profile);
+  await customerCampaignSurfaces(origin, profile);
 }
 
 async function previewRun() {

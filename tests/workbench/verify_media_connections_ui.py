@@ -343,7 +343,10 @@ async function load() {
   await evaluate(PRELUDE);
   await waitFor(`window.__mc.sel("image").options.length > 1 && window.__mc.idle()`, 15000);
   await evaluate(`(() => { const b = document.querySelector('button[data-view="models"]') || document.getElementById("workspace-image-models"); if (b) b.click(); return true; })()`);
-  await waitFor(`window.__mc.shown("mc-v2-assign-image") && window.__mc.shown("mc-v2-assign-video")`, 8000);
+  // Entering "models" calls v2Change() synchronously (dt-view handler), which disables #mc-v2-refresh
+  // before its request; wait for that refresh to settle (re-enabled + v2Render done) so a later
+  // assign() is not dropped by the in-flight guard and the select is not reset under it.
+  await waitFor(`window.__mc.shown("mc-v2-assign-image") && window.__mc.shown("mc-v2-assign-video") && window.__mc.idle()`, 8000);
 }
 async function scenario(options = {}) { await api("/__test/reset", options); await load(); }
 const payloadIs = (body, purpose, account, model) => Boolean(body) && body.purpose === purpose

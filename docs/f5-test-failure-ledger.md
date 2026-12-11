@@ -19,7 +19,7 @@ The 60 baseline records span 51 test methods. `unittest` reports individual fail
 | Baseline rows | Cause | F5 result |
 | --- | --- | --- |
 | 1–2 | Three legacy skill mirrors are absent for each ad-buyer role. | The four-way comparison reports a skip per role when the old copies are absent. It compares all legacy copies to the shipped skill when available. |
-| 3 | The rebuild test read an absent legacy skill and stopped at the first role. | The test reads both shipped `.agents/skills` copies. Regeneration is idempotent and removes the `广告当前提案的主状态（2026-11-16）` section from each shipped skill. Both subtests fail and identify the affected files. |
+| 3 | The rebuild test read an absent legacy skill and stopped at the first role. | Fixed in this revision. Both ad-buyer subtests use the shipped Skills and check full text equality after the first and second rebuilds. The generator preserves both proposal-state sections and the TikTok Monid-first routing paragraph. |
 | 4–5 | The historical campaign price-floor document is absent. | Both document checks report skips. The active protocol section still runs for each platform and role in the mirror test. |
 | 6–9 | The campaign test read the stale `agents/<role>/agent.md` copies. | All four role subtests pass against the authoritative `runtime-agents/<role>/agent.md` and `.agents/skills/<role>-playbook/SKILL.md`. The test compares the price-floor sections and checks the ledger text and baseline heading. [Campaign role path evidence](#campaign-role-path-evidence). |
 | 10–11 | `faster_whisper` is unavailable. | The vocabulary test and the WAV test's explicit-language subtest report skips. WAV format, hash, unsafe case ID, checksum, resume-range and timestamp checks still execute. |
@@ -50,7 +50,7 @@ Baseline cause counts are 5 `outdated path`, 45 `archive exclusion`, 10 `missing
 | ---: | --- | --- | --- | ---: | --- |
 | 1 | ERROR | archive exclusion | `test_ad_skill_migration.AdMigrationTests.test_four_ad_mirrors (role='douyin-ad-buyer')` | 18 | Skip, legacy mirrors |
 | 2 | ERROR | archive exclusion | `test_ad_skill_migration.AdMigrationTests.test_four_ad_mirrors (role='tiktok-ad-buyer')` | 18 | Skip, legacy mirrors |
-| 3 | ERROR | outdated path | `test_ad_skill_migration.AdMigrationTests.test_review_rebuild_and_idempotence` | 9 | Fail, generator changes both shipped skills |
+| 3 | ERROR | outdated path | `test_ad_skill_migration.AdMigrationTests.test_review_rebuild_and_idempotence` | 9 | Fixed in this revision. Both rebuild subtests pass with the shipped Skills unchanged |
 | 4 | ERROR | archive exclusion | `test_campaign_price_protocol.PriceProtocolTests.test_known_baseline_contract` | 33 | Skip, campaign document |
 | 5 | ERROR | archive exclusion | `test_campaign_price_protocol.PriceProtocolTests.test_protocol_trust_and_scope` | 28 | Skip, campaign document |
 | 6 | ERROR | outdated path | `test_campaign_price_protocol.PriceProtocolTests.test_role_and_skill_mirrors (role='douyin-campaign-ops')` | 10 | Pass |

@@ -1,51 +1,38 @@
-
-:root {
-  --ink:#152432; --navy:#122333; --subtle:#4c5b62; --line:#dedfd8;
-  --rail:#f3f2ee; --surface:#fff; --shell:#f7f6f2; --brand:#087866;
-  --brand-dark:#075e51; --brand-tint:#e4f0eb; --danger:#982e2a;
-}
-:focus-visible { outline:3px solid #0b8170; }
-.shell { grid-template-columns:222px minmax(0,1fr); }
+/* Light tokens live in the single sheet at the top of app.css (C-2). */
+:focus-visible { outline:3px solid var(--color-focus); }
+.shell { grid-template-columns:220px minmax(0,1fr); }
 .rail { padding-inline:13px; }
 .brand { flex-direction:column; align-items:flex-start; justify-content:center; gap:4px; min-height:94px; padding:0 13px; }
 .brand strong { font-size:23px; letter-spacing:-.045em; }
 .brand span { font-size:13px; font-weight:500; color:var(--subtle); }
 .nav { margin-top:10px; }
 .nav button { min-height:46px; border-left:3px solid transparent; }
-.nav button:hover { background:#e8ebe4; }
-.nav button[aria-current="page"] { color:var(--brand-dark); border-color:var(--brand); background:#dcece5; }
+.nav button:hover { background:var(--color-surface-hover); }
+.nav button[aria-current="page"] { color:var(--brand-dark); border-color:var(--brand); background:var(--color-nav-active-bg); }
 .rail-footer { margin-inline:-13px; }
 #profile-name { display:none; }
-.home-icon { width:15px; height:13px; border:1.5px solid; border-top:0; border-radius:0 0 2px 2px; margin-top:5px; }
-.home-icon::before { content:""; position:absolute; left:1px; top:-5px; width:10px; height:10px; border:1.5px solid; border-right:0; border-bottom:0; transform:rotate(45deg); }
-.home-icon::after { content:""; position:absolute; inset:5px 4px 0; border:1.5px solid; border-bottom:0; border-radius:2px 2px 0 0; }
-.video-icon { width:16px; height:13px; border:1.5px solid; border-radius:3px; margin-right:6px; }
-.video-icon::after { content:""; position:absolute; width:6px; height:9px; top:1px; right:-6px; border:1.5px solid; border-left:0; transform:skewY(-17deg); border-radius:1px; }
-.link-icon::before,.link-icon::after { content:""; position:absolute; width:12px; height:7px; border:1.5px solid; border-radius:7px; transform:rotate(-42deg); }
-.link-icon::before { left:0; bottom:2px; }
-.link-icon::after { top:2px; right:0; }
-.topbar { min-height:63px; padding-inline:32px; background:#faf9f6; }
-.text-button { padding:7px 12px; border:1px solid var(--line); border-radius:7px; }
+.topbar { min-height:56px; padding:8px 24px; background:var(--color-topbar-bg); }
+@media (min-width:1280px) { .topbar { padding-inline:32px; } }
+.text-button { padding:7px 12px; border:1px solid var(--color-border-strong); border-radius:7px; }
 .content { width:100%; max-width:1550px; margin:0 auto; padding:34px 32px 40px; }
 .ws-stack { display:grid; gap:19px; }
-.ws-intro h2 { font-size:clamp(1.8rem,3.25vw,3rem); line-height:1.13; letter-spacing:-.035em; margin:0; }
+.ws-intro h2 { font-size:var(--text-display); line-height:1.25; font-weight:700; letter-spacing:-.02em; margin:0; }
 .ws-intro p { margin:10px 0 0; color:var(--subtle); font-size:1.08rem; }
 .ws-intro-row,.ws-connect-actions { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
 .ws-start-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
-.ws-start { padding:27px 24px; border-radius:13px; background:#e9f2ed; display:flex; align-items:flex-start; gap:21px; }
-.ws-start.video-start { background:#e8f1f0; }
-.ws-start h3,.ws-recent h3 { font-size:1.3rem; margin:0; }
+.ws-start { padding:27px 24px; border-radius:13px; background:var(--color-start-bg); display:flex; align-items:flex-start; gap:21px; }
+.ws-start.video-start { background:var(--color-start-video-bg); }
+.ws-start h3,.ws-recent h3 { font-size:var(--text-h3); line-height:1.40; font-weight:600; margin:0; }
 .ws-start p { color:var(--subtle); margin:7px 0 16px; }
-.ws-tile-icon { position:relative; display:inline-block; width:46px; height:38px; margin:5px 4px; color:#086956; flex:0 0 auto; border-width:2px; }
-.ws-tile-icon.video-icon::after { right:-11px; width:10px; height:22px; top:6px; border-width:2px; }
-.ws-tile-icon.image-icon::before { height:16px; inset:auto 9px 6px; }
-.ws-tile-icon.image-icon::after { width:6px; height:6px; top:6px; left:7px; }
+.ws-tile-icon { position:relative; display:inline-flex; align-items:center; justify-content:center;
+  width:44px; height:44px; margin:5px 4px; color:var(--color-icon-accent); flex:0 0 auto; border-radius:7px; background:var(--bg-surface); }
+.ws-tile-icon svg { width:28px; height:28px; stroke-width:1.6; }
 .ws-recent { padding:17px 21px; }
 .ws-recent .panel-heading { margin-bottom:10px; }
 .ws-task-row { border-top:1px solid var(--line); display:grid; grid-template-columns:minmax(0,1fr) 108px max-content; align-items:center; gap:14px; padding:12px 0; }
 .ws-task-row small { display:block; margin-top:3px; }
-.ws-chip { width:fit-content; border-radius:6px; padding:4px 8px; color:#354943; background:#edf0ea; font-size:.86rem; }
-.ws-shortcuts button { min-height:75px; text-align:left; display:flex; align-items:center; gap:13px; }
+.ws-chip { width:fit-content; border-radius:6px; padding:4px 8px; color:var(--color-chip-fg); background:var(--color-chip-bg); font-size:.86rem; }
+.ws-shortcuts button { min-height:75px; text-align:left; display:flex; align-items:center; gap:13px; border-color:var(--color-border-strong); }
 .ws-shortcuts button:hover { border-color:var(--brand); }
 .ws-shortcuts strong,.ws-shortcuts small { display:block; }
 .ws-shortcuts small { margin-top:4px; color:var(--subtle); }
@@ -53,24 +40,24 @@
 .ws-product-header { grid-column:1 / -1; }
 .ws-steps { margin:19px 0 4px; padding:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); list-style:none; gap:7px; }
 .ws-steps li { display:flex; align-items:center; gap:8px; color:var(--subtle); font-weight:600; }
-.ws-steps li:not(:last-child)::after { content:""; height:1px; flex:1; min-width:5px; background:#ced4cf; margin:0 6px; }
-.ws-steps span { border:1px solid #c9ceca; width:29px; height:29px; border-radius:50%; display:grid; place-items:center; flex:0 0 auto; }
+.ws-steps li:not(:last-child)::after { content:""; height:1px; flex:1; min-width:5px; background:var(--color-step-line); margin:0 6px; }
+.ws-steps span { border:1px solid var(--color-step-border); width:29px; height:29px; border-radius:50%; display:grid; place-items:center; flex:0 0 auto; }
 .ws-steps li[aria-current] { color:var(--brand-dark); }
 .ws-steps li[aria-current] span { background:var(--brand); color:white; border-color:var(--brand); }
-.ws-steps li.past span { color:var(--brand-dark); border-color:#78a498; }
+.ws-steps li.past span { color:var(--brand-dark); border-color:var(--color-step-border-past); }
 #poster-view { gap:17px; align-items:start; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); }
 #poster-form h2 { margin-bottom:16px; }
-#poster-form #product-file { border-style:dashed; min-height:54px; background:#fafbf9; }
-.ws-requirements { background:#f7faf7; border:1px solid #dce6df; padding:16px; margin:0 0 17px; border-radius:9px; }
+#poster-form #product-file { border-style:dashed; min-height:54px; background:var(--bg-inset); }
+.ws-requirements { background:var(--color-requirements-bg); border:1px solid var(--color-requirements-border); padding:16px; margin:0 0 17px; border-radius:9px; }
 .ws-requirements dl { margin:7px 0 14px; }
-.ws-requirements dl div { display:flex; justify-content:space-between; align-items:baseline; gap:10px; border-bottom:1px solid #dfe6e0; padding:8px 0; }
-.ws-requirements dt { font-weight:650; }
+.ws-requirements dl div { display:flex; justify-content:space-between; align-items:baseline; gap:10px; border-bottom:1px solid var(--color-requirements-divider); padding:8px 0; }
+.ws-requirements dt { font-weight:600; }
 .ws-requirements dd { text-align:right; margin:0; color:var(--subtle); }
 .ws-requirements p { margin:10px 0 0; }
 .ws-model-fields,.ws-assignments { display:grid; gap:0 14px; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:15px; }
 .ws-model-fields .field { margin-bottom:13px; }
 .ws-assignments .field { align-content:start; padding:12px; border:1px solid var(--line); border-radius:8px; margin:0; }
-.ws-help { padding:11px 13px; background:#eef5f1; border-radius:7px; color:#294a42; }
+.ws-help { padding:11px 13px; background:var(--color-help-bg); border-radius:7px; color:var(--color-help-fg); }
 .ws-connect-actions { margin-top:13px; }
 .ws-connect-actions p { margin:0; }
 .ws-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
@@ -82,7 +69,7 @@
 .ws-model-list summary { cursor:pointer; color:var(--brand-dark); }
 .ws-model-list table { margin-top:7px; }
 .ws-manual { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:11px; }
-.ws-manual input { width:min(250px,100%); border:1px solid var(--line); border-radius:6px; padding:8px 11px; }
+.ws-manual input { width:min(250px,100%); border:1px solid var(--color-border-strong); border-radius:6px; padding:8px 11px; }
 .ws-chooser { margin:0; display:flex; flex-wrap:wrap; gap:9px 18px; }
 .ws-chooser legend { font-weight:700; padding:0 4px; }
 .ws-chooser label { cursor:pointer; }
@@ -93,43 +80,32 @@
 #workspace-video-local h3,#workspace-video-cloud h3 { margin:0; }
 #workspace-video-local,#workspace-video-cloud { gap:13px; }
 #settings-model-link { margin-top:8px; }
-@media (max-width:1100px) {
+/* Viewport tiers (a.9): Desktop >=1024 is the base; Narrow 681-1023 keeps the rail; Mobile <=680 stacks. */
+@media (max-width:1023px) {
+  .shell { grid-template-columns:180px minmax(0,1fr); }
   .content { padding:26px 23px 34px; }
-  .shell { grid-template-columns:186px minmax(0,1fr); }
+  .panel { padding:15px; }
   .ws-start { padding:20px; gap:15px; }
   #poster-view { grid-template-columns:minmax(0,1.23fr) minmax(0,1fr); }
+  .poster-grid { grid-template-columns:minmax(300px,41%) minmax(0,1fr); }
 }
 @media (max-width:880px) {
-  #poster-view { grid-template-columns:minmax(0,1fr); }
+  .shell { grid-template-columns:176px minmax(0,1fr); overflow-x:clip; }
+  .content { padding:20px 16px 28px; }
+  :is(#poster-view,#transcription-view,#role-view,.poster-grid) { grid-template-columns:minmax(0,1fr); }
   .ws-model-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ws-assignments { grid-template-columns:minmax(0,1fr); gap:9px; }
   .ws-tile-icon { display:none; }
-}
-@media (max-width:680px) {
-  .shell { display:block; }
-  .brand { min-height:48px; padding:0 5px; align-items:flex-start; }
-  .brand span,.rail-footer,.nav .nav-icon { display:none; }
-  .rail { border-right:0; border-bottom:1px solid var(--line); }
-  .nav { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 6px; }
-  .nav button { width:auto; min-height:38px; padding:5px 7px; font-size:.87rem; }
-  .topbar { min-height:51px; padding:7px 14px; }
-  .content { padding:18px 12px 26px; }
-  .ws-start-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
-  .ws-task-row { grid-template-columns:minmax(0,1fr) max-content; gap:6px; }
-  .ws-chip { grid-row:2; font-size:.73rem; }
-  .ws-task-row button { grid-column:2; grid-row:1 / 3; }
-  .ws-model-fields { grid-template-columns:minmax(0,1fr); }
-  .ws-steps li { gap:3px; font-size:.79rem; }
-  .ws-steps span { width:20px; height:20px; }
-  .ws-steps li:not(:last-child)::after { margin:0 2px; }
+  #poster-preview { max-height:67vh; }
+  h1 { font-size:var(--text-topbar); }
 }
 
-.outline { border-color:#88aaa0; }
-.outline:hover:not(:disabled) { background:#eef5f1; }
+.outline { border-color:var(--color-border-strong); }
+.outline:hover:not(:disabled) { background:var(--color-help-bg); }
 .ws-direct-copy { border:1px solid var(--line); border-radius:7px; margin-bottom:15px; padding:10px 13px; }
-.ws-direct-copy summary { cursor:pointer; color:var(--brand-dark); font-weight:650; }
+.ws-direct-copy summary { cursor:pointer; color:var(--brand-dark); font-weight:600; }
 .ws-direct-copy .field { margin-top:12px; margin-bottom:3px; }
-.ws-source-preview { width:128px; height:112px; object-fit:contain; border:1px solid var(--line); border-radius:7px; background:#f7f7f3; }
+.ws-source-preview { width:128px; height:112px; object-fit:contain; border:1px solid var(--line); border-radius:7px; background:var(--color-source-bg); }
 #poster-view.ws-saved-product .result { grid-column:1 / -1; }
 #poster-view.ws-saved-product .preview-area { min-height:180px; }
 
@@ -138,30 +114,22 @@
 #mc-v2-content .ws-assignments select { min-width:0; width:100%; }
 #mc-v2-content .ws-account .ws-help { margin-top:10px; overflow-wrap:anywhere; }
 #mc-v2-content .ws-account .muted { overflow-wrap:anywhere; }
-#mc-v2-content .ws-manual select { max-width:100%; min-height:36px; padding:6px 9px; }
+#mc-v2-content .ws-manual select { max-width:100%; min-height:36px; padding:6px 9px; border:1px solid var(--color-border-strong); border-radius:6px; }
 #mc-v2-content .ws-model-list td:first-child { overflow-wrap:anywhere; }
 #mc-v2-content .ws-assignments small,#workspace-language-need,#workspace-image-summary { overflow-wrap:anywhere; }
 [data-v2-dispatch-wrap]:has(button[hidden]) { display:none; }
 [data-v2-dispatch-wrap] { margin-top:10px; }
 [data-v2-dispatch-result]:empty { display:none; }
 
-#workspace-task-provider-confirm { width:min(34rem,calc(100% - 2rem)); padding:1.4rem; border:1px solid var(--line); border-radius:.8rem; color:var(--ink); }
+/* #workspace-task-provider-confirm frame now comes from the shared dialog rule (C-4, FL-C2). */
 #workspace-task-provider-confirm h2 { margin-top:0; }
-#workspace-task-provider-confirm::backdrop { background:rgb(15 36 75 / 42%); }
 #workspace-task-operation-cards > section { border-block-start:1px solid var(--line); padding-block:13px; margin:0; }
 #workspace-task-operation-cards :is(h4,p,ul) { margin-block:0; overflow-wrap:anywhere; }
 #workspace-task-operation-cards button { justify-self:start; }
 #workspace-task-operation-cards li + li { margin-block-start:10px; }
 
-/* Shared feedback follows state changes without delaying any action. */
-:root {
-  --motion-press: 85ms;
-  --motion-feedback: 125ms;
-  --motion-enter: 145ms;
-  --motion-out: cubic-bezier(.2,.75,.25,1);
-  --focus-ring:#0b8170;
-  --dialog-shade:rgb(13 28 37 / 47%);
-}
+/* Shared feedback follows state changes without delaying any action.
+   Motion, focus and backdrop tokens live in the app.css token sheet (C-2). */
 
 html { scrollbar-gutter:stable; }
 :focus-visible { outline:3px solid var(--focus-ring); outline-offset:3px; }
@@ -179,6 +147,14 @@ html { scrollbar-gutter:stable; }
 :is(#result-state,.workflow-state,.version-picker,.ws-chip,.ws-steps span,table,input[type="number"]) {
   font-variant-numeric:tabular-nums;
 }
+/* C5-2 (AD-C3 / V-04, proposal a.2): explicit tabular figures for version selectors, data tables and task timestamps. */
+#version-select,
+.version-picker select,
+#task-table-wrap td,
+#task-table-wrap th,
+.ws-task-row {
+  font-variant-numeric: tabular-nums;
+}
 
 @keyframes workspace-feedback-in {
   from { opacity:.86; }
@@ -194,15 +170,15 @@ html { scrollbar-gutter:stable; }
 }
 
 dialog {
-  width:min(34rem,calc(100% - 2rem));
-  max-height:calc(100dvh - 2rem);
+  width:min(520px,calc(100vw - 32px)); max-width:calc(100vw - 32px);
+  max-height:calc(100dvh - 32px);
   overflow:auto;
   overscroll-behavior:contain;
   color:var(--ink);
   background:var(--surface);
-  border:1px solid var(--line);
-  border-radius:.8rem;
-  padding:clamp(1rem,4vw,1.4rem);
+  border:1px solid var(--border-subtle);
+  border-radius:12px;
+  padding:24px;
   overflow-wrap:anywhere;
 }
 dialog[open] { animation:workspace-dialog-in var(--motion-enter) var(--motion-out); }
@@ -212,6 +188,15 @@ dialog:is(#workspace-task-ordinary-chain-confirm,#workspace-task-provider-confir
 dialog form.field { margin-bottom:0; }
 dialog p { margin-block:0 .6em; }
 dialog h2 { margin-block:0 .5em; }
+/* C4-1 dialogs begin (FL-C2 unified footer, FA-9 pre-flight fact sheet) */
+.dialog-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin-top:20px; }
+.dialog-actions .button { min-height:44px; }
+.dialog-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 16px; margin:0 0 4px; padding:12px 16px; background:var(--bg-inset); border:1px solid var(--border-subtle); border-radius:8px; }
+.dialog-facts dt { color:var(--ink-muted); font-size:14px; line-height:1.5; }
+.dialog-facts dd { margin:0; min-width:0; line-height:1.5; overflow-wrap:anywhere; }
+.dialog-facts dd:empty::before { content:"—"; color:var(--ink-muted); }
+.dialog-provider { margin-block:0 .6em; }
+/* C4-1 dialogs end */
 
 :is(main,.ws-start,.ws-start > div,.ws-task-row > div,.ws-assignments .field, .ws-model-fields .field) { min-width:0; }
 :is(.page-heading,.panel-heading,.ws-task-row > div,.ws-account,.ws-requirements dt,.ws-requirements dd,.task-summary,.workflow-actions,.result-actions) {
@@ -221,83 +206,187 @@ dialog h2 { margin-block:0 .5em; }
 .version-picker select { max-width:100%; }
 .table-wrap { max-width:100%; }
 
-@media (max-width:680px) {
-  .nav button { min-height:44px; }
-  :is(.button,.text-button) { min-height:44px; }
-  .preview-area { min-height:clamp(210px,48svh,320px); }
-  .ws-start .button { max-width:100%; white-space:normal; }
-  .ws-steps li { min-width:0; overflow-wrap:anywhere; }
-  .ws-steps li:not(:last-child)::after { min-width:0; }
-  .ws-requirements dl div { flex-wrap:wrap; }
+/* Test-only theme hook (AD-C1): no UI toggle sets this. html[data-theme] (0,1,1) outranks :root,
+   so it pins token values either way. Keep both blocks in sync with app.css :root and the Dark block below. */
+html[data-theme="light"] {
+  --button-danger-border: #b55d59;
+  color-scheme:light;
+  --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+  --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+  --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+  --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+  --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
+  --status-info-bg:#ecf4f1; --status-info-border:#bbd3ca; --status-info-fg:#1d443b;
+  --status-success-bg:#e4f0eb; --status-success-border:#a9cdbf; --status-success-fg:#075e51;
+  --status-warning-bg:#fbf1dc; --status-warning-border:#e3c88a; --status-warning-fg:#6b4a05;
+  --status-danger-bg:#fff2f4; --status-danger-border:#f0c9d1; --status-danger-fg:#982e2a;
+  /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+  /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Light. */
+  --bg-shell:#f7f6f2; --bg-rail:#f1f0eb; --bg-surface:#ffffff; --bg-highlight:#e8f1ec;
+  --ink-primary:#172634; --ink-muted:#4a5a61; --border-subtle:#dcddd6; --border-control:#768680;
+  --brand-primary:#087866; --brand-hover:#065e50; --brand-text:#065e50; --brand-tint:#dcece5;
+  --focus-ring:#0b8170;
+  /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
+  /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+  --ink-strong:#111e29; --ink-placeholder:#63737a; --bg-inset:#f4f5f1;
+  --overlay-backdrop:rgb(13 28 37 / 48%);
+  --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
+  --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
+  --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
+  --color-step-border-past:#78a498; --color-requirements-bg:#f7faf7;
+  --color-requirements-border:#dce6df; --color-requirements-divider:#dfe6e0;
+  --color-help-bg:#eef5f1; --color-help-fg:#294a42; --color-source-bg:#f7f7f3;
 }
-@media (max-width:430px) {
-  .ws-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .ws-steps li::after { display:none; }
-  .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
+html[data-theme="dark"] {
+  --button-danger-border: #b66e6a;
+  color-scheme:dark;
+  --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+  --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+  --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+  --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+  --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
+  --status-info-bg:#1e3530; --status-info-border:#496e65; --status-info-fg:#d6efe8;
+  --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
+  --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
+  --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
+  /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+  /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Dark. */
+  --bg-shell:#141c19; --bg-rail:#192320; --bg-surface:#1f2a26; --bg-highlight:#263b33;
+  --ink-primary:#e5eee9; --ink-muted:#b3c3bc; --border-subtle:#3b4d45; --border-control:#627970;
+  --brand-primary:#0b8470; --brand-hover:#097563; --brand-text:#9be4cf; --brand-tint:#244239;
+  --focus-ring:#88dac5;
+  /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
+  /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+  --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
+  --overlay-backdrop:rgb(5 12 10 / 64%);
+  --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
+  --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
+  --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
+  --color-step-border-past:#78a498; --color-requirements-bg:#f7faf7;
+  --color-requirements-border:#dce6df; --color-requirements-divider:#dfe6e0;
+  --color-help-bg:#eef5f1; --color-help-fg:#294a42; --color-source-bg:#f7f7f3;
 }
 
 @media (prefers-color-scheme:dark) {
+  /* Dark block: same semantic tokens as app.css :root; legacy aliases follow automatically. */
   :root {
+  --button-danger-border: #b66e6a;
     color-scheme:dark;
-    --ink:#edf3ef; --navy:#e5eeea; --subtle:#b6c4bd; --line:#46584f;
-    --rail:#1a2421; --surface:#202a26; --shell:#151d1a; --brand:#78d5bc;
-    --brand-dark:#a4e7d4; --brand-tint:#28483e; --danger:#ffb4ae;
+    --color-text:var(--ink-primary); --color-text-strong:var(--ink-strong); --color-text-muted:var(--ink-muted); --color-border:var(--border-subtle);
+    --color-border-strong:var(--border-control); --color-surface:var(--bg-surface); --color-surface-sunken:var(--bg-rail); --color-surface-page:var(--bg-shell);
+    --color-surface-inset:var(--bg-inset); --color-surface-hover:var(--bg-highlight);
+    --color-accent:var(--brand-primary); --color-accent-strong:var(--brand-text); --color-accent-tint:var(--brand-tint); --color-accent-solid:var(--brand-primary);
+    --color-on-accent:#ffffff; --color-focus:var(--focus-ring);
+    --status-info-bg:#1e3530; --status-info-border:#496e65; --status-info-fg:#d6efe8;
+    --status-success-bg:#1f3a31; --status-success-border:#4f8a76; --status-success-fg:#bfe8d9;
+    --status-warning-bg:#3a3020; --status-warning-border:#8f7440; --status-warning-fg:#f1dcae;
+    --status-danger-bg:#422625; --status-danger-border:#a75e5c; --status-danger-fg:#ffb4ae;
+    /* Extended surfaces (C2-3): exact pre-token values; Dark equals Light where not overridden. */
+    /* Canonical proposal tokens (C-2 R-9, proposal :77-:92), HEX only (FA-6). Dark. */
+    --bg-shell:#141c19; --bg-rail:#192320; --bg-surface:#1f2a26; --bg-highlight:#263b33;
+    --ink-primary:#e5eee9; --ink-muted:#b3c3bc; --border-subtle:#3b4d45; --border-control:#627970;
+    --brand-primary:#0b8470; --brand-hover:#097563; --brand-text:#9be4cf; --brand-tint:#244239;
     --focus-ring:#88dac5;
-    --dark-inset:#182320;
-    --dark-highlight:#283d35;
-    --dark-action:#087866;
+    /* Semantic --color-* names below are aliases of the canonical tokens (C-2 R-10). */
+    /* Proposal ink/inset/overlay tokens (C-2 R-3/R-4, proposal :80-:93). */
+    --ink-strong:#eef4f0; --ink-placeholder:#8ca098; --bg-inset:#17211e;
+    --overlay-backdrop:rgb(5 12 10 / 64%);
+    --color-topbar-bg:#faf9f6; --color-nav-active-bg:#dcece5; --color-start-bg:#e9f2ed;
+    --color-start-video-bg:#e8f1f0; --color-icon-accent:#086956; --color-chip-bg:#edf0ea;
+    --color-chip-fg:#354943; --color-step-line:#ced4cf; --color-step-border:#c9ceca;
+    --color-step-border-past:#78a498; --color-requirements-bg:#f7faf7;
+    --color-requirements-border:#dce6df; --color-requirements-divider:#dfe6e0;
+    --color-help-bg:#eef5f1; --color-help-fg:#294a42; --color-source-bg:#f7f7f3;
   }
-  h1,h2 { color:var(--navy); }
-  :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
+  /* Component overrides: scoped so html[data-theme="light"] pins Light under an OS Dark setting. */
+  :where(:root:not([data-theme="light"])) h1,
+  :where(:root:not([data-theme="light"])) h2 { color:var(--ink-strong); }
+  :where(:root:not([data-theme="light"])) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
     background:var(--dark-inset);
   }
-  .preview-area { border-color:var(--line); }
-  :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
+  :where(:root:not([data-theme="light"])) .preview-area { border-color:var(--line); }
+  :where(:root:not([data-theme="light"])) :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
     background:var(--dark-highlight);
     color:var(--ink);
   }
-  .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
-  .ws-tile-icon { color:var(--brand); }
-  :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
-  .ws-steps li:not(:last-child)::after { background:var(--line); }
-  .ws-steps li[aria-current] span { background:var(--brand); color:var(--dark-inset); }
-  :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
+  :where(:root:not([data-theme="light"])) .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
+  :where(:root:not([data-theme="light"])) .ws-tile-icon { color:var(--brand); }
+  :where(:root:not([data-theme="light"])) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
+  :where(:root:not([data-theme="light"])) .ws-steps li:not(:last-child)::after { background:var(--line); }
+  :where(:root:not([data-theme="light"])) .ws-steps li[aria-current] span { background:var(--brand-text); border-color:var(--brand-text); color:var(--bg-inset); }
+  :where(:root:not([data-theme="light"])) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
     background:var(--dark-inset);
-    border-color:var(--line);
+    border-color:var(--color-border-strong);
     color:var(--ink);
   }
-  .field :is(input,textarea)::placeholder { color:var(--subtle); }
-  .skip,.button,#cloud-consent-dialog { background:var(--surface); }
-  .neutral { border-color:var(--line); }
-  .outline { border-color:#608e80; }
-  .outline:hover:not(:disabled) { background:var(--dark-highlight); }
-  .primary,.primary:hover:not(:disabled) { background:var(--dark-action); color:#fff; }
-  .primary:hover:not(:disabled) { border-color:var(--brand); }
-  .notice { background:#223d3d; border-color:#547779; color:#d4ebeb; }
-  .notice.error { background:#422625; border-color:#a75e5c; color:var(--danger); }
+  :where(:root:not([data-theme="light"])) .field :is(input,textarea)::placeholder { color:var(--ink-placeholder); }
+  :where(:root:not([data-theme="light"])) .skip,
+  :where(:root:not([data-theme="light"])) .button,
+  :where(:root:not([data-theme="light"])) #cloud-consent-dialog { background:var(--surface); }
+  :where(:root:not([data-theme="light"])) .neutral { border-color:var(--color-border-strong); }
+  :where(:root:not([data-theme="light"])) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
+  :where(:root:not([data-theme="light"])) .primary { background:var(--brand-primary); color:var(--color-on-accent); }
+  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { background:var(--brand-hover); color:var(--color-on-accent); }
+  :where(:root:not([data-theme="light"])) .primary:hover:not(:disabled) { border-color:var(--brand); }
 }
+/* Test hook (AD-C1): the same Dark component overrides, forced by html[data-theme="dark"] whatever the OS. */
+:where(html[data-theme="dark"]) h1,
+:where(html[data-theme="dark"]) h2 { color:var(--ink-strong); }
+:where(html[data-theme="dark"]) :is(.topbar,#poster-form #product-file,.preview-area,.workflow-result details,.workflow-result .transcript-preview,.ws-source-preview) {
+  background:var(--dark-inset);
+}
+:where(html[data-theme="dark"]) .preview-area { border-color:var(--line); }
+:where(html[data-theme="dark"]) :is(.nav button:hover,.ws-start,.ws-start.video-start,.ws-help,.ws-requirements,.ws-chip) {
+  background:var(--dark-highlight);
+  color:var(--ink);
+}
+:where(html[data-theme="dark"]) .nav button[aria-current="page"] { background:var(--brand-tint); color:var(--brand-dark); }
+:where(html[data-theme="dark"]) .ws-tile-icon { color:var(--brand); }
+:where(html[data-theme="dark"]) :is(.ws-steps span,.ws-requirements,.ws-requirements dl div) { border-color:var(--line); }
+:where(html[data-theme="dark"]) .ws-steps li:not(:last-child)::after { background:var(--line); }
+:where(html[data-theme="dark"]) .ws-steps li[aria-current] span { background:var(--brand-text); border-color:var(--brand-text); color:var(--bg-inset); }
+:where(html[data-theme="dark"]) :is(.field :is(input,textarea,select),.version-picker select,.ws-manual input,.ws-manual select) {
+  background:var(--dark-inset);
+  border-color:var(--color-border-strong);
+  color:var(--ink);
+}
+:where(html[data-theme="dark"]) .field :is(input,textarea)::placeholder { color:var(--ink-placeholder); }
+:where(html[data-theme="dark"]) .skip,
+:where(html[data-theme="dark"]) .button,
+:where(html[data-theme="dark"]) #cloud-consent-dialog { background:var(--surface); }
+:where(html[data-theme="dark"]) .neutral { border-color:var(--color-border-strong); }
+:where(html[data-theme="dark"]) .outline:hover:not(:disabled) { background:var(--dark-highlight); }
+:where(html[data-theme="dark"]) .primary { background:var(--brand-primary); color:var(--color-on-accent); }
+:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { background:var(--brand-hover); color:var(--color-on-accent); }
+:where(html[data-theme="dark"]) .primary:hover:not(:disabled) { border-color:var(--brand); }
 
 @media (prefers-reduced-motion:reduce) {
-  :is(.button,.nav button,.text-button) { transition:none; }
-  :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none; }
+  :root { --motion-press:0ms; --motion-fast:0ms; --motion-state:0ms; --motion-overlay:0ms;
+          --motion-feedback:0ms; --motion-enter:0ms; scroll-behavior:auto !important; }
+
+  :is(.button,.nav button,.text-button),
   dialog[open],
   .content > section:not([hidden]) > :is(.ws-intro,.ws-product-header),
-  .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty) { animation:none; }
+  .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty)
+ { transition:none !important; animation:none !important; }
+  :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none !important; }
 }
+/* C7-2 (V-08 test hook): mirrors prefers-reduced-motion rule-for-rule so automated checks can
+   force it without an OS setting; no UI writes this attribute. --motion-out stays an easing. */
+html[data-motion="reduced"] {
+  --motion-press:0ms; --motion-fast:0ms; --motion-state:0ms; --motion-overlay:0ms;
+  --motion-feedback:0ms; --motion-enter:0ms; scroll-behavior:auto !important;
+}
+html[data-motion="reduced"] :is(.button,.nav button,.text-button),
+html[data-motion="reduced"] dialog[open],
+html[data-motion="reduced"] .content > section:not([hidden]) > :is(.ws-intro,.ws-product-header),
+html[data-motion="reduced"] .notice:is([role="status"],[role="alert"]):not([hidden]):not(:empty)
+ { transition:none !important; animation:none !important; }
+html[data-motion="reduced"] :is(button.button,.nav button,.text-button):active:not(:disabled):not([aria-disabled="true"]) { transform:none !important; }
 
-/* Keep task names legible and the full table inside its local scroll area. */
-@media (max-width:680px) {
-  #task-table-wrap table { min-width:36rem; table-layout:fixed; }
-  #task-table-wrap th:first-child { width:12rem; }
-  #task-table-wrap th:nth-last-child(2) { width:7.5rem; }
-  #task-table-wrap th:last-child { width:4.5rem; }
-  #task-table-wrap td:first-child {
-    overflow:hidden;
-    white-space:nowrap;
-    text-overflow:ellipsis;
-  }
-  #task-table-wrap td:last-child .button { padding-inline:7px; white-space:nowrap; }
-}
+
+/* The single task open button stays one line at every width (C-3, 800px wrap fix). */
+#task-table-wrap td:last-child .button { white-space:nowrap; }
 
 #poster-view.ws-reviewing #workspace-product-requirements,
 #poster-view.ws-reviewing #workspace-task-provider-operations { display:none; }
@@ -355,13 +444,6 @@ dialog h2 { margin-block:0 .5em; }
 .cli-sub-recovery-action:focus-visible,
 .cli-sub-status:focus-visible { outline:3px solid var(--focus-ring); outline-offset:2px; }
 
-@media (max-width:680px) {
-  .cli-sub-running { flex-direction:column; align-items:stretch; }
-  .cli-sub-stop { width:100%; }
-  .cli-sub-recovery-action,
-  .cli-sub-redetect { display:block; margin:.5rem 0 0; }
-}
-
 @media (prefers-color-scheme:dark) {
   .cli-sub-status,
   .cli-sub-recovery,
@@ -377,3 +459,220 @@ dialog h2 { margin-block:0 .5em; }
 .cli-sub-ack { display:flex; gap:.5rem; align-items:flex-start; line-height:1.5; cursor:pointer; }
 .cli-sub-ack input { margin-top:.2em; flex:none; }
 .cli-sub-sent { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* C3-2 touch-targets begin */
+/* V-06: every visible interactive target gets a >=44px hit height at 1366x900, 800x900 and 390x844.
+   The gate's 36px desktop-toolbar allowance is left unused where 44px fits without changing type size. */
+.button,
+.text-button,
+[role="button"],
+[role="tab"],
+button:not(.nav button),
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  min-height: 44px;
+}
+/* app.css sizes text fields at 43px via `.field :is(input, select)`; the 44px floor must win later in the sheet. */
+.field :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  min-height: 44px;
+}
+/* Checkbox/radio rows: the label is the hit box the gate measures (max of input and label). */
+.ws-chooser label,
+label.combined-detail-option,
+#planned-edit-review-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+label:has(input[type="checkbox"], input[type="radio"]) {
+  min-height: 44px;
+}
+/* The native control keeps its normal size inside the enlarged row. */
+:is(.ws-chooser, label.combined-detail-option, #planned-edit-review-label) input[type="checkbox"],
+:is(.ws-chooser, label.combined-detail-option, #planned-edit-review-label) input[type="radio"] {
+  flex: none;
+  min-height: 0;
+}
+/* The off-screen skip link is still a measured link target. */
+.skip { min-height: 44px; }
+/* The models workspace's own 36px control rule must not undercut the 44px floor. */
+#mc-v2-content .ws-manual select { min-height: 44px; }
+
+/* C3-2 touch-targets end */
+
+/* Mobile tier (<=680px, a.9): the single physical <=680px block, placed after the base and C3-2 rules;
+   the <=430px compact sub-tier follows so it still wins by source order. */
+@media (max-width:680px) {
+  .shell { display:block; overflow-x:clip; }
+  .rail { padding:0 12px 8px; border-right:0; border-bottom:1px solid var(--line); }
+  .brand { min-height:48px; padding:0 5px; align-items:flex-start; }
+  .brand span,.rail-footer,.nav .nav-icon { display:none; }
+  .nav { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 6px; }
+  .nav button { width:auto; min-height:44px; gap:7px; padding:5px 10px; font-size:.87rem; }
+  .topbar { min-height:48px; padding:7px 14px; }
+  .content { padding:16px 12px 28px; }
+  .ws-start-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
+  .ws-task-row { grid-template-columns:minmax(0,1fr) max-content; gap:6px; }
+  .ws-chip { grid-row:2; font-size:12px; }
+  .ws-task-row button { grid-column:2; grid-row:1 / 3; }
+  .ws-model-fields { grid-template-columns:minmax(0,1fr); }
+  .ws-steps li { min-width:0; gap:3px; font-size:12px; overflow-wrap:anywhere; }
+  .ws-steps span { width:20px; height:20px; }
+  .ws-steps li:not(:last-child)::after { min-width:0; margin:0 2px; }
+  :is(.button,.text-button) { min-height:44px; }
+  .preview-area { min-height:clamp(200px,44svh,300px); }
+  .ws-start .button { max-width:100%; white-space:normal; }
+  .ws-requirements dl div { flex-wrap:wrap; }
+  /* Phone task open (FA-2): each saved task is a card; the single open button sits in grid-area open. */
+  #task-table-wrap table { display:block; min-width:0; width:100%; }
+  #task-table-wrap thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  #task-rows { display:block; }
+  #task-rows > tr { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) max-content; grid-template-areas:"title title open" "type site open" "status time open"; gap:2px 10px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); }
+  #task-rows > tr > td { display:block; min-width:0; padding:0; border-bottom:0; overflow-wrap:anywhere; }
+  #task-rows > tr > td:nth-child(1) { grid-area:title; font-weight:600; }
+  #task-rows > tr > td:nth-child(2) { grid-area:type; }
+  #task-rows > tr > td:nth-child(3) { grid-area:site; }
+  #task-rows > tr > td:nth-child(4) { grid-area:status; }
+  #task-rows > tr > td:nth-child(5) { grid-area:time; }
+  #task-rows > tr > td:is(:nth-child(2),:nth-child(3),:nth-child(4),:nth-child(5)) { color:var(--subtle); font-size:13px; }
+  #task-rows > tr > td:last-child { grid-area:open; align-self:center; }
+  /* C3-2 mobile input floor (a.9:232): 16px stops mobile zoom; covers file inputs too. */
+  .field :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  /* Local CLI subscription controls (dt-project base) stack on phones; kept inside the single <=680px block. */
+  .cli-sub-running { flex-direction:column; align-items:stretch; }
+  .cli-sub-stop { width:100%; }
+  .cli-sub-recovery-action,
+  .cli-sub-redetect { display:block; margin:.5rem 0 0; }
+}
+@media (max-width:430px) {
+  .ws-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ws-steps li::after { display:none; }
+  .ws-task-row .button { max-width:40vw; overflow-wrap:anywhere; }
+}
+
+/* C4-2 danger begin */
+/* Variant only: no box model here, so every future .button.danger keeps 0 margin (R-1). */
+.button.danger {
+  background: transparent;
+  border: 1px solid var(--button-danger-border);
+  color: var(--status-danger-fg);
+  min-height: 44px;
+}
+
+.button.danger:hover:not(:disabled) {
+  background: var(--status-danger-bg);
+}
+
+.button.danger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Context separation (R-1): the container carries the >=12px gap, only where it holds a danger button. */
+.form-bottom:has(> .button.danger),
+.model-access-actions:has(> .button.danger),
+.ws-actions:has(> .button.danger) {
+  gap: 12px;
+}
+/* .form-bottom .button is 47px tall (app.css:258); the danger sibling matches it so stacked edges line up. */
+.form-bottom > .button.danger {
+  min-height: 47px;
+}
+/* C4-2 danger end */
+/* C5-3 (AD-C3, Role 2 option (a)): at >=1024px the product form's action row stays pinned to the viewport bottom so #make-poster is above the fold at 1366x768; scroll-padding keeps Tab focus clear of it (UX-16). */
+@media (min-width:1024px) {
+  html { scroll-padding-bottom:140px; }
+  #poster-form > .form-bottom { position:sticky; bottom:0; z-index:2; background:var(--surface); border-top:1px solid var(--line); padding-block:12px; }
+}
+/* C6-1 (AD-C5, proposal:128/230/344): one 2-column desktop workspace for product, transcription and role views; the right preview stays in view while the left form scrolls. Narrow (<=1023) and Mobile (<=680) tiers above are unchanged; saved-product keeps its full-width result. */
+@media (min-width:1024px) {
+  :is(#poster-view,#transcription-view,#role-view) { grid-template-columns:minmax(360px,460px) minmax(0,1fr); gap:20px; align-items:start; }
+  :is(#poster-view,#transcription-view,#role-view):not(.ws-saved-product) .result { position:sticky; top:16px; }
+}
+/* C6-1 structure: the toggle and the numbered map follow the same hidden contract as #poster-preview. */
+.preview-toggle[hidden], #poster-review-preview[hidden] { display:none; }
+/* C6-1 end */
+
+/* C6-2 start */
+/* C6-2 (AD-C5, proposal:31/188/242/208): preview canvas mat, picture edge hairline and the inline
+   segmented toggle (成品预览 | 编号对照). Token colours only; the single literal is the 8% black hairline. */
+#preview-area {
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  /* Two visible children (toggle + picture) must stack tightly and stay centred as a group;
+     without this, place-items:center stretches both auto rows across the 490px mat. */
+  align-content: center;
+  grid-auto-rows: max-content;
+}
+
+#poster-preview,
+#poster-review-preview {
+  border: 1px solid rgb(0 0 0 / 8%);
+}
+
+#poster-review-preview {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 67vh;
+  object-fit: contain;
+}
+
+.preview-toggle {
+  display: inline-flex;
+  gap: 4px;
+  margin-block-end: 12px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.preview-seg {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.preview-seg:hover:not([aria-pressed="true"]) {
+  background: var(--bg-highlight);
+}
+
+.preview-seg[aria-pressed="true"] {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--color-on-accent);
+}
+
+.preview-seg:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Dark (proposal:208): the 8% black hairline disappears against the dark inset, so the edge switches
+   to the border token here. Both preview pictures keep their natural rendering. */
+@media (prefers-color-scheme:dark) {
+  :where(:root:not([data-theme="light"])) :is(#poster-preview,#poster-review-preview) {
+    border-color: var(--border-subtle);
+  }
+}
+:where(html[data-theme="dark"]) :is(#poster-preview,#poster-review-preview) {
+  border-color: var(--border-subtle);
+}
+/* C6-2 end */
