@@ -151,6 +151,15 @@ const PREVIEW_MODELS = "no: preview model workspace (model_workspace_preview) on
 const FIXTURE_ONLY = "no: v2Snapshot.fixture is set only for test-customer fixture profiles";
 const ISOLATED_COPY = "no: isolated copy-test path, ab-test- profiles only; such stored tasks are skipped at load";
 const INVENTORY = [
+  {file: "fixtures/campaign-ledger-replay/public_input/CN_raw_cases.json",
+    re: /^"official_campaign_end_raw": "2026-11-11 23:59:59；本题明确将此原样时间置于合成\+08:00测试时钟",$/, action: "not-a-page",
+    reach: "no: calculation-only clock annotation is removed from public results and rule traces; checked by the CN campaign surface replay"},
+  {file: "fixtures/campaign-ledger-replay/public_input/execution_contract.json",
+    re: /^"no_invented_platform_rules": "费用率、金额、入口比例、结算收据、尾差、退款、活动日历、状态机是显式合成测试参数，不是官方事实。官方未核退款回冲\/PLUS联表\/运费门槛等不由合成合同扩大为平台通则。",$/, action: "not-a-page",
+    reach: "no: used only in the frozen execution contract; checked by the CN campaign surface replay"},
+  {file: "fixtures/campaign-ledger-replay/public_input/execution_contract.json",
+    re: /^"time_and_versions": "评价evaluation_time下当前有效的显式配置及来源范围，保留官方page_date_raw；不得把页面日期变成有效期。合成\+08:00仅测试时钟。本届双11只在官方原文活动区间有效，11-12至17预告不是11-11权益。相同级证据无明确优先条款不得擅自调和。",$/, action: "not-a-page",
+    reach: "no: used only in the frozen execution contract; checked by the CN campaign surface replay"},
   {file: "README.md", has: null, action: "not-a-page", reach: "no: README is not served (STATIC_FILES lists only web files)"},
   {file: "launch.py", has: ["只做本机测试时"], action: "not-a-page", reach: "no: command-line message of the launcher"},
   {file: "resume_cn_draft.py", has: ["测试|回归"], action: "not-a-page", reach: "no: regular expression that detects fixture titles"},
@@ -622,7 +631,7 @@ async function pageSweep() {
   return {rows: [...rows.values()], views, scopes};
 }
 
-async function browserSweep(kind, origin) {
+async function browserSweep(kind, origin, evaluate = pageSweep, args = []) {
   const devtools = browser.devtools;
   const {targetId} = await devtools.send("Target.createTarget", {url: "about:blank"});
   const {sessionId} = await devtools.send("Target.attachToTarget", {targetId, flatten: true});
@@ -636,7 +645,7 @@ async function browserSweep(kind, origin) {
     await devtools.send("Page.enable", {}, sessionId);
     const navigation = await devtools.send("Page.navigate", {url: new URL("/", origin).href}, sessionId);
     assert(!navigation.errorText, kind + ": navigation failed " + navigation.errorText);
-    const evaluated = await devtools.send("Runtime.evaluate", {expression: "(" + pageSweep.toString() + ")()",
+    const evaluated = await devtools.send("Runtime.evaluate", {expression: "(" + evaluate.toString() + ")(..." + JSON.stringify(args) + ")",
       awaitPromise: true, returnByValue: true}, sessionId, 180000);
     if (evaluated.exceptionDetails) {
       throw new Error(kind + ": page sweep failed " + JSON.stringify(evaluated.exceptionDetails.exception?.description ||
@@ -799,6 +808,76 @@ async function roleToolFidelity(kind, origin, session, profile) {
     download_equals_stored: Object.keys(names), result_matches_page: true});
 }
 
+async function expandedCampaignResult(id) {
+  const waitFor = async (read, label) => {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const value = read();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error("Campaign result did not render " + label);
+  };
+  const visible = selector => waitFor(() => {
+    const node = document.querySelector(selector);
+    return node?.getClientRects().length ? node : null;
+  }, selector);
+  await waitFor(() => typeof context === "object" && context.session, "workbench session");
+  (await visible('button[data-view="tasks"]')).click();
+  (await visible('#task-rows [data-task-id="' + id + '"]')).click();
+  (await visible('#role-result details summary')).click();
+  const pre = await visible('#role-result details[open] pre');
+  return {text: pre.textContent, html: document.documentElement.outerHTML};
+}
+
+async function customerCampaignSurfaces(origin) {
+  const tool = "campaign-ledger-replay";
+  const caseId = "CN-7B905E";
+  const created = await call(origin, "POST", "/api/tasks/role", {tool_id: tool, site: "CN", input: {case_ids: [caseId]},
+    media: [], request_id: "qa-l41-campaign-" + crypto.randomUUID()});
+  assert.equal(created.status, 202);
+  const id = created.json.task.id;
+  let api;
+  const deadline = Date.now() + 30000;
+  do {
+    api = await call(origin, "GET", "/api/tasks/" + id);
+    assert.equal(api.status, 200);
+    if (api.json.task.status === "ready") break;
+    await sleep(100);
+  } while (Date.now() < deadline);
+  const task = api.json.task;
+  assert.equal(task.status, "ready", task.message);
+  assert.deepEqual(task.result.cases.map(row => [row.case_id, row.decision]), [[caseId, "REJECT"]]);
+  assert(task.result.cases[0].rule_trace.some(rule => rule.rule_id === "DY08"));
+  const files = {};
+  for (const kind of ["json", "report", "receipt"]) {
+    const response = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+    assert.equal(response.status, 200);
+    files[kind] = response.buffer;
+  }
+  assert.deepEqual(JSON.parse(files.json), task.result);
+  const receipt = JSON.parse(files.receipt);
+  assert.equal(receipt.outputs_sha256["campaign-ledger.json"], sha(files.json));
+  assert.equal(receipt.outputs_sha256["campaign-ledger.md"], sha(files.report));
+  assert.deepEqual(receipt.calls, {model: 0, shop: 0, external_api: 0});
+  const dom = await browserSweep("customer campaign", origin, expandedCampaignResult, [id]);
+  assert.deepEqual(JSON.parse(dom.text), task.result);
+  const fixtureRoot = "fixtures/campaign-ledger-replay/public_input/";
+  const raw = JSON.parse(sourceOf(fixtureRoot + "CN_raw_cases.json"));
+  const contract = JSON.parse(sourceOf(fixtureRoot + "execution_contract.json")).economic_contract;
+  const annotations = {official_campaign_end_raw: raw.cases.find(row => row.case_id === caseId).facts.official_campaign_end_raw,
+    no_invented_platform_rules: contract.no_invented_platform_rules, time_and_versions: contract.time_and_versions};
+  const searches = {};
+  for (const [surface, bytes] of Object.entries({api: api.buffer, json: files.json, markdown: files.report,
+    receipt: files.receipt, expanded: Buffer.from(dom.text), dom: Buffer.from(dom.html)})) {
+    for (const needle of [...Object.keys(annotations), ...Object.values(annotations)]) {
+      assert.equal(bytes.indexOf(Buffer.from(needle)), -1, surface + " contains an internal campaign annotation");
+    }
+    searches[surface] = {bytes: bytes.length, sha256: sha(bytes), matches: 0};
+  }
+  pass("customer campaign annotations absent", {case_id: caseId, searches, browser_requests: dom.requests});
+}
+
 async function previewBrowserChecks(origin) {
   const sweep = await browserSweep("preview", origin);
   const keys = new Set(sweep.rows.map(([kind, text]) => kind + "|" + text));
@@ -876,6 +955,7 @@ async function customerRun() {
   // After the sweep, so the customer's own entries are not read as app wording.
   await confirmedCopyFidelity(origin);
   await roleToolFidelity("customer", origin, session, profile);
+  await customerCampaignSurfaces(origin);
 }
 
 async function previewRun() {
