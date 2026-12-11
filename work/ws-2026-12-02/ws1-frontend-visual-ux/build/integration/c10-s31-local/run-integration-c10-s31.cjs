@@ -12,6 +12,9 @@ const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = "C:/Users/Administrator/Documents/D&T";
+// L42 slice 2c route (b) (Wen ruling, target mode only): the live :8788 / PID 15944 precondition becomes an observe-only invariant
+// (state recorded before and after, fail if either changed); the integration-worktree SHA precondition is re-pointed to --target-sha
+// (integration worktree HEAD/ref observed only, before == after). Default mode (no --target) behaves exactly as before.
 // L42 slice 2b extraction-target mode (opt-in): --target=<dir> --target-sha=<40 hex> --target-digest=<64 hex>.
 // Without --target the original QA_SHA git-worktree mode runs unchanged. In target mode the extracted package is used
 // in place (no git worktree add/remove); the two checkout checks bind to the extraction instead of a detached worktree,
@@ -100,8 +103,9 @@ const example = (tool, site) => tool.input_examples?.[site] ?? tool.input_exampl
 const isRootEmpty = v => Boolean(v) && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0;
 const readJson = f => JSON.parse(fs.readFileSync(f, "utf8"));
 function listener8788() {
-  const cmd = "$r=Get-NetTCPConnection -State Listen -LocalPort 8788 -ErrorAction Stop; @($r | Sort-Object LocalAddress,OwningProcess | ForEach-Object { $p=Get-Process -Id $_.OwningProcess -ErrorAction Stop; [pscustomobject]@{address=$_.LocalAddress;port=$_.LocalPort;pid=$_.OwningProcess;process=$p.ProcessName;startUTC=$p.StartTime.ToUniversalTime().ToString('o')} }) | ConvertTo-Json -Compress";
-  return [].concat(JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-Command", cmd], {encoding: "utf8", timeout: 20000}).trim()));
+  const cmd = "$r=Get-NetTCPConnection -State Listen -LocalPort 8788 -ErrorAction " + (TARGET_DIR ? "SilentlyContinue" : "Stop") + "; @($r | Sort-Object LocalAddress,OwningProcess | ForEach-Object { $p=Get-Process -Id $_.OwningProcess -ErrorAction Stop; [pscustomobject]@{address=$_.LocalAddress;port=$_.LocalPort;pid=$_.OwningProcess;process=$p.ProcessName;startUTC=$p.StartTime.ToUniversalTime().ToString('o')} }) | ConvertTo-Json -Compress";
+  const t = execFileSync("powershell.exe", ["-NoProfile", "-Command", cmd], {encoding: "utf8", timeout: 20000}).trim();
+  return TARGET_DIR && !t ? [] : [].concat(JSON.parse(t));
 }
 function connectionsOf(pid) {
   const cmd = "@(Get-NetTCPConnection -OwningProcess " + Number(pid) + " -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{local=$_.LocalAddress;lport=$_.LocalPort;remote=$_.RemoteAddress;rport=$_.RemotePort;state=[string]$_.State} }) | ConvertTo-Json -Compress";
@@ -198,14 +202,18 @@ async function main() {
 
     stage("pre-state snapshot");
     proof.before = snapshot();
-    check("H4 integration worktree HEAD == c6a3f8d (before)", proof.before.roleFieldsHead === QA_SHA);
+    check(TARGET_DIR ? "H4 [target] --target-sha is a commit object; integration worktree HEAD observed only (before == after, strict)" : "H4 integration worktree HEAD == c6a3f8d (before)",
+      TARGET_DIR ? git(["cat-file", "-t", TARGET_SHA]).trim() === "commit" : proof.before.roleFieldsHead === QA_SHA);
     check("H4 integration worktree porcelain 0 lines (before)", proof.before.roleFieldsStatus.trim() === "");
     check("H4 refs/heads/main == 88b3b1d (before)", refOf(proof.before.refs, "refs/heads/main") === MAIN);
-    check("H4 " + TARGET_REF + " == c6a3f8d (before)", refOf(proof.before.refs, TARGET_REF) === QA_SHA);
+    check(TARGET_DIR ? "H4 [target] " + TARGET_REF + " observed only (before == after)" : "H4 " + TARGET_REF + " == c6a3f8d (before)",
+      TARGET_DIR ? refOf(proof.before.refs, TARGET_REF) !== null : refOf(proof.before.refs, TARGET_REF) === QA_SHA);
     proof.integrationRefBefore = refOf(proof.before.refs, "refs/heads/feat/ws1-integration-c10-remaining");
     proof.sourceBefore = observeSource();
     const l = proof.before.listener8788;
-    check("H2 :8788 LISTEN 127.0.0.1 PID 15944 (before, socket table only)", l.length >= 1 && l.every(x => x.pid === 15944 && x.address === "127.0.0.1"), l);
+    if (TARGET_DIR) proof.liveGuard = {before: {listener8788: l, pid15944Alive: pidAlive(15944)}};
+    check(TARGET_DIR ? "H2 [target] :8788 listener + PID 15944 state recorded (before, observe-only)" : "H2 :8788 LISTEN 127.0.0.1 PID 15944 (before, socket table only)",
+      TARGET_DIR ? true : l.length >= 1 && l.every(x => x.pid === 15944 && x.address === "127.0.0.1"), TARGET_DIR ? proof.liveGuard.before : l);
     check("no checkout-s31i before run", !fs.readdirSync(OUT).some(n => /^checkout-s31i-/.test(n)));
     if (proof.failures.length) throw new Error("pre-gate failed: " + proof.failures.join("; "));
 
@@ -587,7 +595,7 @@ async function main() {
       proof.refsChanged = {removed: [...rb].filter(x => !ra.has(x)), added: [...ra].filter(x => !rb.has(x))};
       proof.unrelatedConcurrent = {diffKeys: proof.diffKeys.filter(k => !strict.includes(k)), refsChanged: proof.refsChanged,
         note: "Any movement listed here is outside the target worktree/branch/main and was observed read-only; it is attributed to concurrent unrelated work, not to this QA."};
-      const targetRefsSame = refOf(proof.after.refs, TARGET_REF) === QA_SHA && refOf(proof.after.refs, "refs/heads/main") === MAIN;
+      const targetRefsSame = refOf(proof.after.refs, TARGET_REF) === (TARGET_DIR ? refOf(proof.before.refs, TARGET_REF) : QA_SHA) && refOf(proof.after.refs, "refs/heads/main") === MAIN;
       return keys.length > 0 && strict.every(k => !proof.diffKeys.includes(k)) && targetRefsSame;
     });
     proof.sourceAfter = (() => { try { return observeSource(); } catch (e) { return {error: String(e.message)}; } })();
@@ -596,8 +604,11 @@ async function main() {
     await cleanup("h4After", () => { const a = proof.after; if (!a) return false;
       proof.h4After = {head: a.roleFieldsHead, porcelainLines: a.roleFieldsStatus.trim() ? a.roleFieldsStatus.trim().split(/\r?\n/).length : 0, main: refOf(a.refs, "refs/heads/main"), target: refOf(a.refs, TARGET_REF),
         integrationBefore: proof.integrationRefBefore, integrationAfter: refOf(a.refs, "refs/heads/feat/ws1-integration-c10-remaining")};
-      return proof.h4After.head === QA_SHA && proof.h4After.porcelainLines === 0 && proof.h4After.main === MAIN && proof.h4After.target === QA_SHA; });
-    await cleanup("listener8788After", () => { const a = proof.after?.listener8788 || []; return a.length >= 1 && a.every(x => x.pid === 15944 && x.address === "127.0.0.1"); });
+      return proof.h4After.head === (TARGET_DIR ? proof.before.roleFieldsHead : QA_SHA) && proof.h4After.porcelainLines === 0 && proof.h4After.main === MAIN &&
+        proof.h4After.target === (TARGET_DIR ? refOf(proof.before.refs, TARGET_REF) : QA_SHA); });
+    await cleanup("listener8788After", () => { const a = proof.after?.listener8788 || [];
+      if (TARGET_DIR) { if (!proof.liveGuard || !proof.after) return false; proof.liveGuard.after = {listener8788: a, pid15944Alive: pidAlive(15944)}; return deep(proof.liveGuard.after, proof.liveGuard.before); }
+      return a.length >= 1 && a.every(x => x.pid === 15944 && x.address === "127.0.0.1"); });
     await cleanup("slice31abPreserved", () => { const now = Object.fromEntries(fs.readdirSync(SRC).filter(n => /^C10-slice31[ab]-/.test(n)).map(n => [n, fileSha(path.join(SRC, n))]));
       proof.slice31abAfter = now; return Object.keys(now).length >= 5 && deep(now, proof.slice31abBefore); });
     proof.h3 = {server_stopped: proof.teardown.server_stopped === true, profile_removed: proof.teardown.profile_removed === true, worktree_removed: proof.teardown.checkoutRemoved === true, qaPid};

@@ -20,6 +20,9 @@ const RUN_ARG = ARGS.find(a => /^--run=\d+$/.test(a));
 const RUN = RUN_ARG ? Number(RUN_ARG.slice(6)) : null;
 
 const ROOT = "C:/Users/Administrator/Documents/D&T";
+// L42 slice 2c route (b) (Wen ruling, target mode only): the live :8788 / PID 15944 precondition becomes an observe-only invariant
+// (state recorded before and after, fail if either changed); the integration-worktree SHA precondition is re-pointed to --target-sha
+// (integration worktree HEAD/ref observed only, before == after). Default mode (no --target) behaves exactly as before.
 // L42 slice 2b extraction-target mode (opt-in): --target=<dir> --target-sha=<40 hex> --target-digest=<64 hex>.
 // Without --target the original QA_SHA git-worktree mode runs unchanged. In target mode the extracted package is used
 // in place (no git worktree add/remove); the two checkout checks bind to the extraction instead of a detached worktree,
@@ -71,6 +74,9 @@ const RESERVED_LIVE_PORT = 8788, LIVE_PID = 15944;
 
 const SEEDS_FILE = path.join(SRC, "C10-slice33c-seeds-r2.json");
 const SEEDS_SHA = "f00a2764a1016b56ceae708e0f969f531cbd86d9e05f88437e88bbdece7919b7";
+// L42 slice 2c (target mode): sealed lane sibling inputs, copied byte-identical next to the harness after a sealed-hash check.
+const LANE_S33 = path.join(ROOT, "work/ws-2026-12-02/ws1-frontend-visual-ux/build/integration/c10-s33-local");
+const SIBLINGS = {"integration-c10-s33-refs-before.txt": "b8a0da1eaff72e4e4561bf6201f3cae4031c0b8379eb058cff4f52b0de41f2c5"}; // lane SHA256SUMS.txt line 9
 const REFS_BEFORE = path.join(OUT, "integration-c10-s33-refs-before.txt"); // fresh integration-line baseline captured before attempt 1 (sealed in SHA256SUMS.txt)
 const EMPTY_LIST = path.join(C10, "slice26-draft", "C10-slice26a-empty-pairs.txt");
 const P32 = path.join(C10, "slice32-draft", "C10-slice32c-proof-attempt3.json");
@@ -303,7 +309,7 @@ async function run() {
   const example = (tool, site) => tool.input_examples?.[site] ?? tool.input_example;
   const isRootEmpty = v => Boolean(v) && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0;
   const ps = cmd => execFileSync("powershell.exe", ["-NoProfile", "-Command", cmd], {encoding: "utf8", timeout: 20000}).trim();
-  const listener8788 = () => [].concat(JSON.parse(ps("$r=Get-NetTCPConnection -State Listen -LocalPort 8788 -ErrorAction Stop; @($r | Sort-Object LocalAddress,OwningProcess | ForEach-Object { $p=Get-Process -Id $_.OwningProcess -ErrorAction Stop; [pscustomobject]@{address=$_.LocalAddress;port=$_.LocalPort;pid=$_.OwningProcess;process=$p.ProcessName;startUTC=$p.StartTime.ToUniversalTime().ToString('o')} }) | ConvertTo-Json -Compress")));
+  const listener8788 = () => { const t = ps("$r=Get-NetTCPConnection -State Listen -LocalPort 8788 -ErrorAction " + (TARGET_DIR ? "SilentlyContinue" : "Stop") + "; @($r | Sort-Object LocalAddress,OwningProcess | ForEach-Object { $p=Get-Process -Id $_.OwningProcess -ErrorAction Stop; [pscustomobject]@{address=$_.LocalAddress;port=$_.LocalPort;pid=$_.OwningProcess;process=$p.ProcessName;startUTC=$p.StartTime.ToUniversalTime().ToString('o')} }) | ConvertTo-Json -Compress"); return TARGET_DIR && !t ? [] : [].concat(JSON.parse(t)); };
   const connectionsOf = pid => { const t = ps("@(Get-NetTCPConnection -OwningProcess " + Number(pid) + " -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{local=$_.LocalAddress;lport=$_.LocalPort;remote=$_.RemoteAddress;rport=$_.RemotePort;state=[string]$_.State} }) | ConvertTo-Json -Compress"); return t ? [].concat(JSON.parse(t)) : []; };
   const pidAlive = pid => { try { execFileSync("powershell.exe", ["-NoProfile", "-Command", "Get-Process -Id " + Number(pid) + " -ErrorAction Stop | Out-Null"], {stdio: "ignore", timeout: 20000}); return true; } catch { return false; } };
   const OWN_OUTPUT = /33c-(qa-run\d+\.log|proof-run\d+\.json|receipt-run\d+\.md|sha256-run\d+\.txt)$/i;
@@ -383,6 +389,10 @@ async function run() {
     const {seeds, sha: seedSha} = loadSeeds();
     proof.seedsFile = {file: path.basename(SEEDS_FILE), sha256: seedSha};
     check("H5 seeds = C10-slice33c-seeds-r2.json, SHA-256 F00A2764...19B7", seedSha === SEEDS_SHA);
+    if (TARGET_DIR) for (const [n, want] of Object.entries(SIBLINGS)) { const src = path.join(LANE_S33, n), dst = path.join(OUT, n);
+      const srcOk = check("[target] sealed lane sibling " + n + " SHA-256 == " + want.slice(0, 8).toUpperCase(), fs.existsSync(src) && fileSha(src) === want, {src});
+      if (srcOk && !fs.existsSync(dst)) fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
+      check("[target] sibling copy " + n + " SHA-256 == sealed before use", fs.existsSync(dst) && fileSha(dst) === want, {dst}); }
     const baseline = fs.readFileSync(REFS_BEFORE, "utf8");
     proof.refsBaseline = {head: (baseline.match(/^HEAD ([0-9a-f]{40})/m) || [])[1] || null, main: refOf(baseline, "refs/heads/main"), target: refOf(baseline, TARGET_REF),
       integration: refOf(baseline, INTEGRATION_REF), parked: parkedRefs(baseline)};
@@ -403,7 +413,8 @@ async function run() {
 
     stage("pre-state snapshot");
     proof.before = snapshot();
-    check("H4 integration worktree HEAD == 9fefa56 (before)", proof.before.roleFieldsHead === QA_SHA);
+    check(TARGET_DIR ? "H4 [target] --target-sha is a commit object; integration worktree HEAD observed only (before == after, strict)" : "H4 integration worktree HEAD == 9fefa56 (before)",
+      TARGET_DIR ? git(["cat-file", "-t", TARGET_SHA]).trim() === "commit" : proof.before.roleFieldsHead === QA_SHA);
     check("H4 integration worktree porcelain 0 lines (before)", proof.before.roleFieldsStatus.trim() === "");
     { const bm = refOf(proof.before.refs, "refs/heads/main"), bt = refOf(proof.before.refs, TARGET_REF), bi = refOf(proof.before.refs, INTEGRATION_REF), bp = parkedRefs(proof.before.refs);
       check("H4 main == refs-before baseline", bm !== null && bm === proof.refsBaseline.main, {expected: proof.refsBaseline.main, actual: bm});
@@ -412,7 +423,9 @@ async function run() {
       check("H4 parked (2 refs/) == refs-before baseline", bp.length === PARKED.length && deep(bp, proof.refsBaseline.parked), {expected: proof.refsBaseline.parked, actual: bp}); }
     proof.parkedBefore = parkedRefs(proof.before.refs);
     const l = proof.before.listener8788;
-    check("H2 :8788 LISTEN 127.0.0.1 PID 15944 (before, socket table only)", l.length >= 1 && l.every(x => x.pid === LIVE_PID && x.address === "127.0.0.1"), l);
+    if (TARGET_DIR) proof.liveGuard = {before: {listener8788: l, pid15944Alive: pidAlive(LIVE_PID)}};
+    check(TARGET_DIR ? "H2 [target] :8788 listener + PID 15944 state recorded (before, observe-only)" : "H2 :8788 LISTEN 127.0.0.1 PID 15944 (before, socket table only)",
+      TARGET_DIR ? true : l.length >= 1 && l.every(x => x.pid === LIVE_PID && x.address === "127.0.0.1"), TARGET_DIR ? proof.liveGuard.before : l);
     check("no checkout-33c before run", !fs.readdirSync(OUT).some(n => /^checkout-s33i-/.test(n)));
     if (proof.failures.length) throw new Error("pre-gate failed: " + proof.failures.join("; "));
 
@@ -891,7 +904,9 @@ async function run() {
       proof.unrelatedConcurrent = {diffKeys: proof.diffKeys.filter(k => !strict.includes(k)), refsChanged: proof.refsChanged,
         note: "Movement listed here is outside the target worktree/branch/main/integration/parked heads, observed read-only, attributed to concurrent unrelated work."};
       return keys.length > 0 && strict.every(k => !proof.diffKeys.includes(k)) && refOf(proof.after.refs, TARGET_REF) === QA_SHA && refOf(proof.after.refs, "refs/heads/main") === proof.refsBaseline?.main &&
-        refOf(proof.after.refs, INTEGRATION_REF) === proof.refsBaseline?.integration && deep(proof.parkedBefore, proof.parkedAfter) && proof.after.listener8788.every(x => x.pid === LIVE_PID);
+        refOf(proof.after.refs, INTEGRATION_REF) === proof.refsBaseline?.integration && deep(proof.parkedBefore, proof.parkedAfter) &&
+        (TARGET_DIR ? (proof.liveGuard ? (proof.liveGuard.after = {listener8788: proof.after.listener8788, pid15944Alive: pidAlive(LIVE_PID)}, deep(proof.liveGuard.after, proof.liveGuard.before)) : false)
+          : proof.after.listener8788.every(x => x.pid === LIVE_PID));
     });
     proof.postStateFullyIdentical = Array.isArray(proof.diffKeys) && proof.diffKeys.length === 0;
     // r2 H-2: absence confirmed from proof.leftovers / live handles; created resources stay strictly === true.
