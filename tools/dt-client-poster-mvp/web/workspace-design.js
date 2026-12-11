@@ -752,7 +752,7 @@
 
   function cliAssignmentNote(assignment) {
     if (assignment.execution === "cli_session_confirmed") return "已保存。订阅登录已确认，可用于文案任务。";
-    if (assignment.execution === "cli_login_unknown_forcible") return "已保存。登录状态未确认：测试或提交前需本人确认，可能消耗订阅额度。";
+    if (assignment.execution === "cli_login_unknown_forcible") return "已保存。登录状态未确认：验证或提交前需本人确认，可能消耗订阅额度。";
     if (assignment.state === "capability_unverified") return "已保存。所选模型当前不可用，已保留原选择，未自动替换。";
     return "已保存。请在账户下重新检测命令行工具后再使用。";
   }
@@ -794,7 +794,7 @@
   }
 
   async function cliTest(account, picked) {
-    const confirmText = "测试会通过订阅账号向 " + picked.model_id + " 发送一段示例文字，可能消耗订阅额度。确认测试？";
+    const confirmText = "验证会通过订阅账号向 " + picked.model_id + " 发送一段示例文字，可能消耗订阅额度。确认验证？";
     if (!window.confirm(confirmText)) return;
     const token = {generation: cliGeneration};
     cliPending.set(account.id, token);
@@ -804,7 +804,7 @@
         {account_id: account.id, model_id: picked.model_id, cli_revision: picked.cli_revision, approved: true});
       if (cliProbeCurrent(cliPending, account.id, token, cliGeneration)) {
         v2SetSnapshot(snapshot);
-        notice("mc-v2-status", "测试连接已返回有效结果。");
+        notice("mc-v2-status", "连接验证已返回有效结果。");
       }
     } catch (error) {
       notice("mc-v2-status", cliStrings().outcomeText(error?.code), true);
@@ -850,7 +850,7 @@
     redetect.disabled = busy;
     actions.append(redetect);
     if (view.showTest) {
-      const test = control("测试连接（使用订阅额度）", (event) => {
+      const test = control("验证连接（使用订阅额度）", (event) => {
         if (event.isTrusted) cliTest(account, picked);
       }, "button outline");
       test.dataset.v2Action = "cli-test";
