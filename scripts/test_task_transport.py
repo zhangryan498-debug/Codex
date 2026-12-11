@@ -54,10 +54,18 @@ class TaskTransportTests(unittest.TestCase):
         self.invoke('{"x":"a\\\\b"}\r\n中文\U0001f600\n  ',"file")
     def test_ps_rejects_both_and_neither(self):
         self.file.write_text("x",encoding="utf-8")
-        for extra in [[],["-Task","x","-TaskFile",str(self.file)]]:
-            r=subprocess.run(["powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",str(WRAPPER),
-                              "-Role","douyin-shop-ops","-ValidateOnly",*extra],capture_output=True,timeout=30)
-            self.assertNotEqual(r.returncode,0)
+        cases = (("neither", []), ("both", ["-Task", "x", "-TaskFile", str(self.file)]))
+        for case, extra in cases:
+            with self.subTest(arguments=case):
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(WRAPPER),
+                     "-Role", "douyin-shop-ops", "-ValidateOnly", *extra],
+                    capture_output=True,
+                    timeout=30,
+                )
+                stderr = result.stderr.decode("utf-8", errors="replace")
+                self.assertIn("Supply exactly one of -Task or -TaskFile.", stderr)
+                self.assertNotEqual(result.returncode, 0, stderr)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
