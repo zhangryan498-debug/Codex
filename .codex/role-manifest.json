@@ -72,49 +72,49 @@
   {
     "role": "tiktok-ad-buyer",
     "source": "runtime-agents/tiktok-ad-buyer/agent.md",
-    "source_sha256": "95e8bb5fb466883b606e2f0f4e220219b44874875c9333eff83412db59700949",
+    "source_sha256": "1383700d52b0906ede15f1d76529d127d440c51aac13cd173e1842c9edbb532a",
     "config": ".codex/agents/tiktok-ad-buyer.toml",
     "skill": ".agents/skills/tiktok-ad-buyer-playbook/SKILL.md"
   },
   {
     "role": "tiktok-campaign-ops",
     "source": "runtime-agents/tiktok-campaign-ops/agent.md",
-    "source_sha256": "46b80983f4d96feb3ce8f9b7e9ab53317188a8340198e6c870135aafd35f3c86",
+    "source_sha256": "467937ed06654aa681d7db2700197f1ff43c01b953ac5e1940bf35d99b38b733",
     "config": ".codex/agents/tiktok-campaign-ops.toml",
     "skill": ".agents/skills/tiktok-campaign-ops-playbook/SKILL.md"
   },
   {
     "role": "tiktok-competitor-analyst",
     "source": "runtime-agents/tiktok-competitor-analyst/agent.md",
-    "source_sha256": "7907f37090671c69f3d75a93796ea101e896ad2821ecf44293318de56b9a69a6",
+    "source_sha256": "603fa6d1ac1709e5ba0e4ad41e943b27f2fe20661d21e841a78681e51ab01b09",
     "config": ".codex/agents/tiktok-competitor-analyst.toml",
     "skill": ".agents/skills/tiktok-competitor-analyst-playbook/SKILL.md"
   },
   {
     "role": "tiktok-lead",
     "source": "runtime-agents/tiktok-lead/agent.md",
-    "source_sha256": "4fc61fcdc7d05608bcd2a488016599cb18d2fd6dd958f2830024d85103bbe13a",
+    "source_sha256": "6a210606bef1ccf35af6641f0282bc1645fb8ae085c9dff9328b05d38979eda0",
     "config": ".codex/agents/tiktok-lead.toml",
     "skill": ".agents/skills/tiktok-lead-playbook/SKILL.md"
   },
   {
     "role": "tiktok-live-ops",
     "source": "runtime-agents/tiktok-live-ops/agent.md",
-    "source_sha256": "d5b4d6de14fff96f8086e0dd2579a90e92fba433e940b698530a224dcffe677f",
+    "source_sha256": "193607bbeb48d76ef4c4d7c728f0915da3a904ee173606dc1c5a2671f479a260",
     "config": ".codex/agents/tiktok-live-ops.toml",
     "skill": ".agents/skills/tiktok-live-ops-playbook/SKILL.md"
   },
   {
     "role": "tiktok-selection",
     "source": "runtime-agents/tiktok-selection/agent.md",
-    "source_sha256": "7f36277b56f39beb9c124582d45ab26340964569c78f3004f9b64b99b634c707",
+    "source_sha256": "cf6510fa5d82d8b510cd1c82e04bc87b682757df779304177a33bc0ddc25c545",
     "config": ".codex/agents/tiktok-selection.toml",
     "skill": ".agents/skills/tiktok-selection-playbook/SKILL.md"
   },
   {
     "role": "tiktok-shop-ops",
     "source": "runtime-agents/tiktok-shop-ops/agent.md",
-    "source_sha256": "aea86c5fea4c3cc8f66b74dde2f2c5afc9b306305732e56a637150d9c125d25c",
+    "source_sha256": "a9ac8e4e6f958cf56458eeef700580b77f7a85ae53309a1e5f37e7541cc0fa72",
     "config": ".codex/agents/tiktok-shop-ops.toml",
     "skill": ".agents/skills/tiktok-shop-ops-playbook/SKILL.md"
   },
