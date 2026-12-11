@@ -2970,11 +2970,11 @@ class Workbench:
                 companion = "receipt" if kind == "json" else "json"
                 companion_bytes = bind_data_path(folder, folder / task["local_files"][companion]).read_bytes()
                 receipt_bytes, stored = (companion_bytes, data) if kind == "json" else (data, companion_bytes)
-                receipt = json.loads(receipt_bytes, object_pairs_hook=unique_object)
+                receipt = json.loads(receipt_bytes.decode("utf-8"), object_pairs_hook=unique_object)
                 outputs = receipt["outputs_sha256"]
                 if outputs["campaign-ledger.json"] != sha256(stored).hexdigest():
                     raise ValueError("Campaign result differs from saved receipt")
-            saved = json.loads(stored, object_pairs_hook=unique_object)
+            saved = json.loads(stored.decode("utf-8"), object_pairs_hook=unique_object)
             if (json.dumps(saved, sort_keys=True, allow_nan=False) !=
                     json.dumps(original, sort_keys=True, allow_nan=False)):
                 raise ValueError("Campaign result differs from saved task")

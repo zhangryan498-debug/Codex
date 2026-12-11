@@ -888,6 +888,8 @@ async function customerCampaignSurfaces(origin, profile) {
   assert.equal(task.result.campaign_started, false);
   const wrongType = Buffer.from(JSON.stringify({...task.result, campaign_started: 0}));
   const duplicateField = Buffer.from('{"campaign_started":0,' + JSON.stringify(task.result).slice(1));
+  const utf16 = bytes => Buffer.from("\uFEFF" + bytes.toString("utf8"), "utf16le");
+  const utf16Result = utf16(files.json);
   const archivedReceipt = receiptFor(archivedBytes);
   const refusals = [];
   try {
@@ -896,6 +898,8 @@ async function customerCampaignSurfaces(origin, profile) {
       ["mismatched_receipt", files.json, archivedReceipt],
       ["boolean_as_number", wrongType, receiptFor(wrongType)],
       ["duplicate_field", duplicateField, receiptFor(duplicateField)],
+      ["utf16_result", utf16Result, receiptFor(utf16Result)],
+      ["utf16_receipt", files.json, utf16(files.receipt)],
     ]) {
       fs.writeFileSync(jsonName, resultBytes);
       fs.writeFileSync(receiptName, receiptBytes);
