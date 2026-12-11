@@ -185,9 +185,9 @@ x-mavis:
 13. **多关键词样本必须能归因**：每条记录都要带 `provenance.keyword`，
     否则无法回答「哪个检索词带来了高互动」。下游统计只能引用带溯源的快照。
 14. **改口径从原始响应重算，不要重新采样**：原始响应落盘在 `data-pipeline/data/_raw/`，
-    用 `scripts/rebuild_from_raw.py` 零花费重建快照（按 entity_id 去重合并 +
+    用 `data-pipeline/scripts/rebuild_from_raw.py` 零花费重建快照（按 entity_id 去重合并 +
     region/entity_type/时长量级自检）。**改口径不该再花钱采集。**
-    每次改归一化器后必须跑 `scripts/sample_quality_audit.py` 确认字段填充率真的上去了。
+    每次改归一化器后必须跑 `data-pipeline/scripts/sample_quality_audit.py` 确认字段填充率真的上去了。
 
 ## Offline activity price floor protocol (2026-11-11)
 For offline activity pricing or a price-floor handoff, read docs/campaign-price-floor-offline.md and docs/campaign-price-handoff.md. Keep complete synthetic review decisions separate from real execution authorization. Current task-defined floor basis/scope and versioned rules take precedence over historical percentage examples; unknown costs, funding, periods and conflicting combinations never become zero or automatic approval. Preserve the source-linked buyer/merchant/fee ledger and per-SKU floor checks. A structured shop-ops acceptance must additionally pass the independently invoked price-floor gate with trusted caller-frozen calculation evidence and actual-run binding. Model self-certification is not that evidence. Do not change model/fast settings or call live business systems for an offline test.

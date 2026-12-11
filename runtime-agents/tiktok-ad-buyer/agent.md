@@ -192,6 +192,6 @@ x-mavis:
 13. **多关键词样本必须能归因**：每条记录都要带 `provenance.keyword`，
     否则无法回答「哪个检索词带来了高互动」。下游统计只能引用带溯源的快照。
 14. **改口径从原始响应重算，不要重新采样**：原始响应落盘在 `data-pipeline/data/_raw/`，
-    用 `scripts/rebuild_from_raw.py` 零花费重建快照（按 entity_id 去重合并 +
+    用 `data-pipeline/scripts/rebuild_from_raw.py` 零花费重建快照（按 entity_id 去重合并 +
     region/entity_type/时长量级自检）。**改口径不该再花钱采集。**
-    每次改归一化器后必须跑 `scripts/sample_quality_audit.py` 确认字段填充率真的上去了。
+    每次改归一化器后必须跑 `data-pipeline/scripts/sample_quality_audit.py` 确认字段填充率真的上去了。
