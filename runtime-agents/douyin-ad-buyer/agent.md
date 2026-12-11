@@ -124,8 +124,7 @@ x-mavis:
 4. **交付件不出现未核实的材质宣称数值**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 4 条。
 5. **缺数据必须声明**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 5 条。
 6. **平台差异**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 6 条。
-7. **零网络**：TikHub `balance=0`，统计脚本一律只读冻结快照，
-   **不得 import 网络库**（用 AST 静态检查断言锁死）。
+7. **零网络（冻结验收）**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 7 条。
 8. **产出前自检**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 8 条。
 9. **视频时长单位是毫秒**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 9 条。
 10. **平台 region 语义别搞混**：执行本岗任务前必须读取并遵守 `docs/rules/role-common-discipline.md` 中「抖音岗位（12 条）」第 10 条。

@@ -2,49 +2,49 @@
   {
     "role": "douyin-ad-buyer",
     "source": "runtime-agents/douyin-ad-buyer/agent.md",
-    "source_sha256": "cc9a97f5b6cc8dd4f9ae1a5529b88977959728a0341867553b4b04c70b874713",
+    "source_sha256": "4f2f80080b890c4bba0b13bf0f679f39b440eba233a5d5845f34f215d88d54cc",
     "config": ".codex/agents/douyin-ad-buyer.toml",
     "skill": ".agents/skills/douyin-ad-buyer-playbook/SKILL.md"
   },
   {
     "role": "douyin-campaign-ops",
     "source": "runtime-agents/douyin-campaign-ops/agent.md",
-    "source_sha256": "e054e593def71db6ebd61a6e3b9b787319bf4777f66e30eb7cb97b4e0e913f1a",
+    "source_sha256": "45e0a710de4fdbbf395a8008d1443a04a68d13b462d5c289d0ec14256f7cbad9",
     "config": ".codex/agents/douyin-campaign-ops.toml",
     "skill": ".agents/skills/douyin-campaign-ops-playbook/SKILL.md"
   },
   {
     "role": "douyin-competitor-analyst",
     "source": "runtime-agents/douyin-competitor-analyst/agent.md",
-    "source_sha256": "46128db186487b8b5ca5055dd8a439d9f6d700cbeda461f291b7b0055dae0391",
+    "source_sha256": "2845dd8355c371ae77b3176e55206108d2691259011c591e15746a269e6b6325",
     "config": ".codex/agents/douyin-competitor-analyst.toml",
     "skill": ".agents/skills/douyin-competitor-analyst-playbook/SKILL.md"
   },
   {
     "role": "douyin-lead",
     "source": "runtime-agents/douyin-lead/agent.md",
-    "source_sha256": "e1197c4d6531dd298e1662b8e9f17195409174e5c576371b138662ab379acb4d",
+    "source_sha256": "3bc03a8592a7c1dceda1b98aa7dae45d006c8f781576ca1182692710e130e7ad",
     "config": ".codex/agents/douyin-lead.toml",
     "skill": ".agents/skills/douyin-lead-playbook/SKILL.md"
   },
   {
     "role": "douyin-live-ops",
     "source": "runtime-agents/douyin-live-ops/agent.md",
-    "source_sha256": "9b3420cbfd91967c2d4e25f0a0277f9aa21eacd440bdc0daf4f1d5055b31c0c4",
+    "source_sha256": "e6049053003fc4687cc124d2217a57f9c26031aebbc8bcaf18ba716188f3d607",
     "config": ".codex/agents/douyin-live-ops.toml",
     "skill": ".agents/skills/douyin-live-ops-playbook/SKILL.md"
   },
   {
     "role": "douyin-selection",
     "source": "runtime-agents/douyin-selection/agent.md",
-    "source_sha256": "4d89c84a2444f0bfe1d3a0fbc36fb119ebb77c60c09dc7332bce57fa4bbfda5a",
+    "source_sha256": "778c27c83af8f511c1930aaf1a48f406ce78f814170e54953a25cc0c183fef29",
     "config": ".codex/agents/douyin-selection.toml",
     "skill": ".agents/skills/douyin-selection-playbook/SKILL.md"
   },
   {
     "role": "douyin-shop-ops",
     "source": "runtime-agents/douyin-shop-ops/agent.md",
-    "source_sha256": "d984e5b0e3ee8eb0fb2caba6649cdc0717015997e797edf210df7b02852c58f1",
+    "source_sha256": "efccd626a7d9497d9320b9df0fe567dae48f6aa808d78ad2f59f3845f9979560",
     "config": ".codex/agents/douyin-shop-ops.toml",
     "skill": ".agents/skills/douyin-shop-ops-playbook/SKILL.md"
   },
