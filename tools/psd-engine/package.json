@@ -5,7 +5,7 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "test": "node test-synthetic.cjs"
+    "test": "node test-synthetic.cjs && node test-hs02-fauxbold.cjs && node check-hs02-fixtures.cjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "0.1.100",
