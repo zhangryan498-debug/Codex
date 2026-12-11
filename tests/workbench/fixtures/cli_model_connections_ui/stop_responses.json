@@ -1,5 +1,5 @@
 {
-  "contract": "cli-stop-contract.md (framework baseline rev 2.1, section 2 C1-C3)",
+  "contract": "docs/cli-stop-contract.md (framework baseline rev 2.1, section 2 C1-C3)",
   "contract_sha256": "673bc24885b52f8ec791c5de199eb476f44bad2d6e2404b6bda79b70c0dc52c9",
   "request": {
     "method": "POST",
