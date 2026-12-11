@@ -84,8 +84,45 @@ def _load_code(path, source, local_dependencies=None):
     return module
 
 
+def json_text(document):
+    return json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+
+
 def _write_json(path, document):
-    path.write_text(json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    path.write_text(json_text(document), encoding="utf-8")
+
+
+def public_result(result):
+    """Remove the internal clock annotation from replay results and their queue envelopes."""
+    if not isinstance(result, dict):
+        return result
+    if "worker_result" in result:
+        worker = public_result(result["worker_result"])
+        return result if worker is result["worker_result"] else {**result, "worker_result": worker}
+    if "collected" in result:
+        steps = [public_result(step) for step in result["collected"]]
+        return result if steps == result["collected"] else {**result, "collected": steps}
+    if "step" in result and "result" in result:
+        worker = public_result(result["result"])
+        return result if worker is result["result"] else {**result, "result": worker}
+    if result.get("tool_id") != TOOL_ID:
+        return result
+
+    internal_fact = "official_campaign_end_raw"
+    cases = []
+    for row in result["cases"]:
+        source = row["source_case"]
+        facts = source["facts"]
+        trace = row["rule_trace"]
+        public_trace = [
+            {**rule, "facts_paths": [path for path in rule["facts_paths"] if path != f"facts.{internal_fact}"]}
+            for rule in trace
+        ]
+        if internal_fact in facts or public_trace != trace:
+            public_facts = {key: value for key, value in facts.items() if key != internal_fact}
+            row = {**row, "source_case": {**source, "facts": public_facts}, "rule_trace": public_trace}
+        cases.append(row)
+    return result if cases == result["cases"] else {**result, "cases": cases}
 
 
 def _report(result):
@@ -168,7 +205,7 @@ def run_workflow(project, site, tool_id, payload, task_dir, assets, progress):
             "source_case": case,
         })
 
-    result = {
+    result = public_result({
         "tool_id": TOOL_ID,
         "site": site,
         "market": market,
@@ -182,7 +219,7 @@ def run_workflow(project, site, tool_id, payload, task_dir, assets, progress):
         "amount_coverage": dict(Counter(row["current_amount_status"] for row in rows)),
         "cases": rows,
         "limitations": LIMITS,
-    }
+    })
     task_dir = Path(task_dir)
     files = {
         "json": task_dir / "campaign-ledger.json",
