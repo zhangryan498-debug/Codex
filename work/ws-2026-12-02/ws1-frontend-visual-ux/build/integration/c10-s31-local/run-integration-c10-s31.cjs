@@ -12,6 +12,20 @@ const os = require("node:os");
 const path = require("node:path");
 
 const ROOT = "C:/Users/Administrator/Documents/D&T";
+// L42 slice 2b extraction-target mode (opt-in): --target=<dir> --target-sha=<40 hex> --target-digest=<64 hex>.
+// Without --target the original QA_SHA git-worktree mode runs unchanged. In target mode the extracted package is used
+// in place (no git worktree add/remove); the two checkout checks bind to the extraction instead of a detached worktree,
+// and teardown proves the extraction is unchanged (tree digest) instead of removing it. No assertion is added or removed.
+const TARGET_OPTS = Object.fromEntries(process.argv.slice(2).filter(a => /^--target(-sha|-digest)?=/.test(a)).map(a => [a.slice(2, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]));
+const TARGET_DIR = TARGET_OPTS.target ? path.resolve(TARGET_OPTS.target) : null;
+const TARGET_SHA = TARGET_OPTS["target-sha"] || null;
+const TARGET_DIGEST = TARGET_OPTS["target-digest"] ? TARGET_OPTS["target-digest"].toUpperCase() : null;
+if (TARGET_DIR && (!/^[0-9a-f]{40}$/.test(TARGET_SHA || "") || !/^[0-9A-F]{64}$/.test(TARGET_DIGEST || ""))) { console.error("target mode needs --target-sha=<40 hex> and --target-digest=<64 hex>"); process.exit(2); }
+// Same algorithm as the L42 drivers' tree_digest (sorted rglob, posix relpath NUL sha256), run by the pinned Python.
+const TREE_DIGEST_PY = "import hashlib,sys\nfrom pathlib import Path\nr=Path(sys.argv[1]);h=hashlib.sha256();n=0\nfor p in sorted(r.rglob('*')):\n    if p.is_file():\n        h.update(str(p.relative_to(r)).replace('\\\\','/').encode()+b'\\0'+hashlib.sha256(p.read_bytes()).digest());n+=1\nprint(h.hexdigest().upper(),n)";
+const treeDigest = dir => { const [digest, files] = execFileSync(PY, ["-I", "-B", "-c", TREE_DIGEST_PY, dir], {encoding: "utf8", timeout: 300000}).trim().split(/\s+/); return {digest, files: Number(files)}; };
+const targetInPlaceOk = dir => fs.existsSync(dir) && fs.statSync(dir).isDirectory() && !fs.existsSync(path.join(dir, ".git")) &&
+  !(dir.toLowerCase() + path.sep).startsWith(path.resolve(ROOT).toLowerCase() + path.sep);
 const OUT = path.resolve(__dirname);
 const C10 = path.join(ROOT, "work/ws-2026-12-02/ws1-frontend-visual-ux/build/c10"); // sealed source evidence root (read-only)
 const SRC = path.join(C10, "slice31-draft"); // sealed Slice 31 source packet (read-only)
@@ -196,12 +210,17 @@ async function main() {
     if (proof.failures.length) throw new Error("pre-gate failed: " + proof.failures.join("; "));
 
     stage("disposable detached checkout");
-    resolved = path.resolve(checkout);
-    check("checkout parent == c10-s31-local", path.dirname(resolved) === OUT && !fs.existsSync(resolved));
+    resolved = TARGET_DIR || path.resolve(checkout);
+    if (TARGET_DIR) proof.target = {dir: TARGET_DIR, sha: TARGET_SHA, wantDigest: TARGET_DIGEST, before: treeDigest(TARGET_DIR)};
+    check(TARGET_DIR ? "target extraction dir exists outside repo, no .git" : "checkout parent == c10-s31-local",
+      TARGET_DIR ? targetInPlaceOk(TARGET_DIR) : path.dirname(resolved) === OUT && !fs.existsSync(resolved));
+    if (!TARGET_DIR) {
     git(["worktree", "add", "--detach", resolved, QA_SHA]);
     checkoutRegistered = true;
     proof.checkoutHead = git(["rev-parse", "HEAD"], resolved).trim();
-    check("H1 checkout detached at QA_SHA", proof.checkoutHead === QA_SHA && git(["rev-parse", "--abbrev-ref", "HEAD"], resolved).trim() === "HEAD");
+    }
+    check(TARGET_DIR ? "H1 target tree digest == --target-digest (before)" : "H1 checkout detached at QA_SHA",
+      TARGET_DIR ? proof.target.before.digest === TARGET_DIGEST : proof.checkoutHead === QA_SHA && git(["rev-parse", "--abbrev-ref", "HEAD"], resolved).trim() === "HEAD");
 
     stage("H1 qa-isolation");
     process.env.DT_POSTER_PYTHON = PY;
@@ -519,8 +538,9 @@ async function main() {
     check("H2 QA server PID: loopback only, 0 connections to :8788", proof.serverConnections.every(c => loop(c.local) && loop(c.remote) && c.rport !== 8788 && c.lport !== 8788), proof.serverConnections);
     check("H2 0 off-origin and 0 :8788 browser requests; node requests origin-confined", proof.offOrigin.count === 0 && proof.offOrigin.to8788 === 0, proof.offOrigin);
     check("zero page errors", proof.pageErrors.length === 0, proof.pageErrors.slice(0, 5));
-    proof.checkoutStatus = git(["status", "--porcelain=v1"], resolved).trim();
-    check("disposable checkout: zero tracked modifications", git(["status", "--porcelain=v1", "--untracked-files=no"], resolved).trim() === "", proof.checkoutStatus);
+    proof.checkoutStatus = TARGET_DIR ? treeDigest(TARGET_DIR) : git(["status", "--porcelain=v1"], resolved).trim();
+    check(TARGET_DIR ? "target extraction: zero modifications (tree digest == --target-digest)" : "disposable checkout: zero tracked modifications",
+      TARGET_DIR ? proof.checkoutStatus.digest === TARGET_DIGEST : git(["status", "--porcelain=v1", "--untracked-files=no"], resolved).trim() === "", proof.checkoutStatus);
   } catch (e) {
     proof.exception = {operation: proof.operation, message: e.message, stderr: e.stderr ? String(e.stderr).trim() : undefined};
     log("EXCEPTION " + e.message);
@@ -544,6 +564,9 @@ async function main() {
     });
     await cleanup("guardRemoved", () => { if (!guardDir) return null; if (!path.basename(guardDir).startsWith("c10s31i-guard-")) throw new Error("guard ownership"); fs.rmSync(guardDir, {recursive: true}); return !fs.existsSync(guardDir); });
     await cleanup("checkoutRemoved", () => {
+      if (TARGET_DIR) { // target mode: the extraction is kept, never removed; it must be byte-identical after the run
+        proof.target = proof.target || {dir: TARGET_DIR, sha: TARGET_SHA, wantDigest: TARGET_DIGEST};
+        proof.target.after = treeDigest(TARGET_DIR); return proof.target.after.digest === TARGET_DIGEST; }
       if (!checkoutRegistered) return !fs.existsSync(checkout);
       const r = path.resolve(checkout);
       if (path.dirname(r) !== OUT) throw new Error("resolved dirname mismatch");
