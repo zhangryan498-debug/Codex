@@ -136,6 +136,8 @@ def candidates(line: str) -> list[str]:
     found: list[str] = []
     for span in BACKTICK.findall(line):
         token = span.strip().rstrip("。，,;；:：)）")
+        # Role 2 note (b), PR #49: `./docs/x.md` is the same citation as `docs/x.md`.
+        token = re.sub(r"^\./+", "", token)
         if " " in token or PLACEHOLDER.search(token) or "://" in token or re.match(r"^[A-Za-z]:[\\/]", token):
             continue
         if token.startswith(ROOT_PREFIXES) and ("/" in token.rstrip("/") or token.endswith("/")):

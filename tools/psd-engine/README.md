@@ -12,5 +12,3 @@ For the synthetic smoke test, use an existing Node executable and run
 `node tools/psd-engine/test-synthetic.cjs`. It checks PNG creation, PSD decoding,
 native editable text, and exact embedded and recomposited pixel readback. It
 uses a temporary folder and Arial, and performs no network or installation.
-The old frozen H01 prototype's private image/layout baseline remains with its
-source instance. Workbench startup and ordinary PSD export never read it.
