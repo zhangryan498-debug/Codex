@@ -34,9 +34,12 @@ matching D13 code block. Per row:
   R27 prompts (D15 L5-241): D15 holds templates numbered 1..12 whose {{var}} placeholders are
       snake_case; every image prompt page has non-blank image_prompt_cn/en,
       negative_prompt_cn/en, reserved_text_area and the D15 L198 instructions.
-  R28 QC (D16 L88-137): overall and page scores are 0-100; recommended_action follows the D16
-      L90-93 band (>=90 approve|minor_fix, 80-89 minor_fix, 70-79 retry_some_pages,
-      <70 retry_all); any critical issue forbids pass=true and approve; retry_needed needs a
+      D15 is linted once per run (even with zero bundles); duplicate or misordered headings fail.
+  R28 QC (D16 L88-137): page_qc is non-empty; overall and page scores are 0-100;
+      recommended_action follows the D16 L90-93 band (>=90 approve|minor_fix, 80-89 minor_fix,
+      70-79 retry_some_pages, <70 retry_all). A critical issue (overall_qc.critical_issues,
+      page_qc issue or conversion_qc page-level issue) forbids pass=true, approve and minor_fix.
+      pass=true is also refused with a retry action or a score below 80. retry_needed needs a
       retry_reason; every conversion_qc score is 0-100. Aesthetic grading stays human review.
 
 A field of the wrong JSON type is reported as FAIL for its row, never as a traceback.
@@ -81,8 +84,8 @@ PROMPT_FIELDS = ("image_prompt_cn", "image_prompt_en", "negative_prompt_cn", "ne
                  "background_instruction", "lighting_instruction", "style_anchor",
                  "post_layout_notes")  # D13 L259-271, D15 L198
 PROMPT_TEMPLATES = 12
-PERCENT = re.compile(r"^\d+(\.\d+)?%$")
-ENUM_PART = re.compile(r"^[a-z0-9_]+$")
+PERCENT = re.compile(r"^\d+(\.\d+)?%\Z")
+ENUM_PART = re.compile(r"^[a-z0-9_]+\Z")
 CONVERSION_SCORES = ("first_screen_clarity", "first_three_pages", "one_screen_one_message",
                      "buyer_question_coverage", "objection_handling", "evidence_strength",
                      "mobile_scanability", "trust_density", "cta_clarity")  # D13 L477-485
@@ -115,11 +118,17 @@ def load_templates(skill: Path) -> dict:
     return {sid: json.loads(block) for sid, block in zip(SECTION_IDS, blocks)}
 
 
-def load_prompt_templates(skill: Path) -> dict:
-    """Return {template number: placeholders} from D15's numbered '## n.' headings."""
+def load_prompt_templates(skill: Path) -> list:
+    """Return [(template number, placeholders)] in file order from D15's '## n.' headings.
+
+    A list, not a dict, so a duplicate heading and its placeholders are never overwritten."""
     source = (skill / "references" / "prompt-pack.md").read_text(encoding="utf-8")
     parts = re.split(r"^## (\d+)\.", source, flags=re.M)
-    return {int(parts[i]): re.findall(r"\{\{([^}]*)\}\}", parts[i + 1]) for i in range(1, len(parts), 2)}
+    return [(int(parts[i]), re.findall(r"\{\{([^}]*)\}\}", parts[i + 1])) for i in range(1, len(parts), 2)]
+
+
+def percent_ok(value) -> bool:
+    return isinstance(value, str) and bool(PERCENT.match(value)) and 0 <= float(value[:-1]) <= 100
 
 
 # ---- R25 schemas ---------------------------------------------------------------------------
@@ -206,6 +215,8 @@ def r23(sections: dict, fail) -> None:
                 fail("R23", f"{where} strong claim without evidence_available true")
             if source not in STRONG_SOURCES:
                 fail("R23", f"{where} strong claim from source {source!r}")
+        if source == "unsupported" and available is True:
+            fail("R23", f"{where} unsupported claim cannot have evidence_available true")
         if source in ("derived_from_category", "unsupported") and strength in ("strong", "moderate"):
             fail("R23", f"{where} {source} claim must be soft, not {strength}")
         if ctype == "proof" and available is True and source != "user_provided":
@@ -215,7 +226,10 @@ def r23(sections: dict, fail) -> None:
 # ---- R24 pages -----------------------------------------------------------------------------
 
 def numbered(pages: list, count: int) -> bool:
-    return [as_dict(p).get("page_number") for p in pages] == list(range(1, count + 1))
+    numbers = [as_dict(p).get("page_number") for p in pages]
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in numbers):
+        return False
+    return numbers == list(range(1, count + 1))
 
 
 def r24(data: dict, sections: dict, fail) -> None:
@@ -263,27 +277,35 @@ def r24(data: dict, sections: dict, fail) -> None:
     layout = as_dict(as_dict(sections.get("layout_spec")).get("layout_spec"))
     margin = as_dict(as_dict(layout.get("canvas")).get("safe_margin"))
     for side in ("top", "bottom", "left", "right"):
-        if not (isinstance(margin.get(side), str) and PERCENT.match(margin[side])):
-            fail("R24", f"safe_margin.{side} {margin.get(side)!r} is not a percentage")
-    for page in as_list(layout.get("pages")):
+        if not percent_ok(margin.get(side)):
+            fail("R24", f"safe_margin.{side} {margin.get(side)!r} is not a percentage in 0-100%")
+    layout_pages = as_list(layout.get("pages"))
+    if not numbered(layout_pages, count):
+        fail("R24", f"layout pages are not 1:1 with the {count} strategy pages")
+    for page in layout_pages:
         for index, block in enumerate(as_list(as_dict(page).get("text_blocks"))):
             position = as_dict(as_dict(block).get("position"))
             for axis in ("x", "y", "width", "height"):
                 value = position.get(axis)
-                if not (isinstance(value, str) and PERCENT.match(value)):
+                if not percent_ok(value):
                     fail("R24", f"layout page {as_dict(page).get('page_number')} block {index} "
-                                f"{axis} {value!r} is not a percentage")
+                                f"{axis} {value!r} is not a percentage in 0-100%")
 
 
 # ---- R27 prompts ---------------------------------------------------------------------------
 
-def r27(sections: dict, prompt_templates: dict, fail) -> None:
-    if sorted(prompt_templates) != list(range(1, PROMPT_TEMPLATES + 1)):
-        fail("R27", f"D15 templates numbered {sorted(prompt_templates)}, expected 1..{PROMPT_TEMPLATES}")
-    for index, names in sorted(prompt_templates.items()):
+def r27_source(prompt_templates: list, fail) -> None:
+    """Lint D15 once per run (also with zero bundles); duplicates and misordering fail."""
+    numbers = [n for n, _ in prompt_templates]
+    if numbers != list(range(1, PROMPT_TEMPLATES + 1)):
+        fail("R27", f"D15 templates numbered {numbers}, expected 1..{PROMPT_TEMPLATES} in order")
+    for index, names in prompt_templates:
         for name in names:
             if not ENUM_PART.match(name):
-                fail("R27", f"D15 template {index} placeholder {{{{{name}}}}} is not snake_case")
+                fail("R27", f"D15 template {index} placeholder {{{{{name!r}}}}} is not snake_case")
+
+
+def r27(sections: dict, fail) -> None:
     pack = as_dict(as_dict(sections.get("image_prompt_pack")).get("image_prompt_pack"))
     pages = as_list(pack.get("pages"))
     if not pages:
@@ -314,27 +336,43 @@ def in_range(value) -> bool:
 def r28(sections: dict, fail) -> None:
     qc = as_dict(sections.get("qc"))
     overall = as_dict(qc.get("overall_qc"))
-    score = overall.get("score")
+    conv = as_dict(as_dict(sections.get("conversion_qc")).get("conversion_qc"))
+    page_qc = as_list(qc.get("page_qc"))
+    if not page_qc:
+        fail("R28", "qc.page_qc is empty")
+    # Critical issues from all three D13 sources (L329, L340, L490), before any action check.
+    critical = bool(as_list(overall.get("critical_issues")))
+    critical |= any(as_dict(issue).get("severity") == "critical"
+                    for page in page_qc for issue in as_list(as_dict(page).get("issues")))
+    critical |= any(as_dict(issue).get("severity") == "critical"
+                    for issue in as_list(conv.get("page_level_conversion_issues")))
+    score, action = overall.get("score"), overall.get("recommended_action")
     if not in_range(score):
         fail("R28", f"overall_qc.score {score!r} not in 0-100")
+        if critical and action in ("approve", "minor_fix"):
+            fail("R28", f"critical issue present but recommended_action is {action!r}")
     else:
-        action = overall.get("recommended_action")
-        if action not in band(score):
-            fail("R28", f"score {score} requires {'|'.join(band(score))}, got {action!r}")
-    critical = bool(as_list(overall.get("critical_issues")))
-    for page in as_list(qc.get("page_qc")):
+        if critical:
+            allowed = ("retry_some_pages", "retry_all") if score >= 70 else ("retry_all",)
+        else:
+            allowed = band(score)
+        if action not in allowed:
+            why = "critical issue present" if critical else f"score {score}"
+            fail("R28", f"{why} requires {'|'.join(allowed)}, got {action!r}")
+    if overall.get("pass") is True:
+        if critical:
+            fail("R28", "critical issue present but overall_qc.pass is true")
+        elif action in ("retry_some_pages", "retry_all"):
+            fail("R28", f"overall_qc.pass is true with recommended_action {action!r}")
+        elif in_range(score) and score < 80:
+            fail("R28", f"overall_qc.pass is true with score {score} below 80")
+    for page in page_qc:
         page = as_dict(page)
         number_ = page.get("page_number")
         if not in_range(page.get("score")):
             fail("R28", f"page_qc {number_} score {page.get('score')!r} not in 0-100")
-        for issue in as_list(page.get("issues")):
-            if as_dict(issue).get("severity") == "critical":
-                critical = True
         if page.get("retry_needed") is True and not text(page.get("retry_reason")):
             fail("R28", f"page_qc {number_} retry_needed without retry_reason")
-    if critical and (overall.get("pass") is True or overall.get("recommended_action") == "approve"):
-        fail("R28", "critical issue present but overall_qc passes or approves")
-    conv = as_dict(as_dict(sections.get("conversion_qc")).get("conversion_qc"))
     if not in_range(conv.get("overall_conversion_score")):
         fail("R28", f"overall_conversion_score {conv.get('overall_conversion_score')!r} not in 0-100")
     for key in CONVERSION_SCORES:
@@ -361,6 +399,13 @@ def check(root: Path, bundles: list, skill: Path) -> int:
         print(f"ERROR rule source {skill}: {exc}")
         return 2
     failures = 0
+
+    def fail_source(row: str, message: str) -> None:
+        nonlocal failures
+        failures += 1
+        print(f"FAIL {row} references/prompt-pack.md: {message}")
+
+    r27_source(prompt_templates, fail_source)
     for bundle in bundles:
         label = bundle.relative_to(root).as_posix() if root in bundle.parents else str(bundle)
         try:
@@ -383,7 +428,7 @@ def check(root: Path, bundles: list, skill: Path) -> int:
         r25(sections, templates, fail)
         r23(sections, fail)
         r24(data, sections, fail)
-        r27(sections, prompt_templates, fail)
+        r27(sections, fail)
         r28(sections, fail)
     print(f"SUMMARY bundles_checked={len(bundles)} failures={failures}")
     return 1 if failures else 0

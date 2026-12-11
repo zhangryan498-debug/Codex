@@ -51,8 +51,10 @@ def base_bundle() -> dict:
     pack["pages"] = [dict(fill(TEMPLATES["image_prompt_pack"]["image_prompt_pack"]["pages"][0]), page_number=n)
                      for n in range(1, PAGES + 1)]
     s["layout_spec"]["layout_spec"]["canvas"]["safe_margin"] = {"top": "6%", "bottom": "6%", "left": "6%", "right": "6%"}
-    block = s["layout_spec"]["layout_spec"]["pages"][0]["text_blocks"][0]
-    block["position"] = {"x": "6%", "y": "8%", "width": "88%", "height": "12.5%"}
+    layout_page = s["layout_spec"]["layout_spec"]["pages"][0]
+    layout_page["text_blocks"][0]["position"] = {"x": "6%", "y": "8%", "width": "88%", "height": "12.5%"}
+    s["layout_spec"]["layout_spec"]["pages"] = [dict(copy.deepcopy(layout_page), page_number=n)
+                                                for n in range(1, PAGES + 1)]
     first = s["buyer_decision_map"]["buyer_decision_map"]["first_three_page_requirement"]
     for key in first:
         first[key] = True
@@ -236,6 +238,102 @@ class DetailPageBundleTest(unittest.TestCase):
         b = base_bundle()
         b["sections"]["conversion_qc"]["conversion_qc"]["cta_clarity"]["score"] = -1
         self.assert_only_row("R28", b, "cta_clarity.score")
+
+    # Role 2 r1 remediation (review acff0056 on 564c51e)
+    def skill_with_d15(self, edit) -> Path:
+        skill = self.dir / "skill"
+        shutil.copytree(MOD.DEFAULT_SKILL, skill)
+        d15 = skill / "references" / "prompt-pack.md"
+        d15.write_text(edit(d15.read_text(encoding="utf-8")), encoding="utf-8")
+        return skill
+
+    def run_root(self, root: Path, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-B", str(SCRIPT), "--root", str(root), *extra],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def test_rem1a_broken_d15_fails_with_zero_bundles(self):
+        skill = self.skill_with_d15(lambda t: t.replace("## 12.", "### 12.", 1))
+        empty = self.dir / "empty"
+        empty.mkdir()
+        result = self.run_root(empty, "--skill-dir", str(skill))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL R27 references/prompt-pack.md", result.stdout)
+        self.assertIn("bundles_checked=0", result.stdout)
+
+    def test_rem1b_duplicate_heading_with_bad_placeholder_fails(self):
+        skill = self.skill_with_d15(lambda t: t.replace("## 1.", "## 1. 复制\n{{Bad Var}}\n\n## 1.", 1))
+        result = self.run_check(base_bundle(), "--skill-dir", str(skill))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("in order", result.stdout)
+        self.assertIn("'Bad Var'", result.stdout)
+
+    def test_rem1c_non_snake_case_placeholders_fail(self):
+        for bad in ("{{Brief}}", "{{brief\n}}"):
+            with self.subTest(bad=bad):
+                skill = self.skill_with_d15(lambda t: t.replace("{{brief}}", bad, 1))
+                result = self.run_check(base_bundle(), "--skill-dir", str(skill))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("is not snake_case", result.stdout)
+                shutil.rmtree(skill)
+
+    def test_rem1d_broken_d15_reported_once_for_two_bundles(self):
+        skill = self.skill_with_d15(lambda t: t.replace("## 12.", "### 12.", 1))
+        (self.dir / "b.detail-page-bundle.json").write_text(json.dumps(base_bundle(), ensure_ascii=False),
+                                                           encoding="utf-8")
+        result = self.run_check(base_bundle(), "--skill-dir", str(skill))
+        self.assertIn("bundles_checked=2", result.stdout)
+        self.assertEqual(result.stdout.count("FAIL R27"), 1, result.stdout)
+
+    def test_rem2a_low_score_retry_all_with_pass_true_fails(self):
+        b = base_bundle()
+        b["sections"]["qc"]["overall_qc"].update(score=65, recommended_action="retry_all", **{"pass": True})
+        self.assert_only_row("R28", b, "overall_qc.pass is true")
+
+    def test_rem2b_conversion_critical_with_approve_fails(self):
+        b = base_bundle()
+        b["sections"]["conversion_qc"]["conversion_qc"]["page_level_conversion_issues"][0]["severity"] = "critical"
+        self.assert_only_row("R28", b, "critical issue present")
+
+    def test_rem2c_critical_high_score_retry_some_pages_passes(self):
+        b = base_bundle()
+        b["sections"]["qc"]["page_qc"][0]["issues"][0]["severity"] = "critical"
+        b["sections"]["qc"]["overall_qc"].update(score=92, recommended_action="retry_some_pages", **{"pass": False})
+        self.assert_pass(b)
+
+    def test_rem2d_critical_high_score_minor_fix_fails(self):
+        b = base_bundle()
+        b["sections"]["qc"]["page_qc"][0]["issues"][0]["severity"] = "critical"
+        b["sections"]["qc"]["overall_qc"].update(score=92, recommended_action="minor_fix", **{"pass": False})
+        self.assert_only_row("R28", b, "requires retry_some_pages|retry_all")
+
+    def test_rem2e_empty_page_qc_fails(self):
+        b = base_bundle()
+        b["sections"]["qc"]["page_qc"] = []
+        self.assert_only_row("R28", b, "page_qc is empty")
+
+    def test_rem3_layout_and_numbering_bypasses_fail(self):
+        def layout(b):
+            return b["sections"]["layout_spec"]["layout_spec"]
+
+        cases = {
+            "empty layout pages": lambda b: layout(b).update(pages=[]),
+            "partial layout pages": lambda b: layout(b)["pages"].pop(),
+            "newline percent": lambda b: layout(b)["canvas"]["safe_margin"].update(top="6%\n"),
+            "over 100 percent": lambda b: layout(b)["pages"][0]["text_blocks"][0]["position"].update(width="150%"),
+            "float page number": lambda b: b["sections"]["copywriting"]["pages"][0].update(page_number=1.0),
+            "page count 5": lambda b: b["sections"]["page_strategy"]["page_strategy"].update(page_count=5),
+        }
+        for name, breaker in cases.items():
+            with self.subTest(case=name):
+                b = base_bundle()
+                breaker(b)
+                self.assert_only_row("R24", b)
+
+    def test_rem4_unsupported_with_evidence_fails(self):
+        b = base_bundle()
+        b["sections"]["claim_evidence_map"]["claim_evidence_map"]["claims"][1].update(
+            source="unsupported", evidence_available=True)
+        self.assert_only_row("R23", b, "unsupported claim cannot have evidence_available true")
 
     def test_r28_low_score_retry_all_passes(self):
         b = base_bundle()
