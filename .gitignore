@@ -1,4 +1,6 @@
 .local/
+# Local MCP custody backups are retained outside staging and active retrieval.
+/.mcp-trash/
 .venv/
 **/__pycache__/
 **/node_modules/
