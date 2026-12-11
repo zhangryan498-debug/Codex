@@ -28,18 +28,7 @@ This skill adds three constraints:
 
 ## Install
 
-```bash
-npx skills add forest-USTC/ecommerce-visual-planning-skill
-```
-
-Or drop it into your skills directory:
-
-```bash
-git clone https://github.com/forest-USTC/ecommerce-visual-planning-skill.git \
-  .agents/skills/ecommerce-visual-planning-skill
-```
-
-Works with Claude Code, Codex, Cursor, and other agents supporting custom skills.
+This skill is vendored locally in `.agents/skills/ecommerce-visual-planning-skill`; no remote install is needed.
 
 ## Usage
 
