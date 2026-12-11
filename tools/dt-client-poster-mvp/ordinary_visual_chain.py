@@ -5,7 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 import fresh_poster_agent_runtime as runtime
-from fresh_poster_agent_bridge import NewPosterSession
+from fresh_poster_agent_bridge import COPY_REJECTION_CODES, NewPosterSession
 from interactive_agent_bridge import SessionError, require
 from interactive_agent_runtime import WORD, digest
 import planned_poster
@@ -191,6 +191,10 @@ class OrdinaryVisualChain(NewPosterSession):
         with self.bench.gate:
             actual = self.bench.task(task["id"])
             receipt = actual["run"]["workflow"]
+            # G6: a named copy rejection keeps its own code instead of falling through to local_skill_rejected.
+            specific = (actual.get("copy_intake") or {}).get("error_code")
+            require(actual["status"] == planned_poster.AWAITING_PLAN or specific not in COPY_REJECTION_CODES,
+                    str(specific))
             executions = [event for event in self.record["events"] if event["event"] == "registered_selling_skill_model_result"]
             require(actual["status"] == planned_poster.AWAITING_PLAN and receipt.get("execution_kind") == scope
                     and len(executions) == 1 and executions[0]["invocation_id"] == receipt["invocation_id"],
