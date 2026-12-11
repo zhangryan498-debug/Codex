@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 from fetch_asr_model import check_content_range, valid
@@ -34,6 +35,7 @@ class LocalAsrChecks(unittest.TestCase):
             path.write_bytes(b'abd')
             self.assertFalse(valid(path, entry))
 
+    @patch('transcribe_local_video.supported_languages', new=lambda: ('id',))
     def test_input_hash_and_audio_format(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'audio.wav'
