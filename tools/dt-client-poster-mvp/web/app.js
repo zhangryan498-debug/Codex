@@ -1736,6 +1736,8 @@ function showTokenPlan(task) {
     tool_binding_or_copy_mismatch: "模型选择的内容与已审稿件或任务版本不一致。",
     model_did_not_call_tool: "模型未调用本轮要求的受限工具。",
     local_tool_rejected: "本机工具拒绝执行或无法核验收件。",
+    role_source_unreadable: "本机岗位资料无法读取，文案未生成。请重新解压安装包后用原任务重试。",
+    copy_executor_rejected: "文案回执未通过校验，未进入排版。可确认当前配置后用原任务重试。",
     interrupted: "工作台已关闭，会话已终止。",
   };
   let detail = descriptions[status.state] ?? descriptions.disabled;
