@@ -202,10 +202,17 @@ function flattenLeaves(nodes){const out=[];for(const n of nodes||[]){if(n.childr
 function summarizeGroups(nodes){return (nodes||[]).map(n=>n.children?{name:n.name,id:n.id,blendMode:n.blendMode,opacity:n.opacity,opened:n.opened,children:summarizeGroups(n.children)}:{name:n.name,id:n.id});}
 function countGroups(nodes){return (nodes||[]).reduce((n,e)=>n+(e.children?1+countGroups(e.children):0),0);}
 
+// HS-02 spec §4.2: a static weighted PostScript face must not get synthetic bold on top.
+const WEIGHTED_PSD_FONT_NAME=/-(Medium|SemiBold|Bold|Heavy)$/;
+function fauxBoldFor(e){
+  if(typeof e.fauxBold==='boolean')return e.fauxBold;
+  if(typeof e.psdFontName==='string'&&WEIGHTED_PSD_FONT_NAME.test(e.psdFontName))return false;
+  return e.fontWeight>=600;
+}
 function textDescriptor(e){
   const ctx=createCanvas(1,1).getContext('2d');ctx.font=(e.fontWeight||400)+' '+e.fontSize+'px "'+(e.fontFamily||'Microsoft YaHei')+'"';const first=e.text.split(/\r?\n/)[0];ctx.textBaseline='top';const tm=ctx.measureText(first);ctx.textBaseline='alphabetic';const am=ctx.measureText(first);const baselineOffset=(e.textInsetY||0)+am.actualBoundingBoxAscent-tm.actualBoundingBoxAscent;
   const hex=(e.fill||'#000000').replace('#','');const rgb=hex.length===6?[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)):[0,0,0];
-  return {text:e.text,transform:[1,0,0,1,e.x+(e.padding||0),e.y+(e.padding||0)+baselineOffset],style:{font:{name:e.psdFontName||e.fontFamily||'MicrosoftYaHei'},fontSize:e.fontSize,leading:e.fontSize*(e.lineHeight||1.25),autoLeading:false,fillColor:{r:rgb[0],g:rgb[1],b:rgb[2]},fauxBold:e.fontWeight>=600},paragraphStyle:{justification:e.align||'left'},shapeType:'box',boxBounds:[0,0,e.width,e.height]};
+  return {text:e.text,transform:[1,0,0,1,e.x+(e.padding||0),e.y+(e.padding||0)+baselineOffset],style:{font:{name:e.psdFontName||e.fontFamily||'MicrosoftYaHei'},fontSize:e.fontSize,leading:e.fontSize*(e.lineHeight||1.25),autoLeading:false,fillColor:{r:rgb[0],g:rgb[1],b:rgb[2]},fauxBold:fauxBoldFor(e)},paragraphStyle:{justification:e.align||'left'},shapeType:'box',boxBounds:[0,0,e.width,e.height]};
 }
 async function render(layout,base,out,options={}){
   validate(layout);const userRegistry=loadUserRegistry(options.userRegistry||layout.user_id_registry);const identities=layout.elements.map(e=>userIdentityFor(layout,e,userRegistry));if(new Set(identities.map(x=>x.short_id)).size!==identities.length)throw Error('Duplicate user IDs in piece');if(options.exclusiveOutput){
@@ -275,7 +282,7 @@ async function applyComponentPatch(layout,base,patch,out,newLayoutPath,baseline,
   const frozenRegistry=loadUserRegistry(layout.user_id_registry);assertRegistryFrozen(baseline,frozenRegistry);
   const selectedInternalId=resolveReference(layout,patch.selectedId,frozenRegistry);
   const next=clone(layout),element=next.elements.find(e=>e.id===selectedInternalId);if(!element)throw Error('Selected element not found');
-  const allowed=new Set(['x','y','width','height','text','path','sourceRect','radialGradient','provenance','pixel_text','fontSize','fontFamily','fontWeight','lineHeight','fill','stroke','strokeWidth','radius','fit','padding','align','opacity','psdFontName','textInsetY']);for(const k of Object.keys(patch.changes))if(!allowed.has(k))throw Error('Edit field is not permitted: '+k);
+  const allowed=new Set(['x','y','width','height','text','path','sourceRect','radialGradient','provenance','pixel_text','fontSize','fontFamily','fontWeight','lineHeight','fill','stroke','strokeWidth','radius','fit','padding','align','opacity','psdFontName','textInsetY','fauxBold']);for(const k of Object.keys(patch.changes))if(!allowed.has(k))throw Error('Edit field is not permitted: '+k);
   Object.assign(element,patch.changes);if(patch.changes.path!==undefined&&patch.changes.path!==layout.elements.find(e=>e.id===selectedInternalId).path)delete element.asset_sha256;
   if(reboxFontPreviewTarget)Object.assign(element,reboxTextTop(element));
   validate(next);
@@ -316,4 +323,4 @@ async function fixture(out){
 }
 async function main(){const [cmd,a,b,c,d]=process.argv.slice(2);let result;if(cmd==='render')result=await render(readJSON(a),path.dirname(path.resolve(a)),path.resolve(b));else if(cmd==='edit')result=await applyEdit(readJSON(a),path.dirname(path.resolve(a)),readJSON(b),path.resolve(d),path.resolve(c),readJSON(path.join(path.dirname(path.resolve(a)),'manifest.json')));else if(cmd==='fixture')result=await fixture(path.resolve(a));else throw Error('Usage: engine.cjs render layout.json out | edit rendered-version/layout.json patch.json new-layout.json out | fixture out');console.log(JSON.stringify(result,null,2));}
 if(require.main===module)main().catch(e=>{console.error(e.stack);process.exitCode=1;});
-module.exports={validate,component,render,applyEdit,applyFontPreview,frozenDiff,fixture,categoryOf,flattenLeaves,summarizeGroups,groupLeaves,elementLabel,reboxTextTop,H01_FONT_PREVIEW_BASELINE};
+module.exports={fauxBoldFor,textDescriptor,applyComponentPatch,validate,component,render,applyEdit,applyFontPreview,frozenDiff,fixture,categoryOf,flattenLeaves,summarizeGroups,groupLeaves,elementLabel,reboxTextTop,H01_FONT_PREVIEW_BASELINE};
