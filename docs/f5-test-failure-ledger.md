@@ -32,7 +32,7 @@ The 56 skip records comprise 45 for missing archive inputs and 11 for environmen
 
 | Input | Tests affected |
 | --- | --- |
-| `docs/campaign-price-floor-offline.md` | Two historical campaign document checks. The current role and skill copies still reference this file. |
+| `docs/campaign-price-floor-offline.md` | Excluded in the baseline above. Restored from the reviewed 2026-11-11 v3 source freeze so both historical document checks can run. |
 | `docs/shop-review-severity-v13.json` | Both shop-review policy versions and both entrypoint integration versions. The v1.3 and v1.4 CLI review paths read this policy before they can complete. |
 | `docs/shop-review-v13.md`, `docs/shop-review-v14.md` | The v1.3 entrypoint binds the v1.3 Markdown rule. The v1.4 entrypoint binds both. |
 | `runtime-agents/<role>/skills/<role>-playbook/SKILL.md`, `agents/<role>/skills/<role>-playbook/SKILL.md`, `skills/<role>-playbook/SKILL.md` | Legacy mirror checks for `douyin-ad-buyer` and `tiktok-ad-buyer`. The active skill lives under `.agents/skills/`. |
