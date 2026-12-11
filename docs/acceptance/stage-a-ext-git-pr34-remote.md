@@ -8,6 +8,10 @@ The December 10, 2026 Stage A location receipt and the local Git checks below su
 | PR #34 merge commit | `b9ca8d2a5aea1393e2fab18c58807fda26bda79f` |
 | Tree shared by both commits | `c5886bbeff51a0e9602b85b9c8b52eeea5ba80a2` |
 
+## November 26, 2026 migration baseline
+
+On November 26, 2026, the local migration record at `d6e98ca9fa38b724d28984614b44f81618b4cdd6:docs/ARCHIVE-SCOPE.md:28` stated: ‘没有配置 Git 远程仓库。’ A December 11, 2026 `git remote -v` check in the current D&T checkout listed `origin` for fetch and push.
+
 ## Dated remote evidence
 
 The Stage A location receipt, row `EXT-GIT-PR34-REMOTE`, records these commands from December 10, 2026, 07:05–07:09 Mountain time (UTC−07:00).
