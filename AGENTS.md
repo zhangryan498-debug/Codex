@@ -54,7 +54,15 @@ TikTok 在线新取数先用 Monid 已确认零价的免费数据端点。按 [T
 
 凡需在线搜索项目相关信息或资料，交由 Google Gemini 网页版通过 Gemlatch-w2 执行。推进项目时允许在线收集信息，并可自主安装符合项目开发需求的 GitHub Skill 和工具，须同时满足「开发成熟」与「对项目无负面影响」两项准入标准。派单、核验与登记见 `docs/rules/online-research-and-tool-admission.md`。
 
-Windows 单岗入口：`powershell -NoProfile -File scripts/run_codex_role.ps1 -Role douyin-selection -Task "具体任务"`。默认只读；确需本地写文件用 `-Sandbox workspace-write`。该入口通过显式加载原岗位与 Skill 运行 Codex CLI，不等同于原生子 Agent 委派；日志保存至 `work/codex-runs/`。新配置可能需新会话发现，应分别报告配置完整性、单岗实际执行、原生子 Agent 调用与业务验收。
+Windows 单岗启动在项目根目录执行。先确认本机有 Python 3.12 和 uv。如果项目的 `.venv\Scripts\python.exe` 缺失，运行 `uv venv --python 3.12 --no-python-downloads .venv` 创建项目环境，再按任务对应的 `interface/*-requirements.lock.txt` 恢复所需依赖。启动器固定使用项目解释器。实际任务还需可用的 Codex CLI。
+
+对于本地签出的启动脚本，使用进程范围的 `RemoteSigned`，遵循主机的组策略。先运行无模型调用、无运行日志写入的输入校验：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/run_codex_role.ps1 -Role douyin-selection -Task "具体任务" -ValidateOnly
+```
+
+校验通过后移除 `-ValidateOnly` 运行任务。默认只读；确需本地写文件用 `-Sandbox workspace-write`。该入口通过显式加载原岗位与 Skill 运行 Codex CLI，不等同于原生子 Agent 委派；日志保存至 `work/codex-runs/`。新配置可能需新会话发现，应分别报告配置完整性、单岗实际执行、原生子 Agent 调用与业务验收。
 
 离线冻结验收用 `run_offline.ps1`，不得联网或变更冻结快照。在线业务只在用户授权任务范围内使用现有连接；不得把第三方销售估算、缺失字段或数据延迟伪装为实际经营数据。原 Skill 中平台规则与政策数字须在实际经营前重新核实。
 
