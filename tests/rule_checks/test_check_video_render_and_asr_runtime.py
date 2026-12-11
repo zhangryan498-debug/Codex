@@ -78,6 +78,67 @@ class VideoRenderAndAsrRuntime(unittest.TestCase):
         self.assertIn("FAIL R03 scripts/offline_pipeline.py does not put scripts/offline_guard "
                       "on the children's PYTHONPATH", result.stdout)
 
+    # Role 2 remediation 1 and 3 (PR #54 r1): wiring is read from the parsed module.
+    PYPATH = 'env["PYTHONPATH"] = str(ROOT / "scripts/offline_guard")'
+    NO_PYPATH = "FAIL R03 scripts/offline_pipeline.py does not put scripts/offline_guard on the children's PYTHONPATH"
+
+    def test_fails_when_pythonpath_line_is_commented_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.copy(tmp)
+            self.edit(root, FILES[1], self.PYPATH, "# " + self.PYPATH)
+            result = run(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(fails(result.stdout), {self.NO_PYPATH})
+
+    def test_fails_when_subprocess_run_drops_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.copy(tmp)
+            self.edit(root, FILES[1], "cwd=ROOT, env=env, ", "cwd=ROOT, ")
+            result = run(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        [line] = fails(result.stdout)
+        self.assertRegex(line, r"^FAIL R03 scripts/offline_pipeline\.py:L\d+ subprocess\.run does not pass env= to the child$")
+
+    def test_fails_when_subprocess_run_passes_env_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.copy(tmp)
+            self.edit(root, FILES[1], "cwd=ROOT, env=env, ", "cwd=ROOT, env=None, ")
+            result = run(root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("subprocess.run does not pass env= to the child", result.stdout)
+
+    def test_equivalent_pythonpath_form_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.copy(tmp)
+            self.edit(root, FILES[1], self.PYPATH, "env['PYTHONPATH'] = str(ROOT / 'scripts' / 'offline_guard')")
+            result = run(root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # Role 2 remediation 2 and 3: the runner line only counts outside PowerShell comments.
+    RUNNER_LINE = "& $dtPython -X utf8 -u (Join-Path $PSScriptRoot 'scripts\\offline_pipeline.py') @args"
+    NO_RUNNER = "FAIL R03 run_offline.ps1 does not run offline_pipeline.py"
+
+    def runner_case(self, new: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.copy(tmp)
+            self.edit(root, FILES[2], self.RUNNER_LINE, new)
+            return run(root)
+
+    def test_fails_when_runner_line_is_line_commented(self):
+        result = self.runner_case("# " + self.RUNNER_LINE)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(fails(result.stdout), {self.NO_RUNNER})
+
+    def test_fails_when_runner_line_is_block_commented(self):
+        result = self.runner_case("<#\n" + self.RUNNER_LINE + "\n#>")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(fails(result.stdout), {self.NO_RUNNER})
+
+    def test_fails_when_runner_calls_another_script(self):
+        result = self.runner_case(self.RUNNER_LINE.replace("offline_pipeline.py", "other_pipeline.py"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(fails(result.stdout), {self.NO_RUNNER})
+
     def test_fails_on_business_key_in_render_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.copy(tmp)

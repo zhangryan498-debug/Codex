@@ -10,8 +10,10 @@ What is checked (audit note: "assert offline network guard and separate receipt 
               Python with the guard on PYTHONPATH: every probe must raise the
               guard's PermissionError. Probes target 127.0.0.1/localhost only,
               so nothing leaves the machine even when the guard is broken.
-- R03 wiring  scripts/offline_pipeline.py puts scripts/offline_guard on its
-              children's PYTHONPATH, and run_offline.ps1 calls offline_pipeline.py.
+- R03 wiring  scripts/offline_pipeline.py (parsed, so comments never count) has an
+              active PYTHONPATH assignment naming scripts/offline_guard, and every
+              subprocess.run passes env=; run_offline.ps1 calls offline_pipeline.py
+              outside # and <# #> comments.
 - R03 tier    The three runtime receipts stay technical: the offline summary,
               the render receipt (render_real_footage.py) and the ASR receipt
               (transcribe_local_video.py) write no key that claims business,
@@ -110,12 +112,57 @@ def check_guard(root: Path) -> list[str]:
     return fails
 
 
+def sets_guard_pythonpath(tree: ast.AST) -> bool:
+    """An active `<x>["PYTHONPATH"] = ...` whose value names scripts/offline_guard (any quote/path form)."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                   and t.slice.value == "PYTHONPATH" for t in node.targets):
+            continue
+        parts = [s.replace("\\", "/") for s in string_constants(node.value)]
+        if any("scripts/offline_guard" in s for s in parts) or (
+                any(s.strip("/") == "scripts" for s in parts) and any(s.strip("/") == "offline_guard" for s in parts)):
+            return True
+    return False
+
+
+def subprocess_run_calls(tree: ast.AST) -> list[ast.Call]:
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "run" and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"]
+
+
+def strip_ps_comments(text: str) -> str:
+    """Drop PowerShell <# ... #> blocks and # line comments (quote-aware)."""
+    text = re.sub(r"<#.*?#>", "", text, flags=re.DOTALL)
+    out = []
+    for line in text.splitlines():
+        quote = None
+        for i, ch in enumerate(line):
+            if quote:
+                quote = None if ch == quote else quote
+            elif ch in "'\"":
+                quote = ch
+            elif ch == "#":
+                line = line[:i]
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
 def check_wiring(root: Path) -> list[str]:
     fails = []
-    pipeline = read(root, PIPELINE)
-    if not re.search(r'env\["PYTHONPATH"\]\s*=\s*str\(ROOT\s*/\s*"scripts/offline_guard"\)', pipeline):
+    pipeline = ast.parse(read(root, PIPELINE), filename=PIPELINE)
+    if not sets_guard_pythonpath(pipeline):
         fails.append(f"FAIL R03 {PIPELINE} does not put {GUARD_DIR} on the children's PYTHONPATH")
-    if "offline_pipeline.py" not in read(root, RUNNER):
+    calls = subprocess_run_calls(pipeline)
+    if not calls:
+        fails.append(f"FAIL R03 {PIPELINE} starts no child with subprocess.run")
+    for call in calls:
+        env = next((kw.value for kw in call.keywords if kw.arg == "env"), None)
+        if env is None or (isinstance(env, ast.Constant) and env.value is None):
+            fails.append(f"FAIL R03 {PIPELINE}:L{call.lineno} subprocess.run does not pass env= to the child")
+    if "offline_pipeline.py" not in strip_ps_comments(read(root, RUNNER)):
         fails.append(f"FAIL R03 {RUNNER} does not run offline_pipeline.py")
     if not fails:
         print(f"PASS R03 wiring {RUNNER} -> {PIPELINE} -> {GUARD_DIR}")
