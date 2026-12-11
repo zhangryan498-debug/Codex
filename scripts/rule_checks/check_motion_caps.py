@@ -40,7 +40,9 @@ COMMENT = re.compile(r"/\*.*?\*/", re.S)
 DURATION = re.compile(r"(?<![\w.#-])(\d*\.?\d+)(ms|s)(?![\w-])", re.I)
 TOKEN_DEF = re.compile(r"(--motion-[a-z0-9-]+)\s*:\s*([^;}]*)", re.I)
 MOTION_DECL = re.compile(r"(?i)(?<![-\w])((?:transition|animation)(?:-(?:duration|delay))?)\s*:\s*([^;}]*)")
-REDUCED_AT = re.compile(r"(?i)@media[^{]*prefers-reduced-motion[^{]*\{")
+# Only `reduce` (or bare feature) queries; `no-preference` and `not (...)` blocks are normal motion.
+REDUCED_AT = re.compile(
+    r"(?i)@media(?![^{]*\bnot\b)[^{]*\(\s*prefers-reduced-motion(?:\s*:\s*reduce)?\s*\)[^{]*\{")
 NONE_VALUE = re.compile(r"(?i)^\s*none\s*(?:!\s*important)?\s*$")
 
 
@@ -88,12 +90,12 @@ def check_sheet(text: str) -> list:
                 problems.append(f"{prop}: {ms:g}ms exceeds non-loader cap {NON_LOADER_MAX}ms")
     for block in reduced:
         for name, value in TOKEN_DEF.findall(block):
-            if any(ms != 0 for ms in durations(value)):
-                problems.append(f"reduced-motion {name}: must be 0ms")
+            if "var(" in value.lower() or any(ms != 0 for ms in durations(value)):
+                problems.append(f"reduced-motion {name}: '{value.strip()}' must be 0ms")
         for prop, value in MOTION_DECL.findall(block):
             if NONE_VALUE.match(value):
                 continue
-            if "var(" in value or any(ms != 0 for ms in durations(value)):
+            if "var(" in value.lower() or any(ms != 0 for ms in durations(value)):
                 problems.append(f"reduced-motion {prop}: '{value.strip()}' must be none or 0ms")
     return problems
 

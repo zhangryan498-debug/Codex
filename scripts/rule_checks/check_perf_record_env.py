@@ -11,9 +11,11 @@ Where records are found:
 
 Each record needs all 8 fields with a non-empty value:
   date_utc, commit, os_build, cpu_gpu, power_mode, runtime, viewport_mode, entry_command
-date_utc must start with YYYY-MM-DD; commit must be a 7-40 character hex SHA.
-JSON records: a top-level object with these keys. Markdown records: a line per field, as
-`field: value`, `- field: value` or a table row `| field | value |` (backticks allowed).
+date_utc must be a real ISO-8601 UTC timestamp (YYYY-MM-DDTHH:MM[:SS[.f]] with Z or +00:00);
+commit must be a 7-40 character hex SHA.
+JSON records: a top-level object with these keys; only string values count. Markdown records:
+a line per field, as `field: value`, `- **field**: value` or a table row `| field | value | ... |`
+(backticks / bold allowed on the name; one outer pair of quotes or backticks stripped from the value).
 
 No records at all is a pass (nothing to check), and the output says so.
 
@@ -24,29 +26,55 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 FIELDS = ("date_utc", "commit", "os_build", "cpu_gpu", "power_mode", "runtime", "viewport_mode", "entry_command")
 ACCEPTANCE_DIR = "docs/acceptance/perf"
 LEGACY_DIR = "docs/perf"
 NAME = re.compile(r"^perf-\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*\.(md|json)$")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|\+00:00)$")
 SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 SUFFIXES = {".md", ".json"}
+EMPH = r"(?:\*\*|__)?"
 
 
 class Unreadable(Exception):
     pass
 
 
+def valid_utc(value: str) -> bool:
+    """ISO-8601 UTC (Z or +00:00) with a real calendar date and time."""
+    if not UTC.match(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "`\"'":
+        value = value[1:-1].strip()
+    return value
+
+
 def md_fields(text: str) -> dict:
+    """Table rows `| field | value | ...` (extra columns allowed) or `field: value` / list lines.
+
+    Field names may be wrapped in ** / __ and backticks. Key-value values keep any `|`.
+    One balanced outer pair of backticks or quotes is stripped from the value.
+    """
     found = {}
     for field in FIELDS:
-        pattern = re.compile(
-            rf"(?im)^\s*(?:[-*]\s*|\|\s*)?`?{field}`?\s*(?::|\|)\s*`?([^|`\r\n]*?)`?\s*\|?\s*$")
-        match = pattern.search(text)
+        key = rf"{EMPH}`?{field}`?{EMPH}"
+        table = re.compile(rf"(?im)^\s*\|\s*{key}\s*\|([^|\r\n]*)")
+        pair = re.compile(rf"(?im)^\s*(?:[-*+]\s+)?{key}\s*:\s*{EMPH}[ \t]*(.*?)[ \t]*$")
+        match = table.search(text) or pair.search(text)
         if match:
-            found[field] = match.group(1).strip()
+            found[field] = unquote(match.group(1))
     return found
 
 
@@ -62,7 +90,8 @@ def record_fields(path: Path) -> dict:
             raise Unreadable(f"invalid JSON: {exc}")
         if not isinstance(data, dict):
             raise Unreadable("top level is not an object")
-        return {k: str(v).strip() for k, v in data.items() if k in FIELDS and v is not None}
+        # Only string values count; {}, [], booleans and numbers are treated as missing.
+        return {k: v.strip() for k, v in data.items() if k in FIELDS and isinstance(v, str)}
     return md_fields(text)
 
 
@@ -74,8 +103,8 @@ def problems_for(path: Path, require_name: bool) -> list:
     missing = [f for f in FIELDS if not fields.get(f)]
     if missing:
         problems.append("missing fields: " + ", ".join(missing))
-    if fields.get("date_utc") and not DATE.match(fields["date_utc"]):
-        problems.append("date_utc is not YYYY-MM-DD...")
+    if fields.get("date_utc") and not valid_utc(fields["date_utc"]):
+        problems.append("date_utc is not a valid ISO-8601 UTC timestamp")
     if fields.get("commit") and not SHA.match(fields["commit"]):
         problems.append("commit is not a 7-40 hex SHA")
     return problems

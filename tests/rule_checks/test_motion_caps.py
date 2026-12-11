@@ -74,6 +74,23 @@ class MotionCaps(unittest.TestCase):
         self.assertFails("@media (prefers-reduced-motion: reduce) { .x { transition: color var(--motion-press); } }",
                          "must be none or 0ms")
 
+    def test_no_preference_block_is_normal_motion(self):
+        ok = "@media (prefers-reduced-motion: no-preference) { .x { transition: opacity 120ms; } }"
+        self.assertEqual(self.planted(ok).returncode, 0)
+        self.assertFails(ok.replace("120ms", "250ms"), "transition: 250ms exceeds non-loader cap 200ms")
+
+    def test_negated_reduce_block_is_normal_motion(self):
+        css = "@media not (prefers-reduced-motion: reduce) { .x { transition: opacity 120ms; } }"
+        self.assertEqual(self.planted(css).returncode, 0)
+
+    def test_fails_reduced_motion_uppercase_var(self):
+        self.assertFails("@media (prefers-reduced-motion: reduce) { .x { transition: color VAR(--motion-press); } }",
+                         "must be none or 0ms")
+
+    def test_fails_reduced_motion_token_var_override(self):
+        self.assertFails("@media (prefers-reduced-motion: reduce) { :root { --motion-press: var(--motion-enter); } }",
+                         "reduced-motion --motion-press")
+
     def test_reduced_motion_zero_passes(self):
         css = "@media (prefers-reduced-motion: reduce) { :root { --motion-press: 0ms; } .x { transition: opacity 0s; } }"
         self.assertEqual(self.planted(css).returncode, 0)

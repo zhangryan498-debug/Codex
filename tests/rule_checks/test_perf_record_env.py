@@ -83,6 +83,42 @@ class PerfRecordEnv(unittest.TestCase):
         data = dict(GOOD, date_utc="yesterday")
         self.assertFails(self.planted("perf-2026-12-11-x.json", json.dumps(data)), "date_utc is not")
 
+    def test_fails_non_string_json_values(self):
+        data = dict(GOOD, cpu_gpu={}, runtime=[], power_mode=False, commit=1234567)
+        self.assertFails(self.planted("perf-2026-12-11-x.json", json.dumps(data)),
+                         "missing fields: commit, cpu_gpu, power_mode, runtime")
+
+    def test_passes_bold_keys(self):
+        md = "".join(f"- **{k}**: {v}\n" for k, v in GOOD.items())
+        result = self.planted("perf-2026-12-11-bold.md", md)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_passes_yaml_quoted_values(self):
+        md = "".join(f'{k}: "{v}"\n' for k, v in GOOD.items())
+        result = self.planted("perf-2026-12-11-yaml.md", md)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_passes_three_column_table(self):
+        md = "| field | value | notes |\n|---|---|---|\n" + "".join(f"| {k} | {v} | n/a |\n" for k, v in GOOD.items())
+        result = self.planted("perf-2026-12-11-table3.md", md)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_passes_entry_command_with_pipe(self):
+        data = dict(GOOD, entry_command="npm run workbench | Tee-Object perf.log")
+        md = "".join(f"- {k}: {v}\n" for k, v in data.items())
+        result = self.planted("perf-2026-12-11-pipe.md", md)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_date_utc_validation(self):
+        for bad in ("2026-99-99T00:00:00Z", "2026-12-11T08:00:00+07:00", "2026-12-11 yesterday"):
+            with self.subTest(bad=bad):
+                self.assertFails(self.planted("perf-2026-12-11-x.json", json.dumps(dict(GOOD, date_utc=bad))),
+                                 "date_utc is not a valid ISO-8601 UTC timestamp")
+        for good in ("2026-12-11T08:00:00Z", "2026-12-11T08:00:00+00:00"):
+            with self.subTest(good=good):
+                result = self.planted("perf-2026-12-11-x.json", json.dumps(dict(GOOD, date_utc=good)))
+                self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_scans_legacy_docs_perf(self):
         self.assertFails(self.planted("anything.md", "runtime: Chrome\n", "docs/perf"), "missing fields")
 
