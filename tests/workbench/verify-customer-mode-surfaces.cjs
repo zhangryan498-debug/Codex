@@ -80,6 +80,8 @@ const CUSTOMER_ALLOWED = new Map([
   ["没有可预览的成品", "functional: result area says a failed task has no output image to show (app.js)"],
   ["模板预览", "functional: confirmed-copy poster laid out on a template, formal design pending (app.js, server.py)"],
   ["Manila 预览", "functional: the launch-preview date a planner fills in (workflow_portfolio_handoff.py)"],
+  ["预览方式", "functional: accessible name of the result-area view toggle (index.html)"],
+  ["成品预览", "functional: toggle button that shows the finished poster PNG (index.html)"],
   ["不同测试值", EXPERIMENT], ["测试假设", EXPERIMENT], ["单变量测试", EXPERIMENT], ["测试许可", EXPERIMENT],
   ["本地制作测试", EXPERIMENT], ["测试组", EXPERIMENT], ["可复用测试", EXPERIMENT], ["可比测试口径", EXPERIMENT],
   ["测试物料", EXPERIMENT], ["测试的对照组", EXPERIMENT], ["测试草案", EXPERIMENT], ["测试未执行", EXPERIMENT],
@@ -151,8 +153,6 @@ const ISOLATED_COPY = "no: isolated copy-test path, ab-test- profiles only; such
 const INVENTORY = [
   {file: "README.md", has: null, action: "not-a-page", reach: "no: README is not served (STATIC_FILES lists only web files)"},
   {file: "launch.py", has: ["只做本机测试时"], action: "not-a-page", reach: "no: command-line message of the launcher"},
-  {file: "native_customer_runtime.py", has: ["本机协议测试"], action: "not-a-page",
-    reach: "no: native Tk window label for the protocol fixture, not a browser page"},
   {file: "resume_cn_draft.py", has: ["测试|回归"], action: "not-a-page", reach: "no: regular expression that detects fixture titles"},
   {file: "prototype_models.py", has: ["本机测试凭据", "不能用于此预览"], action: "not-in-customer", reach: PREVIEW_MODELS},
   {file: "role_tools_extra.py", has: ["按 D&T 内部测试口径"], action: "at-source", reach: CUSTOMER_REPLY},
@@ -220,6 +220,15 @@ const INVENTORY = [
   {file: "server.py", has: ["poster_test_copy_source", "poster_cloud_mock_source", "隔离文案测试队列", "隔离测试回执",
     "isolated_copy_test_only"], action: "not-in-customer", reach: ISOLATED_COPY},
   {file: "server.py", has: ["prototype_new_task_only"], action: "not-in-customer", reach: PREVIEW_MODELS},
+  {file: "web/app.js", has: ['"云端连接测试" : fixture ? "海报文案模拟测试"'], action: "not-in-customer",
+    reach: "no: testing = settings connection test (" + SETTINGS_HIDDEN.slice(4) + "); fixture = CLOUD_TEST scope, set only when " +
+      "the server starts with cloud_fixture (server.py poster_copy_scope)"},
+  {file: "web/app.js", has: ["// C6-1 (F-11, FA-3): inline 成品预览"], action: "not-a-page", reach: "no: code comment"},
+  {file: "web/workspace-design.css", has: ["segmented toggle (成品预览 | 编号对照)"], action: "not-a-page", reach: "no: CSS comment"},
+  {file: "web/index.html", has: ['aria-label="预览方式"', ">成品预览</button>"], action: "allowed",
+    reach: "yes: result-area toggle between the finished PNG and the numbered review (C6-1)"},
+  {file: "web/workspace-design.js", has: ['accountLabel + "（本机测试接口）"', 'account + "（本机测试接口）"'], action: "not-in-customer",
+    reach: FIXTURE_ONLY + " (or a fixture operation: operation.fixture / source fixture)"},
 ];
 const TOOL_DIR = path.join(__dirname, "..", "..", "tools", "dt-client-poster-mvp");
 const TEXT_FILE = /\.(py|js|cjs|mjs|html|css|md|json|txt|cs|cmd|ps1)$/i;
