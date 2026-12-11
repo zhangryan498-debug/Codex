@@ -794,7 +794,7 @@
   }
 
   async function cliTest(account, picked) {
-    const confirmText = "验证会通过订阅账号向 " + picked.model_id + " 发送一段示例文字，可能消耗订阅额度。确认验证？";
+    const confirmText = "验证连接会通过订阅账户向 " + picked.model_id + " 发送 1 条示例文字，可能消耗订阅额度；确认继续验证？";
     if (!window.confirm(confirmText)) return;
     const token = {generation: cliGeneration};
     cliPending.set(account.id, token);
@@ -850,7 +850,7 @@
     redetect.disabled = busy;
     actions.append(redetect);
     if (view.showTest) {
-      const test = control("验证连接（使用订阅额度）", (event) => {
+      const test = control("验证连接", (event) => {
         if (event.isTrusted) cliTest(account, picked);
       }, "button outline");
       test.dataset.v2Action = "cli-test";
