@@ -34,7 +34,7 @@ const TARGET_DIGEST = TARGET_OPTS["target-digest"] ? TARGET_OPTS["target-digest"
 if (TARGET_DIR && (!/^[0-9a-f]{40}$/.test(TARGET_SHA || "") || !/^[0-9A-F]{64}$/.test(TARGET_DIGEST || ""))) { console.error("target mode needs --target-sha=<40 hex> and --target-digest=<64 hex>"); process.exit(2); }
 // Same algorithm as the L42 drivers' tree_digest (sorted rglob, posix relpath NUL sha256), run by the pinned Python.
 const TREE_DIGEST_PY = "import hashlib,sys\nfrom pathlib import Path\nr=Path(sys.argv[1]);h=hashlib.sha256();n=0\nfor p in sorted(r.rglob('*')):\n    if p.is_file():\n        h.update(str(p.relative_to(r)).replace('\\\\','/').encode()+b'\\0'+hashlib.sha256(p.read_bytes()).digest());n+=1\nprint(h.hexdigest().upper(),n)";
-const treeDigest = dir => { const [digest, files] = execFileSync(PY, ["-I", "-B", "-c", TREE_DIGEST_PY, dir], {encoding: "utf8", timeout: 300000}).trim().split(/\s+/); return {digest, files: Number(files)}; };
+const treeDigest = dir => { const [digest, files] = require("node:child_process").execFileSync(PY, ["-I", "-B", "-c", TREE_DIGEST_PY, dir], {encoding: "utf8", timeout: 300000}).trim().split(/\s+/); return {digest, files: Number(files)}; };
 const targetInPlaceOk = dir => fs.existsSync(dir) && fs.statSync(dir).isDirectory() && !fs.existsSync(path.join(dir, ".git")) &&
   !(dir.toLowerCase() + path.sep).startsWith(path.resolve(ROOT).toLowerCase() + path.sep);
 const OUT = path.resolve(__dirname);
