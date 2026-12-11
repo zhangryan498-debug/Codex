@@ -21,7 +21,7 @@ $dtProfile = Join-Path $env:LOCALAPPDATA 'DT/IndependentWorkbench/bava-tokenplan
 & $dtPython -B -X utf8 './tools/dt-client-poster-mvp/launch.py' --project $dtProject --engine './tools/psd-engine/engine.cjs' --node $dtNode --profile $dtProfile --port 8784 --foreground-token-plan
 ```
 
-打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。此分支要求独立 `bava-tokenplan-new-test-design-` 配置和前台启动参数，API Key 只允许本机替身，改版客户设置使用下文独立入口。图片和视频的用途配置可以保留，真实生成适配仍待验。
+打开启动器回显的回环地址（例 `127.0.0.1:8784`）。在「模型连接」用界面提供的测试场景、配置语言用途，再到商品任务。图片和视频的用途配置可以保留，真实生成适配仍待验。
 
 
 ## 改版工作台 · 模型连接
@@ -50,16 +50,16 @@ Windows 启动器默认选择新版客户配置。直接调用 `launch.py` 时�
 
 - 个人凭据只走原授权绑定的系统途径，账户设置和模型用量单独核对。工作台不要复用原 profile 当作测试目录。
 - 获准原视频、原图、旧任务及原始回执从原资料位置查询。历史拆解锚点若需在归档版使用，可由资料授权人将同一历史原件放入其指定 profile 的 `private-fixtures/cn-bava-human-anchor.json`，原件摘要门禁仍保留。归档版的菲律宾竞品库存接件只复现合成路径，获准观测快照及绑定仍从原实例读取。
-- 真店、发布、充值和把客户资料传给供应商均需该次授权。测试只能指向另起的测试端口与合成 profile。
+- 真店、发布、充值和把客户资料传给供应商均需该次授权。
 
 ## 复验
 
-`node tools/psd-engine/test-synthetic.cjs` 做一次本机合成 PSD 可编辑文字层与回读检查。预览线的 `tests/workbench/verify-workbench.cjs` 接受显式新测试回环地址，在临时目录保留合成报告，避免把报告混进 Git。它会在指定工作台创建合成任务和模型配置，只对空白测试 profile 使用。岗位配置可用 `python -B scripts/build_codex_agents.py` 在本项目重建。
+`node tools/psd-engine/test-synthetic.cjs` 做一次本机合成 PSD 可编辑文字层与回读检查。预览线的 `tests/workbench/verify-workbench.cjs` 自行新建一次性 profile 和端口，不接受外部地址，用法见 `tests/workbench/README.md`。它会在指定工作台创建合成任务和模型配置，只对空白测试 profile 使用。岗位配置可用 `python -B scripts/build_codex_agents.py` 在本项目重建。
 
 
 ### 普通百炼任务调用
 
-在新版 `模型连接` 选择阿里云百炼与北京普通工作空间。本人在 Windows 窗口输入该工作空间的 Key，再在网页主动获取目录并选用途。目录标注能力和当前连接状态。账号能否实际调用仍须本人按账户权限验证。Key 只保留在本机凭据进程的当前会话，重启或过期后要重新连接。
+在新版 `模型连接` 选择阿里云百炼与北京普通工作空间。本人在 Windows 窗口输入该工作空间的 Key，再在网页主动获取目录并选用途。目录标注能力和当前连接状态。账号能否实际调用仍须本人按账户权限验证。
 
 从首页进入 `商品任务`，保存带商品图的任务，在 `为这个任务使用模型` 选相应用途。每次启动前会显示账户、模型、出站文字和费用提示。
 
@@ -67,7 +67,7 @@ Windows 启动器默认选择新版客户配置。直接调用 `launch.py` 时�
 - 生图 `wan2.6-t2i`。仅发送用户填写的文本描述，下载 1280 × 1280 PNG 到本机同任务。已有商品图做本机排版可跳过生成。
 - 视频 `wan2.7-t2v` 或 `wan2.7-t2v-2026-06-12`。仅发送用户填写的文本描述，使用 720P、16:9、5 秒。工作台保存供应商的任务号，重开可用原账户查询并下载 MP4。提交结果不明且未收到可信任务号时，先到供应商侧核对。工作台不会自动补发提交。视频生成是商品任务的单独产出，当前不含图生视频或自动剪辑。
 
-原图、现有 PSD、草稿均留在本机。已下载的结果按任务、版本、模型和账户保存。查询视频状态只用原任务号与原账户。其它供应商及模型按各自目录和实际适配显示。两个 Token Plan 直连入口继续停用。
+原图、现有 PSD、草稿均留在本机。已下载的结果按任务、版本、模型和账户保存。查询视频状态只用原任务号与原账户。其它供应商及模型按各自目录和实际适配显示。
 
 [百炼 Chat 接口](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) · [文生图](https://help.aliyun.com/zh/model-studio/text-to-image-v2-api-reference) · [文生视频](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference)
 
@@ -80,4 +80,4 @@ Windows 启动器默认选择新版客户配置。直接调用 `launch.py` 时�
 
 卖点执行器沿用仓库 A/B 轮转和正式 Skill 规则。锁定文案后需本人审校海报排版，再在本机生成主图、海报和详情页。独立商城岗位审核和收件进程核对同商品同版，主会话确认收到商城结果后开放取件。开窗、取消、刷新和冷取仅访问本机。失败后停止，用户选择的连接、计费方式和模型不会自动替换。
 
-客户和回环验证共用相同的任务入口、确认和处理代码。回环仅可在独立测试资料目录配置。真实客户入口使用原资料目录和普通供应商配置。两个个人 Token Plan 直连继续停用。
+客户和回环验证共用相同的任务入口、确认和处理代码。回环仅可在独立测试资料目录配置。真实客户入口使用原资料目录和普通供应商配置。

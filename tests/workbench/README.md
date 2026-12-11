@@ -12,7 +12,7 @@
 ## 退出码与保留清单
 
 - 退出码 `2`：在写入任何文件之前就被拒绝，标准错误打印 `REFUSED <code>: ...`。常见 code：`port_reserved`（端口在保留清单里）、`launcher_profile`（启动器或客户 profile）、`profile_prefix`（名字不符合 QA 前缀）、`profile_reused`（profile 已存在）、`external_target`（还传了旧的外部 URL）、`runtime_missing`（缺少项目自带 Python 或服务文件）。
-- 保留端口和保留 profile 前缀只维护在 `tools/dt-client-poster-mvp/workbench-defaults.json`（O4 将以同一路径作为唯一注册表），脚本直接读这个文件；要改保留范围只改它，不要改脚本里的常量。
+- 保留端口和保留 profile 前缀只维护在 `tools/dt-client-poster-mvp/workbench-defaults.json`，脚本直接读这个文件；要改保留范围只改它，不要改脚本里的常量。
 
 ## 自检
 
@@ -26,7 +26,7 @@
 
 `node tests/workbench/verify-customer-mode-surfaces.cjs` 只用 Node 内置模块和项目 Python，不接受参数。它经同一套隔离检查先后启动两个一次性服务：客户模式（`qa_customer_profile_prefix` 一次性 profile，加本机替身目录）和预览模式（`qa_profile_prefix`）。客户模式断言：页面没有 `data-fixture` 样例按钮、会话 `fixtures` 为空；页面与脚本不含「独立预览」「这份预览」；`POST /api/tasks`（CN、PH）和 `POST /api/tasks/poster` 带 `fixture` 时返回 HTTP 403 `samples_unavailable_in_customer_workspace`，且 profile 前后逐个文件的路径、大小、修改时间和 SHA-256 一致。预览模式断言：两个样例按钮和预览文字仍在，样例任务返回 202。两种模式下 `GET /favicon.ico` 均为 204。结束时停止服务并删除两个 profile。
 
-`DT_QA_NODE_MODULES` 可以指向已有 Playwright、pngjs 目录，`DT_QA_CHROME` 指向本机 Chrome。没有这些依赖时先查看本机运行指引。合成回执和文件放在系统临时目录，脚本打印实际位置。真人验收、网络和模型供应商不在该回归范围。
+浏览器依赖的 `DT_QA_NODE_MODULES`、`DT_QA_CHROME` 见下文 Run the workbench suites；没有这些依赖时先查看本机运行指引。合成回执和文件放在系统临时目录，脚本打印实际位置。真人验收、网络和模型供应商不在该回归范围。
 ## Run the workbench suites
 
 Run from the repository root in PowerShell. Use the project virtual environment when it is present or an existing local Python, such as the bundled Codex runtime.
