@@ -2956,18 +2956,27 @@ class Workbench:
         direct = task["source"]["tool_id"] == workflow_campaign.TOOL_ID
         if kind == "receipt" and not direct:
             return data
+
+        def unique_object(pairs):
+            document = dict(pairs)
+            if len(document) != len(pairs):
+                raise ValueError("Campaign file contains duplicate JSON fields")
+            return document
+
         try:
             stored = data
             if direct:
                 folder = self.tasks_dir / task["id"]
                 companion = "receipt" if kind == "json" else "json"
                 companion_bytes = bind_data_path(folder, folder / task["local_files"][companion]).read_bytes()
-                receipt, stored = ((json.loads(companion_bytes), data) if kind == "json" else
-                                   (json.loads(data), companion_bytes))
+                receipt_bytes, stored = (companion_bytes, data) if kind == "json" else (data, companion_bytes)
+                receipt = json.loads(receipt_bytes, object_pairs_hook=unique_object)
                 outputs = receipt["outputs_sha256"]
                 if outputs["campaign-ledger.json"] != sha256(stored).hexdigest():
                     raise ValueError("Campaign result differs from saved receipt")
-            if json.loads(stored) != original:
+            saved = json.loads(stored, object_pairs_hook=unique_object)
+            if (json.dumps(saved, sort_keys=True, allow_nan=False) !=
+                    json.dumps(original, sort_keys=True, allow_nan=False)):
                 raise ValueError("Campaign result differs from saved task")
             public = workflow_campaign.public_result(original)
             if public is original:

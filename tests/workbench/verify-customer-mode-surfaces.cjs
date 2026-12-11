@@ -883,16 +883,22 @@ async function customerCampaignSurfaces(origin, profile) {
   const archived = JSON.parse(files.json);
   archived.cases[0].source_case.facts.official_campaign_end_raw = annotations.official_campaign_end_raw;
   const archivedBytes = Buffer.from(JSON.stringify(archived));
-  const badReceipt = structuredClone(receipt);
-  badReceipt.outputs_sha256["campaign-ledger.json"] = sha(archivedBytes);
-  const badReceiptBytes = Buffer.from(JSON.stringify(badReceipt));
+  const receiptFor = bytes => Buffer.from(JSON.stringify({...receipt,
+    outputs_sha256: {...receipt.outputs_sha256, "campaign-ledger.json": sha(bytes)}}));
+  assert.equal(task.result.campaign_started, false);
+  const wrongType = Buffer.from(JSON.stringify({...task.result, campaign_started: 0}));
+  const duplicateField = Buffer.from('{"campaign_started":0,' + JSON.stringify(task.result).slice(1));
+  const archivedReceipt = receiptFor(archivedBytes);
   const refusals = [];
   try {
-    // Even a self-consistent archived pair must match the persisted task result.
-    fs.writeFileSync(jsonName, archivedBytes);
-    fs.writeFileSync(receiptName, badReceiptBytes);
-    for (const scenario of ["archived_pair", "mismatched_receipt"]) {
-      if (scenario === "mismatched_receipt") fs.writeFileSync(jsonName, files.json);
+    for (const [scenario, resultBytes, receiptBytes] of [
+      ["archived_pair", archivedBytes, archivedReceipt],
+      ["mismatched_receipt", files.json, archivedReceipt],
+      ["boolean_as_number", wrongType, receiptFor(wrongType)],
+      ["duplicate_field", duplicateField, receiptFor(duplicateField)],
+    ]) {
+      fs.writeFileSync(jsonName, resultBytes);
+      fs.writeFileSync(receiptName, receiptBytes);
       for (const kind of ["json", "receipt"]) {
         const response = await call(origin, "GET", task.artifacts[kind] + "?download=1");
         assert.equal(response.status, 409, scenario + " " + kind);
