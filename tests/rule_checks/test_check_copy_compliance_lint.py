@@ -140,6 +140,66 @@ class R38(unittest.TestCase):
         f = run({"category": 3, "risk_level": None, "copy": "text", "claims": "x", "exemptions": 1})
         self.assertEqual(rows(f), {"R38"})
 
+    # --- Role 2 r1 remediation (PR #70 @ db45732) ---
+    def test_unhashable_basis_kind_strength_fail_cleanly(self):  # item 1
+        for bad in ([], {}):
+            f = run(mutate(FOOD, lambda d: d["exemptions"][0].update(basis=bad)))
+            self.assertTrue(any("exemption basis" in x for x in f), bad)
+            f = run(mutate(CUP, lambda d: d["claims"][0].update(kind=bad)))
+            self.assertTrue(any("kind" in x and "not data" in x for x in f), bad)
+            f = run(mutate(CUP, lambda d: d["claims"][0].update(strength=bad)))
+            self.assertTrue(any("strength" in x for x in f), bad)
+
+    def test_exemption_covers_only_its_own_span(self):  # item 2
+        f = run(mutate(FOOD, lambda d: d["copy"].append("最佳赏味期 30 天，全网最佳咖啡")))
+        self.assertTrue(any("absolute word" in x for x in f))
+        self.assertEqual(run(FOOD), [])  # 最佳赏味期 30 天 alone still passes
+
+    def test_claim_covers_only_its_own_span(self):  # item 3
+        cert = {"text": "3C 认证", "kind": "certification", "strength": "strong",
+                "evidence_source": "user_provided", "cert_org": "CQC", "cert_no": "2020-01"}
+        doc = {"category": "general", "risk_level": "low", "copy": ["通过 3C 认证，欧盟有机认证"],
+               "claims": [cert]}
+        self.assertTrue(any("has no cited claim" in x for x in run(doc)))
+        both = mutate(doc, lambda d: d["claims"].append(dict(cert, text="欧盟有机认证")))
+        self.assertEqual(run(both), [])
+        f = run(mutate(CUP, lambda d: d.update(copy=["24 小时保温，4 小时快冷"])))
+        self.assertTrue(any("'4 小时'" in x for x in f))
+        ok = mutate(CUP, lambda d: (d.update(copy=["24 小时保温，4 小时快冷"]),
+                                    d["claims"].append(dict(d["claims"][0], text="4 小时快冷"))))
+        self.assertEqual(run(ok), [])
+
+    def test_overlapping_category_terms_report_once(self):  # item 4
+        doc = {"category": "cosmetics", "risk_level": "medium", "compliance_note": "x",
+               "copy": ["药妆消炎杀菌"]}
+        f = run(doc)
+        for term in ("药妆", "消炎", "杀菌"):
+            self.assertEqual(sum(f"'{term}'" in x for x in f), 1, (term, f))
+        self.assertFalse(any("needs a qualified_terms certificate" in x for x in f))
+        self.assertTrue(run(mutate(doc, lambda d: d.update(qualified_terms={"杀菌": "cert"}))))
+        fit = {"category": "fitness_equipment", "risk_level": "medium", "compliance_note": "x",
+               "copy": ["修复医疗级"], "disclaimers": RULES["disclaimers"]["fitness_equipment"]}
+        f = run(fit)
+        self.assertEqual(len(f), len(set(f)), f)
+        self.assertTrue(f)
+
+    def test_certification_and_sales_citations(self):  # item 6
+        doc = {"category": "general", "risk_level": "low", "copy": ["10 万人选择"], "claims": []}
+        self.assertTrue(any("has no cited claim" in x for x in run(doc)))
+        sales = {"text": "10 万人选择", "kind": "sales", "strength": "strong",
+                 "evidence_source": "user_provided", "stat_source": "抖店后台", "stat_period": "2026-11"}
+        f = run(mutate(doc, lambda d: d.update(claims=[sales])))
+        self.assertTrue(any("lacks stat_scope" in x for x in f))
+        self.assertEqual(run(mutate(doc, lambda d: d.update(claims=[dict(sales, stat_scope="类目")]))), [])
+        cert = {"category": "general", "risk_level": "low", "copy": ["3C 认证"],
+                "claims": [{"text": "3C 认证", "kind": "certification", "strength": "strong",
+                            "evidence_source": "user_provided", "cert_org": "CQC"}]}
+        self.assertTrue(any("lacks cert_no" in x for x in run(cert)))
+
+    def test_soft_claim_cannot_guarantee(self):  # item 6
+        f = run(mutate(CUP, lambda d: d["claims"][0].update(strength="soft", text="保证 24 小时保温")))
+        self.assertTrue(any("implies a guarantee" in x for x in f))
+
 
 class R40(unittest.TestCase):
     def test_each_disclosure_item_required(self):
@@ -178,6 +238,30 @@ class R40(unittest.TestCase):
 
     def test_non_blind_box_skips_r40(self):
         self.assertEqual(run(CUP), [])
+
+    # --- Role 2 r1 remediation (PR #70 @ db45732), item 5 + 6 ---
+    def test_hundred_percent_variants(self):
+        for text in ("100%出货", "100％出货", "100 % 出货"):
+            self.assertIn("R40", rows(run(mutate(BOX, lambda d: d["copy"].append(text)))), text)
+
+    def test_ip_name_case_insensitive(self):
+        doc = mutate(BOX, lambda d: d["blind_box"].update(ip_names=["Moon Rabbit"]))
+        self.assertEqual(run(doc), [])
+        f = run(mutate(doc, lambda d: d["image_prompts"].append("a moon rabbit figure on a desk")))
+        self.assertEqual(rows(f), {"R40"})
+
+    def test_disclosed_percent_probability_is_not_a_lab_claim(self):
+        pct = mutate(BOX, lambda d: (d["copy"].__setitem__(1, "隐藏款概率 0.69%，概率固定"),
+                                     d["blind_box"].update(hidden_probability="0.69%"),
+                                     d["blind_box"]["disclosures"].update(probability="隐藏款 0.69%"),
+                                     d["blind_box"]["kv5"].update(probability="隐藏款 0.69%")))
+        self.assertEqual(run(pct), [])
+        f = run(mutate(pct, lambda d: d["copy"].append("95% 好评")))
+        self.assertTrue(any("'95%'" in x and "R38" in x for x in f))
+
+    def test_min_age_boolean_rejected(self):
+        f = run(mutate(BOX, lambda d: d["blind_box"].update(min_age=True)))
+        self.assertTrue(any("min_age" in x for x in f))
 
 
 class Cli(unittest.TestCase):
@@ -218,6 +302,17 @@ class Cli(unittest.TestCase):
         code, out = self.cli("--root", str(self.tmp / "none"), "--skills-dir", str(skills))
         self.assertEqual(code, 2)
         self.assertIn("pinned term", out)
+
+    def test_truncated_source_exits_2_without_traceback(self):  # Role 2 r1 item 1
+        skills = self.tmp / "skills"
+        shutil.copytree(SKILLS / "ecommerce-visual-planning-skill", skills / "ecommerce-visual-planning-skill")
+        shutil.copytree(SKILLS / "ecommerce-detail-page-generator-zh", skills / "ecommerce-detail-page-generator-zh")
+        d26 = skills / MOD.D26
+        d26.write_text("\n".join(d26.read_text(encoding="utf-8").splitlines()[:58]), encoding="utf-8")
+        code, out = self.cli("--root", str(self.tmp / "none"), "--skills-dir", str(skills))
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR", out)
+        self.assertNotIn("Traceback", out)
 
 
 if __name__ == "__main__":

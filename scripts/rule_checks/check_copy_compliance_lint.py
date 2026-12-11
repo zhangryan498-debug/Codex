@@ -158,6 +158,8 @@ HYPE_100 = (D26, 417, "100% 出货")
 GUARANTEE_TERMS = (D26, 420, "一箱必出、端箱包隐藏")
 IP_PINS = [(D26, 467, "致敬"), (D26, 469, "不得引用受版权保护的角色名或艺术家名")]
 PROB = re.compile(r"\d+(?:\.\d+)?\s*[%％]|\d+\s*[/:：]\s*\d+")
+PCT = re.compile(r"\d+(?:\.\d+)?\s*(?:%|％)")
+HYPE_100_RX = re.compile(r"100\s*[%％]\s*出货")  # spacing/full-width variants of the D26 L417 pin
 
 
 class SourceError(Exception):
@@ -218,7 +220,7 @@ def build_rules(src):
     for key, line, label in BLIND_ITEMS:
         src.pin(D26, line, label)
     for basis, line in EXEMPT_BASES.items():
-        if not src.lines[D26][line - 1].startswith("|"):
+        if line > len(src.lines[D26]) or not src.lines[D26][line - 1].startswith("|"):
             raise SourceError(f"exemption row for {basis} not found at {D26} L{line}")
     return {
         "absolute": src.pin_all(ABSOLUTE),
@@ -230,6 +232,7 @@ def build_rules(src):
         "waterproof": src.pin(*WATERPROOF)[0],
         "disclaimers": {c: src.code_block_after(h) for c, h in DISCLAIMER_HEADINGS.items()},
         "hype": src.pin_all(HYPE) + [src.pin(*HYPE_100)[0]],
+        "hype_100": src.pin(*HYPE_100)[0],
         "guarantee": src.pin_all([GUARANTEE_TERMS]),
     }
 
@@ -244,6 +247,29 @@ def str_list(doc, key, fails, row, required=False):
         fails.append(f"FAIL {row} {key} must be a list of strings")
         return []
     return v
+
+
+def spans(text, phrases):
+    """Every [start, end) occurrence of each phrase in text."""
+    return [(m.start(), m.end()) for p in phrases for m in re.finditer(re.escape(p), text)]
+
+
+def inside(start, end, span_list):
+    return any(s <= start and end <= e for s, e in span_list)
+
+
+def blind_box_probabilities(doc):
+    """Percent tokens disclosed as draw probability (R40 fields), whitespace removed."""
+    bb = doc.get("blind_box")
+    if not isinstance(bb, dict):
+        return set()
+    disc = bb.get("disclosures") if isinstance(bb.get("disclosures"), dict) else {}
+    kv5 = bb.get("kv5") if isinstance(bb.get("kv5"), dict) else {}
+    out = set()
+    for v in (disc.get("probability"), bb.get("hidden_probability"), kv5.get("probability")):
+        if isinstance(v, str):
+            out.update(re.sub(r"\s+", "", t) for t in PCT.findall(v))
+    return out
 
 
 def check_r38(doc, rules, fails):
@@ -271,7 +297,7 @@ def check_r38(doc, rules, fails):
         exemptions = []
     valid_ex = []
     for e in exemptions:
-        if e.get("basis") not in EXEMPT_BASES:
+        if not isinstance(e.get("basis"), str) or e.get("basis") not in EXEMPT_BASES:
             fails.append(f"FAIL {row} exemption basis {e.get('basis')!r} is not a D26 L50-59 case")
         elif blank(e.get("phrase")) or blank(e.get("evidence")):
             fails.append(f"FAIL {row} exemption {e.get('phrase')!r} needs phrase and evidence")
@@ -281,16 +307,20 @@ def check_r38(doc, rules, fails):
     def hit(text, term):
         return term in text
 
+    banned = list(dict.fromkeys(rules["medical"] + rules["category"].get(cat, [])))
+    qual = [t for t in dict.fromkeys(rules["qualifiable"] + rules["category_qualifiable"].get(cat, []))
+            if t not in set(banned)]  # a certificate cannot unblock an unconditionally banned term
     for i, text in enumerate(texts):
         where = f"copy[{i}]" if i < len(copy) else f"image_prompts[{i - len(copy)}]"
+        ex_spans = spans(text, valid_ex)
         for term in rules["absolute"]:
-            if hit(text, term) and not any(term in p and p in text for p in valid_ex):
+            if any(not inside(m.start(), m.end(), ex_spans)
+                   for m in re.finditer(re.escape(term), text)):
                 fails.append(f"FAIL {row} absolute word {term!r} in {where}: {text}")
-        banned = rules["medical"] + rules["category"].get(cat, [])
         for term in banned:
             if hit(text, term):
                 fails.append(f"FAIL {row} banned term {term!r} for {cat} in {where}: {text}")
-        for term in rules["qualifiable"] + rules["category_qualifiable"].get(cat, []):
+        for term in qual:
             if hit(text, term) and blank(qualified.get(term)):
                 fails.append(f"FAIL {row} {term!r} needs a qualified_terms certificate in {where}")
         if cat == "health_food":
@@ -306,7 +336,7 @@ def check_r38(doc, rules, fails):
         claims = []
     for j, c in enumerate(claims):
         kind = c.get("kind")
-        if kind not in CITATION_META:
+        if not isinstance(kind, str) or kind not in CITATION_META:
             fails.append(f"FAIL {row} claims[{j}] kind {kind!r} not data|certification|sales")
             continue
         if blank(c.get("text")):
@@ -315,19 +345,24 @@ def check_r38(doc, rules, fails):
             if blank(c.get(key)):
                 fails.append(f"FAIL {row} claims[{j}] {kind} claim lacks {key} ({D26} L103-106)")
         strength = c.get("strength")
-        if strength not in STRENGTH_SOURCES:
+        if not isinstance(strength, str) or strength not in STRENGTH_SOURCES:
             fails.append(f"FAIL {row} claims[{j}] strength {strength!r} not strong|moderate|soft")
         elif STRENGTH_SOURCES[strength] and c.get("evidence_source") not in STRENGTH_SOURCES[strength]:
             fails.append(f"FAIL {row} claims[{j}] {strength} claim evidence_source "
                          f"{c.get('evidence_source')!r} not in {STRENGTH_SOURCES[strength]} ({D12} L17-18)")
         elif strength == "soft" and isinstance(c.get("text"), str) and "保证" in c["text"]:
             fails.append(f"FAIL {row} claims[{j}] soft claim implies a guarantee ({D12} L19)")
+    probs = blind_box_probabilities(doc) if cat == "blind_box" else set()
     for i, text in enumerate(copy):
         for kind, rx in CITATION_TOKENS:
+            claim_spans = spans(text, [c["text"] for c in claims if c.get("kind") == kind
+                                       and isinstance(c.get("text"), str) and c["text"]])
             for m in rx.finditer(text):
-                covered = any(c.get("kind") == kind and isinstance(c.get("text"), str) and c["text"]
-                              and c["text"] in text and m.group(0) in c["text"] for c in claims)
-                if not covered:
+                tok = m.group(0)
+                if (kind == "data" and tok[-1] in "%％" and not tok.startswith("100")
+                        and re.sub(r"\s+", "", tok) in probs):
+                    continue  # R40 disclosed draw probability, not a lab data claim
+                if not inside(m.start(), m.end(), claim_spans):
                     fails.append(f"FAIL {row} {kind} claim {m.group(0)!r} in copy[{i}] has no cited claim")
     if cat in rules["disclaimers"]:
         given = "\n".join(str_list(doc, "disclaimers", fails, row))
@@ -381,7 +416,7 @@ def check_r40(doc, rules, fails):
     mechanism = not blank(bb.get("box_guarantee_mechanism"))
     for text in copy + prompts:
         for term in rules["hype"]:
-            if term in text:
+            if term in text or (term == rules["hype_100"] and HYPE_100_RX.search(text)):
                 fails.append(f"FAIL {row} blind-box hype/minor term {term!r}: {text}")
         for term in rules["guarantee"]:
             if term in text and not mechanism:
@@ -394,7 +429,7 @@ def check_r40(doc, rules, fails):
         if "致敬" in text:
             fails.append(f"FAIL {row} image_prompts[{k}] uses 致敬 ({D26} L467)")
         for n in names:
-            if n in text:
+            if n.strip().casefold() in text.casefold():
                 fails.append(f"FAIL {row} image_prompts[{k}] names IP/artist {n!r} ({D26} L469)")
 
 
