@@ -114,6 +114,15 @@ class ArtRepoPaths(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("FAIL missing planted_feed.py", result.stdout)
 
+    def test_leading_dot_slash_is_stripped_before_prefix_match(self):
+        # Role 2 note (b), PR #49: `./docs/...` must be checked like `docs/...`, not skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp, "Read `./docs/knowledge/data-channel.md` and `./docs/knowledge/planted-gone.md`.\n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        reported = {line.split()[2] for line in fails(result.stdout)}
+        self.assertEqual(reported, {"docs/knowledge/planted-gone.md"}, result.stdout)
+
     def test_parent_pruning_is_per_document(self):
         # Role 2 remediation 4: another document's missing child must not hide this document's dead folder.
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,6 +165,16 @@ class SkillPackageIntegrity(unittest.TestCase):
             result = run(self.SCRIPT, root)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f"FAIL R35 {PLANNING}/tools/verify_skill.py exit 1", result.stdout)
+
+    def test_missing_verify_skill_exits_2_cleanly(self):
+        # Role 2 note (a), PR #49: a missing verify_skill.py is exit 2 with ERROR, never a traceback.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.package(tmp)
+            (root / PLANNING / "tools" / "verify_skill.py").unlink()
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(f"ERROR {PLANNING}/tools/verify_skill.py is missing", result.stdout)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
 
     def test_fails_on_planted_secret_without_printing_it(self):
         planted = "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2"
