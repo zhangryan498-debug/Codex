@@ -1727,26 +1727,13 @@ function showTokenPlan(task) {
   }
   const hint = status.state === "disabled" || !Object.hasOwn(descriptions, status.state)
     ? evidence[status.evidence] || "" : "";
-  const messages = {
-    foreground_session_closed: "本人关闭确认窗或等待确认超时。",
-    desktop_required: "此 Windows 桌面无法显示本机确认窗。",
-    provider_auth_rejected: "模型服务未通过本次凭据校验。",
-    provider_limit: "本次会话触及所选服务的额度或限流。",
-    provider_response_rejected: "所选模型接口未返回可用结果。",
-    tool_binding_or_copy_mismatch: "模型选择的内容与已审稿件或任务版本不一致。",
-    model_did_not_call_tool: "模型未调用本轮要求的受限工具。",
-    local_tool_rejected: "本机工具拒绝执行或无法核验收件。",
-    role_source_unreadable: "本机岗位资料无法读取，文案未生成。请重新解压安装包后用原任务重试。",
-    copy_executor_rejected: "文案回执未通过校验，未进入排版。可确认当前配置后用原任务重试。",
-    interrupted: "工作台已关闭，会话已终止。",
-  };
   let detail = descriptions[status.state] ?? descriptions.disabled;
   if (status.state === "completed" && ["local_model_simulation", "http_simulation"].includes(status.proof_scope)) {
     detail = "本机模型替身通过工具回合与同版取件。真人点验尚无结果。";
   } else if (status.state === "completed" && status.proof_scope === "foreground_provider_response") {
     detail += " 本次选定的语言模型已返回工具结果。请人工核对成品和同版收件。";
-  } else if (status.state === "blocked" && messages[status.reason]) {
-    detail = messages[status.reason];
+  } else if (blockedReasonCopy(status)) {
+    detail = blockedReasonCopy(status);
   }
   el("poster-token-plan-detail").textContent = combined && status.state === "ready_for_customer" && !status.detail.ready ? "" : hint + detail;
   el("poster-token-plan-launch").hidden = v2ModelWorkspace() || isWorkspace && ["completed", "starting", "drafting", "waiting_for_review", "receiving"].includes(status.state);
@@ -1755,6 +1742,30 @@ function showTokenPlan(task) {
   el("poster-token-plan-start").disabled = Boolean(context.tokenPlanStarting || context.detailSaving);
   el("poster-token-plan-receipt").hidden = status.state !== "completed" ||
     !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
+}
+
+// The single blocked-reason copy map. showTokenPlan() above and showOrdinaryVisualChain() in
+// workspace-design.js (customer mode) both read it through blockedReasonCopy(); do not copy these
+// strings anywhere else (tests/workbench/verify-g6-workspace-design-reason.cjs checks this).
+const BLOCKED_REASON_COPY = Object.freeze({
+  foreground_session_closed: "本人关闭确认窗或等待确认超时。",
+  desktop_required: "此 Windows 桌面无法显示本机确认窗。",
+  provider_auth_rejected: "模型服务未通过本次凭据校验。",
+  provider_limit: "本次会话触及所选服务的额度或限流。",
+  provider_response_rejected: "所选模型接口未返回可用结果。",
+  tool_binding_or_copy_mismatch: "模型选择的内容与已审稿件或任务版本不一致。",
+  model_did_not_call_tool: "模型未调用本轮要求的受限工具。",
+  local_tool_rejected: "本机工具拒绝执行或无法核验收件。",
+  role_source_unreadable: "本机岗位资料无法读取，文案未生成。请重新解压安装包后用原任务重试。",
+  copy_executor_rejected: "文案回执未通过校验，未进入排版。可确认当前配置后用原任务重试。",
+  interrupted: "工作台已关闭，会话已终止。",
+});
+
+// Copy for a blocked task's own reason code, or "" when the task is not blocked or the code is
+// unknown, so each caller keeps its own fallback text.
+function blockedReasonCopy(status) {
+  return status?.state === "blocked" && Object.hasOwn(BLOCKED_REASON_COPY, status.reason || "")
+    ? BLOCKED_REASON_COPY[status.reason] : "";
 }
 
 function canOpenModelForTask(status) {

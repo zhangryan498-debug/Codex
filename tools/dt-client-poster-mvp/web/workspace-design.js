@@ -1668,7 +1668,15 @@
     receipt.hidden = state !== "completed" || !/^[0-9a-f]{32}$/.test(status.mall_task_id || "");
     button.textContent = "开始制作商品三件套";
     button.disabled = Boolean(!status?.can_start || !details?.ready || !draft || !picked || busy);
-    note.textContent = ({
+    // Note precedence (enforced by tests/workbench/verify-g6-workspace-design-reason.cjs):
+    //   1. an active or completed state's own copy;
+    //   2. state "blocked" with a known status.reason -> the shared copy from blockedReasonCopy()
+    //      in app.js, ahead of the !details?.ready / !draft / !picked guards, so customer mode shows
+    //      the same reason text as showTokenPlan() (the start button stays disabled by the guards);
+    //   3. otherwise the guards in order: !details?.ready, blocked && !draft, !draft, !picked,
+    //      blocked (unknown or missing reason), then the ready copy.
+    const reasonCopy = blockedReasonCopy(status);
+    note.textContent = reasonCopy || ({
       starting: "正在启动商品三件套任务。",
       drafting: "所选语言模型正在处理卖点和排版。",
       waiting_for_review: "排版已准备好。请核对文案、商品图片和版面，再确认渲染。",
