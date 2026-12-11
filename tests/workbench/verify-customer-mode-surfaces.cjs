@@ -164,6 +164,9 @@ const INVENTORY = [
   {file: "web/app.js", has: ["隔离测试。使用模拟模型"], action: "not-in-customer", reach: "no: panel hidden in customer mode"},
   {file: "web/app.js", has: ["下载商详预览", "转写文本预览", "模板预览", "没有可预览的成品"], action: "allowed",
     reach: "yes: shown after a long-detail, transcription, confirmed-copy or failed poster task"},
+  {file: "web/douyin-review.js", has: ["模拟授权二维码（离线测试用，不可扫码）"], action: "not-in-customer",
+    reach: "no: mounting requires the enabled fixture-mode douyin_own_post capability (web/douyin-review.js:239-243, 318-329). " +
+      "The server advertises it only for --douyin-own-post-fixture with an ab-test-douyin-own-post-* profile, port 0 and no auto-open (server.py:566-574, 3886-3910)."},
   {file: "web/index.html", has: ["这份预览暂时没有已保存任务", "当前预览的模型也只在本机运行", "当前为原工作台的独立预览"],
     action: "customer-page", reach: "yes: replaced by CUSTOMER_PAGE_EDITS in the customer page"},
   {file: "web/index.html", has: ["仅本机测试凭据", "测试替身返回", "预览尚未启用系统安全保存"], action: "not-in-customer",
