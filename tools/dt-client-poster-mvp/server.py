@@ -2953,28 +2953,33 @@ class Workbench:
         if kind not in {"json", "receipt"}:
             return data
         original = task["result"]
-        public = workflow_campaign.public_result(original)
-        if public is original:
+        direct = task["source"]["tool_id"] == workflow_campaign.TOOL_ID
+        if kind == "receipt" and not direct:
             return data
-        projected = workflow_campaign.json_text(public).encode("utf-8")
         try:
-            if kind == "json":
-                if json.loads(data) != original:
-                    raise ValueError("Campaign result differs from saved task")
-                return projected
-            if task["source"]["tool_id"] == workflow_campaign.TOOL_ID:
-                receipt = json.loads(data)
+            stored = data
+            if direct:
                 folder = self.tasks_dir / task["id"]
-                stored = bind_data_path(folder, folder / task["local_files"]["json"]).read_bytes()
+                companion = "receipt" if kind == "json" else "json"
+                companion_bytes = bind_data_path(folder, folder / task["local_files"][companion]).read_bytes()
+                receipt, stored = ((json.loads(companion_bytes), data) if kind == "json" else
+                                   (json.loads(data), companion_bytes))
                 outputs = receipt["outputs_sha256"]
-                if json.loads(stored) != original or outputs["campaign-ledger.json"] != sha256(stored).hexdigest():
+                if outputs["campaign-ledger.json"] != sha256(stored).hexdigest():
                     raise ValueError("Campaign result differs from saved receipt")
-                receipt["stored_result_sha256"] = outputs["campaign-ledger.json"]
-                outputs["campaign-ledger.json"] = sha256(projected).hexdigest()
-                return workflow_campaign.json_text(receipt).encode("utf-8")
+            if json.loads(stored) != original:
+                raise ValueError("Campaign result differs from saved task")
+            public = workflow_campaign.public_result(original)
+            if public is original:
+                return data
+            projected = workflow_campaign.json_text(public).encode("utf-8")
+            if kind == "json":
+                return projected
+            receipt["stored_result_sha256"] = outputs["campaign-ledger.json"]
+            outputs["campaign-ledger.json"] = sha256(projected).hexdigest()
+            return workflow_campaign.json_text(receipt).encode("utf-8")
         except (OSError, TypeError, ValueError, KeyError):
             raise APIError(409, "campaign_result_mismatch", "活动回放文件与留档回执不符。") from None
-        return data
 
     def local_artifact_bytes(self, ident, kind):
         with self.gate:

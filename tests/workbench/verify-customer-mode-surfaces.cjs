@@ -830,7 +830,7 @@ async function expandedCampaignResult(id) {
   return {text: pre.textContent, html: document.documentElement.outerHTML};
 }
 
-async function customerCampaignSurfaces(origin) {
+async function customerCampaignSurfaces(origin, profile) {
   const tool = "campaign-ledger-replay";
   const caseId = "CN-7B905E";
   const created = await call(origin, "POST", "/api/tasks/role", {tool_id: tool, site: "CN", input: {case_ids: [caseId]},
@@ -876,6 +876,42 @@ async function customerCampaignSurfaces(origin) {
     searches[surface] = {bytes: bytes.length, sha256: sha(bytes), matches: 0};
   }
   pass("customer campaign annotations absent", {case_id: caseId, searches, browser_requests: dom.requests});
+
+  const dir = path.join(profile.dir, "tasks", id);
+  const jsonName = path.join(dir, "campaign-ledger.json");
+  const receiptName = path.join(dir, "campaign-ledger-receipt.json");
+  const archived = JSON.parse(files.json);
+  archived.cases[0].source_case.facts.official_campaign_end_raw = annotations.official_campaign_end_raw;
+  const archivedBytes = Buffer.from(JSON.stringify(archived));
+  const badReceipt = structuredClone(receipt);
+  badReceipt.outputs_sha256["campaign-ledger.json"] = sha(archivedBytes);
+  const badReceiptBytes = Buffer.from(JSON.stringify(badReceipt));
+  const refusals = [];
+  try {
+    // Even a self-consistent archived pair must match the persisted task result.
+    fs.writeFileSync(jsonName, archivedBytes);
+    fs.writeFileSync(receiptName, badReceiptBytes);
+    for (const scenario of ["archived_pair", "mismatched_receipt"]) {
+      if (scenario === "mismatched_receipt") fs.writeFileSync(jsonName, files.json);
+      for (const kind of ["json", "receipt"]) {
+        const response = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+        assert.equal(response.status, 409, scenario + " " + kind);
+        assert.equal(response.json.error.code, "campaign_result_mismatch");
+        assert(!response.buffer.includes(Buffer.from(annotations.official_campaign_end_raw)));
+        refusals.push({scenario, kind, status: response.status, code: response.json.error.code});
+      }
+    }
+  } finally {
+    fs.writeFileSync(jsonName, files.json);
+    fs.writeFileSync(receiptName, files.receipt);
+  }
+  for (const kind of ["json", "receipt"]) {
+    const restored = await call(origin, "GET", task.artifacts[kind] + "?download=1");
+    assert.equal(restored.status, 200);
+    assert(restored.buffer.equals(files[kind]), kind + " changed after restoring the saved files");
+  }
+  assert.deepEqual((await readback(origin, id)).result, task.result);
+  pass("customer campaign same-version download enforced", {refusals, restored_byte_identical: true});
 }
 
 async function previewBrowserChecks(origin) {
@@ -955,7 +991,7 @@ async function customerRun() {
   // After the sweep, so the customer's own entries are not read as app wording.
   await confirmedCopyFidelity(origin);
   await roleToolFidelity("customer", origin, session, profile);
-  await customerCampaignSurfaces(origin);
+  await customerCampaignSurfaces(origin, profile);
 }
 
 async function previewRun() {
