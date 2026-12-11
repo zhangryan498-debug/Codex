@@ -52,6 +52,15 @@ def missing_log_fields(record):
         yield "installation date"
 
 
+def valid_branch_ref(ref):
+    if not isinstance(ref, str) or not re.fullmatch(
+        r"refs/heads/(?:[A-Za-z0-9_][A-Za-z0-9._-]*/)*[A-Za-z0-9_][A-Za-z0-9._-]*", ref
+    ):
+        return False
+    return (".." not in ref and not ref.endswith(".")
+            and not any(part.casefold().endswith(".lock") for part in ref.split("/")))
+
+
 def violations(plan, today):
     record = plan["record"]
     yield from missing_log_fields(record)
@@ -60,8 +69,17 @@ def violations(plan, today):
     for key in EVIDENCE:
         if not evidence(record.get(key)):
             yield key
-    if plan["target_ref"] in {"main", "refs/heads/main", "origin/main", "refs/remotes/origin/main"}:
+    target_ref = plan.get("target_ref")
+    changes_ref = plan.get("changes_ref", True)
+    if isinstance(target_ref, str) and target_ref.casefold() in {
+        "main", "refs/heads/main", "origin/main", "refs/remotes/origin/main"
+    }:
         yield "protected main ref"
+    elif changes_ref is False:
+        if target_ref is not None:
+            yield "no-ref operations must omit the target or set it to null"
+    elif changes_ref is not True or not valid_branch_ref(target_ref):
+        yield "valid refs/heads target or explicit changes_ref=false required"
     if plan["changes_ci"] is not False:
         yield "protected CI"
     if plan["overwrites_skill"] is not False:

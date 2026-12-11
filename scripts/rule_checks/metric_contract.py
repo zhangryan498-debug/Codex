@@ -2,6 +2,7 @@
 import argparse
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -18,6 +19,16 @@ BASELINE = {
     "inputs": {"G": 120, "S": 20, "R": 100, "C": 60},
     "reported": dict(zip(FIELDS, (6, 5, 40, 20, 3, 2.5))),
 }
+
+
+def adjustments(value, field):
+    """Validate refund or fee deductions keyed by their ledger ID."""
+    if not isinstance(value, dict) or any(
+        not isinstance(key, str) or not key.strip() or number(amount) <= 0
+        for key, amount in value.items()
+    ):
+        raise ValueError(f"{field} requires a map of adjustment IDs to positive amounts")
+    return value
 
 
 def violations(report):
@@ -42,6 +53,17 @@ def violations(report):
             yield "R: settlement must reflect refunds"
         amounts[key] = number(supplied["amount"])
     g, s, r, c = (amounts[key] for key in ("G", "S", "R", "C"))
+    reflected = {}
+    if r is not None:
+        reflected = adjustments(inputs["R"].get("reflected_adjustments"), "R.reflected_adjustments")
+    if c is not None:
+        included = adjustments(inputs["C"].get("included_adjustments"), "C.included_adjustments")
+        other = Decimal(str(number(inputs["C"].get("other_costs"))))
+        adjustment_total = sum(Decimal(str(value)) for value in included.values())
+        if other + adjustment_total != Decimal(str(c)):
+            yield "C: other costs and listed adjustments must reconcile to the total"
+        for key in sorted(reflected.keys() & included.keys()):
+            yield f"C: adjustment {key!r} already reflected in R"
     if all(value is not None for value in (g, s, r, c)):
         expected = ledger(g, s, r, c)
     else:
@@ -73,10 +95,11 @@ def violations(report):
 
 def baseline():
     context = {key: value for key, value in BASELINE.items() if key not in ("inputs", "reported")}
-    return dict(context, reported=BASELINE["reported"].copy(), inputs={
-        key: dict(context, amount=amount, source="seller", refunds_already_reflected=True)
-        for key, amount in BASELINE["inputs"].items()
-    })
+    inputs = {key: dict(context, amount=amount, source="seller")
+              for key, amount in BASELINE["inputs"].items()}
+    inputs["R"].update(refunds_already_reflected=True, reflected_adjustments={})
+    inputs["C"].update(other_costs=inputs["C"]["amount"], included_adjustments={})
+    return dict(context, reported=BASELINE["reported"].copy(), inputs=inputs)
 
 
 def main():

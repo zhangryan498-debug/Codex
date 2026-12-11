@@ -21,7 +21,7 @@ class MetricContract(unittest.TestCase):
         for cost in (100, 120):
             with self.subTest(cost=cost):
                 report = check.baseline()
-                report["inputs"]["C"]["amount"] = cost
+                report["inputs"]["C"].update(amount=cost, other_costs=cost)
                 report["reported"].update(contribution=100-cost, post_ad=80-cost,
                                           break_even_gross=None, break_even_settled=None)
                 self.assertEqual(list(check.violations(report)), [])
@@ -68,13 +68,35 @@ class MetricContract(unittest.TestCase):
         report["basis"] = "forecast"
         for item in report["inputs"].values():
             item["basis"] = "forecast"
-        report["inputs"]["R"].update(refunds_already_reflected=True, reflected_refund=12, reflected_fee=3)
+        report["inputs"]["R"]["reflected_adjustments"] = {"refund-1": 12, "fee-1": 3}
         self.assertEqual(list(check.violations(report)), [])
         report["reported"]["settled_roi"] = (100 - 12 - 3) / 20
         report["reported"]["contribution"] = 100 - 60 - 12 - 3
         errors = " ".join(check.violations(report))
         self.assertIn("settled_roi", errors)
         self.assertIn("contribution", errors)
+
+    def test_command_rejects_double_counted_adjustment_with_recomputed_totals(self):
+        for adjustment, amount in (("fee-1", 3), ("refund-1", 12)):
+            with self.subTest(adjustment=adjustment):
+                report = check.baseline()
+                report["inputs"]["R"]["reflected_adjustments"] = {"fee-1": 3, "refund-1": 12}
+                report["inputs"]["C"].update(included_adjustments={"separate-fee": amount}, amount=60 + amount)
+                contribution = 100 - (60 + amount)
+                report["reported"].update(
+                    contribution=contribution, post_ad=contribution - 20,
+                    break_even_gross=120 / contribution, break_even_settled=100 / contribution,
+                )
+                self.assertEqual(list(check.violations(report)), [])
+                report["inputs"]["C"]["included_adjustments"] = {adjustment: amount}
+                result = self.run_report(report)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"FAIL C: adjustment {adjustment!r} already reflected in R", result.stdout)
+
+    def test_cost_components_reconcile_to_total(self):
+        report = check.baseline()
+        report["inputs"]["C"]["included_adjustments"] = {"unreflected-fee": 3}
+        self.assertIn("reconcile", " ".join(check.violations(report)))
 
     def test_sample_boundary(self):
         report = check.baseline()
@@ -90,10 +112,14 @@ class MetricContract(unittest.TestCase):
     def test_command_rejects_planted_gross_as_settlement_roi(self):
         report = check.baseline()
         report["reported"]["settled_roi"] = 6
+        result = self.run_report(report)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAIL settled_roi", result.stdout)
+
+    @staticmethod
+    def run_report(report):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
             path.write_text(json.dumps(report), encoding="utf-8")
-            result = subprocess.run([sys.executable, "-B", "-X", "utf8", check.__file__,
-                                     "--report", str(path)], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("FAIL settled_roi", result.stdout)
+            return subprocess.run([sys.executable, "-B", "-X", "utf8", check.__file__,
+                                   "--report", str(path)], capture_output=True, text=True)

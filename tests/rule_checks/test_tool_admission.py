@@ -52,6 +52,28 @@ class ToolAdmission(unittest.TestCase):
         self.assertTrue(check.guarded_apply(PLAN, AS_OF, apply))
         apply.assert_called_once_with()
 
+    def test_invalid_ref_denies_before_application(self):
+        for target in (None, "", "HEAD", "refs/tags/release", "refs/heads/MAIN",
+                       "refs/heads/", "refs/heads/.hidden", "refs/heads/x..y",
+                       "refs/heads/x.lock/y", "refs/heads/trailing.", "refs/heads/has space",
+                       "refs/heads/x//y", ["refs/heads/isolated"]):
+            with self.subTest(target=target):
+                apply = Mock()
+                self.assertFalse(check.guarded_apply(dict(PLAN, target_ref=target), AS_OF, apply))
+                apply.assert_not_called()
+        plan = dict(PLAN)
+        del plan["target_ref"]
+        apply = Mock()
+        self.assertFalse(check.guarded_apply(plan, AS_OF, apply))
+        apply.assert_not_called()
+
+    def test_explicit_no_ref_operation(self):
+        apply = Mock()
+        self.assertFalse(check.guarded_apply(dict(PLAN, changes_ref=False), AS_OF, apply))
+        apply.assert_not_called()
+        self.assertTrue(check.guarded_apply(dict(PLAN, changes_ref=False, target_ref=None), AS_OF, apply))
+        apply.assert_called_once_with()
+
     def test_skill_import_and_version_bound_activation(self):
         for plan in (dict(PLAN, enabled_on_import=True), dict(PLAN, activate=True),
                      dict(PLAN, activate=True, review=dict(approved=True, version="1.2.2"))):
