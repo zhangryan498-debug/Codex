@@ -28,6 +28,16 @@ def check(root: Path) -> int:
         except (OSError, ValueError) as exc:
             print(f"ERROR {rel}: {exc}")
             return 2
+        if not isinstance(data, dict):
+            print(f"ERROR {rel}: top level is {type(data).__name__}, expected an object")
+            return 2
+        for section in SECTIONS:
+            if section in data and not isinstance(data[section], dict):
+                print(f"ERROR {rel}: {section} is {type(data[section]).__name__}, expected an object")
+                return 2
+        if not data.get("dependencies"):
+            print(f"FAIL {rel}: dependencies is missing or empty, nothing to check")
+            failures += 1
         for section in SECTIONS:
             for name, spec in (data.get(section) or {}).items():
                 if not isinstance(spec, str) or not EXACT.match(spec):
