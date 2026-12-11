@@ -2,49 +2,49 @@
   {
     "role": "douyin-ad-buyer",
     "source": "runtime-agents/douyin-ad-buyer/agent.md",
-    "source_sha256": "708426f67f6afca7b5c2988c2e54ad4e8a888e5a11baa0d7cdc2f79bb8f14796",
+    "source_sha256": "d76c1589acf28fa490692aff1b472aa276a8ca35d15304ec423a6c0c8278ff80",
     "config": ".codex/agents/douyin-ad-buyer.toml",
     "skill": ".agents/skills/douyin-ad-buyer-playbook/SKILL.md"
   },
   {
     "role": "douyin-campaign-ops",
     "source": "runtime-agents/douyin-campaign-ops/agent.md",
-    "source_sha256": "127bcc1ac79d05bbe6f8347fa77ede4a96c025202c94a8b410763aa839df9592",
+    "source_sha256": "e054e593def71db6ebd61a6e3b9b787319bf4777f66e30eb7cb97b4e0e913f1a",
     "config": ".codex/agents/douyin-campaign-ops.toml",
     "skill": ".agents/skills/douyin-campaign-ops-playbook/SKILL.md"
   },
   {
     "role": "douyin-competitor-analyst",
     "source": "runtime-agents/douyin-competitor-analyst/agent.md",
-    "source_sha256": "82d49b582082dadd4179774b706b0bb3fb8be59c91d412b8b442ffccb157a9f7",
+    "source_sha256": "46128db186487b8b5ca5055dd8a439d9f6d700cbeda461f291b7b0055dae0391",
     "config": ".codex/agents/douyin-competitor-analyst.toml",
     "skill": ".agents/skills/douyin-competitor-analyst-playbook/SKILL.md"
   },
   {
     "role": "douyin-lead",
     "source": "runtime-agents/douyin-lead/agent.md",
-    "source_sha256": "a222efa1081b5d1a5af516374657189a92a4a9274a34503440b696826d516ce2",
+    "source_sha256": "e1197c4d6531dd298e1662b8e9f17195409174e5c576371b138662ab379acb4d",
     "config": ".codex/agents/douyin-lead.toml",
     "skill": ".agents/skills/douyin-lead-playbook/SKILL.md"
   },
   {
     "role": "douyin-live-ops",
     "source": "runtime-agents/douyin-live-ops/agent.md",
-    "source_sha256": "8f9d17daf5495d492a65186c2f8230ee711004c158c222162bd5aaa5ae46d849",
+    "source_sha256": "9b3420cbfd91967c2d4e25f0a0277f9aa21eacd440bdc0daf4f1d5055b31c0c4",
     "config": ".codex/agents/douyin-live-ops.toml",
     "skill": ".agents/skills/douyin-live-ops-playbook/SKILL.md"
   },
   {
     "role": "douyin-selection",
     "source": "runtime-agents/douyin-selection/agent.md",
-    "source_sha256": "130144b83da1756e788a4990bf047815f08ec366ab9d3e28c2fb4b2059c20d0f",
+    "source_sha256": "4d89c84a2444f0bfe1d3a0fbc36fb119ebb77c60c09dc7332bce57fa4bbfda5a",
     "config": ".codex/agents/douyin-selection.toml",
     "skill": ".agents/skills/douyin-selection-playbook/SKILL.md"
   },
   {
     "role": "douyin-shop-ops",
     "source": "runtime-agents/douyin-shop-ops/agent.md",
-    "source_sha256": "566f6ddfe66e2f1edde089b1be30e39db70b5fa5e518e8676b05d8934a41bca9",
+    "source_sha256": "d984e5b0e3ee8eb0fb2caba6649cdc0717015997e797edf210df7b02852c58f1",
     "config": ".codex/agents/douyin-shop-ops.toml",
     "skill": ".agents/skills/douyin-shop-ops-playbook/SKILL.md"
   },
@@ -72,49 +72,49 @@
   {
     "role": "tiktok-ad-buyer",
     "source": "runtime-agents/tiktok-ad-buyer/agent.md",
-    "source_sha256": "6b735b4494c1f8554fe394a5c7c6925e30c22b6921f58a6d9dcf3c17fcb866bc",
+    "source_sha256": "95e8bb5fb466883b606e2f0f4e220219b44874875c9333eff83412db59700949",
     "config": ".codex/agents/tiktok-ad-buyer.toml",
     "skill": ".agents/skills/tiktok-ad-buyer-playbook/SKILL.md"
   },
   {
     "role": "tiktok-campaign-ops",
     "source": "runtime-agents/tiktok-campaign-ops/agent.md",
-    "source_sha256": "58faae2e3786ac297a09ca58cffba2308b9dbceb1900a05ac0a5716db296c76c",
+    "source_sha256": "46b80983f4d96feb3ce8f9b7e9ab53317188a8340198e6c870135aafd35f3c86",
     "config": ".codex/agents/tiktok-campaign-ops.toml",
     "skill": ".agents/skills/tiktok-campaign-ops-playbook/SKILL.md"
   },
   {
     "role": "tiktok-competitor-analyst",
     "source": "runtime-agents/tiktok-competitor-analyst/agent.md",
-    "source_sha256": "270052ea13241f6411ae05c8131c82a98d42737f6bc6a5861e20f5d713fa59c1",
+    "source_sha256": "7907f37090671c69f3d75a93796ea101e896ad2821ecf44293318de56b9a69a6",
     "config": ".codex/agents/tiktok-competitor-analyst.toml",
     "skill": ".agents/skills/tiktok-competitor-analyst-playbook/SKILL.md"
   },
   {
     "role": "tiktok-lead",
     "source": "runtime-agents/tiktok-lead/agent.md",
-    "source_sha256": "98ca5f314c55b20f64896c40a9ea290332da362af8e88d80ba3ab36d9455a61f",
+    "source_sha256": "4fc61fcdc7d05608bcd2a488016599cb18d2fd6dd958f2830024d85103bbe13a",
     "config": ".codex/agents/tiktok-lead.toml",
     "skill": ".agents/skills/tiktok-lead-playbook/SKILL.md"
   },
   {
     "role": "tiktok-live-ops",
     "source": "runtime-agents/tiktok-live-ops/agent.md",
-    "source_sha256": "5718f0a01eff3f0275835c5d21d26e2aaf3a52e845029510e308b1134ec55abe",
+    "source_sha256": "d5b4d6de14fff96f8086e0dd2579a90e92fba433e940b698530a224dcffe677f",
     "config": ".codex/agents/tiktok-live-ops.toml",
     "skill": ".agents/skills/tiktok-live-ops-playbook/SKILL.md"
   },
   {
     "role": "tiktok-selection",
     "source": "runtime-agents/tiktok-selection/agent.md",
-    "source_sha256": "fee9d912c961e5d5ca93afdba49c1938f0ba18c2ee0f638a40712f07fd0aa34a",
+    "source_sha256": "7f36277b56f39beb9c124582d45ab26340964569c78f3004f9b64b99b634c707",
     "config": ".codex/agents/tiktok-selection.toml",
     "skill": ".agents/skills/tiktok-selection-playbook/SKILL.md"
   },
   {
     "role": "tiktok-shop-ops",
     "source": "runtime-agents/tiktok-shop-ops/agent.md",
-    "source_sha256": "e5b342cae9a0a57cb1a7b6b92fdead7f90d23217f0f8493877b89c0172689b0f",
+    "source_sha256": "aea86c5fea4c3cc8f66b74dde2f2c5afc9b306305732e56a637150d9c125d25c",
     "config": ".codex/agents/tiktok-shop-ops.toml",
     "skill": ".agents/skills/tiktok-shop-ops-playbook/SKILL.md"
   },
