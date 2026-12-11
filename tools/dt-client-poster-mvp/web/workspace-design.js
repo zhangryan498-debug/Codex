@@ -2120,7 +2120,7 @@
         facts,
         ...(text ? ["补充说明：", text] : [])
       ].join("\n");
-      el("workspace-task-provider-confirm-charges").textContent = "使用你本机命令行工具登录的订阅账号运行，会占用该订阅的额度。";
+      el("workspace-task-provider-confirm-charges").textContent = "使用你本机命令行工具登录的订阅账户运行，会占用该订阅的额度。";
     }
     cliNotice.textContent = gate.confirmRequired ? cliStrings().notices.login_unknown_uncertainty : "";
     cliNotice.hidden = !gate.confirmRequired;

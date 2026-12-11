@@ -674,6 +674,11 @@ def main():
                    "cliPurposeAccounts(v2Snapshot?.accounts, purpose)", "cliStoredReason(operation.error, cliStrings())",
                    'account.provider !== cliProvider || key === "language"', "cliAutoDetect();", "未自动替换"):
         check(f"workspace-design.js wires {needle}", needle in js)
+    strings_src = (ROOT / STRINGS).read_text(encoding="utf-8")
+    check("L41 GL-02: 订阅账号 absent from workspace-design.js and strings",
+          "订阅账号" not in js and "订阅账号" not in strings_src)
+    check("L41 GL-02: provider charges note uses 订阅账户",
+          "使用你本机命令行工具登录的订阅账户运行，会占用该订阅的额度。" in js)
 
     # 8. F1 part 1 behaviour: evaluate the shipped gating block under node vm.
     views = []
