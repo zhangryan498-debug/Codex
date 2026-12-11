@@ -1,5 +1,38 @@
 # F5 test failure ledger
 
+## Current baseline at `28760e4a`
+
+Windows full discovery used bundled Python 3.12.14. The base checkout had no project interpreter. For the comparable second pass, the same discovery interpreter ran with a disposable standard-library-only `.venv` available to PowerShell at `.venv/Scripts/python.exe`. The venv was created with `python -m venv --without-pip` from local Python. [Local evidence receipt](../work/2026-12-12/dt-ledger-post-97-98/receipt.md)
+
+```powershell
+& $python -B -X utf8 -m unittest discover -s scripts -p 'test_*.py' -v
+```
+
+| Discovery runner | Project venv | Tests run | Failures | Errors | Skips | Exit |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Bundled Python | Absent | 648 | 8 | 1 | 0 | 1 |
+| Bundled Python | Stdlib-only | 648 | 0 | 1 | 0 | 1 |
+| Stdlib venv Python | Stdlib-only | 560 | 14 | 6 | 0 | 1 |
+
+The bundled-Python passes reported zero failure or error IDs outside the [original 12](../work/2026-12-12/dt-ledger-post-97-98/../dt-project-preexisting-triage/triage.md). Direct discovery using venv Python reported 19 additional IDs, including five module-load errors for missing Pillow (`PIL`). The [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) lists every failure and error for all three runs. The direct run documents the limits of a package-free discovery interpreter.
+
+| Original test ID | Status | Result or prerequisite | Evidence |
+| --- | --- | --- | --- |
+| `test_campaign_price_protocol.PriceProtocolTests.test_known_baseline_contract` | Resolved | [PR #97](https://github.com/zhangryan498-debug/Codex/pull/97) restored the reviewed protocol document. Passes in both comparable runs. | [Base discovery](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L107) |
+| `test_campaign_price_protocol.PriceProtocolTests.test_protocol_trust_and_scope` | Resolved | [PR #97](https://github.com/zhangryan498-debug/Codex/pull/97) restored the reviewed protocol document. Passes in both comparable runs. | [Base discovery](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L112) |
+| `test_local_asr.LocalAsrChecks.test_all_runtime_language_codes` | Environmental | The discovery interpreter must be able to import `faster_whisper.tokenizer` from the locked `faster-whisper==1.2.1`. Every discovery run errors without it. The deployed ASR interpreter passed the targeted test against all 100 codes in the PR #98 verification. | [Base error](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L657), [ASR evidence](../work/2026-12-12/dt-ledger-post-97-98/../dt-local-asr-test-registry/receipt.md) |
+| `test_local_asr.LocalAsrChecks.test_input_hash_and_audio_format` | Resolved | [PR #98](https://github.com/zhangryan498-debug/Codex/pull/98) supplies a controlled language registry for audio validation. Passes in both comparable runs. | [Base discovery](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L341) |
+| `test_campaign_price_intake.IntakeTests.test_validate_only_powershell_price_paths` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L668), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=14)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L773), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=22)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L746), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=30)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L800), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=38)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L719), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=42)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L692), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_original_task_lossless_payloads (length=68000)` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L827), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+| `test_task_transport.TaskTransportTests.test_taskfile_lossless_relative` | Environmental | PowerShell requires the checkout's `.venv/Scripts/python.exe`. A local stdlib-only venv satisfies it. Fails in base and passes with the venv. | [Base failure](../work/2026-12-12/dt-ledger-post-97-98/base-discovery.stderr.log#L854), [ID comparison](../work/2026-12-12/dt-ledger-post-97-98/id-comparison.txt) |
+
+## Historical F5 baseline
+
 Baseline `88b3b1dfb66f9661220d4fd16b10939167430988` on Windows 10 build 19045. Both discovery runs used the existing bundled Python 3.12.14. The project `.venv/Scripts/python.exe` and the optional `faster_whisper` package were absent. Bare `python.exe` on PATH resolved to the Windows Store alias.
 
 ```powershell
