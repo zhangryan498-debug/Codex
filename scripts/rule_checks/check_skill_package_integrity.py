@@ -3,17 +3,22 @@
 Rule sources (audit work/ws-2026-12-10-arch5/audit-5d-art-codify.md):
 - R05  douyin-visual-designer-playbook/SKILL.md L15: secrets are read only from
        protected credentials and never written into skills, prompts, repo or reports.
+       Scope: the 9 art skill packages, templates/美工设计 and workflow docs D35-D37.
 - R35  ecommerce-visual-planning-skill/CONTRIBUTING.md L31-57 + tools/verify_skill.py:
        verify_skill.py passes (run as-is, never edited, thresholds untouched),
-       CN/EN versions stay in sync (same number of H2 sections), no large binaries.
+       CN/EN versions stay in sync (same number of H2 sections), no binaries.
+       【法】【推】【验】 coverage is FILE-LEVEL PRESENCE ONLY, exactly as
+       verify_skill.py checks it. Per-entry tagging (CONTRIBUTING.md L49, L56) is
+       not enforced here; it stays prose until R38 (check_copy_compliance_lint.py).
 - R37  ecommerce-visual-planning-skill/tools/watermark.py L28, L120 (follow-up N07):
        art tool scripts must not default media output into a folder inside the repo.
+       Comment lines are not scanned.
 
 There is no allowlist: every violation is printed as FAIL. Secret values are
 never printed, only the file, line and pattern name.
 
 Usage: python -B scripts/rule_checks/check_skill_package_integrity.py [--root <repo root>]
-Exit 0 = pass, 1 = violation, 2 = verify_skill.py missing or could not run.
+Exit 0 = pass, 1 = violation, 2 = verify_skill.py missing or could not run, or a file unreadable.
 """
 import argparse
 import re
@@ -32,7 +37,12 @@ ART_SKILLS = (
     ".agents/skills/ecommerce-visual-planning-skill",
     ".agents/skills/hook-master-review",
 )
-ART_EXTRA = ("templates/美工设计",)
+ART_EXTRA = (
+    "templates/美工设计",
+    "docs/双平台短视频编导可拍脚本工作流.md",
+    "docs/双平台短视频自动成片双路径工作流.md",
+    "docs/本地语音GPU运行说明.md",
+)
 VISUAL_PLANNING = ".agents/skills/ecommerce-visual-planning-skill"
 VERIFY_SKILL = VISUAL_PLANNING + "/tools/verify_skill.py"
 CN_EN_PAIRS = (("SKILL.md", "SKILL.en.md"), ("README.md", "README.en.md"))
@@ -49,7 +59,7 @@ SECRET_PATTERNS = (
     ("slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
     ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("assigned secret literal", re.compile(
-        r"(?i)\b(api[_-]?key|secret|token|password|access[_-]?key)\b\s*[:=]\s*[\"'][A-Za-z0-9_\-+/=]{16,}[\"']")),
+        r"(?i)\b(api[_-]?key|secret|token|password|access[_-]?key)\b[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_\-+/=]{16,}[\"']")),
 )
 # R37: an output directory derived from the package/repo root, or a literal repo media folder.
 REPO_OUTPUT = (
@@ -58,11 +68,17 @@ REPO_OUTPUT = (
 )
 
 
+class Unreadable(Exception):
+    pass
+
+
 def art_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for rel in ART_SKILLS + ART_EXTRA:
         base = root / rel
-        if base.is_dir():
+        if base.is_file():
+            files.append(base)
+        elif base.is_dir():
             files.extend(sorted(p for p in base.rglob("*") if p.is_file() and "__pycache__" not in p.parts))
     return files
 
@@ -72,8 +88,8 @@ def is_binary(path: Path) -> bool:
         return True
     try:
         return b"\x00" in path.read_bytes()[:8192]
-    except OSError:
-        return False
+    except OSError as exc:
+        raise Unreadable(f"{path}: {exc}") from exc
 
 
 def run_verify_skill(root: Path) -> tuple[int, int]:
@@ -96,10 +112,17 @@ def run_verify_skill(root: Path) -> tuple[int, int]:
     return 0, 2
 
 
+def read_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError as exc:
+        raise Unreadable(f"{path}: {exc}") from exc
+
+
 def h2_count(path: Path) -> int:
     in_fence = False
     count = 0
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    for line in read_lines(path):
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
         elif not in_fence and line.startswith("## "):
@@ -131,7 +154,7 @@ def check(root: Path) -> int:
             failures += 1
             continue
         try:
-            lines = path.read_text(encoding="utf-8-sig").splitlines()
+            lines = read_lines(path)
         except UnicodeDecodeError:
             print(f"FAIL R35 undecodable (binary?) file in art skill package: {rel}")
             failures += 1
@@ -141,7 +164,8 @@ def check(root: Path) -> int:
                 if pattern.search(line):
                     print(f"FAIL R05 possible secret ({name}) at {rel}:L{number} (value not shown)")
                     failures += 1
-            if path.suffix == ".py" and any(p.search(line) for p in REPO_OUTPUT):
+            code = line.split("#", 1)[0] if path.suffix == ".py" else ""
+            if code.strip() and any(p.search(code) for p in REPO_OUTPUT):
                 print(f"FAIL R37 media output targets a folder inside the repo at {rel}:L{number}: {line.strip()}")
                 failures += 1
     print(f"SUMMARY violations={failures}")
@@ -151,7 +175,11 @@ def check(root: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
-    return check(Path(parser.parse_args().root).resolve())
+    try:
+        return check(Path(parser.parse_args().root).resolve())
+    except Unreadable as exc:
+        print(f"ERROR unreadable {exc}")
+        return 2
 
 
 if __name__ == "__main__":

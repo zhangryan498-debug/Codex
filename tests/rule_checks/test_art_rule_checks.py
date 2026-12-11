@@ -21,6 +21,7 @@ DESIGNER = ".agents/skills/douyin-visual-designer-playbook"
 # Known violations on dt-project 52249167 (see receipt). Fixing them is later prose work.
 KNOWN_MISSING_PATHS = {
     "agents/openai.yaml", "assets/icon.svg", "douyin_feed.py", "paste-bundle.md", "research",
+    "scripts/resolve_project.py",
 }
 KNOWN_PACKAGE_FAILS = {
     "FAIL R35 CN/EN out of sync: README.md has 11 H2 sections, README.en.md has 9",
@@ -86,6 +87,42 @@ class ArtRepoPaths(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         reported = {line.split()[2] for line in fails(result.stdout)}
         self.assertEqual(reported, {"missing-guide.md", "planted_feed.py", "tools/planted.py"}, result.stdout)
+
+    def test_out_of_package_doc_does_not_resolve_against_skills(self):
+        # Role 2 remediation 1: a skill-internal path cited from docs/ must not borrow a skill folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp, "ok\n")
+            write(root, "docs/本地语音GPU运行说明.md", "Run `scripts/resolve_project.py`.\n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL missing scripts/resolve_project.py cited at docs/本地语音GPU运行说明.md:L1", result.stdout)
+
+    def test_gitignore_entries_are_normalized(self):
+        # Role 2 remediation 2: trimmed comments, no trailing slash, ./ prefix.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp, "See `work/models` and `./work/models/a.bin` and `data/cache`.\n")
+            write(root, ".gitignore", "  # comment/\nwork/models/\n  data/cache/  \n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_ignored_folder_cannot_satisfy_bare_script(self):
+        # Role 2 remediation 3: an untracked script under a gitignored folder does not count.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp, "Use `planted_feed.py`.\n")
+            write(root, "work/planted_feed.py", "x\n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL missing planted_feed.py", result.stdout)
+
+    def test_parent_pruning_is_per_document(self):
+        # Role 2 remediation 4: another document's missing child must not hide this document's dead folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.tree(tmp, "See `docs/gone/` here.\n")
+            write(root, "docs/本地语音GPU运行说明.md", "See `docs/gone/child.md`.\n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        reported = {line.split()[2] for line in fails(result.stdout)}
+        self.assertEqual(reported, {"docs/gone", "docs/gone/child.md"}, result.stdout)
 
 
 class SkillPackageIntegrity(unittest.TestCase):
@@ -153,6 +190,36 @@ class SkillPackageIntegrity(unittest.TestCase):
             result = run(self.SCRIPT, root)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f"FAIL R37 media output targets a folder inside the repo at {PLANNING}/tools/render.py:L1", result.stdout)
+
+    def test_fails_on_secret_in_workflow_doc(self):
+        # Role 2 remediation 5: D35-D37 single-file docs are in R05 scope.
+        planted = "sk-" + "Z9y8X7w6V5u4T3s2R1q0P9o8"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.package(tmp)
+            write(root, "docs/本地语音GPU运行说明.md", f"token {planted}\n")
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL R05 possible secret (openai-style key) at docs/本地语音GPU运行说明.md:L1", result.stdout)
+        self.assertNotIn(planted, result.stdout)
+
+    def test_fails_on_json_secret_literal(self):
+        # Role 2 remediation 6: "api_key": "..." in JSON.
+        planted = "Q" + "w3rTy8uIoP1aSdF2gH"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.package(tmp)
+            write(root, f"{DESIGNER}/config.json", '{"api_key": "' + planted + '"}\n')
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"FAIL R05 possible secret (assigned secret literal) at {DESIGNER}/config.json:L1", result.stdout)
+        self.assertNotIn(planted, result.stdout)
+
+    def test_comment_line_is_not_repo_output(self):
+        # Role 2 remediation 7: an explanatory comment is not an output default.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.package(tmp)
+            write(root, f"{PLANNING}/tools/render.py", '# never: OUT_DIR = ROOT / "assets"\nOUT = Path("C:/assets")\n')
+            result = run(self.SCRIPT, root)
+        self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":
