@@ -26,9 +26,10 @@ def png(width: int, height: int, color_type: int = 2) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + chunk + struct.pack(">I", zlib.crc32(chunk))
 
 
-def jpeg(width: int, height: int, comps: int = 3) -> bytes:
+def jpeg(width: int, height: int, comps: int = 3, fill: bytes = b"") -> bytes:
     sof = struct.pack(">BHHB", 8, height, width, comps) + b"\x11\x00\x00" * comps
-    return b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xc0" + struct.pack(">H", 2 + len(sof)) + sof
+    return (b"\xff\xd8" + b"\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00"
+            + fill + b"\xff\xc0" + struct.pack(">H", 2 + len(sof)) + sof)
 
 
 def box(kind: str, body: bytes) -> bytes:
@@ -206,7 +207,7 @@ class VisualBriefCheck(unittest.TestCase):
         b = base_brief(); b["detail_page"]["modules"] = [f"M{i}" for i in range(1, 10)]
         result = self.run_check(b)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("must list 10 modules", result.stdout)
+        self.assertIn("must list 10 distinct non-empty modules", result.stdout)
 
     # ---- R15 licences and AI disclosure ----
     def test_R15_pass_licensed_and_labelled(self):
@@ -250,7 +251,7 @@ class VisualBriefCheck(unittest.TestCase):
 
     def test_R18_fail_archive_outside_assets_root(self):
         b = base_brief(); b["delivery"]["archive_path"] = "D:\\tmp\\SKU1"
-        self.assert_only_row("R18", b, "not under C:\\assets\\D&T")
+        self.assert_only_row("R18", b, "not strictly under C:\\assets\\D&T")
 
     def test_R18_fail_naming_not_unified(self):
         b = base_brief(); b["delivery"]["exports"] = ["final_v2.png"]
@@ -269,7 +270,7 @@ class VisualBriefCheck(unittest.TestCase):
 
     def test_R19_fail_three_layers(self):
         b = base_brief("tiktok"); del b["localization"]["layers"]["scene"]
-        self.assert_only_row("R19", b, "expected 4")
+        self.assert_only_row("R19", b, "layer scene not signed off")
 
     def test_R19_fail_fx_timestamp_missing(self):
         b = base_brief("tiktok"); del b["localization"]["fx"]["timestamp"]
@@ -282,6 +283,89 @@ class VisualBriefCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         for needle in ("size chart", "local returns", "category certs"):
             self.assertIn(needle, result.stdout)
+
+    # ---- Role 2 r1 remediation (PR #57, head e70acf6) ----
+    def test_R17_fail_missing_required_fact_fields(self):  # item 1
+        b = base_brief(); b["copy_sheet_values"] = [{"sku": "SKU1"}]
+        self.assert_only_row("R17", b, "price: missing from copy sheet")
+        b = base_brief(); del b["copy_sheet_values"][0]["spec"]
+        self.assert_only_row("R17", b, "spec: missing from copy sheet")
+
+    def test_R17_fail_promo_or_spec_mismatch(self):  # item 1
+        b = base_brief(); b["copy_sheet_values"][0]["promo"] = "-20"
+        self.assert_only_row("R17", b, "promo: copy '-20'")
+        b = base_brief(); b["copy_sheet_values"][0]["spec"] = "750ml"
+        self.assert_only_row("R17", b, "spec: copy '750ml'")
+
+    def test_R11_fail_zero_or_non_string_ratio(self):  # item 2
+        for ratio in ("0:0", "1:0", 1):
+            b = base_brief("tiktok"); b["image_ratio"] = ratio
+            with self.subTest(ratio=ratio):
+                self.assert_only_row("R11", b, "image_ratio not declared")
+
+    def test_R11_fail_zero_dimension_png(self):  # item 3
+        self.assert_only_row("R11", base_brief(), "not positive", **{"out/SKU1-main.png": png(0, 0)})
+
+    def test_R11_pass_jpeg_fill_bytes_before_sof(self):  # item 3
+        self.assert_pass(base_brief(), **{"out/SKU1-main.jpg": jpeg(800, 800, fill=b"\xff\xff")})
+
+    def test_R11_fail_zero_width_video(self):  # item 3
+        self.assert_only_row("R11", base_brief(), "positive dimensions", **{"out/SKU1-hero.mp4": mp4(8.0, 0, 100)})
+
+    def test_R11_fail_video_without_tkhd(self):  # item 3
+        mvhd = struct.pack(">IIIII", 0, 0, 0, 1000, 8000) + b"\x00" * 80
+        bare = box("ftyp", b"isom\x00\x00\x02\x00") + box("moov", box("mvhd", mvhd))
+        self.assert_only_row("R11", base_brief(), "positive dimensions", **{"out/SKU1-hero.mp4": bare})
+
+    def test_R19_fail_wrong_layer_names(self):  # item 4
+        b = base_brief("tiktok")
+        b["localization"]["layers"] = {k: {"signed_off_by": "x"} for k in ("a", "b", "c", "d")}
+        self.assert_only_row("R19", b, "layer language not signed off")
+
+    def test_R19_fail_blank_category_cert(self):  # item 4
+        b = base_brief("tiktok"); b["localization"]["category_certs"] = [""]
+        self.assert_only_row("R19", b, "category certs missing or blank")
+
+    def test_R19_pass_certs_not_required(self):  # item 4
+        b = base_brief("tiktok"); b["localization"].update(category_certs=[], certs_not_required=True)
+        self.assert_pass(b)
+
+    def test_R18_fail_archive_path_traversal(self):  # item 5
+        b = base_brief(); b["delivery"]["archive_path"] = "C:\\assets\\D&T\\..\\outside\\SKU1"
+        self.assert_only_row("R18", b, "not strictly under")
+
+    def test_R18_fail_archive_is_root_itself(self):  # item 5
+        b = base_brief(); b["delivery"]["archive_path"] = "C:\\assets\\D&T"
+        self.assert_only_row("R18", b, "not strictly under")
+
+    def test_R18_fail_sources_not_list(self):  # item 5
+        b = base_brief(); b["delivery"]["sources"] = "SKU1-main.psd"
+        self.assert_only_row("R18", b, "sources must be a list")
+
+    def test_R10_fail_zero_font_levels(self):  # item 6
+        b = base_brief(); b["main_image"]["font_levels"] = 0
+        self.assert_only_row("R10", b, "must be at least 1")
+
+    def test_R13_fail_duplicate_or_blank_modules(self):  # item 6
+        for modules in (["M1"] * 10, [""] * 10):
+            b = base_brief(); b["detail_page"]["modules"] = modules
+            with self.subTest(modules=modules[0]):
+                self.assert_only_row("R13", b, "10 distinct non-empty modules")
+
+    def test_wrong_typed_fields_fail_without_traceback(self):  # item 7
+        b = base_brief("tiktok")
+        b["copy_gate"]["preserved"] = ["psd"]
+        b["main_image"]["slots"] = ["feature"]
+        b["assets"] = ["out/SKU1-main.png"]
+        b["detail_page"]["doubt_map"] = ["S1"]
+        b["copy_sheet_values"] = ["SKU1"]
+        b["localization"]["layers"] = ["language"]
+        b["localization"]["fx"] = "BI"
+        result = self.run_check(b)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        rows = {line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAIL")}
+        self.assertEqual(rows, {"R08", "R09", "R11", "R13", "R15", "R17", "R19"}, result.stdout)
 
     # ---- driver ----
     def test_unreadable_brief_exits_2(self):
