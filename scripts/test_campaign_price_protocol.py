@@ -1,20 +1,21 @@
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 if __package__:
     from .migrate_codex_skills import HELPER
-    from .verify_codex_migration import has_legacy_entries
 else:
     from migrate_codex_skills import HELPER
-    from verify_codex_migration import has_legacy_entries
 
 R = Path(__file__).resolve().parents[1]
 SKILL_SHA256 = {
@@ -106,15 +107,57 @@ class PriceProtocolTests(unittest.TestCase):
         self.assertTrue(source_section == skill_section, "protocol section differs")
         self.assertTrue(LEDGER_PHRASE in source_section, "protocol ledger phrase missing")
 
+    def legacy_mode(self, root, path):
+        metadata = path.lstat()
+        relative = path.relative_to(root).as_posix()
+        reparse = getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        self.assertFalse(stat.S_ISLNK(metadata.st_mode) or reparse != 0, f"linked legacy path: {relative}")
+        return metadata.st_mode
+
+    def legacy_path_exists(self, root, relative, *, directory):
+        path = root
+        parts = Path(relative).parts
+        for index, part in enumerate(parts):
+            path /= part
+            try:
+                mode = self.legacy_mode(root, path)
+            except FileNotFoundError:
+                return False
+            component = path.relative_to(root).as_posix()
+            if directory or index < len(parts) - 1:
+                self.assertTrue(stat.S_ISDIR(mode), f"legacy path is not a directory: {component}")
+            else:
+                self.assertTrue(stat.S_ISREG(mode), f"legacy mirror is not a regular file: {component}")
+        return True
+
     def assert_legacy_parity(self, root, role, source, skill):
-        legacy_roots = [root / "agents", root / "skills"]
-        legacy_roots.extend(root / f"runtime-agents/{name}/skills" for name in ROLES)
-        if not any(has_legacy_entries(folder) for folder in legacy_roots):
+        roots = ("agents", "skills", *(f"runtime-agents/{name}/skills" for name in ROLES))
+        directories = [
+            root / relative for relative in roots
+            if self.legacy_path_exists(root, relative, directory=True)
+        ]
+        mirrors = {
+            relative: self.legacy_path_exists(root, relative, directory=False)
+            for name in ROLES for relative in legacy_paths(name)
+        }
+        populated = False
+        while directories:
+            for child in directories.pop().iterdir():
+                mode = self.legacy_mode(root, child)
+                if stat.S_ISDIR(mode):
+                    directories.append(child)
+                else:
+                    relative = child.relative_to(root).as_posix()
+                    self.assertTrue(stat.S_ISREG(mode), f"legacy path is not a regular file: {relative}")
+                    populated = True
+        if not populated:
             return
-        for relative, expected in zip(legacy_paths(role), (source, skill, skill, skill), strict=True):
-            mirror = root / relative
-            self.assertTrue(mirror.is_file(), f"missing legacy mirror: {relative}")
-            self.assertTrue(mirror.read_bytes() == expected, f"legacy mirror differs: {relative}")
+
+        role_paths = legacy_paths(role)
+        for relative in role_paths:
+            self.assertTrue(mirrors[relative], f"missing legacy mirror: {relative}")
+        for relative, expected in zip(role_paths, (source, skill, skill, skill), strict=True):
+            self.assertTrue((root / relative).read_bytes() == expected, f"legacy mirror differs: {relative}")
 
     def test_role_and_skill_mirrors(self):
         rebuilt = rebuilt_configs()
@@ -148,7 +191,7 @@ class PriceProtocolTests(unittest.TestCase):
             instructions = config["developer_instructions"]
             entry = next(row for row in manifest if row["role"] == role)
 
-            with self.subTest(role=role, drift="TOML bytes"):
+            with self.subTest(role=role, drift="TOML trailing newline"):
                 with self.assertRaisesRegex(AssertionError, "TOML differs from rebuild"):
                     self.assert_rebuilt_toml(raw_config + b"\n", raw_config)
 
@@ -172,7 +215,7 @@ class PriceProtocolTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "manifest role count"):
                         self.assert_manifest_contract(rows, role, source)
 
-            with self.subTest(role=role, drift="Skill digest"):
+            with self.subTest(role=role, drift="Skill trailing newline"):
                 with self.assertRaisesRegex(AssertionError, "Skill digest"):
                     self.assert_skill_digest(role, skill + b"\n")
 
@@ -193,6 +236,54 @@ class PriceProtocolTests(unittest.TestCase):
                 with self.subTest(role=role, drift=diagnostic):
                     with self.assertRaisesRegex(AssertionError, diagnostic):
                         self.assert_protocol_section(left, right)
+
+    def test_rejects_byte_drift_in_temporary_files(self):
+        rebuilt = rebuilt_configs()
+        marker = SOURCE_MARKER.rstrip("\n").encode("utf-8") + rb"\n"
+        for role in ROLES:
+            with self.subTest(role=role), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                source_path = R / f"runtime-agents/{role}/agent.md"
+                source = source_path.read_bytes()
+                original = source_path.read_text(encoding="utf-8-sig")
+                config = (R / f".codex/agents/{role}.toml").read_bytes()
+                skill = (R / f".agents/skills/{role}-playbook/SKILL.md").read_bytes()
+                self.assert_rebuilt_toml(config, rebuilt[role])
+                self.assert_config_contract(tomllib.loads(config.decode("utf-8")), role, original)
+                self.assert_skill_digest(role, skill)
+                self.assert_protocol_section(source, skill)
+
+                header, separator, payload = config.partition(marker)
+                self.assertEqual(separator, marker)
+                self.assertTrue(header.startswith(b'name = "'))
+                self.assertTrue(payload.startswith(b"---"))
+                toml_fixture = root / "role.toml"
+                with self.subTest(drift="TOML header byte"):
+                    toml_fixture.write_bytes(header.replace(b"name = ", b"name\t= ", 1) + marker + payload)
+                    mutated = toml_fixture.read_bytes()
+                    self.assertEqual(tomllib.loads(mutated.decode("utf-8")), tomllib.loads(config.decode("utf-8")))
+                    with self.assertRaisesRegex(AssertionError, ": TOML differs from rebuild$"):
+                        self.assert_rebuilt_toml(mutated, rebuilt[role])
+
+                with self.subTest(drift="TOML post-marker byte"):
+                    toml_fixture.write_bytes(header + marker + b"_" + payload[1:])
+                    mutated = toml_fixture.read_bytes()
+                    self.assertEqual(mutated.partition(marker)[:2], (header, marker))
+                    # Byte equality rejects any change. Exercise the tail assertion at its own stage.
+                    with self.assertRaisesRegex(AssertionError, ": source marker tail differs$"):
+                        self.assert_config_contract(tomllib.loads(mutated.decode("utf-8")), role, original)
+
+                with self.subTest(drift="Skill frontmatter byte"):
+                    skill_fixture = root / "SKILL.md"
+                    offset = skill.index(b"name: ") + len(b"name: ")
+                    self.assertLess(offset, skill.index(b"<!-- CODEX-ADAPTER-BEGIN -->"))
+                    self.assertLess(offset, skill.index(PROTOCOL_HEADING))
+                    self.assertEqual(skill[offset:offset + 1], role[0].encode("ascii"))
+                    skill_fixture.write_bytes(skill[:offset] + skill[offset:offset + 1].upper() + skill[offset + 1:])
+                    mutated = skill_fixture.read_bytes()
+                    self.assert_protocol_section(source, mutated)
+                    with self.assertRaisesRegex(AssertionError, "Skill digest$"):
+                        self.assert_skill_digest(role, mutated)
 
     def test_legacy_parity_rejects_missing_or_changed_mirrors(self):
         for role in ROLES:
@@ -221,6 +312,90 @@ class PriceProtocolTests(unittest.TestCase):
                         with self.assertRaisesRegex(AssertionError, "legacy mirror differs"):
                             self.assert_legacy_parity(root, role, source, skill)
                         mirror.write_bytes(data)
+
+    def write_legacy_fixture(self, root, contents, *, omit=None):
+        for role in ROLES:
+            for relative, data in zip(legacy_paths(role), contents, strict=True):
+                mirror = root / relative
+                mirror.parent.mkdir(parents=True, exist_ok=True)
+                if data is not None and relative != omit:
+                    mirror.write_bytes(data)
+
+    def test_legacy_parity_accepts_absent_empty_and_complete_layouts(self):
+        source, skill = b"role fixture\n", b"skill fixture\n"
+        for layout in ("absent", "empty", "complete"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                if layout == "empty":
+                    self.write_legacy_fixture(root, (None,) * 4)
+                elif layout == "complete":
+                    self.write_legacy_fixture(root, (source, skill, skill, skill))
+                for role in ROLES:
+                    self.assert_legacy_parity(root, role, source, skill)
+
+    def test_legacy_parity_rejects_unsafe_components_before_reading(self):
+        role, later_role = ROLES[:2]
+        cases = [
+            ("symlink", "skills", "linked legacy path"),
+            ("symlink", f"runtime-agents/{later_role}", "linked legacy path"),
+            ("symlink", f"agents/{role}/skills", "linked legacy path"),
+            ("symlink", f"runtime-agents/{later_role}/skills", "linked legacy path"),
+            ("file symlink", legacy_paths(role)[0], "linked legacy path"),
+            ("file symlink", legacy_paths(later_role)[-1], "linked legacy path"),
+            ("file", "skills", "legacy path is not a directory"),
+            ("file", f"agents/{role}/skills", "legacy path is not a directory"),
+            ("directory", legacy_paths(role)[0], "legacy mirror is not a regular file"),
+        ]
+        if sys.platform == "win32":
+            cases.extend([
+                ("junction", "skills", "linked legacy path"),
+                ("junction", f"agents/{role}/skills", "linked legacy path"),
+                ("junction", f"runtime-agents/{later_role}/skills", "linked legacy path"),
+            ])
+
+        for kind, relative, diagnostic in cases:
+            with self.subTest(kind=kind, path=relative), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "repo"
+                path = root / relative
+                path.parent.mkdir(parents=True)
+                source, skill = b"role fixture\n", b"skill fixture\n"
+                role_mirror = root / legacy_paths(role)[0]
+                if path != role_mirror:
+                    role_mirror.parent.mkdir(parents=True, exist_ok=True)
+                    role_mirror.write_bytes(source)
+
+                target = Path(temp) / "target"
+                if kind == "file symlink":
+                    self.write_legacy_fixture(root, (source, skill, skill, skill), omit=relative)
+                    target.write_bytes(source if path == role_mirror else skill)
+                    self.make_fixture_symlink(path, target, directory=False)
+                elif kind in ("symlink", "junction"):
+                    target.mkdir()
+                    if kind == "junction":
+                        subprocess.run(
+                            [os.environ["COMSPEC"], "/d", "/c", "mklink", "/J", str(path), str(target)],
+                            check=True, capture_output=True, timeout=10,
+                        )
+                        self.assertEqual(path.lstat().st_reparse_tag, stat.IO_REPARSE_TAG_MOUNT_POINT)
+                    else:
+                        self.make_fixture_symlink(path, target, directory=True)
+                elif kind == "file":
+                    path.write_bytes(b"invalid directory")
+                else:
+                    path.mkdir()
+
+                message = f"{diagnostic}: {relative}"
+                with patch.object(Path, "read_bytes", side_effect=AssertionError("mirror read before validation")):
+                    with self.assertRaisesRegex(AssertionError, f": {re.escape(message)}$"):
+                        self.assert_legacy_parity(root, role, source, skill)
+
+    def make_fixture_symlink(self, path, target, *, directory):
+        try:
+            path.symlink_to(target, target_is_directory=directory)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows symlink creation privilege unavailable")
+            raise
 
     def test_native_role_source_binding(self):
         manifest=json.loads((R/".codex/role-manifest.json").read_text(encoding="utf8"))
