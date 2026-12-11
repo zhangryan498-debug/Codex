@@ -860,12 +860,12 @@ class ProviderModelWorkspace:
         fields = {"account_id", "model_id", "cli_revision", "approved"}
         if (set(payload) != fields or payload["approved"] is not True
                 or any(not isinstance(payload[key], str) for key in fields - {"approved"})):
-            raise WorkspaceError("invalid_model_action", "请确认使用订阅额度测试当前语言模型。")
+            raise WorkspaceError("invalid_model_action", "请确认使用订阅额度验证当前语言模型。")
         with self.lock:
             account = self.account(payload["account_id"])
             revision = payload["cli_revision"]
             if self.cli_tests.get(account["id"]) == revision:
-                raise WorkspaceError("cli_test_already_requested", "本次连接确认已提交测试。")
+                raise WorkspaceError("cli_test_already_requested", "本次连接确认已提交验证。")
             child = self.acquire_cli(account, "language", payload["model_id"], revision, test_only=True)
             self.cli_tests[account["id"]] = revision
         try:
