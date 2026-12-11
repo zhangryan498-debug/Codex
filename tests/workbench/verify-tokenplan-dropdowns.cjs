@@ -14,6 +14,8 @@
 //    script is byte-identical to the file and maps token_plan_media_unsupported to the reason;
 //  - assigning a language model outside the original four succeeds; image/video assign and manual entry are
 //    refused with HTTP 400 token_plan_media_unsupported and the same reason;
+//  - language manual/assign with an invalid model ID (syntax, "://" URL, key-shaped dummy) is refused with HTTP 400
+//    invalid_model_id and the exact message, leaving provider-model-assignment.json byte-unchanged;
 //  - with --browser-evidence <dir>: the rendered page at 360/768/1280 px in light (motion allowed) and dark
 //    (reduced motion) shows 6 selectable language options, 2+2 disabled media options, the visible notice and the
 //    add-channel button with no horizontal overflow of the notice; Tab order language -> image -> add-channel ->
@@ -344,6 +346,33 @@ async function main() {
       }
     }
     pass("media assign/manual refused", "HTTP 400 token_plan_media_unsupported with the reason (4 requests)");
+
+    // invalid_model_id (provider_model_workspace.py:129-131 usable_id, :941-942 refusal; MODEL_ID from
+    // provider_inference_wire.py:20; KEY_LIKE from provider_model_workspace.py:60). Dummy strings only, never a real key.
+    // Each refusal must leave the persisted provider-model-assignment.json byte-unchanged.
+    const stateFile = path.join(profile.dir, "provider-model-assignment.json");
+    assert(fs.existsSync(stateFile), "persisted workspace snapshot missing: " + stateFile);
+    const TOKEN_PLAN_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,199}$/;
+    const INVALID_BRANCHES = [
+      ["syntax", ["bad model", "-bad-start"], id => !TOKEN_PLAN_MODEL_ID.test(id)],
+      ["url", ["https://example.invalid/qa-model"], id => TOKEN_PLAN_MODEL_ID.test(id) && id.includes("://")],
+      ["key-like", ["sk-qadummy00000000"], id => TOKEN_PLAN_MODEL_ID.test(id) && !id.includes("://")],
+    ];
+    for (const action of ["manual", "assign"]) {
+      for (const [branch, ids, reaches] of INVALID_BRANCHES) {
+        for (const id of ids) {
+          assert(reaches(id), branch + " input " + JSON.stringify(id) + " does not isolate its usable_id branch");
+          const before = fs.readFileSync(stateFile);
+          const res = await call(origin, "POST", "/api/model-workspace/" + action, {account_id: account.id, purpose: "language", model_id: id});
+          const tag = action + " " + branch + " " + JSON.stringify(id);
+          assert.equal(res.status, 400, tag + " status");
+          assert.equal(res.json?.error?.code, "invalid_model_id", tag + " code");
+          assert.equal(res.json?.error?.message, "请填写准确模型 ID，勿填写地址或密钥。", tag + " message");
+          assert(fs.readFileSync(stateFile).equals(before), tag + " changed the persisted workspace snapshot");
+        }
+        pass("invalid_model_id " + action + " " + branch, ids.length + " refusal(s) · HTTP 400 · exact message · snapshot byte-unchanged");
+      }
+    }
 
     if (evidenceDir) await browserEvidence(origin, evidenceDir);
   } finally {
