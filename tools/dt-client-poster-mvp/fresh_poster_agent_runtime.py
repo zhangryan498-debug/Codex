@@ -138,7 +138,8 @@ def exchange(boot, request, *, simulated=False, send_event=None, receive_result=
             if send_failure_feedback:
                 send_event("model_request",turn=turn+1,tool_results=results)
                 request(messages,tools)
-            raise Denied("local_tool_rejected")
+            code = last.get("code")
+            raise Denied(code if code in {"role_source_unreadable", "copy_executor_rejected"} else "local_tool_rejected")
     final_turn = len(order) + 1
     send_event("model_request",turn=final_turn,tool_results=results)
     finish, message = request(messages,tools)

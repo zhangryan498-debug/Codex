@@ -220,6 +220,24 @@ async function isolate() {
   return fullRun;
 }
 
+// G6: fail fast, before the browser starts, when the PSD engine or role sources cannot load.
+function preLaunchDiagnostics() {
+  const root = path.resolve(__dirname, "..", "..");
+  const pins = {"ag-psd":"34.2.1", "sharp":"0.35.5", "@napi-rs/canvas":"0.1.100"};
+  const deps = process.env.DT_PSD_DEPENDENCIES || path.join(root, "tools", "psd-engine", "node_modules");
+  const missing = Object.entries(pins).filter(([name, version]) => {
+    try { return JSON.parse(fs.readFileSync(path.join(deps, name, "package.json"), "utf8")).version !== version; }
+    catch { return true; }
+  }).map(([name, version]) => name + "@" + version);
+  if (missing.length) throw new Error("DT_PSD_DEPENDENCY missing or wrong pins " + missing.join(", ") +
+    " in " + deps + (process.env.DT_PSD_DEPENDENCIES ? "" : " (DT_PSD_DEPENDENCIES is not set)"));
+  const roleSources = ["templates/美工设计/主图需求单.md", "templates/美工设计/视觉验收清单.md"];
+  const unreadable = roleSources.filter(rel => !fs.existsSync(path.join(root, ...rel.split("/"))));
+  if (unreadable.length) throw new Error("DT_ROLE_SOURCE_UNREADABLE " + unreadable.join(", ") +
+    " - extract the package with UTF-8 path names (non-UTF-8 tar codepages garble them)");
+  proof.checks.push("pre-launch: PSD engine pins present in " + deps + "; role sources readable");
+}
+
 async function teardown() {
   const stopped = await isolation.stopServer(server);
   let removed = false;
@@ -233,6 +251,7 @@ async function teardown() {
     proof.pass = true;
     return;
   }
+  preLaunchDiagnostics();
   const source = fixture("synthetic-product.png", 0);
   const evidence = fixture("synthetic-structure.png", 1);
   browser = await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true,

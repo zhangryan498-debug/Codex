@@ -3402,6 +3402,13 @@ class Workbench:
             if isinstance(error, ConnectorError):
                 intake["error_code"] = error.code
                 message = str(error)
+            elif isinstance(error, WorkflowError) and isinstance(error.__cause__, (OSError, UnicodeError)):
+                # A role source (template / skill) under the project root is unreadable, e.g. a package
+                # extracted with a non-UTF-8 path codepage. Name it instead of a generic rejection (G6).
+                intake["error_code"] = "role_source_unreadable"
+                message = str(error)
+            else:
+                intake["error_code"] = "copy_executor_rejected"
             self.status(task, visual_copy.WAITING, message, copy_intake=intake)
 
     def planned_artwork(self, ident, action, payload, *, agent_plan_session=None, agent_layout_call=None):
