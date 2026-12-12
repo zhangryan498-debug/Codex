@@ -76,13 +76,15 @@ class MappingTest(unittest.TestCase):
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
-                def call(screening=None, payload=None, *, origin=True, host=None):
+                def call(screening=None, payload=None, *, origin=True, host=None, query=None):
                     conn = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
                     address = f"127.0.0.1:{server.server_port}"
                     headers = {"Host": host or address, "Content-Type": "application/json", "X-DT-Local": "1"}
                     if origin:
                         headers["Origin"] = "http://" + address if origin is True else origin
                     path = "/api/m1/decision" if screening is None else f"/api/m1/decision?screening={screening}"
+                    if query:
+                        path += ("?" if screening is None else "&") + query
                     try:
                         # The origin guard can close before reading a POST body.
                         # Send headers and body together to avoid racing that close on Windows.
@@ -320,6 +322,43 @@ class MappingTest(unittest.TestCase):
             before = self.snapshot()
             self.assertEqual(request(payload={**payload, "now": FIRST})[0], 422)
             self.assertEqual(self.snapshot(), before)
+            code, response = request(payload=payload)
+            self.assertEqual(code, 200, response)
+            self.assertTrue(response["created"])
+            self.assertEqual(response["decision"]["recorded_at"], self.now)
+
+    def test_get_rejects_clock_query_on_valid_screening(self):
+        app = self.configured()
+        screen = self.screening(app)
+        app.intake_m1_seller_mapping(screen, self.crosswalk())
+        before = self.snapshot()
+        with self.http(app) as request:
+            for query in ("now=1900-01-01", "now=", "n%6Fw=", "now"):
+                with self.subTest(query=query):
+                    code, response = request(screen, query=query)
+                    self.assertEqual(code, 422, response)
+                    self.assertEqual(set(response), {"error"})
+                    self.assertEqual(response["error"]["code"], "m1_invalid_evidence")
+                    self.assertEqual(self.snapshot(), before)
+            code, response = request(screen)
+            self.assertEqual(code, 200, response)
+            self.assertEqual(set(response["allowed_choices"]), {"prepare", "defer"})
+            self.assertEqual(self.snapshot(), before)
+
+    def test_post_rejects_clock_query_on_valid_unexpired_request(self):
+        app = self.configured()
+        screen = self.screening(app)
+        app.intake_m1_seller_mapping(screen, self.crosswalk())
+        payload = self.post(screen)
+        before = self.snapshot()
+        with self.http(app) as request:
+            for query in ("now=1900-01-01", "now=", "n%6Fw=", "now"):
+                with self.subTest(query=query):
+                    code, response = request(payload=payload, query=query)
+                    self.assertEqual(code, 422, response)
+                    self.assertEqual(set(response), {"error"})
+                    self.assertEqual(response["error"]["code"], "m1_invalid_evidence")
+                    self.assertEqual(self.snapshot(), before)
             code, response = request(payload=payload)
             self.assertEqual(code, 200, response)
             self.assertTrue(response["created"])

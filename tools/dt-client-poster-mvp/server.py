@@ -3746,8 +3746,7 @@ class Handler(BaseHTTPRequestHandler):
         elif match := douyin_own_post.ROUTE.fullmatch(path):
             self.own_post_route(match)
         elif path == "/api/m1/decision":
-            screening = parse_qs(url.query, keep_blank_values=True).get("screening", ())
-            self.m1_decision(screening=screening[0] if len(screening) == 1 else None)
+            self.m1_decision(url.query)
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3812,11 +3811,14 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise APIError(404, "not_found", "找不到对应的本机功能。")
 
-    def m1_decision(self, *, screening=None, write=False):
+    def m1_decision(self, query, *, write=False):
         if self.client_address[0] != "127.0.0.1":
             raise APIError(403, "m1_loopback_required", "M1 requires the local workbench.")
         if write and self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
             raise APIError(403, "m1_same_origin_required", "Submit the decision from the local workbench.")
+        params = parse_qs(query, keep_blank_values=True)
+        if "now" in params:
+            raise APIError(422, "m1_invalid_evidence", "The now query parameter is forbidden.")
         payload = self.payload(12288) if write else None
         try:
             with self.app.gate:
@@ -3826,7 +3828,8 @@ class Handler(BaseHTTPRequestHandler):
                     record, created = mapping.save(payload, now=now)
                     result = {"decision": record, "created": created}
                 else:
-                    result = mapping.read(screening, now=now)
+                    screening = params.get("screening", ())
+                    result = mapping.read(screening[0] if len(screening) == 1 else None, now=now)
         except workflow_m1_decision.DecisionConflict as error:
             raise APIError(409, "m1_conflict", str(error)) from None
         except ValueError as error:
@@ -3879,7 +3882,8 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def post(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         match = douyin_own_post.ROUTE.fullmatch(path)
         if match or self.app.own_post:
             body = self.fixture_post_body()
@@ -3890,7 +3894,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.payload(douyin_own_post.MAX_BODY, body=body)
             return self.as_json({"task": self.app.own_post.create(payload)}, 202)
         if path == "/api/m1/decision":
-            return self.m1_decision(write=True)
+            return self.m1_decision(url.query, write=True)
         limit = {"/api/tasks/transcription": MAX_MEDIA_BODY, "/api/tasks/role": MAX_WORKFLOW_BODY,
                  main_images.ENDPOINT: main_images.MAX_BODY,
                  long_detail.ENDPOINT: long_detail.MAX_BODY}.get(path, MAX_BODY)
