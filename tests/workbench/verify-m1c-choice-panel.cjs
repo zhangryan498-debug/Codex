@@ -945,6 +945,77 @@ async function walkReopen(harness) {
   check(!f.deferDisabled && !f.reasonDisabled && !f.saveDisabled && f.defer && f.reason === "QA locked edit"
     && f.current.startsWith("当前决定") && f.history.join() === "1,2,3" && await verifiedAttr() === "true",
     "retry after rejected read: verified, unlocked, edits kept");
+
+  // R4 P2 item 2a: held POST + external write + same-task reopen, then release to a real stale-parent 409.
+  const rev3 = (await fetchJson(page, "/api/m1/decision?screening=" + encodeURIComponent(A))).parent_decision_id;
+  const post409 = hold(page, isDecision("POST"));
+  await focus(page, SEL.save);
+  await key(page, "Enter");
+  const p409 = await post409;
+  const body409 = capture(p409.request);
+  check(body409.parent_decision_id === rev3 && body409.actor_choice === "defer", "combined 409: held POST names revision 3 as parent");
+  const ext4 = await harness.send({cmd: "save", payload: {screening: A, parent_decision_id: rev3,
+    idempotency_key: "qa-reopen-ext4-" + runTag, actor_choice: "prepare", reason: "QA external revision 4"}});
+  check(ext4.result.created === true, "combined 409: external revision 4 written while the POST is held");
+  g = gets();
+  await open(A);
+  await sleep(800);
+  f = await form(page);
+  check(gets() === g && (await evaluate(page, STATE)) === "saving" && f.busy === "true",
+    "combined 409: reopen during the held POST starts no competing GET");
+  await page.send("Fetch.continueRequest", {requestId: p409.requestId});
+  await expectState(page, "review");
+  f = await form(page);
+  check(gets() === g + 1, "combined 409: exactly one D2 GET after the POST settled (" + (gets() - g) + ")");
+  // Verifier-side readback (counted as a page GET, so taken only after the panel's count is asserted).
+  const view4 = await fetchJson(page, "/api/m1/decision?screening=" + encodeURIComponent(A));
+  check(view4.parent_decision_id === ext4.result.decision.decision_id && f.history.join() === "1,2,3,4"
+    && f.current.includes("准备") && f.current.includes("第 4 版"), "combined 409: latest history 1-4 and current revision 4 " + JSON.stringify(f.history));
+  check(f.draft?.parent === ext4.result.decision.decision_id, "combined 409: draft rebased on the latest parent (revision 4)");
+  check(f.defer && f.reason === "QA locked edit" && f.draft?.choice === "defer" && f.draft?.reason === "QA locked edit"
+    && !f.saveDisabled, "combined 409: edits retained and actionable on the new parent");
+  check(!f.alertHidden && f.alert.includes("409") && !f.status.includes("已保存") && await verifiedAttr() === "true",
+    "combined 409: failure feedback kept, no false success, view verified");
+  await shot(page, "24-reopen-during-post-409-desktop-light");
+
+  // R4 P2 item 2b: network-lost POST + external write + reopen -> rejected refresh -> successful retry.
+  const postNet = hold(page, isDecision("POST"));
+  await focus(page, SEL.save);
+  await key(page, "Enter");
+  const pNet = await postNet;
+  const bodyNet = capture(pNet.request);
+  check(bodyNet.parent_decision_id === ext4.result.decision.decision_id, "network case: held POST names revision 4 as parent");
+  const ext5 = await harness.send({cmd: "save", payload: {screening: A, parent_decision_id: ext4.result.decision.decision_id,
+    idempotency_key: "qa-reopen-ext5-" + runTag, actor_choice: "defer", reason: "QA external revision 5"}});
+  check(ext5.result.created === true, "network case: external revision 5 written while the POST is held");
+  g = gets();
+  await open(A);
+  await sleep(800);
+  check(gets() === g && (await evaluate(page, STATE)) === "saving", "network case: reopen during the held POST starts no competing GET");
+  const refresh = hold(page, isDecision("GET"));
+  await page.send("Fetch.failRequest", {requestId: pNet.requestId, errorReason: "InternetDisconnected"});
+  const rr = await refresh;
+  await fulfillJson(page, rr.requestId, 500, {error: {code: "QA_FULFILLED_500", message: "QA refresh after lost POST 500"}});
+  labels.push("reopen: FULFILLED 500 on the refresh GET after a network-lost POST");
+  await expectState(page, "load-failed");
+  f = await form(page);
+  check(gets() === g + 1, "network case: exactly one D2 GET after the POST settled (" + (gets() - g) + ")");
+  check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled && f.undoHidden,
+    "network case: rejected refresh locks stale controls");
+  check(await verifiedAttr() === "false" && f.current.startsWith("未核实") && !f.retryHidden
+    && f.alert.includes("保存未完成") && f.alert.includes("500") && !f.status.includes("已保存"),
+    "network case: visibly unverified, save failure and read failure shown, retry offered, no false success");
+  check(f.defer && f.reason === "QA locked edit" && f.draft?.reason === "QA locked edit", "network case: edits retained");
+  await shot(page, "25-reopen-during-lost-post-refresh-rejected-desktop-light");
+  g = gets();
+  await focus(page, SEL.retry);
+  await key(page, "Enter");
+  await expectState(page, "deferred");
+  f = await form(page);
+  check(gets() === g + 1 && f.history.join() === "1,2,3,4,5" && f.current.includes("第 5 版") && await verifiedAttr() === "true",
+    "network case retry: one GET, latest history 1-5, verified");
+  check(f.draft?.parent === ext5.result.decision.decision_id && f.reason === "QA locked edit" && !f.reasonDisabled,
+    "network case retry: edits kept on the latest parent and unlocked");
 }
 
 // R3 P2 item 3: page and panel horizontal overflow, shared by the 390x844 touch walk and the 1366x768 checks.
@@ -1087,7 +1158,7 @@ async function main() {
   check(reached.has("reload") && reached.has("dirty-reload"), "reload persistence and dirty-draft reload asserted");
   const names = Object.keys(NAME_PREFIX).map(state => ariaByState[state]);
   check(names.every(Boolean) && new Set(names).size === names.length, "distinct accessible names per state " + JSON.stringify(ariaByState));
-  check(posts.length === 8, "eight browser POSTs captured (network, 409, 422, saved, r1, r2, r3, reopen in-flight), got " + posts.length);
+  check(posts.length === 10, "ten browser POSTs captured (network, 409, 422, saved, r1, r2, r3, reopen in-flight, reopen 409, reopen lost), got " + posts.length);
   check(blocked.includes(PROBE), "foreign requests are failed with BlockedByClient (probe)");
   const leaked = foreign.filter(url => url !== PROBE);
   for (const [i, post] of posts.entries()) {

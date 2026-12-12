@@ -168,6 +168,9 @@ function m1ChoicePanel(screening) {
   // and an unverified view is never actionable.
   let verified = false;
   let savePhase = null;
+  // R4 P2 item 1: reopens are tracked per save phase. reopenDuringPost is satisfied once by a successful POST's
+  // readback, or by one fresh GET after a failed POST; reopenPending (during readback) always earns one more GET.
+  let reopenDuringPost = false;
   let reopenPending = false;
   const draftKey = () => view ? "m1c-draft:" + view.loop_product_id : null;
   const committed = () => ({choice: view?.current?.actor_choice ?? "", reason: view?.current?.reason ?? ""});
@@ -293,7 +296,8 @@ function m1ChoicePanel(screening) {
     setState(state, "");
   };
   // Item 5: monotonic loadSeq; a superseded response or error never overwrites newer state.
-  const load = async ({focus = false} = {}) => {
+  // notice: failure feedback that must survive this read (a failed save whose reopen is being honoured).
+  const load = async ({focus = false, notice = ""} = {}) => {
     const seq = ++loadSeq;
     if (focus) title.focus();
     // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
@@ -310,21 +314,28 @@ function m1ChoicePanel(screening) {
       panel.dataset.m1cVerified = "true";
       alert.hidden = true;
       renderView();
+      if (notice) {
+        alert.textContent = notice + " 已重新读取最新记录，请核对后再保存。";
+        alert.hidden = false;
+      }
       if (focus) focusInside();
       return true;
     } catch (error) {
       if (seq !== loadSeq) return null;
       retry.hidden = false;
       if (view) markUnverified();
-      fail(error.message + (error.status ? "（" + error.status + "）" : ""), "load-failed");
+      const readText = error.message + (error.status ? "（" + error.status + "）" : "");
+      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed");
       return false;
     }
   };
-  // Explicit reopen. A save owns the panel until its readback: during the POST the readback that follows is already a
-  // fresh read; during the readback, one more GET runs after the save settles. Local drafts live in sessionStorage.
+  // Explicit reopen. A save owns the panel until it settles (no competing GET): a reopen during the POST is
+  // satisfied once by a successful readback, or by one fresh GET after a failed POST; during the readback, one more
+  // GET runs after the save settles. Local drafts live in sessionStorage.
   const revalidate = () => {
     if (saving) {
       if (savePhase === "readback") reopenPending = true;
+      else reopenDuringPost = true;
       return;
     }
     load();
@@ -364,17 +375,27 @@ function m1ChoicePanel(screening) {
       result = await request("/api/m1/decision", payload);
     } catch (error) {
       savePhase = null;
+      const reopened = reopenDuringPost;
+      reopenDuringPost = false;
+      // A reopen during this POST means the shown view may be obsolete: lock it before the controls are released.
+      if (reopened) verified = false;
       setSaving(false);
       const text = error.status === 409
         ? "保存未完成：记录已变化或工作区未就绪（409）。你的修改已保留，请重新读取后再保存。"
         : error.status === 422
           ? "保存未完成：证据或选择无效（422）。" + error.message
           : "保存未完成：" + error.message;
-      if (error.status === 409) retry.hidden = false;
       writeDraft();
+      if (reopened) {
+        // Keep the draft and the failure feedback; one fresh D2 GET after the POST settled honours the reopen.
+        load({notice: text});
+        return;
+      }
+      if (error.status === 409) retry.hidden = false;
       fail(text, "failed-" + (error.status || "network"));
       return;
     }
+    reopenDuringPost = false;
     // Item 2: the readback decides the final state; "saved" only after a good read that still allows saving.
     const revision = result.decision.decision_revision;
     sessionStorage.removeItem(draftKey());
