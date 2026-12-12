@@ -212,13 +212,22 @@ def validate(site,tool,p):
     return at
 
 
-def bind(site,tool,p,load,history):
+def _check_seller_link(dossier, seller_binding):
+    if "seller_identity" not in dossier and seller_binding is None:
+        return
+    if (seller_binding is None or "decision_id" not in seller_binding
+            or dossier.get("seller_identity") != seller_binding["seller_identity"]):
+        raise WorkflowError("The seller dossier requires a matching customer decision.")
+
+
+def bind(site,tool,p,load,history,*,seller_binding=None):
     at=validate(site,tool,p)
     if tool == DOSSIER:
         return {}, None
     if tool == DRAFT:
         ident = p["dossier_task_id"]
         result, pin = load(ident, site, DOSSIER)
+        _check_seller_link(result, seller_binding)
         if (any(result[k] != p[k] for k in LISTING_IDENTITY) or result["dossier_version"] != p["dossier_version"]
                 or pin["result_sha256"] != p["dossier_result_sha256"]):
             raise WorkflowError("The selected term dossier does not match this product, locale, category, version or checksum.")
@@ -289,22 +298,23 @@ def _receipt(r,raw,body):
             "result_sha256":sha256(raw).hexdigest(),"report_sha256":sha256(body).hexdigest(),"execution_authorized":False}
 
 
-def run_workflow(project,site,tool,p,folder,assets,progress,*,linked):
-    if assets:
-        raise WorkflowError("模板只处理已标合成的文本与证据。")
+def render_workflow(site,tool,p,ident,*,linked,seller_binding=None):
     pins,rows=linked
     identity = LISTING_IDENTITY if tool in (DOSSIER, DRAFT) else KEYS
     if tool == DOSSIER:
         result = _dossier(p)
     elif tool == DRAFT:
+        _check_seller_link(rows, seller_binding)
         result = _draft(p, rows)
     else:
         result = _record(p) if tool == SAVE else _find(p, rows)
     r={**result,**{k:p[k] for k in identity},"scope":SYNTHETIC,
-       "site":site,"currency":"PHP","task_id":folder.name,"tool_id":tool,"as_of":p["as_of"],"job_id":p["job_id"],
+       "site":site,"currency":"PHP","task_id":ident,"tool_id":tool,"as_of":p["as_of"],"job_id":p["job_id"],
        "input_sha256":sha256(encode(p)).hexdigest(),"upstream":pins,
        "native_review_verified":False,"platform_policy_verified":False,"listing_publish_allowed":False,"execution_authorized":False,
        "model_called":False,"provider_called":False}
+    if seller_binding is not None:
+        r.update(seller_binding)
     raw=encode(r)
     report=(f"# PH · {p['job_id']} · {r['state']}\n\n"
             "仅合成模板内部校对，实际商品事实、母语语义、搜索表现、履约和发布资格待核。\n\n"+raw.decode()).encode()
@@ -319,8 +329,15 @@ def run_workflow(project,site,tool,p,folder,assets,progress,*,linked):
             if value is not None:
                 lines += [f"## {label}", "", *(value if isinstance(value, list) else [value]), ""]
         report = ("\n".join(lines) + "\n" + raw.decode()).encode("utf-8")
+    return r, {"json":raw,"report":report,"receipt":encode(_receipt(r,raw,report))}
+
+
+def run_workflow(project,site,tool,p,folder,assets,progress,*,linked):
+    if assets:
+        raise WorkflowError("模板只处理已标合成的文本与证据。")
+    r, files = render_workflow(site,tool,p,folder.name,linked=linked)
     paths={k:folder/name for k,name in FILES.items()}
-    for k,v in {"json":raw,"report":report,"receipt":encode(_receipt(r,raw,report))}.items():
+    for k,v in files.items():
         with paths[k].open("xb") as f:
             f.write(v)
     return r,paths
