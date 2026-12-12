@@ -757,6 +757,141 @@ async function walkPair(harness) {
   await shot(page, "19-dirty-reload-desktop-light");
 }
 
+// R3 P2 item 1: an explicit reopen re-reads D2 every time (A -> B -> external revision of A -> reopen A without a
+// browser reload, then same-task reopen), keeps local edits and an in-flight save, ignores a late response and locks a
+// stale view as unverified when the re-read is rejected.
+async function walkReopen(harness) {
+  const page = await openPage(harness.url);
+  await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
+  await bootOnly(page, harness);
+  const A = harness.screening;
+  const gets = () => page.decisionCalls.filter(call => call.startsWith("GET ")).length;
+  const open = id => evaluate(page, "openTask(" + JSON.stringify(id) + ", true), true");
+  const verifiedAttr = () => evaluate(page, "document.querySelector('.m1c-panel')?.dataset.m1cVerified ?? null");
+  const taskBody = await fetchJson(page, "/api/tasks/" + encodeURIComponent(A));
+  let g = gets();
+  await open(A);
+  await expectState(page, "no-decision");
+  check(gets() === g + 1, "reopen: first open of A issues exactly one D2 GET (" + (gets() - g) + ")");
+  await focus(page, SEL.prepare);
+  await key(page, "Space");
+  await replaceReason(page, "QA reopen draft");
+  let f = await form(page);
+  check(f.prepare && f.reason === "QA reopen draft" && !f.saveDisabled, "reopen: unsaved local edit on A");
+
+  // B: another role result. FULFILLED task = the real screening task with another id and site CN, so it has no panel.
+  const B = "qa-reopen-b-" + runTag;
+  const bGet = hold(page, request => request.method === "GET" && new URL(request.url).pathname === "/api/tasks/" + encodeURIComponent(B));
+  g = gets();
+  await open(B);
+  const bg = await bGet;
+  await fulfillJson(page, bg.requestId, 200, {...taskBody, task: {...taskBody.task, id: B, site: "CN"}});
+  labels.push("reopen: FULFILLED 200 task B = real screening task with another id and site CN");
+  await waitFor(page, "document.querySelectorAll('.m1c-panel').length === 0", "task B shown without the A panel");
+  check(gets() === g, "reopen: opening B makes no D2 call");
+
+  // External revision of A, written server-side while B is shown; no browser reload follows.
+  const ext1 = await harness.send({cmd: "save", payload: {screening: A, parent_decision_id: null,
+    idempotency_key: "qa-reopen-ext1-" + runTag, actor_choice: "defer", reason: "QA external revision 1"}});
+  check(ext1.result.created === true, "reopen: external revision 1 (defer) written server-side");
+  const viewR1 = await fetchJson(page, "/api/m1/decision?screening=" + encodeURIComponent(A));
+  g = gets();
+  await open(A);
+  await expectState(page, "deferred");
+  f = await form(page);
+  check(gets() === g + 1, "reopen A after B: exactly one fresh D2 GET (" + (gets() - g) + ")");
+  check(f.current.includes("暂缓") && f.current.includes("第 1 版") && f.history.join() === "1",
+    "reopen A after B: latest current decision (revision 1 defer) and history " + JSON.stringify(f.history));
+  check(f.prepare && f.reason === "QA reopen draft" && !f.undoHidden && !f.saveDisabled, "reopen A after B: unsaved edit preserved and actionable");
+  check(f.draft && f.draft.parent === ext1.result.decision.decision_id, "reopen A after B: draft rebased on the latest parent");
+  check(await verifiedAttr() === "true", "reopen A after B: view marked verified");
+  await shot(page, "20-reopen-after-external-desktop-light");
+
+  // Same-task reopen: task JSON unchanged, external revision 2 exists.
+  const ext2 = await harness.send({cmd: "save", payload: {screening: A, parent_decision_id: ext1.result.decision.decision_id,
+    idempotency_key: "qa-reopen-ext2-" + runTag, actor_choice: "prepare", reason: "QA external revision 2"}});
+  check(ext2.result.created === true, "reopen: external revision 2 (prepare) written server-side");
+  g = gets();
+  await open(A);
+  await expectState(page, "review");
+  f = await form(page);
+  check(gets() === g + 1, "same-task reopen: exactly one fresh D2 GET with unchanged task JSON (" + (gets() - g) + ")");
+  check(f.current.includes("准备") && f.current.includes("第 2 版") && f.history.join() === "1,2", "same-task reopen: revision 2 and history 1,2");
+  check(f.prepare && f.reason === "QA reopen draft" && f.draft?.parent === ext2.result.decision.decision_id,
+    "same-task reopen: edit preserved, draft on the latest parent");
+
+  // Late, out-of-order response: the older GET answers after the newer one and is ignored.
+  const h1 = hold(page, isDecision("GET"));
+  g = gets();
+  await open(A);
+  const r1 = await h1;
+  f = await form(page);
+  check((await evaluate(page, STATE)) === "loading" && f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled
+    && f.prepare && f.reason === "QA reopen draft", "re-read in flight: stale view locked, edits kept");
+  check(await verifiedAttr() === "pending", "re-read in flight: view marked pending");
+  const h2 = hold(page, isDecision("GET"));
+  await open(A);
+  const r2 = await h2;
+  check(gets() === g + 2, "two reopens issue two D2 GETs (" + (gets() - g) + ")");
+  await page.send("Fetch.continueRequest", {requestId: r2.requestId});
+  await expectState(page, "review");
+  await fulfillJson(page, r1.requestId, 200, viewR1);
+  labels.push("reopen: FULFILLED 200 late GET = earlier real view (revision 1), delivered after the newer read");
+  await sleep(800);
+  f = await form(page);
+  check((await evaluate(page, STATE)) === "review" && f.history.join() === "1,2" && f.current.includes("第 2 版")
+    && f.prepare && f.reason === "QA reopen draft" && !f.saveDisabled, "late out-of-order response is ignored");
+
+  // In-flight save: a reopen during the POST neither clobbers the save nor starts a competing read.
+  const post = hold(page, isDecision("POST"));
+  await focus(page, SEL.save);
+  await key(page, "Enter");
+  const p = await post;
+  const body = capture(p.request);
+  check(body.parent_decision_id === ext2.result.decision.decision_id && body.actor_choice === "prepare",
+    "in-flight save POST names the latest parent");
+  g = gets();
+  await open(A);
+  await sleep(800);
+  f = await form(page);
+  check(gets() === g && (await evaluate(page, STATE)) === "saving" && f.busy === "true" && f.prepare && f.reason === "QA reopen draft",
+    "reopen during the POST: save not clobbered, no competing read");
+  await page.send("Fetch.continueRequest", {requestId: p.requestId});
+  await expectState(page, "saved");
+  f = await form(page);
+  check(gets() === g + 1 && f.history.join() === "1,2,3" && f.status === "已保存第 3 版。",
+    "in-flight save completes; its post-save GET is the reopen's fresh read");
+
+  // Rejected re-read on reopen: stale decision stays visible only as unverified and locked; edits are preserved.
+  await focus(page, SEL.defer);
+  await key(page, "Space");
+  await replaceReason(page, "QA locked edit");
+  const hf = hold(page, isDecision("GET"));
+  g = gets();
+  await open(A);
+  const rf = await hf;
+  await fulfillJson(page, rf.requestId, 500, {error: {code: "QA_FULFILLED_500", message: "QA reopen read 500"}});
+  labels.push("reopen: FULFILLED 500 on the reopen GET");
+  await expectState(page, "load-failed");
+  f = await form(page);
+  check(gets() === g + 1, "rejected reopen read: one D2 GET");
+  check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled && f.undoHidden, "rejected reopen read: controls locked");
+  check(await verifiedAttr() === "false" && f.current.startsWith("未核实") && f.label.startsWith("未核实：")
+    && !f.retryHidden && f.alert.includes("500"), "rejected reopen read: stale decision shown as unverified");
+  check(f.defer && f.reason === "QA locked edit" && f.draft?.choice === "defer" && f.draft?.reason === "QA locked edit",
+    "rejected reopen read: edits preserved");
+  check(await evaluate(page, "(() => { const r = document.querySelector('.m1c-panel input[value=prepare]'); r.click(); return !r.checked; })()"),
+    "rejected reopen read: a click cannot change the choice");
+  await shot(page, "21-reopen-read-rejected-desktop-light");
+  await focus(page, SEL.retry);
+  await key(page, "Enter");
+  await expectState(page, "review");
+  f = await form(page);
+  check(!f.deferDisabled && !f.reasonDisabled && !f.saveDisabled && f.defer && f.reason === "QA locked edit"
+    && f.current.startsWith("当前决定") && f.history.join() === "1,2,3" && await verifiedAttr() === "true",
+    "retry after rejected read: verified, unlocked, edits kept");
+}
+
 async function walkStop(harness) {
   const page = await openPage(harness.url);
   await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
@@ -781,6 +916,8 @@ async function main() {
   await walkShapes(main);
   const pair = await startHarness("main", "pair");
   await walkPair(pair);
+  const reopen = await startHarness("main", "reopen");
+  await walkReopen(reopen);
   const stop = await startHarness("stop");
   await walkStop(stop);
 
@@ -788,7 +925,7 @@ async function main() {
   check(reached.has("reload") && reached.has("dirty-reload"), "reload persistence and dirty-draft reload asserted");
   const names = Object.keys(NAME_PREFIX).map(state => ariaByState[state]);
   check(names.every(Boolean) && new Set(names).size === names.length, "distinct accessible names per state " + JSON.stringify(ariaByState));
-  check(posts.length === 7, "seven browser POSTs captured (network, 409, 422, saved, r1, r2, r3), got " + posts.length);
+  check(posts.length === 8, "eight browser POSTs captured (network, 409, 422, saved, r1, r2, r3, reopen in-flight), got " + posts.length);
   check(blocked.includes(PROBE), "foreign requests are failed with BlockedByClient (probe)");
   const leaked = foreign.filter(url => url !== PROBE);
   for (const [i, post] of posts.entries()) {

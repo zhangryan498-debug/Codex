@@ -86,6 +86,16 @@ const M1C_LABEL = {prepare: "准备", defer: "暂缓", null: "系统停止"};
 /* Accessible-name prefixes aligned with the M1-V decision view (tests/workbench/m1v-decision-view.fixture.html). */
 const M1C_NAME = {"no-decision": "待决定", review: "待审核", deferred: "已暂缓", blocked: "已阻止"};
 const m1cPanels = new Map();
+/* R3 P2 item 1: every explicit task open bumps the epoch; a panel re-reads D2 at most once per epoch, so reopening a
+   screening (other task -> back, or the same task again) always issues a fresh GET, even when the task JSON is unchanged. */
+let m1cOpenEpoch = 0;
+
+function m1cRevalidate(screening) {
+  const entry = m1cPanels.get(screening);
+  if (!entry || entry.epoch === m1cOpenEpoch || !entry.panel.isConnected) return;
+  entry.epoch = m1cOpenEpoch;
+  entry.revalidate();
+}
 
 function m1cNode(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -124,7 +134,7 @@ function m1cKey() {
 }
 
 function m1ChoicePanel(screening) {
-  if (m1cPanels.has(screening)) return m1cPanels.get(screening);
+  if (m1cPanels.has(screening)) return m1cPanels.get(screening).panel;
   const ids = "m1c-" + screening.slice(0, 12);
   const panel = m1cNode("section", {class: "m1c-panel", "aria-label": "客户决定：正在读取", "data-m1c-state": "loading"});
   const title = m1cNode("h3", {id: ids + "-title", tabIndex: -1, textContent: "客户决定：准备或暂缓"});
@@ -154,6 +164,11 @@ function m1ChoicePanel(screening) {
   let view = null;
   let saving = false;
   let loadSeq = 0;
+  // verified: the shown view came from the latest completed GET. Any re-read in flight or failed leaves it false,
+  // and an unverified view is never actionable.
+  let verified = false;
+  let savePhase = null;
+  let reopenPending = false;
   const draftKey = () => view ? "m1c-draft:" + view.loop_product_id : null;
   const committed = () => ({choice: view?.current?.actor_choice ?? "", reason: view?.current?.reason ?? ""});
   const formValue = () => ({choice: radios.find(r => r.checked)?.value ?? "", reason: reason.value});
@@ -202,7 +217,7 @@ function m1ChoicePanel(screening) {
   };
   // Item 5: one place decides which controls are live; saving locks everything except visible values.
   const applyLocks = () => {
-    const blocked = !view || !view.can_save;
+    const blocked = !view || !view.can_save || !verified;
     group.disabled = saving || blocked;
     reason.disabled = saving || blocked;
     undo.disabled = saving || blocked;
@@ -225,6 +240,20 @@ function m1ChoicePanel(screening) {
     const live = radios.filter(r => !r.disabled && !group.disabled);
     (live.find(r => r.checked) ?? live[0] ?? title).focus();
   };
+  const currentText = () => {
+    if (!view.can_save) return "系统停止（不是客户拒绝）：" + m1cText(view.blocked_reason);
+    return view.current
+      ? "当前决定：" + (M1C_LABEL[view.current.actor_choice] ?? "unknown") + "（第 " + view.current.decision_revision + " 版）"
+      : "尚未决定，请自行选择。";
+  };
+  // A failed re-read keeps the last view on screen only as a visibly unverified, locked record.
+  const markUnverified = () => {
+    panel.dataset.m1cVerified = "false";
+    panel.setAttribute("aria-label", "未核实：商品 " + m1cText(view.loop_product_id));
+    current.textContent = "未核实（读取最新记录失败，此记录可能已过期，不能据此操作）：" + currentText();
+    undo.hidden = true;
+    applyLocks();
+  };
   const renderView = () => {
     const times = view.evidence_times || {};
     const reasonInfo = view.screening_reason || {};
@@ -245,8 +274,8 @@ function m1ChoicePanel(screening) {
     const blocked = !view.can_save;
     const choice = view.current?.actor_choice;
     applyLocks();
+    current.textContent = currentText();
     if (blocked) {
-      current.textContent = "系统停止（不是客户拒绝）：" + m1cText(view.blocked_reason);
       form.hidden = false;
       save.disabled = true;
       undo.hidden = true;
@@ -255,9 +284,6 @@ function m1ChoicePanel(screening) {
       return;
     }
     legend.textContent = view.current ? "更改决定" : "选择决定";
-    current.textContent = view.current
-      ? "当前决定：" + (M1C_LABEL[choice] ?? "unknown") + "（第 " + view.current.decision_revision + " 版）"
-      : "尚未决定，请自行选择。";
     for (const r of radios) r.disabled = !view.allowed_choices.includes(r.value);
     const draft = readDraft();
     setForm(draft ? {choice: draft.choice, reason: draft.reason} : committed());
@@ -270,12 +296,18 @@ function m1ChoicePanel(screening) {
   const load = async ({focus = false} = {}) => {
     const seq = ++loadSeq;
     if (focus) title.focus();
+    // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
+    verified = false;
+    panel.dataset.m1cVerified = "pending";
+    applyLocks();
     setState("loading", "正在读取已保存的决定…");
     retry.hidden = true;
     try {
       const next = await request("/api/m1/decision?screening=" + encodeURIComponent(screening));
       if (seq !== loadSeq) return null;
       view = next;
+      verified = true;
+      panel.dataset.m1cVerified = "true";
       alert.hidden = true;
       renderView();
       if (focus) focusInside();
@@ -283,9 +315,19 @@ function m1ChoicePanel(screening) {
     } catch (error) {
       if (seq !== loadSeq) return null;
       retry.hidden = false;
+      if (view) markUnverified();
       fail(error.message + (error.status ? "（" + error.status + "）" : ""), "load-failed");
       return false;
     }
+  };
+  // Explicit reopen. A save owns the panel until its readback: during the POST the readback that follows is already a
+  // fresh read; during the readback, one more GET runs after the save settles. Local drafts live in sessionStorage.
+  const revalidate = () => {
+    if (saving) {
+      if (savePhase === "readback") reopenPending = true;
+      return;
+    }
+    load();
   };
   form.addEventListener("input", () => {
     if (saving) return;
@@ -317,9 +359,11 @@ function m1ChoicePanel(screening) {
     const payload = {screening, parent_decision_id: view.parent_decision_id, idempotency_key: draft.key,
                      actor_choice: draft.choice, reason: draft.reason};
     let result;
+    savePhase = "post";
     try {
       result = await request("/api/m1/decision", payload);
     } catch (error) {
+      savePhase = null;
       setSaving(false);
       const text = error.status === 409
         ? "保存未完成：记录已变化或工作区未就绪（409）。你的修改已保留，请重新读取后再保存。"
@@ -336,8 +380,16 @@ function m1ChoicePanel(screening) {
     sessionStorage.removeItem(draftKey());
     // Revision N is committed; it is no longer a local, undoable edit.
     undo.hidden = true;
+    savePhase = "readback";
     const refreshed = await load();
+    savePhase = null;
     setSaving(false);
+    if (reopenPending) {
+      // A reopen arrived while the readback was in flight; read once more so the reopen sees a GET it started.
+      reopenPending = false;
+      load();
+      return;
+    }
     if (!refreshed) {
       if (refreshed === false) {
         // The view is stale (pre-save parent); keep edits locked until a successful 重新读取.
@@ -357,7 +409,8 @@ function m1ChoicePanel(screening) {
     if (row) row.focus();
     else focusInside();
   });
-  m1cPanels.set(screening, panel);
+  // Created during this open's epoch: the initial load() below is that open's fresh GET.
+  m1cPanels.set(screening, {panel, revalidate, epoch: m1cOpenEpoch});
   // Lock the form while view === null (initial loading / initial load-failed).
   applyLocks();
   load();
@@ -2451,7 +2504,10 @@ async function openTask(id, navigate, {control, version, returnTo} = {}) {
     } else {
       if (!navigate && workflows[page].task) return;
       if (navigate && page === "role") context.artworkReturn = returnTo ? {...returnTo, mall: id} : null;
+      if (navigate) m1cOpenEpoch += 1;
       showWorkflowTask(page, body.task);
+      // Explicit open: re-read D2 even when the task JSON is unchanged and no re-render happened.
+      if (navigate) m1cRevalidate(body.task.id);
       if (page === "role") {
         el("workspace-return-artwork").hidden = context.artworkReturn?.mall !== id;
         notice("role-download-status");
