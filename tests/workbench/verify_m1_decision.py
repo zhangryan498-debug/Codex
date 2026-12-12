@@ -24,9 +24,12 @@ import workflow_selection_screen as selection
 
 
 MAPPING, DOSSIER = "5" * 32, "a" * 32
-SCREENING = ("6" * 32, "7" * 32)
+RESEARCH = (*fixtures.RESEARCH_TASKS, "8" * 32, "9" * 32)
+SCREENING = ("6" * 32, "7" * 32, "d" * 32, "e" * 32)
 WORKSPACE, SHOP = "SYN-workspace", "SYN-seller-shop"
 FIRST, LATER = fixtures.CUTOFFS
+FOLLOW_UP = "2026-12-13T12:00:00+08:00"
+FINAL = "2026-12-14T08:00:00+08:00"
 
 
 class DecisionTest(unittest.TestCase):
@@ -45,14 +48,17 @@ class DecisionTest(unittest.TestCase):
     def paths(self):
         return sorted(self.tasks.glob("*/m1-decision-*.json"))
 
-    def evidence(self, revision=1, *, unknown=False, quote_changes=None):
+    def evidence(self, revision=1, *, unknown=False, quote_changes=None, cutoff=None,
+                 supply_cleared_at=None, claim_cleared_at=None, additional_stop=False):
         def load(ident, site, tool):
             result, pin = self.predecessors[ident]
             self.assertEqual((result["site"], result["tool_id"]), (site, tool))
             return result, pin
 
-        research_id = fixtures.RESEARCH_TASKS[revision - 1]
-        request = fixtures.research_input(revision)
+        research_id = RESEARCH[revision - 1]
+        request = fixtures.research_input(min(revision, 2))
+        if cutoff:
+            request.update(revision=revision, previous_task_id=RESEARCH[revision - 2], evaluated_at=cutoff)
         folder = self.tasks / research_id
         folder.mkdir()
         result, paths = supplier.run_workflow(
@@ -72,7 +78,23 @@ class DecisionTest(unittest.TestCase):
         screening_id = SCREENING[revision - 1]
         screen_folder = self.tasks / screening_id
         screen_folder.mkdir()
-        screen = fixtures.selection_input(revision)
+        screen = fixtures.selection_input(min(revision, 2))
+        if cutoff:
+            screen.update(as_of=cutoff, research_task_id=research_id, screening_id=f"SYN-m1-ph-screen-{revision}")
+        if supply_cleared_at is not None:
+            candidate = screen["candidates"][0]
+            candidate["evidence"]["supply-clearance"] = fixtures.observation(
+                "supply-clearance", "Synthetic merchant confirmed its supply commitment.", supply_cleared_at)
+            candidate["boolean_gates"]["unstable_supply"] = {"hit": False, "evidence_id": "supply-clearance"}
+            if additional_stop:
+                candidate["evidence"]["claim-stop"] = fixtures.observation(
+                    "claim-stop", "Synthetic listing has an unsupported claim.", cutoff)
+                candidate["boolean_gates"]["unsupported_claim"] = {"hit": True, "evidence_id": "claim-stop"}
+        if claim_cleared_at is not None:
+            candidate = screen["candidates"][0]
+            candidate["evidence"]["claim-clearance"] = fixtures.observation(
+                "claim-clearance", "Synthetic listing claim was verified.", claim_cleared_at)
+            candidate["boolean_gates"]["unsupported_claim"] = {"hit": False, "evidence_id": "claim-clearance"}
         if unknown:
             screen["candidates"][0]["boolean_gates"]["unstable_supply"] = {"hit": None, "evidence_id": None}
             screen["candidates"][0]["boolean_gates"]["unsupported_claim"] = {"hit": False, "evidence_id": None}
@@ -260,6 +282,60 @@ class DecisionTest(unittest.TestCase):
             self.store.save({**first_request, "idempotency_key": "revert-stop", "cutoff": LATER,
                              "parent_decision_id": blocked["decision_id"]}, now=LATER)
         self.assertEqual(len(self.paths()), 2)
+
+    def stop_case(self):
+        initial = self.fresh_request()
+        first, _ = self.store.save(initial, now=FIRST)
+        mapping = (MAPPING, first["result_sha256"]["mapping"])
+        later = self.request({**self.evidence(2), "mapping": mapping}, choice=None, key="system-2",
+                             parent=first["decision_id"], cutoff=LATER)
+        stopped, _ = self.store.save(later, now=LATER)
+        return stopped, mapping
+
+    def test_newer_screening_cannot_clear_stop_with_an_older_observation(self):
+        stopped, mapping = self.stop_case()
+        before = {path: path.read_bytes() for path in self.paths()}
+        sources = self.evidence(3, cutoff=FOLLOW_UP, supply_cleared_at=FIRST)
+        request = self.request({**sources, "mapping": mapping}, key="stale-clearance",
+                               parent=stopped["decision_id"], cutoff=FOLLOW_UP)
+        for choice in ("prepare", "defer"):
+            with self.subTest(choice=choice):
+                with self.assertRaisesRegex(decision.DecisionError, "newer sourced clearance"):
+                    self.store.save({**request, "actor_choice": choice, "idempotency_key": f"stale-{choice}"},
+                                    now=FOLLOW_UP)
+                self.assertEqual({path: path.read_bytes() for path in self.paths()}, before)
+                self.assertEqual(self.reader().read_current("clip-case", now=FOLLOW_UP), stopped)
+
+    def test_stop_clears_with_strictly_newer_sourced_observation(self):
+        stopped, mapping = self.stop_case()
+        sources = self.evidence(3, cutoff=FOLLOW_UP, supply_cleared_at=FOLLOW_UP)
+        request = self.request({**sources, "mapping": mapping}, key="new-clearance",
+                               parent=stopped["decision_id"], cutoff=FOLLOW_UP)
+        saved, created = self.store.save(request, now=FOLLOW_UP)
+        self.assertTrue(created)
+        self.assertEqual((saved["decision_revision"], saved["system_block"], saved["actor_choice"]), (3, None, "prepare"))
+        self.assertEqual(saved["active_system_gates"], {})
+        self.assertEqual(saved["evidence_times"]["screening"]["gate_observations"]["unstable_supply"]["captured_at"],
+                         FOLLOW_UP)
+        self.assertEqual(self.reader().read_current("clip-case", now=FOLLOW_UP), saved)
+
+    def test_another_stop_does_not_discard_uncleared_supply(self):
+        stopped, mapping = self.stop_case()
+        sources = self.evidence(3, cutoff=FOLLOW_UP, supply_cleared_at=LATER, additional_stop=True)
+        request = self.request({**sources, "mapping": mapping}, key="additional-stop", choice=None,
+                               parent=stopped["decision_id"], cutoff=FOLLOW_UP)
+        other, created = self.store.save(request, now=FOLLOW_UP)
+        self.assertTrue(created)
+        self.assertEqual(other["hit_gates"], ["unsupported_claim"])
+        self.assertEqual(other["active_system_gates"]["unstable_supply"]["captured_at"], LATER)
+        sources = self.evidence(4, cutoff=FINAL, supply_cleared_at=LATER, claim_cleared_at=FINAL)
+        request = self.request({**sources, "mapping": mapping}, key="equal-time-clearance",
+                               parent=other["decision_id"], cutoff=FINAL)
+        before = {path: path.read_bytes() for path in self.paths()}
+        with self.assertRaisesRegex(decision.DecisionError, r"newer sourced clearance for unstable_supply\.$"):
+            self.store.save(request, now=FINAL)
+        self.assertEqual({path: path.read_bytes() for path in self.paths()}, before)
+        self.assertEqual(self.reader().read_current("clip-case", now=FINAL), other)
 
     def test_expired_and_backdated_evidence_fail_closed(self):
         request = self.fresh_request()

@@ -216,12 +216,24 @@ class DecisionStore:
         if (set(hits) != set(candidate["hit_gates"]) or bool(hits) != bool(system_block)
                 or any(gate_rows[key]["evidence_id"] not in observations for key in hits)):
             raise DecisionError("A system stop requires a sourced hit.")
+        gate_observations = {}
+        for key, gate in gate_rows.items():
+            evidence_id = gate["evidence_id"]
+            if gate["review_state"] not in ("HIT", "CLEARED_FIXTURE") or evidence_id not in observations:
+                continue
+            evidence = observations[evidence_id]
+            _text(evidence["source_ref"], "Gate observation source")
+            gate_observations[key] = {
+                "review_state": gate["review_state"], "evidence_id": evidence_id,
+                "captured_at": evidence["captured_at"], "source_ref": evidence["source_ref"],
+            }
+        times["screening"]["gate_observations"] = gate_observations
         return {
             "research_identity": research_id, "seller_identity": seller_id,
             "sku_revision": seller_id["sku_revision"], "mapping_revision": mapping["mapping_revision"],
             "mapping_source_ref": mapping["source_ref"], "evidence_times": times,
             "screening_state": state, "system_block": system_block, "hit_gates": candidate["hit_gates"],
-            "system_evidence_refs": [observations[gate_rows[key]["evidence_id"]]["source_ref"] for key in hits],
+            "system_evidence_refs": [gate_observations[key]["source_ref"] for key in hits],
             "boolean_gates": gates, "previous_research_task_id": research["previous_research_task_id"],
         }
 
@@ -287,11 +299,22 @@ class DecisionStore:
         return f"m1-decision-{revision:012d}.json"
 
     def _record(self, request, fields, revision, now, parent):
+        active = parent[0]["active_system_gates"].copy() if parent else {}
+        observations = fields["evidence_times"]["screening"]["gate_observations"]
+        for key, observation in observations.items():
+            prior = active.get(key)
+            newer = prior is None or stamp(observation["captured_at"]) > stamp(prior["captured_at"])
+            if observation["review_state"] == "HIT" and newer:
+                active[key] = observation
+            elif observation["review_state"] == "CLEARED_FIXTURE" and prior and newer:
+                del active[key]
+        if active and fields["system_block"] is None:
+            raise DecisionError("System stop requires newer sourced clearance for " + ", ".join(sorted(active)) + ".")
         return {
             **request, **fields, "recorded_at": now,
             "decision_id": _digest(encode([self._case(request["loop_product_id"]).name, revision]))[:32],
             "decision_revision": revision, "parent_decision_sha256": parent[1] if parent else None,
-            "execution_authorized": False,
+            "active_system_gates": active, "execution_authorized": False,
         }
 
     def save(self, request, *, now):
