@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
+from time import monotonic
 from urllib.parse import parse_qs
 
+import workflow_ph_listing_library as listing
 from workflow_lead_weekly import encode
 from workflow_live_rehearsal import amount, check, identify, stamp, task_id
 from workflow_m1_decision import DecisionConflict, SELLER_ID, STOP
@@ -43,6 +45,27 @@ def _json_object(raw):
     return value
 
 
+def _read_body(handler, length):
+    # Bound the entire upload while the handler holds the shared Workbench lock.
+    deadline = monotonic() + 2
+    connection = handler.connection
+    previous_timeout = connection.gettimeout()
+    body = bytearray()
+    try:
+        while len(body) < length:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            connection.settimeout(remaining)
+            chunk = handler.rfile.read1(length - len(body))
+            if not chunk:
+                raise ValueError("Incomplete request body.")
+            body.extend(chunk)
+    finally:
+        connection.settimeout(previous_timeout)
+    return body
+
+
 def request_ids(handler, query, *, write):
     if handler.client_address[0] != "127.0.0.1":
         raise RouteError(403, "m1_loopback_required", "M1 requires the local workbench.")
@@ -70,11 +93,8 @@ def request_ids(handler, query, *, write):
             length = int(lengths[0].lstrip("0") or "0")
             if not 2 <= length <= 12288:
                 raise ValueError
-            raw = handler.rfile.read(length)
-            if len(raw) != length:
-                raise ValueError
-            payload = _json_object(raw)
-        except (ValueError, RecursionError):
+            payload = _json_object(_read_body(handler, length))
+        except (ValueError, RecursionError, TimeoutError):
             raise RouteError(400, "invalid_payload", "请求数据格式无效或超出长度限制。") from None
     elif transfer or lengths not in ([], ["0"]):
         raise RouteError(400, "invalid_payload", "请求数据格式无效或超出长度限制。")
@@ -197,14 +217,35 @@ class DraftRoute:
         seller.update({key: request[key] for key in ("site", "product_id", "sku_id", "sku_revision")})
         return self.store.save_dossier(ident, request, seller, mode="offline", now=now)
 
+    def _verify_historical_receipts(self, screening, history):
+        links = {}
+        for record in history:
+            previous = record["source_task_ids"]["screening"]
+            if previous == screening:
+                continue  # The active mapping read verified these receipt pins.
+            if previous not in links:
+                link, _ = self.mapping._read_link(previous)
+                self.mapping._mapping_receipt(link)
+                dossier = link["dossier"]
+                if dossier is not None and self.mapping._artifact_pin(
+                        dossier["task_id"], listing.FILES["json"], listing.FILES["receipt"]) != dossier:
+                    raise ValueError("Historical dossier receipt changed.")
+                links[previous] = self.mapping._request(link, record["actor_choice"])
+            pinned = links[previous]
+            keys = ("loop_product_id", "cutoff", "source_task_ids", "result_sha256")
+            if any(record[key] != pinned[key] for key in keys):
+                raise ValueError("Historical decision does not match its screening link.")
+
     def run(self, screening, decision_id, *, now):
         try:
-            view = self.mapping.read(screening, now=now)
+            try:
+                view = self.mapping.read(screening, now=now)
+            except DecisionConflict:
+                raise RouteError(409, "m1_conflict", "The screening is not the active link in this workspace.") from None
+            self._verify_historical_receipts(screening, view["history"])
             case = view["loop_product_id"]
             inspected = [self.store.inspect(case, record["decision_id"], mode="offline", now=now, screening=screening)
                          for record in view["history"]]
-        except DecisionConflict:
-            raise RouteError(409, "m1_conflict", "The screening is not the active link in this workspace.") from None
         except (ValueError, OSError, RuntimeError, KeyError, TypeError, AttributeError):
             raise RouteError(422, "m1_invalid_evidence", "Local draft evidence is invalid or unavailable.") from None
         if decision_id is None:

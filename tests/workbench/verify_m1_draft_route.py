@@ -10,15 +10,17 @@ from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from socket import SHUT_WR
 import stat
 import sys
 from tempfile import TemporaryDirectory
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 import unittest
 from unittest.mock import patch
 
 import verify_m1_seller_mapping as fixture
 from verify_m1_seller_draft import DOSSIER, SellerDraftTest
+import workflow_m1_draft_route as route
 import workflow_ph_listing_library as listing
 from workflow_lead_weekly import encode
 from workflow_m1_decision import DecisionConflict, STOP
@@ -91,7 +93,7 @@ class DraftRouteTest(unittest.TestCase):
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
-                def call(method, path=PATH, payload=None, *, body=None, headers=None):
+                def call(method, path=PATH, payload=None, *, body=None, headers=None, finish_body=False, timeout=8):
                     port = server.server_port
                     host = f"127.0.0.1:{port}"
                     raw = json.dumps(payload).encode() if payload is not None else (body or b"")
@@ -103,12 +105,14 @@ class DraftRouteTest(unittest.TestCase):
                         default = [(key, value) for key, value in default if key not in headers]
                         default += [(key, value.replace("{host}", host))
                                     for key, values in headers.items() for value in values]
-                    conn = HTTPConnection("127.0.0.1", port, timeout=8)
+                    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
                     try:
                         conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
                         for key, value in default:
                             conn.putheader(key, value)
                         conn.endheaders(raw)
+                        if finish_body:
+                            conn.sock.shutdown(SHUT_WR)
                         response = conn.getresponse()
                         self.assertEqual(response.getheader("Cache-Control"), "no-store")
                         self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
@@ -292,6 +296,25 @@ class DraftRouteTest(unittest.TestCase):
                 self.error(call("GET", f"{PATH}?screening={screening}"), 422, INVALID)
                 self.error(call("POST", PATH, payload), 422, INVALID)
 
+    def test_body_deadline_releases_gate_for_concurrent_request(self):
+        app, screening, _, _ = self.provision()
+        started = Event()
+        read_body = route._read_body
+
+        def observe_read(handler, length):
+            started.set()
+            return read_body(handler, length)
+
+        length = {"Content-Length": ["100"]}
+        with self.http(app) as call, self.read_only():
+            self.error(call("POST", PATH, body=b"{", headers=length, finish_body=True), 400, "invalid_payload")
+            with patch.object(route, "_read_body", side_effect=observe_read), ThreadPoolExecutor(max_workers=2) as pool:
+                upload = pool.submit(call, "POST", PATH, body=b"{", headers=length, timeout=5)
+                self.assertTrue(started.wait(timeout=3))
+                read = pool.submit(call, "GET", f"{PATH}?screening={screening}", timeout=5)
+                self.error(upload.result(timeout=5), 400, "invalid_payload")
+                self.assertEqual(self.okay(read.result(timeout=5))["blocked_reason"], "NO_DECISION")
+
     def test_pass_one_projection_retry_and_concurrent_preparation(self):
         app, screening, _, source = self.provision()
         with self.http(app) as call:
@@ -359,6 +382,7 @@ class DraftRouteTest(unittest.TestCase):
 
     def test_pass_two_stops_before_and_after_recording_with_expired_predecessor(self):
         app, first, crosswalk, source = self.provision(expires=fixture.LATER, expire_screening=True)
+        first_link, _ = app.m1._read_link(first)
         with self.http(app) as call:
             previous = self.decide(call, first)
             self.okay(call("POST", PATH, previous))
@@ -367,6 +391,11 @@ class DraftRouteTest(unittest.TestCase):
             second = self.screening(app, 2)
             app.intake_m1_seller_mapping(second, {**crosswalk, "mapping_revision": 2, "dossier_task_id": None},
                                          previous_screening=first)
+            mapping_receipt = app.tasks_dir / first_link["mapping"]["task_id"] / fixture.mapping.RECEIPT
+            dossier_receipt = app.tasks_dir / DOSSIER / listing.FILES["receipt"]
+            for receipt in (mapping_receipt, dossier_receipt):
+                with self.subTest(historical_receipt=receipt.name):
+                    self.check_historical_receipt(call, receipt, {**previous, "screening": second})
             with self.read_only():
                 self.error(call("GET", f"{PATH}?screening={first}"), 409, "m1_conflict")
                 self.error(call("POST", PATH, previous), 409, "m1_conflict")
@@ -390,6 +419,9 @@ class DraftRouteTest(unittest.TestCase):
                 self.error(call("POST", PATH, {**previous, "screening": second}), 409, HISTORICAL)
                 self.error(call("POST", PATH, {"screening": second, "decision_id": stop["decision_id"]}),
                            422, INELIGIBLE)
+            for receipt in (mapping_receipt, dossier_receipt):
+                with self.subTest(post_stop_receipt=receipt.name):
+                    self.check_historical_receipt(call, receipt, {**previous, "screening": second})
             stopped = {"screening": second, "decision_id": stop["decision_id"]}
             self.folder(app, stopped).mkdir()
             self.invalid_for_both(call, stopped)
@@ -417,6 +449,14 @@ class DraftRouteTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     other.register_m1_seller_source(item)
                 other.register_m1_seller_source({**item, "seller_identity": same_sku})
+
+    def check_historical_receipt(self, call, receipt, payload):
+        raw = receipt.read_bytes()
+        try:
+            receipt.write_bytes(raw + b" ")
+            self.invalid_for_both(call, payload)
+        finally:
+            receipt.write_bytes(raw)
 
     def test_non_red_line_successor_requires_new_decision(self):
         app, first, crosswalk, _ = self.provision()
@@ -533,18 +573,23 @@ class DraftRouteTest(unittest.TestCase):
         with self.http(app) as call:
             payload, folder = self.ready_to_publish(app, call, screening)
             rename = Path.rename
+            injections = []
 
             def fail_publish(source, target):
                 if target == folder:
-                    self.assertTrue(source.parent.name.startswith(".m1-listing-"))
-                    self.assertEqual({path.name for path in source.iterdir()}, set(listing.FILES.values()))
+                    injections.append((source, target, {path.name for path in source.iterdir()}))
                     raise OSError("injected staging rename fault")
                 return rename(source, target)
 
             before = snapshot(self.profile)
-            with patch.object(Path, "rename", autospec=True, side_effect=fail_publish) as fault, self.writes() as writes:
+            with patch.object(Path, "rename", autospec=True, side_effect=fail_publish), self.writes() as writes:
                 self.assertEqual(call("POST", PATH, payload), (500, ERROR_500))
-            fault.assert_called_once()
+            self.assertEqual(len(injections), 1, "Expected one staging rename fault.")
+            staged, target, files = injections[0]
+            self.assertEqual(target, folder)
+            self.assertTrue(staged.parent.name.startswith(".m1-listing-"))
+            self.assertEqual(staged.name, folder.name)
+            self.assertEqual(files, set(listing.FILES.values()))
             self.assertTrue(any(".m1-listing-" in path for _, path in writes))
             self.assertFalse(os.path.lexists(folder))
             self.assertEqual(snapshot(self.profile), before)
@@ -557,19 +602,23 @@ class DraftRouteTest(unittest.TestCase):
             store = app.m1_draft.store
             original_save = store.save
             reuse = store.reuse
+            injections = []
 
-            def fail_reuse_only_inside_save(*args, **kwargs):
-                with patch.object(store, "reuse", side_effect=FileNotFoundError("existing draft fault")) as fault:
-                    try:
-                        return original_save(*args, **kwargs)
-                    finally:
-                        fault.assert_called_once()
+            def fail_reuse(case, ident, *, mode, now):
+                injections.append((case, ident, mode, now))
+                raise FileNotFoundError("existing draft fault")
 
-            with self.read_only(), patch.object(store, "save", side_effect=fail_reuse_only_inside_save) as save, \
+            def save_with_fault(*args, **kwargs):
+                with patch.object(store, "reuse", side_effect=fail_reuse):
+                    return original_save(*args, **kwargs)
+
+            with self.read_only(), patch.object(store, "save", side_effect=save_with_fault) as save, \
                     patch.object(store, "reuse", wraps=reuse) as preflight:
                 self.assertEqual(call("POST", PATH, payload), (500, ERROR_500))
             save.assert_called_once()
             preflight.assert_called_once()
+            self.assertEqual(injections, [("clip-case", payload["decision_id"], "offline", self.now)],
+                             "Expected one reuse fault inside the existing draft save.")
 
     def test_11f_tamper_after_failed_publication_verification(self):
         self.check_post_publish(RuntimeError("fault before tamper control"), tamper=True)
@@ -591,27 +640,33 @@ class DraftRouteTest(unittest.TestCase):
             before = snapshot(self.profile)
 
             def publish_expected(target, files):
-                self.assertEqual(target, folder)
-                self.assertFalse(os.path.lexists(target))
+                captured["target"] = target
+                captured["existed"] = os.path.lexists(target)
                 real_publish(target, files)
-                self.assertEqual({key: (target / name).read_bytes() for key, name in listing.FILES.items()}, files)
+                captured["published"] = {key: (target / name).read_bytes() for key, name in listing.FILES.items()}
                 captured["bytes"] = files.copy()
 
             def fail_after_publish(case, ident, **options):
                 if ident == payload["decision_id"] and "bytes" in captured and "at_fault" not in captured:
                     captured["at_fault"] = snapshot(self.profile)
+                    captured["writes_at_fault"] = len(writes)
                     raise failure
                 return real_reuse(case, ident, **options)
 
-            with (patch.object(store, "_save_once", side_effect=publish_expected) as publish,
+            with (self.writes() as writes,
+                  patch.object(store, "_save_once", side_effect=publish_expected) as publish,
                   patch.object(store, "reuse", side_effect=fail_after_publish) as reuse,
                   patch.object(store, "save", wraps=store.save) as save):
                 self.assertEqual(call("POST", PATH, payload), (500, ERROR_500))
             publish.assert_called_once()
             reuse.assert_called_once()
             save.assert_called_once()
+            self.assertEqual(captured["target"], folder)
+            self.assertFalse(captured["existed"])
+            self.assertEqual(captured["published"], captured["bytes"])
             after = snapshot(self.profile)
             self.assertEqual(after, captured["at_fault"])
+            self.assertEqual(writes[captured["writes_at_fault"]:], [], "Profile writes occurred after fault injection.")
             relative = folder.relative_to(self.profile).as_posix()
             self.assertEqual(after.keys() - before.keys(), {relative, *(f"{relative}/{n}" for n in listing.FILES.values())})
             self.assertTrue(all(after.get(key) == value for key, value in before.items()))
