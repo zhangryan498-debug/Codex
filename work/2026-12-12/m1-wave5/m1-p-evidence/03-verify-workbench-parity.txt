@@ -1,13 +1,12 @@
-﻿base a2a95b6b exit 1; head exit 1
-normalised failure lines (base):
-node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tool
-+ CategoryInfo          : NotSpecified: (Error: DT_PSD_D...IES is not set):String) [], RemoteException
-..\..\..\ADMINI~1\AppData\Local\Temp\dt-workbench-qa-<tmp>\verification.json FAIL
-diff base vs head: 
-InputObject                                                                       SideIndicator
------------                                                                       -------------
-node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tools\psd =>           
-node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tool      <=           
-
-
-
+﻿verify-workbench parity: base a2a95b6b exit 1, head exit 1
+method: console line-wrap removed, then error codes extracted (the first draft compared wrapped lines; base and head wrapped at different columns because the base worktree path is longer)
+base error codes: 
+Error: DT_PSD_D, Error: DT_PSD_DEPENDENCY
+head error codes: 
+Error: DT_PSD_D, Error: DT_PSD_DEPENDENCY
+base failure: 
+DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100
+head failure: 
+DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100
+result: 
+IDENTICAL - only DT_PSD_DEPENDENCY (@napi-rs/canvas@0.1.100) on both
