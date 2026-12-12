@@ -251,14 +251,19 @@ function m1pDraftSection(screening, reloadDecision) {
     return item;
   };
   // locked: the view is not verified; current cards are withheld and historical cards stay visibly locked.
+  // Until a verified read, nothing about the affected revision is stated as a fact: no idle hint, no "none".
   const render = ({locked = false} = {}) => {
+    if (locked) hint.textContent = "";
+    const affected = decision?.current?.decision_revision ?? draftView?.current_decision_revision ?? null;
     const list = (draftView?.drafts || []).filter(d => !(locked && d.draft_state !== "HISTORICAL"));
     cards.replaceChildren(...list.map(d => card(d, locked)));
-    if (!list.length) cards.append(m1cNode("li", {class: "m1p-empty", textContent: "还没有本地草稿。"}));
+    if (!list.length) cards.append(m1cNode("li", {class: "m1p-empty", textContent: locked ? "草稿状态未核实" : "还没有本地草稿。"}));
     const history = draftView?.revision_history || [];
+    const draftText = r => r.has_draft && r.draft_state === "HISTORICAL" ? "historical · 已失效"
+      : locked && (r.has_draft || r.decision_revision === affected) ? "未核实" : r.has_draft ? "当前" : "无";
     revisions.replaceChildren(...history.map(r => m1cNode("li", {"data-revision": m1cText(r.decision_revision),
       textContent: "第 " + m1cText(r.decision_revision) + " 版 · " + (M1C_LABEL[r.actor_choice] ?? "unknown") + " · 草稿："
-        + (r.has_draft ? (r.draft_state === "HISTORICAL" ? "historical · 已失效" : (locked ? "未核实" : "当前")) : "无")})));
+        + draftText(r)})));
     if (!history.length) revisions.append(m1cNode("li", {textContent: "还没有决定版本。"}));
   };
   const stateOf = body => body.current_draft ? "shown" : body.state === "READY_TO_PREPARE" ? "idle"

@@ -343,7 +343,7 @@ const m1p = page => evaluate(page, `(() => {
     prepareAria: b.getAttribute('aria-disabled'), prepareCount: document.querySelectorAll('.m1p-prepare').length,
     reloadHidden: r.hidden, reloadSize: [rr.width, rr.height], reloadTab: r.tabIndex, alertHidden: a.hidden,
     alertRole: a.getAttribute('role'), alert: a.textContent, status: s.querySelector('.m1p-status').textContent,
-    hint: s.querySelector('.m1p-hint').textContent,
+    hint: s.querySelector('.m1p-hint').textContent, empty: s.querySelector('.m1p-empty')?.textContent ?? null,
     cards: [...s.querySelectorAll('.m1p-card')].map(c => ({state: c.dataset.draftState, rev: c.dataset.revision,
       reuse: c.dataset.reuseAllowed, locked: c.dataset.m1pLocked || null, badge: c.querySelector('.m1p-badge').textContent,
       title: c.querySelector('.m1p-title').textContent, dts: [...c.querySelectorAll('.m1p-dims dt')].map(d => d.textContent),
@@ -353,6 +353,17 @@ const m1p = page => evaluate(page, `(() => {
     reason: document.querySelector('.m1c-panel textarea')?.value ?? null,
     liveControls: [...s.querySelectorAll('button, a[href], input, select, textarea, [role=button], [role=link]')]
       .filter(x => !x.hidden && !x.disabled && x.getClientRects().length).map(x => x.textContent)}; })()`);
+// Unverified section: no visible current-absence claim; the affected revision reads 未核实. Unrelated history is allowed.
+const revRow = (v, rev) => v.revisions.find(t => t.startsWith("第 " + rev + " 版 ")) ?? null;
+const unverifiedClaims = (v, rev) => {
+  const bad = [];
+  if (/没有本地草稿/.test(v.hint)) bad.push("hint=" + v.hint);
+  if (v.empty !== null && v.empty !== "草稿状态未核实") bad.push("empty=" + v.empty);
+  if (v.empty === null && !v.cards.length) bad.push("no placeholder and no card");
+  if (/还没有本地草稿/.test(v.text)) bad.push("section text claims no draft");
+  if (!(revRow(v, rev) || "").endsWith("草稿：未核实")) bad.push("rev" + rev + "=" + revRow(v, rev));
+  return bad;
+};
 const visible = v => JSON.stringify({state: v.state, verified: v.verified, label: v.label, busy: v.busy, prepareDisabled: v.prepareDisabled,
   prepareAria: v.prepareAria, reloadHidden: v.reloadHidden, alertHidden: v.alertHidden, alert: v.alert, status: v.status,
   hint: v.hint, cards: v.cards, revisions: v.revisions, active: v.active, reason: v.reason});
@@ -615,6 +626,8 @@ async function walkFail(h) {
     "(a): while reconciling: error, unverified, disabled, no current card, no success notice, safe alert", "p500a", "errors");
   check(!/没有保存|未保存|未创建|未生成|nothing was saved/i.test(v.alert), "(a): alert does not claim nothing was saved " + JSON.stringify(v.alert), "p500a");
   check(v.active === "alert", "(a): focus from the tapped button moves to role=alert -> " + v.active, "focus", "touch");
+  let bad = unverifiedClaims(v, 1);
+  check(!bad.length, "(a): held recovery shows no current absence claim (hint, placeholder 草稿状态未核实, rev 1 未核实) " + JSON.stringify(bad), "p500a");
   await shot(page, "fail-a-reconciling-" + env.name);
   await page.send("Fetch.continueRequest", {requestId: g.requestId});
   v = await expectM1p(page, "shown", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
@@ -624,6 +637,8 @@ async function walkFail(h) {
   check(!v.alertHidden && v.alert.includes("已重新读取最新记录，以下为核实后的状态。") && !v.status.includes("已准备"),
     "(a): failure notice kept with the reconciled line, no 已准备 notice", "p500a", "errors");
   check(v.active !== "body", "(a): focus never dropped to body -> " + v.active, "focus");
+  check(v.hint === "" && v.empty === null && revRow(v, 1) === "第 1 版 · 准备 · 草稿：当前",
+    "(a): verified read restores the actual state (rev 1 草稿：当前) " + JSON.stringify([v.hint, v.empty, revRow(v, 1)]), "p500a");
   await layout(page, "(a) shown " + env.name, env);
   await shot(page, "fail-a-shown-" + env.name);
   labels.push("(a): REAL publish, response replaced at CDP response stage by the exact contract 500 body");
@@ -644,11 +659,15 @@ async function walkFail(h) {
   check(v.cards.length > 0 && v.cards.every(c => c.state === "HISTORICAL" && c.locked === "true" && c.badge.startsWith("未核实 · historical")),
     "(b): earlier historical cards shown locked as 未核实 · historical · 已失效", "p500b");
   check(v.active === "alert", "(b): focus on role=alert -> " + v.active, "focus");
+  bad = unverifiedClaims(v, 2);
+  check(!bad.length, "(b): failed recovery shows no current absence claim (hint, placeholder, rev 2 未核实) " + JSON.stringify(bad), "p500b");
   await layout(page, "(b) error " + env.name, env);
   await shot(page, "fail-b-error-" + env.name);
   await tap(page, SEL.reload);
   v = await expectM1p(page, "idle", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
   check(!v.prepareDisabled && v.alertHidden, "(b): 重新读取 recovers to a verified idle", "p500b");
+  check(v.hint === "当前决定还没有本地草稿。" && revRow(v, 2) === "第 2 版 · 准备 · 草稿：无",
+    "(b): verified read restores the actual state (idle hint, rev 2 草稿：无) " + JSON.stringify([v.hint, revRow(v, 2)]), "p500b");
   labels.push("(b): FULFILLED 500 on POST (request stage) and FULFILLED 500 on the reconciliation GET /api/m1/decision");
 
   // Focus origin inside M1-C + input preservation on error.
