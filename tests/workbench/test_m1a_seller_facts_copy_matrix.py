@@ -82,6 +82,15 @@ REQUIRED_UNKNOWN_KEYS = (
     "delivery",
 )
 
+ALLOWED_SLOT_SURFACES = {
+    "title_term": "2.1",
+    "composed_title": "2.1",
+    "dimensions_line": "2.3",
+    "draft_description": "2.3",
+}
+
+COMPOSED_TITLE_JOIN_SEPARATOR = " | "
+
 
 def load_matrix(path=MATRIX_PATH):
     with Path(path).open("r", encoding="utf-8") as handle:
@@ -92,8 +101,21 @@ def _has_cjk(text):
     return any("CJK" in unicodedata.name(ch, "") for ch in text)
 
 
-def _parse_iso(timestamp):
-    return datetime.fromisoformat(timestamp)
+def _is_non_empty_str(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_positive_int(value):
+    return type(value) is int and value > 0
+
+
+def _try_parse_iso(timestamp):
+    if not _is_non_empty_str(timestamp):
+        return None
+    try:
+        return datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
 
 
 def _near_match_forbidden_literals(matrix):
@@ -110,6 +132,24 @@ def _near_match_forbidden_literals(matrix):
             if isinstance(val, str) and val.strip():
                 literals.append(val.strip())
     return literals
+
+
+def _near_match_dimension_patterns(matrix):
+    near = matrix.get("near_match_comparison", {})
+    patterns = []
+    for fact in near.get("quarantined_facts", []):
+        if fact.get("field") == "dimensions_cm":
+            vals = fact.get("value")
+            if isinstance(vals, list) and len(vals) == 3 and all(_is_positive_int(v) for v in vals):
+                a, b, c = vals
+                unit = fact.get("unit")
+                unit_suffix = rf"(?:\s*{re.escape(unit)})?" if _is_non_empty_str(unit) else ""
+                pattern = re.compile(
+                    rf"(?<!\d){a}\s*[×x]\s*{b}\s*[×x]\s*{c}{unit_suffix}\b",
+                    re.IGNORECASE,
+                )
+                patterns.append((f"{a}x{b}x{c}", pattern))
+    return patterns
 
 
 def scan_forbidden_claims(text, matrix=None):
@@ -132,11 +172,15 @@ def scan_forbidden_claims(text, matrix=None):
         for literal in _near_match_forbidden_literals(matrix):
             if literal.casefold() in folded:
                 hits["competitor"].append(f"near_match_literal:{literal}")
+        for label, dim_re in _near_match_dimension_patterns(matrix):
+            if dim_re.search(text):
+                hits["competitor"].append(f"near_match_dimensions:{label}")
         research = matrix.get("case_pin", {}).get("research_identity", {})
-        for key in ("observed_shop", "product_id", "sku_id"):
-            val = research.get(key)
-            if isinstance(val, str) and val and val.casefold() in folded:
-                hits["competitor"].append(f"research_identity_literal:{val}")
+        if isinstance(research, dict):
+            for key in ("observed_shop", "product_id", "sku_id"):
+                val = research.get(key)
+                if isinstance(val, str) and val and val.casefold() in folded:
+                    hits["competitor"].append(f"research_identity_literal:{val}")
 
     if _has_cjk(text) or CN_ONLY_RE.search(text):
         hits["cn_only"].append("cn_only_pattern_or_cjk")
@@ -194,24 +238,79 @@ def validate_matrix(matrix):
         if flags.get(flag) != 0 or type(flags.get(flag)) is not int:
             errors.append(f"governance_flags.{flag} must be integer 0")
 
-    case_pin = matrix.get("case_pin", {})
-    as_of = _parse_iso(case_pin["as_of"])
-    research = case_pin.get("research_identity", {})
-    seller = case_pin.get("seller_identity", {})
-    mapping = case_pin.get("identity_mapping", {})
+    case_pin = matrix.get("case_pin")
+    if not isinstance(case_pin, dict):
+        errors.append("case_pin must be a dict")
+        case_pin = {}
 
-    if not case_pin.get("loop_product_id"):
+    as_of = _try_parse_iso(case_pin.get("as_of"))
+    if as_of is None:
+        errors.append("case_pin.as_of missing or invalid ISO timestamp")
+
+    research = case_pin.get("research_identity")
+    if not isinstance(research, dict):
+        errors.append("case_pin.research_identity must be a dict")
+        research = {}
+    else:
+        if research.get("site") != "PH":
+            errors.append(f"case_pin.research_identity.site must be 'PH', got {research.get('site')!r}")
+        for field in ("observed_shop", "product_id", "sku_id"):
+            if not _is_non_empty_str(research.get(field)):
+                errors.append(f"case_pin.research_identity.{field} must be a non-empty string")
+
+    seller = case_pin.get("seller_identity")
+    if not isinstance(seller, dict):
+        errors.append("case_pin.seller_identity must be a dict")
+        seller = {}
+    else:
+        if seller.get("site") != "PH":
+            errors.append(f"case_pin.seller_identity.site must be 'PH', got {seller.get('site')!r}")
+        for field in ("workspace_id", "seller_shop", "product_id", "sku_id"):
+            if not _is_non_empty_str(seller.get(field)):
+                errors.append(f"case_pin.seller_identity.{field} must be a non-empty string")
+        if not _is_positive_int(seller.get("sku_revision")):
+            errors.append(
+                f"case_pin.seller_identity.sku_revision must be a positive int, got {seller.get('sku_revision')!r}"
+            )
+
+    mapping = case_pin.get("identity_mapping")
+    if not isinstance(mapping, dict):
+        errors.append("case_pin.identity_mapping must be a dict")
+        mapping = {}
+    else:
+        if not _is_non_empty_str(mapping.get("mapping_id")):
+            errors.append("case_pin.identity_mapping.mapping_id must be a non-empty string")
+        if not _is_positive_int(mapping.get("mapping_revision")):
+            errors.append(
+                "case_pin.identity_mapping.mapping_revision must be a positive int, "
+                f"got {mapping.get('mapping_revision')!r}"
+            )
+        mapping_sref = mapping.get("source_ref")
+        if not _is_non_empty_str(mapping_sref) or not mapping_sref.startswith("SYN-SELLER-"):
+            errors.append(f"case_pin.identity_mapping.source_ref must start with 'SYN-SELLER-': {mapping_sref!r}")
+
+    if not _is_non_empty_str(case_pin.get("loop_product_id")):
         errors.append("case_pin.loop_product_id missing")
-    if research.get("observed_shop") == seller.get("seller_shop"):
+    if (
+        _is_non_empty_str(research.get("observed_shop"))
+        and _is_non_empty_str(seller.get("seller_shop"))
+        and research.get("observed_shop") == seller.get("seller_shop")
+    ):
         errors.append("research observed_shop must be distinct from seller_shop")
-    if research.get("product_id") == seller.get("product_id") or research.get("sku_id") == seller.get("sku_id"):
+    if (
+        (_is_non_empty_str(research.get("product_id")) and research.get("product_id") == seller.get("product_id"))
+        or (_is_non_empty_str(research.get("sku_id")) and research.get("sku_id") == seller.get("sku_id"))
+    ):
         errors.append("research identity must be separate from seller identity")
     if mapping.get("match_class") != "EXACT_SKU":
         errors.append("identity_mapping.match_class must be EXACT_SKU")
     if mapping.get("competitor_fields_copied_into_seller_record") is not False:
         errors.append("competitor_fields_copied_into_seller_record must be False")
-    if not (_parse_iso(mapping["observed_at"]) <= as_of < _parse_iso(mapping["valid_until"])):
-        errors.append("identity_mapping is outside valid interval")
+    map_obs = _try_parse_iso(mapping.get("observed_at"))
+    map_until = _try_parse_iso(mapping.get("valid_until"))
+    if as_of is not None:
+        if map_obs is None or map_until is None or not (map_obs <= as_of < map_until):
+            errors.append("identity_mapping is outside valid interval")
 
     allowed_units = set(matrix.get("allowed_units", []))
     if not allowed_units or "cm" not in allowed_units:
@@ -227,8 +326,11 @@ def validate_matrix(matrix):
             errors.append(f"seller source {source_ref} must be synthetic_offline_fixture")
         if meta.get("owner_identity") != "seller_identity":
             errors.append(f"seller source {source_ref} must belong to seller_identity")
-        if not (_parse_iso(meta["observed_at"]) <= as_of < _parse_iso(meta["valid_until"])):
-            errors.append(f"seller source {source_ref} outside valid interval")
+        src_obs = _try_parse_iso(meta.get("observed_at"))
+        src_until = _try_parse_iso(meta.get("valid_until"))
+        if as_of is not None:
+            if src_obs is None or src_until is None or not (src_obs <= as_of < src_until):
+                errors.append(f"seller source {source_ref} outside valid interval")
 
     facts_by_id = {}
     for fact in matrix.get("seller_facts", []):
@@ -248,15 +350,19 @@ def validate_matrix(matrix):
             errors.append(f"fact {fid} missing valid unit: {unit}")
         if fact.get("match_class") != "EXACT_SKU" or fact.get("permitted_for_copy") is not True:
             errors.append(f"fact {fid} must be EXACT_SKU and permitted_for_copy=True")
-        if fact.get("field") == "dimensions_cm":
+        field = fact.get("field")
+        if field == "dimensions_cm":
             vals = fact.get("value")
             if unit != "cm" or not isinstance(vals, list) or len(vals) != 3 or any(
-                type(v) is not int or v <= 0 for v in vals
+                not _is_positive_int(v) for v in vals
             ):
                 errors.append(f"fact {fid} dimensions_cm must be 3 positive ints in cm")
             axes = fact.get("axes", {})
-            if [axes.get("width"), axes.get("depth"), axes.get("height")] != vals:
+            if not isinstance(axes, dict) or [axes.get("width"), axes.get("depth"), axes.get("height")] != vals:
                 errors.append(f"fact {fid} axes mismatch dimensions_cm")
+        elif field in ("pack_count", "compartment_count"):
+            if not _is_positive_int(fact.get("value")):
+                errors.append(f"fact {fid} {field} must be a positive int, got {fact.get('value')!r}")
         elif isinstance(fact.get("value"), str):
             fact_hits = scan_forbidden_claims(fact["value"], matrix)
             if fact_hits:
@@ -265,11 +371,14 @@ def validate_matrix(matrix):
                 visual_market.check_ph_copy(fact["value"])
             except ValueError as exc:
                 errors.append(f"fact {fid} failed visual_market.check_ph_copy: {exc}")
+        elif field == "product_name":
+            errors.append(f"fact {fid} product_name must be a non-empty string")
 
     permitted_entries = matrix.get("permitted_copy", [])
     if not permitted_entries:
         errors.append("permitted_copy must not be empty")
     copy_by_id = {}
+    seen_slots = set()
     for entry in permitted_entries:
         cid = entry.get("copy_id")
         if not cid or cid in copy_by_id:
@@ -321,6 +430,17 @@ def validate_matrix(matrix):
             errors.append(f"{cid} triggered workflow_ph_listing_library.UNVERIFIED_CLAIMS")
 
         slot = entry.get("slot")
+        if slot not in ALLOWED_SLOT_SURFACES:
+            errors.append(f"{cid} unrecognized slot: {slot!r}")
+            continue
+
+        seen_slots.add(slot)
+        expected_surface = ALLOWED_SLOT_SURFACES[slot]
+        if entry.get("stage_surface") != expected_surface:
+            errors.append(
+                f"{cid} stage_surface {entry.get('stage_surface')!r} != expected {expected_surface!r} for slot {slot!r}"
+            )
+
         if slot == "title_term":
             if len(fids) != 1:
                 errors.append(f"{cid} title_term must trace to exactly one seller fact")
@@ -335,31 +455,59 @@ def validate_matrix(matrix):
                 if expected_term is None or text != expected_term:
                     errors.append(f"{cid} text {text!r} does not match seller fact {expected_term!r}")
         elif slot in ("dimensions_line", "draft_description"):
-            dim_fact = facts_by_id[fids[0]]
-            if dim_fact["field"] != "dimensions_cm" or dim_fact["unit"] != "cm":
-                errors.append(f"{cid} must trace to dimensions_cm in cm")
-            dims = entry.get("dimensions_cm")
-            if dims != dim_fact["value"]:
-                errors.append(f"{cid} dimensions_cm {dims} != seller fact {dim_fact['value']}")
-            expected_line = " × ".join(map(str, dim_fact["value"])) + " cm"
-            expected_text = (
-                expected_line if slot == "dimensions_line" else f"Fixture dimensions: {expected_line}."
-            )
-            if text != expected_text:
-                errors.append(f"{cid} text {text!r} != expected {expected_text!r}")
+            if len(fids) != 1:
+                errors.append(f"{cid} {slot} must trace to exactly one seller fact")
+            else:
+                dim_fact = facts_by_id[fids[0]]
+                dim_val = dim_fact.get("value")
+                if dim_fact.get("field") != "dimensions_cm" or dim_fact.get("unit") != "cm":
+                    errors.append(f"{cid} must trace to dimensions_cm in cm")
+                if not isinstance(dim_val, list) or len(dim_val) != 3 or any(
+                    not _is_positive_int(v) for v in dim_val
+                ):
+                    errors.append(f"{cid} dimension fact value must be a list of 3 positive ints, got {dim_val!r}")
+                else:
+                    dims = entry.get("dimensions_cm")
+                    if dims != dim_val:
+                        errors.append(f"{cid} dimensions_cm {dims} != seller fact {dim_val}")
+                    expected_line = " × ".join(map(str, dim_val)) + " cm"
+                    expected_text = (
+                        expected_line if slot == "dimensions_line" else f"Fixture dimensions: {expected_line}."
+                    )
+                    if text != expected_text:
+                        errors.append(f"{cid} text {text!r} != expected {expected_text!r}")
+        elif slot == "composed_title":
+            pass
+        else:
+            errors.append(f"{cid} unrecognized slot: {slot!r}")
+
+    missing_slots = sorted(set(ALLOWED_SLOT_SURFACES) - seen_slots)
+    if missing_slots:
+        errors.append(f"permitted_copy missing required slots: {missing_slots}")
 
     for entry in permitted_entries:
         if entry.get("slot") == "composed_title":
-            parts = entry.get("component_copy_ids", [])
-            sep = entry.get("join_separator", " | ")
-            if not parts or any(pid not in copy_by_id for pid in parts):
-                errors.append(f"{entry['copy_id']} missing valid component_copy_ids")
+            cid = entry.get("copy_id")
+            parts = entry.get("component_copy_ids")
+            if entry.get("join_separator") != COMPOSED_TITLE_JOIN_SEPARATOR:
+                errors.append(
+                    f"{cid} join_separator must be {COMPOSED_TITLE_JOIN_SEPARATOR!r}, "
+                    f"got {entry.get('join_separator')!r}"
+                )
+            if not isinstance(parts, list) or not parts or any(pid not in copy_by_id for pid in parts):
+                errors.append(f"{cid} missing valid component_copy_ids")
             else:
-                expected_title = sep.join(copy_by_id[pid]["text"] for pid in parts)
-                if entry.get("text") != expected_title:
-                    errors.append(
-                        f"{entry['copy_id']} composed text {entry.get('text')!r} != {expected_title!r}"
-                    )
+                non_term_parts = [pid for pid in parts if copy_by_id[pid].get("slot") != "title_term"]
+                if non_term_parts:
+                    errors.append(f"{cid} component_copy_ids must all have slot='title_term': {non_term_parts}")
+                expected_fids = [fid for pid in parts for fid in copy_by_id[pid].get("fact_ids", [])]
+                if entry.get("fact_ids") != expected_fids:
+                    errors.append(f"{cid} fact_ids {entry.get('fact_ids')} != component fact_ids {expected_fids}")
+                part_texts = [copy_by_id[pid].get("text") for pid in parts]
+                if all(isinstance(t, str) for t in part_texts):
+                    expected_title = COMPOSED_TITLE_JOIN_SEPARATOR.join(part_texts)
+                    if entry.get("text") != expected_title:
+                        errors.append(f"{cid} composed text {entry.get('text')!r} != {expected_title!r}")
 
     near = matrix.get("near_match_comparison", {})
     near_ident = near.get("near_match_identity", {})
@@ -401,8 +549,16 @@ def validate_matrix(matrix):
     lifecycle = matrix.get("pass_lifecycle_contract", {})
     p1 = lifecycle.get("pass_1_active", {})
     p2 = lifecycle.get("pass_2_superseded", {})
-    if p1.get("draft_state") != "LOCAL_SYNTHETIC_DRAFT" or p1.get("listing_publish_allowed") is not False:
-        errors.append("pass_1_active contract invalid")
+    if p1.get("draft_state") != "LOCAL_SYNTHETIC_DRAFT":
+        errors.append("pass_1_active.draft_state must be 'LOCAL_SYNTHETIC_DRAFT'")
+    if p1.get("listing_publish_allowed") is not False:
+        errors.append("pass_1_active.listing_publish_allowed must be False")
+    if p1.get("execution_authorized") is not False:
+        errors.append("pass_1_active.execution_authorized must be False")
+    if p1.get("historical_label_required") is not False:
+        errors.append("pass_1_active.historical_label_required must be False")
+    if p1.get("reuse_enabled") is not True:
+        errors.append("pass_1_active.reuse_enabled must be True")
     if (
         p2.get("trigger_decision") != "ELIMINATE_RED_LINE"
         or p2.get("historical_label_required") is not True
@@ -429,6 +585,21 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
     def setUp(self):
         self.matrix = load_matrix()
 
+    def _assert_error_contains(self, errors, *needles):
+        self.assertTrue(errors, f"Expected validation errors matching {needles!r}, got []")
+        matched = any(all(needle in err for needle in needles) for err in errors)
+        self.assertTrue(
+            matched,
+            f"Expected an error containing all of {needles!r}, got: {errors!r}",
+        )
+
+    def _poison_product_name(self, value):
+        mutated = deepcopy(self.matrix)
+        mutated["seller_facts"][0]["value"] = value
+        mutated["permitted_copy"][0]["text"] = value
+        mutated["permitted_copy"][3]["text"] = f"{value} | 3 Compartments | 1 Piece"
+        return mutated
+
     def test_matrix_validates_cleanly(self):
         self.assertEqual(validate_matrix(self.matrix), [])
 
@@ -450,34 +621,207 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
     def test_rejects_missing_or_competitor_source_and_missing_or_wrong_unit(self):
         missing_source = deepcopy(self.matrix)
         missing_source["permitted_copy"][0]["seller_source_refs"] = []
-        self.assertTrue(validate_matrix(missing_source))
+        self._assert_error_contains(validate_matrix(missing_source), "PC-TITLE-01", "seller_source_refs")
 
         competitor_source = deepcopy(self.matrix)
         competitor_source["seller_facts"][0]["seller_source_ref"] = "SYN-COMP-NEAR-PH-002"
         competitor_source["permitted_copy"][0]["seller_source_refs"] = ["SYN-COMP-NEAR-PH-002"]
-        self.assertTrue(validate_matrix(competitor_source))
+        self._assert_error_contains(
+            validate_matrix(competitor_source), "fact SF-01", "missing valid seller_source_ref"
+        )
 
         missing_unit = deepcopy(self.matrix)
         missing_unit["permitted_copy"][4]["units"] = [""]
-        self.assertTrue(validate_matrix(missing_unit))
+        self._assert_error_contains(validate_matrix(missing_unit), "PC-DIM-LINE", "units")
 
         wrong_unit = deepcopy(self.matrix)
         wrong_unit["permitted_copy"][4]["units"] = ["mm"]
         wrong_unit["permitted_copy"][4]["text"] = "240 × 160 × 90 mm"
-        self.assertTrue(validate_matrix(wrong_unit))
+        self._assert_error_contains(validate_matrix(wrong_unit), "PC-DIM-LINE", "units")
 
         near_dim_leak = deepcopy(self.matrix)
         near_dim_leak["permitted_copy"][4]["dimensions_cm"] = [28, 18, 10]
         near_dim_leak["permitted_copy"][4]["text"] = "28 × 18 × 10 cm"
-        self.assertTrue(validate_matrix(near_dim_leak))
+        near_dim_errors = validate_matrix(near_dim_leak)
+        self._assert_error_contains(near_dim_errors, "PC-DIM-LINE", "triggered forbidden claims")
+        self._assert_error_contains(near_dim_errors, "PC-DIM-LINE", "dimensions_cm")
 
         invented_title = deepcopy(self.matrix)
         invented_title["permitted_copy"][0]["text"] = "Invented Desk Caddy"
-        self.assertTrue(validate_matrix(invented_title))
+        self._assert_error_contains(
+            validate_matrix(invented_title), "PC-TITLE-01", "does not match seller fact"
+        )
 
         invented_count = deepcopy(self.matrix)
         invented_count["permitted_copy"][2]["text"] = "2 Pieces"
-        self.assertTrue(validate_matrix(invented_count))
+        self._assert_error_contains(
+            validate_matrix(invented_count), "PC-TITLE-03", "does not match seller fact"
+        )
+
+    def test_slot_allowlist_stage_surface_and_composed_title_boundaries(self):
+        for bad_slot in ("tagline", "title_terms"):
+            with self.subTest(bad_slot=bad_slot):
+                mutated = deepcopy(self.matrix)
+                mutated["permitted_copy"].append(
+                    {
+                        "copy_id": "PC-EXTRA-01",
+                        "stage_surface": "2.1",
+                        "slot": bad_slot,
+                        "text": "Invented Marketing Tagline",
+                        "fact_ids": ["SF-01"],
+                        "seller_source_refs": ["SYN-SELLER-CAT-PH-DESK-001"],
+                        "units": ["en-PH_label"],
+                        "match_class": "EXACT_SKU",
+                    }
+                )
+                self._assert_error_contains(
+                    validate_matrix(mutated), "PC-EXTRA-01", "unrecognized slot", bad_slot
+                )
+
+        wrong_surface_title = deepcopy(self.matrix)
+        wrong_surface_title["permitted_copy"][0]["stage_surface"] = "2.3"
+        self._assert_error_contains(
+            validate_matrix(wrong_surface_title), "PC-TITLE-01", "stage_surface", "expected '2.1'"
+        )
+
+        wrong_surface_dim = deepcopy(self.matrix)
+        wrong_surface_dim["permitted_copy"][4]["stage_surface"] = "2.1"
+        self._assert_error_contains(
+            validate_matrix(wrong_surface_dim), "PC-DIM-LINE", "stage_surface", "expected '2.3'"
+        )
+
+        missing_slot = deepcopy(self.matrix)
+        missing_slot["permitted_copy"] = [
+            e for e in missing_slot["permitted_copy"] if e["slot"] != "draft_description"
+        ]
+        self._assert_error_contains(
+            validate_matrix(missing_slot), "missing required slots", "draft_description"
+        )
+
+        multi_fact_dim = deepcopy(self.matrix)
+        multi_fact_dim["permitted_copy"][4]["fact_ids"] = ["SF-04", "SF-01"]
+        multi_fact_dim["permitted_copy"][4]["seller_source_refs"] = [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001",
+        ]
+        multi_fact_dim["permitted_copy"][4]["units"] = ["cm", "en-PH_label"]
+        self._assert_error_contains(
+            validate_matrix(multi_fact_dim),
+            "PC-DIM-LINE",
+            "dimensions_line must trace to exactly one seller fact",
+        )
+
+        none_dim = deepcopy(self.matrix)
+        none_dim["seller_facts"][3]["value"] = None
+        none_dim_errors = validate_matrix(none_dim)
+        self._assert_error_contains(none_dim_errors, "fact SF-04", "dimensions_cm must be 3 positive ints in cm")
+        self._assert_error_contains(
+            none_dim_errors, "PC-DIM-LINE", "dimension fact value must be a list of 3 positive ints"
+        )
+
+        tampered_sep = deepcopy(self.matrix)
+        tampered_sep["permitted_copy"][3]["join_separator"] = " | FREE SHIPPING | "
+        tampered_sep["permitted_copy"][3]["text"] = (
+            "Desk Organizer Pouch | FREE SHIPPING | 3 Compartments | FREE SHIPPING | 1 Piece"
+        )
+        tampered_sep_errors = validate_matrix(tampered_sep)
+        self._assert_error_contains(
+            tampered_sep_errors, "PC-TITLE-COMPOSED", "join_separator must be ' | '"
+        )
+        self._assert_error_contains(tampered_sep_errors, "PC-TITLE-COMPOSED", "composed text")
+
+        non_term_component = deepcopy(self.matrix)
+        non_term_component["permitted_copy"][3]["component_copy_ids"] = [
+            "PC-TITLE-01",
+            "PC-DIM-LINE",
+        ]
+        non_term_component["permitted_copy"][3]["fact_ids"] = ["SF-01", "SF-04"]
+        non_term_component["permitted_copy"][3]["seller_source_refs"] = [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001",
+        ]
+        non_term_component["permitted_copy"][3]["units"] = ["en-PH_label", "cm"]
+        non_term_component["permitted_copy"][3]["text"] = "Desk Organizer Pouch | 24 × 16 × 9 cm"
+        self._assert_error_contains(
+            validate_matrix(non_term_component),
+            "PC-TITLE-COMPOSED",
+            "component_copy_ids must all have slot='title_term'",
+            "PC-DIM-LINE",
+        )
+
+        mismatched_composed_fids = deepcopy(self.matrix)
+        mismatched_composed_fids["permitted_copy"][3]["fact_ids"] = ["SF-01", "SF-02", "SF-03"]
+        mismatched_composed_fids["permitted_copy"][3]["units"] = [
+            "en-PH_label",
+            "piece",
+            "compartments",
+        ]
+        self._assert_error_contains(
+            validate_matrix(mismatched_composed_fids),
+            "PC-TITLE-COMPOSED",
+            "!= component fact_ids",
+        )
+
+    def test_identity_count_and_pass1_lifecycle_boundaries(self):
+        seller_cases = (
+            ("workspace_id", "", "case_pin.seller_identity.workspace_id"),
+            ("site", "CN", "case_pin.seller_identity.site"),
+            ("seller_shop", "", "case_pin.seller_identity.seller_shop"),
+            ("product_id", None, "case_pin.seller_identity.product_id"),
+            ("sku_id", "   ", "case_pin.seller_identity.sku_id"),
+            ("sku_revision", 0, "case_pin.seller_identity.sku_revision"),
+            ("sku_revision", True, "case_pin.seller_identity.sku_revision"),
+        )
+        for field, bad_val, expected_reason in seller_cases:
+            with self.subTest(seller_field=field, bad_val=bad_val):
+                mutated = deepcopy(self.matrix)
+                mutated["case_pin"]["seller_identity"][field] = bad_val
+                self._assert_error_contains(validate_matrix(mutated), expected_reason)
+
+        research_cases = (
+            ("site", "CN", "case_pin.research_identity.site"),
+            ("observed_shop", "", "case_pin.research_identity.observed_shop"),
+            ("product_id", "", "case_pin.research_identity.product_id"),
+            ("sku_id", None, "case_pin.research_identity.sku_id"),
+        )
+        for field, bad_val, expected_reason in research_cases:
+            with self.subTest(research_field=field, bad_val=bad_val):
+                mutated = deepcopy(self.matrix)
+                mutated["case_pin"]["research_identity"][field] = bad_val
+                self._assert_error_contains(validate_matrix(mutated), expected_reason)
+
+        mapping_cases = (
+            ("mapping_id", "", "case_pin.identity_mapping.mapping_id"),
+            ("mapping_revision", 0, "case_pin.identity_mapping.mapping_revision"),
+            ("mapping_revision", True, "case_pin.identity_mapping.mapping_revision"),
+            ("source_ref", "SYN-COMP-MAP-001", "case_pin.identity_mapping.source_ref"),
+        )
+        for field, bad_val, expected_reason in mapping_cases:
+            with self.subTest(mapping_field=field, bad_val=bad_val):
+                mutated = deepcopy(self.matrix)
+                mutated["case_pin"]["identity_mapping"][field] = bad_val
+                self._assert_error_contains(validate_matrix(mutated), expected_reason)
+
+        for fact_idx, field_name in ((1, "pack_count"), (2, "compartment_count")):
+            for bad_val in (0, -2, True, False):
+                with self.subTest(count_field=field_name, bad_val=bad_val):
+                    mutated = deepcopy(self.matrix)
+                    mutated["seller_facts"][fact_idx]["value"] = bad_val
+                    self._assert_error_contains(
+                        validate_matrix(mutated), field_name, "must be a positive int"
+                    )
+
+        p1_cases = (
+            ("execution_authorized", True, "pass_1_active.execution_authorized must be False"),
+            ("historical_label_required", True, "pass_1_active.historical_label_required must be False"),
+            ("reuse_enabled", False, "pass_1_active.reuse_enabled must be True"),
+            ("listing_publish_allowed", True, "pass_1_active.listing_publish_allowed must be False"),
+        )
+        for field, bad_val, expected_reason in p1_cases:
+            with self.subTest(pass_1_field=field, bad_val=bad_val):
+                mutated = deepcopy(self.matrix)
+                mutated["pass_lifecycle_contract"]["pass_1_active"][field] = bad_val
+                self._assert_error_contains(validate_matrix(mutated), expected_reason)
 
     def test_near_match_quarantine_and_identity_separation_fail_closed(self):
         near_ident = self.matrix["near_match_comparison"]["near_match_identity"]
@@ -491,21 +835,47 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
         for qf in self.matrix["near_match_comparison"]["quarantined_facts"]:
             self.assertIs(qf["permitted_for_seller_copy"], False)
 
-        near_title_leak = deepcopy(self.matrix)
-        near_title_leak["permitted_copy"][0]["text"] = "Heavy-Duty Waterproof Desk Pouch"
-        self.assertTrue(validate_matrix(near_title_leak))
+        near_title_leak = self._poison_product_name("Heavy-Duty Waterproof Desk Pouch")
+        near_title_errors = validate_matrix(near_title_leak)
+        self._assert_error_contains(
+            near_title_errors,
+            "fact SF-01",
+            "triggered forbidden claims",
+            "near_match_literal:Heavy-Duty Waterproof Desk Pouch",
+        )
+        self._assert_error_contains(
+            near_title_errors,
+            "PC-TITLE-01",
+            "triggered forbidden claims",
+            "near_match_literal:Heavy-Duty Waterproof Desk Pouch",
+        )
 
         near_class_leak = deepcopy(self.matrix)
         near_class_leak["permitted_copy"][0]["match_class"] = "NEAR_SAME_USE"
-        self.assertTrue(validate_matrix(near_class_leak))
+        self._assert_error_contains(
+            validate_matrix(near_class_leak), "PC-TITLE-01", "match_class must be EXACT_SKU"
+        )
 
         collapsed_shop = deepcopy(self.matrix)
         collapsed_shop["case_pin"]["research_identity"]["observed_shop"] = seller["seller_shop"]
-        self.assertTrue(validate_matrix(collapsed_shop))
+        self._assert_error_contains(
+            validate_matrix(collapsed_shop), "observed_shop must be distinct from seller_shop"
+        )
 
-        research_sku_leak = deepcopy(self.matrix)
-        research_sku_leak["permitted_copy"][0]["text"] = research["sku_id"]
-        self.assertTrue(validate_matrix(research_sku_leak))
+        research_sku_leak = self._poison_product_name(research["sku_id"])
+        research_sku_errors = validate_matrix(research_sku_leak)
+        self._assert_error_contains(
+            research_sku_errors,
+            "fact SF-01",
+            "triggered forbidden claims",
+            f"research_identity_literal:{research['sku_id']}",
+        )
+        self._assert_error_contains(
+            research_sku_errors,
+            "PC-TITLE-01",
+            "triggered forbidden claims",
+            f"research_identity_literal:{research['sku_id']}",
+        )
 
     def test_unknown_support_returns_stay_explicitly_unknown(self):
         unknowns = self.matrix["unknown_boundaries"]
@@ -517,11 +887,16 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
 
         coerced_false = deepcopy(self.matrix)
         coerced_false["unknown_boundaries"]["returns"]["structured_value"] = False
-        self.assertTrue(validate_matrix(coerced_false))
+        self._assert_error_contains(
+            validate_matrix(coerced_false), "unknown_boundaries.returns.structured_value must be None"
+        )
 
         default_selected = deepcopy(self.matrix)
         default_selected["unknown_boundaries"]["support"]["permitted_default_selection"] = "7-day support"
-        self.assertTrue(validate_matrix(default_selected))
+        self._assert_error_contains(
+            validate_matrix(default_selected),
+            "unknown_boundaries.support.permitted_default_selection must be None",
+        )
 
     def test_zero_forbidden_claims_and_detectors_catch_every_seeded_example(self):
         for entry in self.matrix["permitted_copy"]:
@@ -533,17 +908,36 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
                     hits = scan_forbidden_claims(sample, self.matrix)
                     self.assertIn(category, hits, f"Expected {category} hit for {sample!r}, got {hits}")
 
-        for category, seeded in (
-            ("competitor", "Desk Organizer Pouch | #1 bestseller on TikTok PH"),
-            ("cn_only", "Desk Organizer Pouch 桌面收纳袋"),
-            ("warranty", "Desk Organizer Pouch | 1-year warranty"),
-            ("certification", "Desk Organizer Pouch | FDA approved"),
+        for dim_variant in (
+            "Desk Organizer Pouch 28 x 18 x 10 cm",
+            "28x18x10 cm",
+            "Desk Organizer Pouch 28 x 18 x 10",
         ):
-            with self.subTest(seeded_category=category):
-                mutated = deepcopy(self.matrix)
-                mutated["permitted_copy"][0]["text"] = seeded
+            with self.subTest(near_dim_variant=dim_variant):
+                hits = scan_forbidden_claims(dim_variant, self.matrix)
+                self.assertIn("competitor", hits)
+                self.assertIn("near_match_dimensions:28x18x10", hits["competitor"])
+        self.assertEqual(scan_forbidden_claims("Desk Organizer Pouch 24 x 16 x 9 cm", self.matrix), {})
+
+        for category, seeded, expected_reason in (
+            ("competitor", "Desk Organizer Pouch | #1 bestseller on TikTok PH", "competitor_pattern"),
+            ("competitor", "Desk Organizer Pouch 28 x 18 x 10 cm", "near_match_dimensions:28x18x10"),
+            ("cn_only", "Desk Organizer Pouch 桌面收纳袋", "cn_only_pattern_or_cjk"),
+            ("warranty", "Desk Organizer Pouch | 1-year warranty", "warranty_or_return_promise_pattern"),
+            ("certification", "Desk Organizer Pouch | FDA approved", "certification_pattern"),
+        ):
+            with self.subTest(seeded_category=category, seeded=seeded):
+                mutated = self._poison_product_name(seeded)
                 errors = validate_matrix(mutated)
-                self.assertTrue(errors, f"Expected failure for seeded {category} leak")
+                self._assert_error_contains(
+                    errors, "fact SF-01", "triggered forbidden claims", f"'{category}'", expected_reason
+                )
+                self._assert_error_contains(
+                    errors, "PC-TITLE-01", "triggered forbidden claims", f"'{category}'", expected_reason
+                )
+                self._assert_error_contains(
+                    errors, "PC-TITLE-COMPOSED", "triggered forbidden claims", f"'{category}'", expected_reason
+                )
 
     def test_matrix_aligns_with_ph_listing_library_draft_contract(self):
         seller = self.matrix["case_pin"]["seller_identity"]
@@ -641,23 +1035,31 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
             with self.subTest(flag=field):
                 mutated = deepcopy(self.matrix)
                 mutated["governance_flags"][field] = bad_val
-                self.assertTrue(validate_matrix(mutated))
+                self._assert_error_contains(validate_matrix(mutated), f"governance_flags.{field}")
 
         delegated = deepcopy(self.matrix)
         delegated["delegation"]["assistants_assigned"] = ["Copy Assistant"]
-        self.assertTrue(validate_matrix(delegated))
+        self._assert_error_contains(validate_matrix(delegated), "direct Art Director ownership")
 
         raw_matrix_text = MATRIX_PATH.read_text(encoding="utf-8")
         self.assertNotIn("http://", raw_matrix_text)
         self.assertNotIn("https://", raw_matrix_text)
 
-        m1a_files = list(WORKBENCH_TESTS_DIR.glob("*m1a*"))
+        m1a_recursive_files = [p for p in WORKBENCH_TESTS_DIR.rglob("*m1a*") if p.is_file()]
+        self.assertTrue(m1a_recursive_files)
+        for path in m1a_recursive_files:
+            self.assertNotIn(path.suffix.lower(), FORBIDDEN_MEDIA_AND_FONT_SUFFIXES)
+
+        m1a_core_files = [
+            p
+            for p in WORKBENCH_TESTS_DIR.rglob("*")
+            if p.is_file()
+            and p.stem in {"m1a_seller_facts_copy_matrix", "test_m1a_seller_facts_copy_matrix"}
+        ]
         self.assertEqual(
-            {p.name for p in m1a_files},
+            {p.relative_to(WORKBENCH_TESTS_DIR).as_posix() for p in m1a_core_files},
             {"m1a_seller_facts_copy_matrix.json", "test_m1a_seller_facts_copy_matrix.py"},
         )
-        for path in m1a_files:
-            self.assertNotIn(path.suffix.lower(), FORBIDDEN_MEDIA_AND_FONT_SUFFIXES)
 
         tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
         imported_roots = set()
