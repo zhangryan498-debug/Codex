@@ -363,3 +363,26 @@ class DecisionStore:
             raise DecisionError("Read clock precedes the current decision.")
         self._bind({key: record[key] for key in REQUEST_FIELDS.split()}, now)
         return record
+
+    def inspect_evidence(self, request, *, now):
+        """Verify pinned evidence without reading or appending a decision."""
+        _validate_request(request)
+        return self._bind(request, now)
+
+    def read_history(self, loop_product_id):
+        """Return the verified lineage, validating each record at its recorded time."""
+        return [record for record, _ in self._history(self._case(loop_product_id))]
+
+    def inspect_choice(self, request, *, now):
+        """Check whether a choice could append to the current lineage, without writing."""
+        fields = self.inspect_evidence(request, now=now)
+        history = self._history(self._case(request["loop_product_id"]))
+        parent = history[-1] if history else None
+        self._validate_transition(request, fields, now, parent)
+        self._record(request, fields, len(history) + 1, now, parent)
+
+    def inspect_successor(self, request, fields, now, previous_request, previous_fields):
+        """Apply the decision lineage rules to two linked screenings before any save."""
+        prior = {**previous_request, **previous_fields, "recorded_at": previous_request["cutoff"],
+                 "decision_id": None}
+        self._validate_transition(request, fields, now, (prior, None))

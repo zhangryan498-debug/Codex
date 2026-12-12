@@ -79,6 +79,8 @@ import workflow_cn_campaign_playbook
 import workflow_campaign_reviews
 import workflow_selection_trial
 import workflow_selection_screen
+import workflow_m1_decision
+import workflow_m1_seller_mapping
 import workflow_campaign_options
 import workflow_ad_experiment
 import workflow_cn_warehouse
@@ -354,7 +356,7 @@ class Workbench:
                  poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, agent_fixture=None,
                  agent_role_fixture=False, foreground_token_plan=False,
                  customer_model_workspace=False, account_catalog_fixture=None, flow_fixture_adapter=None,
-                 douyin_own_post_fixture=False):
+                 douyin_own_post_fixture=False, m1_clock=None):
         if flow_fixture_adapter is not None and (
             not customer_model_workspace or not foreground_token_plan
             or not profile.name.startswith("bava-tokenplan-new-test-customer-")
@@ -421,8 +423,17 @@ class Workbench:
         self.provider_tasks = (TaskModelOperations(profile, self.customer_models, self.task, self.gate)
                                if self.customer_models is not None else None)
         self.settings_file = profile / "model.json"
+        m1_context = workflow_m1_seller_mapping.load_context(profile.resolve(strict=True), bind_data_path)
+        self.m1_clock = workflow_m1_seller_mapping.local_clock if m1_clock is None else m1_clock
+        if not callable(self.m1_clock):
+            raise ValueError("M1 clock must be callable.")
         self.tasks_dir = profile / "tasks"
         self.tasks_dir.mkdir(exist_ok=True)
+        self.m1 = None
+        if m1_context is not None:
+            if self.tasks_dir.resolve(strict=True) != profile.resolve(strict=True) / "tasks":
+                raise ValueError("M1 requires local profile task storage.")
+            self.m1 = workflow_m1_seller_mapping.SellerMapping(self.tasks_dir, m1_context)
         self.fixtures = read_json(APP / "fixtures" / "manifest.json")
         core_tools = {tool["id"]: (tool, run_role_tool) for tool in public_tools()}
         extra_tools = {tool["id"]: (tool, self.run_extra_role) for tool in role_tools_extra.public_tools()}
@@ -691,6 +702,24 @@ class Workbench:
                 or (self.is_fresh_fixture_task(task) and not self.fresh_fixture_profile)):
             raise APIError(404, "missing_task", "当前本机工作区没有此任务。")
         return task
+
+    def require_m1(self):
+        if self.m1 is None:
+            raise APIError(409, "m1_workspace_required", "The local M1 seller workspace is not configured.")
+        return self.m1
+
+    def intake_m1_seller_mapping(self, screening, crosswalk, *, previous_screening=None):
+        """Trusted local case intake. The HTTP routes cannot call this operation."""
+        with self.gate:
+            return self.require_m1().intake(screening, crosswalk, now=self.m1_clock(),
+                                            previous_screening=previous_screening)
+
+    def record_m1_system_stop(self, screening, *, parent_decision_id, idempotency_key, reason):
+        """Trusted local processing for a sourced red-line observation."""
+        with self.gate:
+            return self.require_m1().record_system_stop(
+                screening, parent_decision_id=parent_decision_id, idempotency_key=idempotency_key,
+                reason=reason, now=self.m1_clock())
 
     def ordinary_mall_visible(self, task):
         source = task["source"]
@@ -3716,6 +3745,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes((APP / "web" / file).read_bytes(), mime)
         elif match := douyin_own_post.ROUTE.fullmatch(path):
             self.own_post_route(match)
+        elif path == "/api/m1/decision":
+            screening = parse_qs(url.query, keep_blank_values=True).get("screening", ())
+            self.m1_decision(screening=screening[0] if len(screening) == 1 else None)
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3780,6 +3812,27 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise APIError(404, "not_found", "找不到对应的本机功能。")
 
+    def m1_decision(self, *, screening=None, write=False):
+        if self.client_address[0] != "127.0.0.1":
+            raise APIError(403, "m1_loopback_required", "M1 requires the local workbench.")
+        if write and self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
+            raise APIError(403, "m1_same_origin_required", "Submit the decision from the local workbench.")
+        payload = self.payload(12288) if write else None
+        try:
+            with self.app.gate:
+                mapping = self.app.require_m1()
+                now = self.app.m1_clock()
+                if write:
+                    record, created = mapping.save(payload, now=now)
+                    result = {"decision": record, "created": created}
+                else:
+                    result = mapping.read(screening, now=now)
+        except workflow_m1_decision.DecisionConflict as error:
+            raise APIError(409, "m1_conflict", str(error)) from None
+        except ValueError as error:
+            raise APIError(422, "m1_invalid_evidence", str(error)) from None
+        self.as_json(result)
+
     def do_POST(self):
         self.guarded(self.post)
 
@@ -3836,6 +3889,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise APIError(404, "not_found", "找不到对应的本机功能。")
             payload = self.payload(douyin_own_post.MAX_BODY, body=body)
             return self.as_json({"task": self.app.own_post.create(payload)}, 202)
+        if path == "/api/m1/decision":
+            return self.m1_decision(write=True)
         limit = {"/api/tasks/transcription": MAX_MEDIA_BODY, "/api/tasks/role": MAX_WORKFLOW_BODY,
                  main_images.ENDPOINT: main_images.MAX_BODY,
                  long_detail.ENDPOINT: long_detail.MAX_BODY}.get(path, MAX_BODY)
