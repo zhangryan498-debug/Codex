@@ -78,6 +78,366 @@ function notice(id, text = "", error = false) {
   box.hidden = !text;
 }
 
+/* M1-C customer choice panel. Spec: work/2026-12-12/m1-wave4/m1-c-evidence/00-interaction-spec-and-gap.md.
+   Talks only to the D2 routes. The client never sends a clock value; evidence pins come from the server. */
+const M1C_SCREEN_TOOL = "selection-offline-screen";
+const M1C_CHOICES = [["prepare", "准备"], ["defer", "暂缓"]];
+const M1C_LABEL = {prepare: "准备", defer: "暂缓", null: "系统停止"};
+/* Accessible-name prefixes aligned with the M1-V decision view (tests/workbench/m1v-decision-view.fixture.html). */
+const M1C_NAME = {"no-decision": "待决定", review: "待审核", deferred: "已暂缓", blocked: "已阻止"};
+const m1cPanels = new Map();
+/* R3 P2 item 1: every explicit task open bumps the epoch; a panel re-reads D2 at most once per epoch, so reopening a
+   screening (other task -> back, or the same task again) always issues a fresh GET, even when the task JSON is unchanged. */
+let m1cOpenEpoch = 0;
+
+function m1cRevalidate(screening) {
+  const entry = m1cPanels.get(screening);
+  if (!entry || entry.epoch === m1cOpenEpoch || !entry.panel.isConnected) return;
+  entry.epoch = m1cOpenEpoch;
+  entry.revalidate();
+}
+
+function m1cNode(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key in node && !key.startsWith("aria") && !key.startsWith("data")) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter(child => child !== null && child !== undefined));
+  return node;
+}
+
+function m1cText(value) {
+  if (value === null || value === undefined || value === "") return "unknown";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function m1cDimension(key, dim) {
+  if (!dim || typeof dim !== "object") return ["缺口：" + key, m1cText(dim)];
+  return ["缺口：" + m1cText(dim.label ?? key), [
+    m1cText(dim.review_state), "评分 " + m1cText(dim.rating), dim.reason ? dim.reason : "理由 unknown",
+  ].join(" · ")];
+}
+
+function m1cCounter(item) {
+  if (!item || typeof item !== "object") return ["反证", m1cText(item)];
+  return ["反证：" + m1cText(item.against), [
+    m1cText(item.state), item.reason ? item.reason : "理由 unknown",
+    item.resolution ? "处理：" + item.resolution : "处理：unknown",
+  ].join(" · ")];
+}
+
+function m1cKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function m1ChoicePanel(screening) {
+  if (m1cPanels.has(screening)) return m1cPanels.get(screening).panel;
+  const ids = "m1c-" + screening.slice(0, 12);
+  const panel = m1cNode("section", {class: "m1c-panel", "aria-label": "客户决定：正在读取", "data-m1c-state": "loading"});
+  const title = m1cNode("h3", {id: ids + "-title", tabIndex: -1, textContent: "客户决定：准备或暂缓"});
+  const status = m1cNode("p", {class: "m1c-status", role: "status", "aria-live": "polite"});
+  const alert = m1cNode("p", {class: "m1c-alert", role: "alert", tabIndex: -1, hidden: true});
+  const evidence = m1cNode("dl", {class: "m1c-evidence"});
+  const current = m1cNode("p", {class: "m1c-current"});
+  const form = m1cNode("form", {class: "m1c-form", noValidate: true});
+  const legend = m1cNode("legend", {textContent: "选择决定"});
+  const group = m1cNode("fieldset", {class: "m1c-choices"}, legend);
+  const radios = M1C_CHOICES.map(([value, label]) => {
+    const input = m1cNode("input", {type: "radio", name: ids + "-choice", value, id: ids + "-" + value});
+    group.append(m1cNode("label", {class: "m1c-choice", htmlFor: input.id}, input, m1cNode("span", {textContent: label})));
+    return input;
+  });
+  const reasonLabel = m1cNode("label", {htmlFor: ids + "-reason", textContent: "理由"});
+  const reason = m1cNode("textarea", {id: ids + "-reason", rows: 3, maxLength: 2000});
+  const save = m1cNode("button", {type: "submit", class: "m1c-button primary", textContent: "保存"});
+  const undo = m1cNode("button", {type: "button", class: "m1c-button", textContent: "撤销修改", hidden: true});
+  const retry = m1cNode("button", {type: "button", class: "m1c-button", textContent: "重新读取", hidden: true});
+  const actions = m1cNode("div", {class: "m1c-actions"}, save, undo);
+  form.append(group, reasonLabel, reason, actions);
+  const historyTitle = m1cNode("h4", {textContent: "决定记录"});
+  const history = m1cNode("ol", {class: "m1c-history"});
+  panel.append(title, status, alert, retry, evidence, current, form, historyTitle, history);
+
+  let view = null;
+  let saving = false;
+  let loadSeq = 0;
+  // verified: the shown view came from the latest completed GET. Any re-read in flight or failed leaves it false,
+  // and an unverified view is never actionable.
+  let verified = false;
+  let savePhase = null;
+  // R4 P2 item 1: reopens are tracked per save phase. reopenDuringPost is satisfied once by a successful POST's
+  // readback, or by one fresh GET after a failed POST; reopenPending (during readback) always earns one more GET.
+  let reopenDuringPost = false;
+  let reopenPending = false;
+  const draftKey = () => view ? "m1c-draft:" + view.loop_product_id : null;
+  const committed = () => ({choice: view?.current?.actor_choice ?? "", reason: view?.current?.reason ?? ""});
+  const formValue = () => ({choice: radios.find(r => r.checked)?.value ?? "", reason: reason.value});
+  const setForm = value => {
+    for (const r of radios) r.checked = r.value === value.choice;
+    reason.value = value.reason;
+  };
+  const readDraft = () => {
+    const key = draftKey();
+    if (!key) return null;
+    try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch { return null; }
+  };
+  const writeDraft = () => {
+    if (!view) return;
+    const value = formValue();
+    const base = committed();
+    const dirty = value.choice !== base.choice || value.reason !== base.reason;
+    if (dirty) {
+      const old = readDraft();
+      const keep = old && old.parent === view.parent_decision_id && old.choice === value.choice
+        && old.reason === value.reason;
+      sessionStorage.setItem(draftKey(), JSON.stringify({...value, parent: view.parent_decision_id,
+        key: keep ? old.key : m1cKey()}));
+    } else sessionStorage.removeItem(draftKey());
+    undo.hidden = !dirty;
+    save.disabled = saving || !dirty || !value.choice || !view.allowed_choices.includes(value.choice);
+  };
+  const setState = (state, text = "") => {
+    panel.dataset.m1cState = state;
+    status.textContent = text;
+  };
+  const fail = (text, state = "failed") => {
+    panel.dataset.m1cState = state;
+    status.textContent = "";
+    alert.textContent = text;
+    alert.hidden = false;
+    alert.focus();
+  };
+  const renderHistory = () => {
+    history.replaceChildren(...view.history.map(record => m1cNode("li", {
+      tabIndex: -1, "data-revision": record.decision_revision,
+      textContent: "第 " + record.decision_revision + " 版 · " + (M1C_LABEL[record.actor_choice] ?? "unknown")
+        + " · " + m1cText(record.recorded_at) + (record.reason ? " · " + record.reason : ""),
+    })));
+    if (!view.history.length) history.append(m1cNode("li", {textContent: "还没有保存的决定。"}));
+  };
+  // Item 5: one place decides which controls are live; saving locks everything except visible values.
+  const applyLocks = () => {
+    const blocked = !view || !view.can_save || !verified;
+    group.disabled = saving || blocked;
+    reason.disabled = saving || blocked;
+    undo.disabled = saving || blocked;
+    if (!view) undo.hidden = true;
+    retry.disabled = saving;
+    if (saving || blocked) save.disabled = true;
+  };
+  const setSaving = on => {
+    saving = on;
+    if (on) save.setAttribute("aria-busy", "true");
+    else save.removeAttribute("aria-busy");
+    applyLocks();
+  };
+  // Item 4: distinct, M1-V-aligned accessible name per loaded state, carrying loop_product_id.
+  const setName = state => {
+    panel.setAttribute("aria-label", (M1C_NAME[state] ?? "客户决定") + "：商品 " + m1cText(view?.loop_product_id));
+  };
+  // Item 6: deterministic focus target inside the panel after a reload.
+  const focusInside = () => {
+    const live = radios.filter(r => !r.disabled && !group.disabled);
+    (live.find(r => r.checked) ?? live[0] ?? title).focus();
+  };
+  const currentText = () => {
+    if (!view.can_save) return "系统停止（不是客户拒绝）：" + m1cText(view.blocked_reason);
+    return view.current
+      ? "当前决定：" + (M1C_LABEL[view.current.actor_choice] ?? "unknown") + "（第 " + view.current.decision_revision + " 版）"
+      : "尚未决定，请自行选择。";
+  };
+  // A failed re-read keeps the last view on screen only as a visibly unverified, locked record.
+  const markUnverified = () => {
+    panel.dataset.m1cVerified = "false";
+    panel.setAttribute("aria-label", "未核实：商品 " + m1cText(view.loop_product_id));
+    current.textContent = "未核实（读取最新记录失败，此记录可能已过期，不能据此操作）：" + currentText();
+    undo.hidden = true;
+    applyLocks();
+  };
+  const renderView = () => {
+    const times = view.evidence_times || {};
+    const reasonInfo = view.screening_reason || {};
+    const rows = [
+      ["调研时间", times.research?.evaluated_at], ["筛选观察时间", times.screening?.observed_at],
+      ["证据截止", view.cutoff], ["来源", view.mapping_source_ref], ["筛选结论", reasonInfo.match_state],
+      ["建议动作", view.proposed_action],
+    ];
+    // Item 3: object fields, counterevidence and hit gates; never String(object).
+    for (const [key, value] of Object.entries(reasonInfo.missing_dimensions || {})) rows.push(m1cDimension(key, value));
+    for (const item of reasonInfo.counterevidence || []) rows.push(m1cCounter(item));
+    for (const gate of reasonInfo.pending_gates || []) rows.push(["待核门槛", gate]);
+    for (const gate of view.hit_gates || []) rows.push(["命中门槛", gate]);
+    // Item 4: returns/after-sales stays unknown in every loaded state; no choice is preselected for it.
+    rows.push(["退货与售后", "unknown（未提供，不预选）"]);
+    evidence.replaceChildren(...rows.flatMap(([k, v]) => [m1cNode("dt", {textContent: k}), m1cNode("dd", {textContent: m1cText(v)})]));
+    renderHistory();
+    const blocked = !view.can_save;
+    const choice = view.current?.actor_choice;
+    applyLocks();
+    current.textContent = currentText();
+    if (blocked) {
+      form.hidden = false;
+      save.disabled = true;
+      undo.hidden = true;
+      setName("blocked");
+      setState("blocked", "");
+      return;
+    }
+    legend.textContent = view.current ? "更改决定" : "选择决定";
+    for (const r of radios) r.disabled = !view.allowed_choices.includes(r.value);
+    const draft = readDraft();
+    setForm(draft ? {choice: draft.choice, reason: draft.reason} : committed());
+    writeDraft();
+    const state = view.current ? (choice === "defer" ? "deferred" : "review") : "no-decision";
+    setName(state);
+    setState(state, "");
+  };
+  // Item 5: monotonic loadSeq; a superseded response or error never overwrites newer state.
+  // notice: failure feedback that must survive this read (a failed save whose reopen is being honoured).
+  const load = async ({focus = false, notice = ""} = {}) => {
+    const seq = ++loadSeq;
+    if (focus) title.focus();
+    // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
+    verified = false;
+    panel.dataset.m1cVerified = "pending";
+    applyLocks();
+    setState("loading", "正在读取已保存的决定…");
+    retry.hidden = true;
+    try {
+      const next = await request("/api/m1/decision?screening=" + encodeURIComponent(screening));
+      if (seq !== loadSeq) return null;
+      view = next;
+      verified = true;
+      panel.dataset.m1cVerified = "true";
+      alert.hidden = true;
+      renderView();
+      if (notice) {
+        alert.textContent = notice + " 已重新读取最新记录，请核对后再保存。";
+        alert.hidden = false;
+      }
+      if (focus) focusInside();
+      return true;
+    } catch (error) {
+      if (seq !== loadSeq) return null;
+      retry.hidden = false;
+      if (view) markUnverified();
+      const readText = error.message + (error.status ? "（" + error.status + "）" : "");
+      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed");
+      return false;
+    }
+  };
+  // Explicit reopen. A save owns the panel until it settles (no competing GET): a reopen during the POST is
+  // satisfied once by a successful readback, or by one fresh GET after a failed POST; during the readback, one more
+  // GET runs after the save settles. Local drafts live in sessionStorage.
+  const revalidate = () => {
+    if (saving) {
+      if (savePhase === "readback") reopenPending = true;
+      else reopenDuringPost = true;
+      return;
+    }
+    load();
+  };
+  form.addEventListener("input", () => {
+    if (saving) return;
+    alert.hidden = true;
+    writeDraft();
+  });
+  undo.addEventListener("click", () => {
+    // Undo only reverts reversible local edits on a live, editable view.
+    if (saving || !view || !view.can_save || group.disabled) return;
+    setForm(committed());
+    writeDraft();
+    status.textContent = "已撤销未保存的修改。";
+    radios.find(r => r.checked && !r.disabled)?.focus() ?? reason.focus();
+  });
+  retry.addEventListener("click", () => {
+    if (saving) return;
+    load({focus: true});
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || save.disabled) return;
+    writeDraft();
+    const draft = readDraft();
+    if (!draft) return;
+    // Controls are about to be disabled; park focus on the panel heading so it never drops to <body>.
+    if (form.contains(document.activeElement)) title.focus();
+    setSaving(true);
+    setState("saving", "正在保存…");
+    const payload = {screening, parent_decision_id: view.parent_decision_id, idempotency_key: draft.key,
+                     actor_choice: draft.choice, reason: draft.reason};
+    let result;
+    savePhase = "post";
+    try {
+      result = await request("/api/m1/decision", payload);
+    } catch (error) {
+      savePhase = null;
+      const reopened = reopenDuringPost;
+      reopenDuringPost = false;
+      // A reopen during this POST means the shown view may be obsolete: lock it before the controls are released.
+      if (reopened) verified = false;
+      setSaving(false);
+      const text = error.status === 409
+        ? "保存未完成：记录已变化或工作区未就绪（409）。你的修改已保留，请重新读取后再保存。"
+        : error.status === 422
+          ? "保存未完成：证据或选择无效（422）。" + error.message
+          : "保存未完成：" + error.message;
+      writeDraft();
+      if (reopened) {
+        // Keep the draft and the failure feedback; one fresh D2 GET after the POST settled honours the reopen.
+        load({notice: text});
+        return;
+      }
+      if (error.status === 409) retry.hidden = false;
+      fail(text, "failed-" + (error.status || "network"));
+      return;
+    }
+    reopenDuringPost = false;
+    // Item 2: the readback decides the final state; "saved" only after a good read that still allows saving.
+    const revision = result.decision.decision_revision;
+    sessionStorage.removeItem(draftKey());
+    // Revision N is committed; it is no longer a local, undoable edit.
+    undo.hidden = true;
+    savePhase = "readback";
+    const refreshed = await load();
+    savePhase = null;
+    setSaving(false);
+    if (reopenPending) {
+      // A reopen arrived while the readback was in flight; read once more so the reopen sees a GET it started.
+      reopenPending = false;
+      load();
+      return;
+    }
+    if (!refreshed) {
+      if (refreshed === false) {
+        // The view is stale (pre-save parent); keep edits locked until a successful 重新读取.
+        group.disabled = true;
+        reason.disabled = true;
+        save.disabled = true;
+        undo.hidden = true;
+        undo.disabled = true;
+        alert.textContent = "第 " + revision + " 版已保存，但读取最新记录失败：" + alert.textContent + " 请重新读取。";
+      }
+      return;
+    }
+    if (!view.can_save) return;
+    writeDraft();
+    setState("saved", "已保存第 " + revision + " 版。");
+    const row = history.querySelector('[data-revision="' + revision + '"]');
+    if (row) row.focus();
+    else focusInside();
+  });
+  // Created during this open's epoch: the initial load() below is that open's fresh GET.
+  m1cPanels.set(screening, {panel, revalidate, epoch: m1cOpenEpoch});
+  // Lock the form while view === null (initial loading / initial load-failed).
+  applyLocks();
+  load();
+  return panel;
+}
+
 function usageNotice(mode, runtime) {
   if (mode !== cloudMode) return "";
   if (runtime?.usage_status === "partial") return "服务商返回的用量不完整，费用以服务商账单为准。";
@@ -1038,6 +1398,9 @@ function renderWorkflowTask(page, task) {
     cues.textContent = "原保留提示 " + result.original_cue_summary
       .filter(cue => cue.action === "keep").map(cue => cue.id).join("、") + "。";
     summary.append(status, source, cues);
+  }
+  if (task.source?.tool_id === M1C_SCREEN_TOOL && task.site === "PH" && task.status === "ready") {
+    summary.append(m1ChoicePanel(task.id));
   }
   if (task.source?.tool_id === longDetailTool.id) {
     const number = document.createElement("p");
@@ -2162,7 +2525,10 @@ async function openTask(id, navigate, {control, version, returnTo} = {}) {
     } else {
       if (!navigate && workflows[page].task) return;
       if (navigate && page === "role") context.artworkReturn = returnTo ? {...returnTo, mall: id} : null;
+      if (navigate) m1cOpenEpoch += 1;
       showWorkflowTask(page, body.task);
+      // Explicit open: re-read D2 even when the task JSON is unchanged and no re-render happened.
+      if (navigate) m1cRevalidate(body.task.id);
       if (page === "role") {
         el("workspace-return-artwork").hidden = context.artworkReturn?.mall !== id;
         notice("role-download-status");
