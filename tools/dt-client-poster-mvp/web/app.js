@@ -78,6 +78,201 @@ function notice(id, text = "", error = false) {
   box.hidden = !text;
 }
 
+/* M1-C customer choice panel. Spec: work/2026-12-12/m1-wave4/m1-c-evidence/00-interaction-spec-and-gap.md.
+   Talks only to the D2 routes. The client never sends a clock value; evidence pins come from the server. */
+const M1C_SCREEN_TOOL = "selection-offline-screen";
+const M1C_CHOICES = [["prepare", "准备"], ["defer", "暂缓"]];
+const M1C_LABEL = {prepare: "准备", defer: "暂缓", null: "系统停止"};
+const m1cPanels = new Map();
+
+function m1cNode(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key in node && !key.startsWith("aria") && !key.startsWith("data")) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.filter(child => child !== null && child !== undefined));
+  return node;
+}
+
+function m1cText(value) {
+  return value === null || value === undefined || value === "" ? "unknown" : String(value);
+}
+
+function m1cKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function m1ChoicePanel(screening) {
+  if (m1cPanels.has(screening)) return m1cPanels.get(screening);
+  const ids = "m1c-" + screening.slice(0, 12);
+  const panel = m1cNode("section", {class: "m1c-panel", "aria-labelledby": ids + "-title", "data-m1c-state": "loading"});
+  const title = m1cNode("h3", {id: ids + "-title", textContent: "客户决定：准备或暂缓"});
+  const status = m1cNode("p", {class: "m1c-status", role: "status", "aria-live": "polite"});
+  const alert = m1cNode("p", {class: "m1c-alert", role: "alert", tabIndex: -1, hidden: true});
+  const evidence = m1cNode("dl", {class: "m1c-evidence"});
+  const current = m1cNode("p", {class: "m1c-current"});
+  const form = m1cNode("form", {class: "m1c-form", noValidate: true});
+  const legend = m1cNode("legend", {textContent: "选择决定"});
+  const group = m1cNode("fieldset", {class: "m1c-choices"}, legend);
+  const radios = M1C_CHOICES.map(([value, label]) => {
+    const input = m1cNode("input", {type: "radio", name: ids + "-choice", value, id: ids + "-" + value});
+    group.append(m1cNode("label", {class: "m1c-choice", htmlFor: input.id}, input, m1cNode("span", {textContent: label})));
+    return input;
+  });
+  const reasonLabel = m1cNode("label", {htmlFor: ids + "-reason", textContent: "理由"});
+  const reason = m1cNode("textarea", {id: ids + "-reason", rows: 3, maxLength: 2000});
+  const save = m1cNode("button", {type: "submit", class: "m1c-button primary", textContent: "保存"});
+  const undo = m1cNode("button", {type: "button", class: "m1c-button", textContent: "撤销修改", hidden: true});
+  const retry = m1cNode("button", {type: "button", class: "m1c-button", textContent: "重新读取", hidden: true});
+  const actions = m1cNode("div", {class: "m1c-actions"}, save, undo);
+  form.append(group, reasonLabel, reason, actions);
+  const historyTitle = m1cNode("h4", {textContent: "决定记录"});
+  const history = m1cNode("ol", {class: "m1c-history"});
+  panel.append(title, status, alert, retry, evidence, current, form, historyTitle, history);
+
+  let view = null;
+  let saving = false;
+  const draftKey = () => view ? "m1c-draft:" + view.loop_product_id : null;
+  const committed = () => ({choice: view?.current?.actor_choice ?? "", reason: view?.current?.reason ?? ""});
+  const formValue = () => ({choice: radios.find(r => r.checked)?.value ?? "", reason: reason.value});
+  const setForm = value => {
+    for (const r of radios) r.checked = r.value === value.choice;
+    reason.value = value.reason;
+  };
+  const readDraft = () => {
+    try { return JSON.parse(sessionStorage.getItem(draftKey()) || "null"); } catch { return null; }
+  };
+  const writeDraft = () => {
+    if (!view) return;
+    const value = formValue();
+    const base = committed();
+    const dirty = value.choice !== base.choice || value.reason !== base.reason;
+    if (dirty) {
+      const old = readDraft();
+      const keep = old && old.parent === view.parent_decision_id && old.choice === value.choice
+        && old.reason === value.reason;
+      sessionStorage.setItem(draftKey(), JSON.stringify({...value, parent: view.parent_decision_id,
+        key: keep ? old.key : m1cKey()}));
+    } else sessionStorage.removeItem(draftKey());
+    undo.hidden = !dirty;
+    save.disabled = saving || !dirty || !value.choice || !view.allowed_choices.includes(value.choice);
+  };
+  const setState = (state, text = "") => {
+    panel.dataset.m1cState = state;
+    status.textContent = text;
+  };
+  const fail = (text, state = "failed") => {
+    panel.dataset.m1cState = state;
+    status.textContent = "";
+    alert.textContent = text;
+    alert.hidden = false;
+    alert.focus();
+  };
+  const renderHistory = () => {
+    history.replaceChildren(...view.history.map(record => m1cNode("li", {
+      tabIndex: -1, "data-revision": record.decision_revision,
+      textContent: "第 " + record.decision_revision + " 版 · " + (M1C_LABEL[record.actor_choice] ?? "unknown")
+        + " · " + m1cText(record.recorded_at) + (record.reason ? " · " + record.reason : ""),
+    })));
+    if (!view.history.length) history.append(m1cNode("li", {textContent: "还没有保存的决定。"}));
+  };
+  const renderView = () => {
+    const times = view.evidence_times || {};
+    const reasonInfo = view.screening_reason || {};
+    const rows = [
+      ["调研时间", times.research?.evaluated_at], ["筛选观察时间", times.screening?.observed_at],
+      ["证据截止", view.cutoff], ["来源", view.mapping_source_ref], ["筛选结论", reasonInfo.match_state],
+      ["建议动作", view.proposed_action],
+    ];
+    for (const [key, value] of Object.entries(reasonInfo.missing_dimensions || {})) rows.push(["缺口：" + key, value]);
+    for (const gate of reasonInfo.pending_gates || []) rows.push(["待核门槛", typeof gate === "string" ? gate : JSON.stringify(gate)]);
+    evidence.replaceChildren(...rows.flatMap(([k, v]) => [m1cNode("dt", {textContent: k}), m1cNode("dd", {textContent: m1cText(v)})]));
+    renderHistory();
+    const blocked = !view.can_save;
+    const choice = view.current?.actor_choice;
+    group.disabled = blocked;
+    reason.disabled = blocked;
+    if (blocked) {
+      current.textContent = "系统停止（不是客户拒绝）：" + m1cText(view.blocked_reason);
+      form.hidden = false;
+      save.disabled = true;
+      undo.hidden = true;
+      setState("blocked", "");
+      return;
+    }
+    legend.textContent = view.current ? "更改决定" : "选择决定";
+    current.textContent = view.current
+      ? "当前决定：" + (M1C_LABEL[choice] ?? "unknown") + "（第 " + view.current.decision_revision + " 版）"
+      : "尚未决定。退货与售后信息：unknown，请自行选择。";
+    for (const r of radios) r.disabled = !view.allowed_choices.includes(r.value);
+    const draft = readDraft();
+    setForm(draft ? {choice: draft.choice, reason: draft.reason} : committed());
+    writeDraft();
+    setState(view.current ? (choice === "defer" ? "deferred" : "review") : "no-decision", "");
+  };
+  const load = async () => {
+    setState("loading", "正在读取已保存的决定…");
+    retry.hidden = true;
+    try {
+      view = await request("/api/m1/decision?screening=" + encodeURIComponent(screening));
+      alert.hidden = true;
+      renderView();
+      return true;
+    } catch (error) {
+      retry.hidden = false;
+      fail(error.message + (error.status ? "（" + error.status + "）" : ""), "load-failed");
+      return false;
+    }
+  };
+  form.addEventListener("input", () => { alert.hidden = true; writeDraft(); });
+  undo.addEventListener("click", () => {
+    setForm(committed());
+    writeDraft();
+    status.textContent = "已撤销未保存的修改。";
+    radios.find(r => r.checked && !r.disabled)?.focus() ?? reason.focus();
+  });
+  retry.addEventListener("click", load);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || save.disabled) return;
+    writeDraft();
+    const draft = readDraft();
+    if (!draft) return;
+    saving = true;
+    save.disabled = true;
+    save.setAttribute("aria-busy", "true");
+    setState("saving", "正在保存…");
+    const payload = {screening, parent_decision_id: view.parent_decision_id, idempotency_key: draft.key,
+                     actor_choice: draft.choice, reason: draft.reason};
+    try {
+      const result = await request("/api/m1/decision", payload);
+      sessionStorage.removeItem(draftKey());
+      saving = false;
+      save.removeAttribute("aria-busy");
+      await load();
+      setState("saved", "已保存第 " + result.decision.decision_revision + " 版。");
+      history.querySelector('[data-revision="' + result.decision.decision_revision + '"]')?.focus();
+    } catch (error) {
+      saving = false;
+      save.removeAttribute("aria-busy");
+      const text = error.status === 409
+        ? "保存未完成：记录已变化或工作区未就绪（409）。你的修改已保留，请重新读取后再保存。"
+        : error.status === 422
+          ? "保存未完成：证据或选择无效（422）。" + error.message
+          : "保存未完成：" + error.message;
+      if (error.status === 409) retry.hidden = false;
+      writeDraft();
+      fail(text, "failed-" + (error.status || "network"));
+    }
+  });
+  m1cPanels.set(screening, panel);
+  load();
+  return panel;
+}
+
 function usageNotice(mode, runtime) {
   if (mode !== cloudMode) return "";
   if (runtime?.usage_status === "partial") return "服务商返回的用量不完整，费用以服务商账单为准。";
@@ -1038,6 +1233,9 @@ function renderWorkflowTask(page, task) {
     cues.textContent = "原保留提示 " + result.original_cue_summary
       .filter(cue => cue.action === "keep").map(cue => cue.id).join("、") + "。";
     summary.append(status, source, cues);
+  }
+  if (task.source?.tool_id === M1C_SCREEN_TOOL && task.status === "ready") {
+    summary.append(m1ChoicePanel(task.id));
   }
   if (task.source?.tool_id === longDetailTool.id) {
     const number = document.createElement("p");
