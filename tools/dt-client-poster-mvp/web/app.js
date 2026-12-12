@@ -180,9 +180,12 @@ function m1pDraftSection(screening, reloadDecision) {
 
   const token = () => ({epoch, loop_product_id: decision?.loop_product_id ?? null, screening,
     decision_id: decision?.current?.decision_id ?? null, decision_revision: decision?.current?.decision_revision ?? null});
-  const live = t => t.epoch === epoch && decision !== null && t.loop_product_id === (decision.loop_product_id ?? null)
+  // A detached panel (user switched screening) or a revision below the case high-water never acts on a response.
+  const live = t => section.isConnected && t.epoch === epoch && decision !== null
+    && t.loop_product_id === (decision.loop_product_id ?? null)
     && t.decision_id === (decision.current?.decision_id ?? null)
-    && t.decision_revision === (decision.current?.decision_revision ?? null);
+    && t.decision_revision === (decision.current?.decision_revision ?? null)
+    && (t.decision_revision ?? 0) >= (m1pHighWater.get(t.loop_product_id) ?? 0);
   const drop = () => { dropped += 1; section.dataset.m1pDropped = String(dropped); };
   const matches = (t, body) => body && body.screening === screening && body.loop_product_id === t.loop_product_id
     && (body.current_decision_id ?? null) === t.decision_id
@@ -238,8 +241,12 @@ function m1pDraftSection(screening, reloadDecision) {
       "data-draft-state": m1cText(entry.draft_state), "data-revision": m1cText(entry.decision_revision),
       "data-reuse-allowed": String(entry.reuse_allowed === true && !historical && !locked)},
       title, badge, m1cNode("p", {class: "m1p-title", textContent: "标题：" + m1cText(entry.title)}), dl, source);
-    if (historical) item.append(m1cNode("p", {class: "m1p-note", textContent: "第 " + m1cText(entry.decision_revision)
-      + " 版决定的草稿，已被第 " + m1cText(draftView?.current_decision_revision) + " 版取代，不能复用。"}));
+    if (historical) {
+      const currentRev = draftView?.current_decision_revision;
+      const superseded = currentRev != null && currentRev !== entry.decision_revision;
+      item.append(m1cNode("p", {class: "m1p-note", textContent: "第 " + m1cText(entry.decision_revision) + " 版决定的草稿，"
+        + (superseded ? "已被第 " + m1cText(currentRev) + " 版取代" : "因筛选或状态更新已失效") + "，不能复用。"}));
+    }
     if (locked) item.dataset.m1pLocked = "true";
     return item;
   };
@@ -577,7 +584,9 @@ function m1ChoicePanel(screening) {
       }
       if (focus) focusInside();
       else if (held && (document.activeElement === document.body || !document.activeElement)) {
-        if (held.isConnected && !held.disabled) held.focus(); else focusInside();
+        // A radio inside a disabled <fieldset> or a hidden button keeps .disabled === false; check what really took focus.
+        if (held.isConnected && !held.hidden && !held.matches(":disabled")) held.focus();
+        if (document.activeElement !== held) focusInside();
       }
       return true;
     } catch (error) {

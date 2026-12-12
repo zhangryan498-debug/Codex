@@ -131,6 +131,19 @@ try:
                 second = t.screening(app, 2, candidate_changes=candidate)
                 app.intake_m1_seller_mapping(second, crosswalk, previous_screening=screen)
                 out(ok=True, screening=second)
+            elif command["cmd"] == "redline":
+                # Real Pass-2 ELIMINATE_RED_LINE: selection_input(2) unchanged keeps unstable_supply.hit == True.
+                t.now = vm.LATER
+                candidate = vm.evidence.selection_input(2)["candidates"][0]
+                assert candidate["boolean_gates"]["unstable_supply"]["hit"] is True
+                second = t.screening(app, 2)
+                app.intake_m1_seller_mapping(second, crosswalk, previous_screening=screen)
+                out(ok=True, screening=second, unstable_supply_hit=True)
+            elif command["cmd"] == "sysstop":
+                stop, created = app.record_m1_system_stop(command["screening"], parent_decision_id=command["parent"],
+                                                          idempotency_key=command["key"], reason="QA sourced supply hit.")
+                out(ok=True, created=created, actor_choice=stop["actor_choice"], decision_id=stop["decision_id"],
+                    revision=stop["decision_revision"])
             elif command["cmd"] == "stop":
                 break
         except Exception as error:
@@ -672,6 +685,123 @@ async function walkFail(h) {
   labels.push("(c): FULFILLED 500 on POST; reconciliation GET held while the harness recorded a non-red-line Pass-2 renewal");
 }
 
+// ---------- redline: real Pass-2 ELIMINATE_RED_LINE pre/post stop; detached S1 POST; radio focus into blocked ----------
+async function walkRedline(h) {
+  const env = MATRIX[0];
+  const ready = "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'";
+  const r1 = await h.send({cmd: "save", payload: decisionPayload(h, "prepare", null, "red-r1")});
+  const rev1 = r1.result.decision.decision_id;
+  // Pages A and B each hold one S1 POST /api/m1/draft at request stage (it never reaches the server).
+  const pages = {};
+  for (const name of ["A", "B"]) {
+    const p = await openPage(h.url);
+    await emulate(p, env);
+    await openScreening(p, h);
+    await expectM1p(p, "idle", ready);
+    const held = hold(p, isCall("POST", "/api/m1/draft"));
+    check(await focus(p, SEL.m1p), "redline " + name + ": 准备本地草稿 focusable", "keyboard");
+    await key(p, "Enter");
+    pages[name] = {page: p, post: await held};
+    await expectM1p(p, "preparing");
+  }
+  // Page M publishes the real Pass-1 draft for decision revision 1.
+  const page = await openPage(h.url);
+  await emulate(page, env);
+  await openScreening(page, h);
+  await expectM1p(page, "idle", ready);
+  await focus(page, SEL.m1p);
+  await key(page, "Enter");
+  let v = await expectM1p(page, "shown", ready);
+  check(v.cards.filter(c => c.state === "CURRENT" && c.rev === "1").length === 1, "redline: real Pass-1 draft published for decision revision 1", "render");
+
+  const red = await h.send({cmd: "redline"});
+  const S2 = red.screening;
+  check(typeof S2 === "string" && S2 !== h.screening && red.unstable_supply_hit === true,
+    "redline: real Pass-2 screening recorded with unstable_supply.hit == True", "historical");
+  const pre = await draftView(page, h, S2);
+  check(String(pre.system_block).includes("ELIMINATE_RED_LINE") && pre.current_decision_revision === 1 && pre.can_prepare === false
+    && pre.drafts.every(d => d.draft_state === "HISTORICAL" && d.reuse_allowed === false),
+    "redline pre-stop: server system_block " + pre.system_block + ", current revision 1, Pass-1 draft historical, no reuse", "historical", "reuse");
+  await evaluate(page, "openTask(" + JSON.stringify(S2) + ", true), true");
+  await waitFor(page, M1C_STATE + " === 'blocked'", "pre-stop M1-C blocked");
+  v = await expectM1p(page, "historical", ready);
+  const preCard = v.cards.find(c => c.rev === "1");
+  check(preCard && preCard.state === "HISTORICAL" && preCard.reuse === "false" && !preCard.text.includes("已被第 1 版取代")
+    && preCard.text.includes("第 1 版决定的草稿，因筛选或状态更新已失效，不能复用。"),
+    "redline pre-stop: Pass-1 card historical without self-superseding wording " + JSON.stringify(preCard?.text), "historical", "reuse");
+  check(v.prepareDisabled && v.prepareAria === "true" && noReuse(v) && v.hint.includes("ELIMINATE_RED_LINE"),
+    "redline pre-stop: prepare and reuse disabled, hint names ELIMINATE_RED_LINE " + JSON.stringify(v.hint), "reuse");
+  for (const e of [MATRIX[0], MATRIX[1]]) { await emulate(page, e); await sleep(200); await layout(page, "redline pre-stop " + e.name, e); }
+  await shot(page, "redline-prestop-1366-dark");
+
+  // Item 2: S1's held POST resolves (500) after the user switched to S2 -> dropped, no follow-up calls.
+  {
+    const {page: pa, post} = pages.A;
+    await evaluate(pa, "window.__s1m1p = document.querySelector('.m1p-draft'), true");
+    const s1Dropped = +(await evaluate(pa, "window.__s1m1p.dataset.m1pDropped"));
+    await evaluate(pa, "openTask(" + JSON.stringify(S2) + ", true), true");
+    await waitFor(pa, M1C_STATE + " === 'blocked'", "A: S2 M1-C blocked");
+    await expectM1p(pa, "historical", ready);
+    await sleep(500);
+    const before = await m1p(pa);
+    const calls = pa.calls.length;
+    await fulfil(pa, post.requestId, 500, ERROR_500);
+    await waitFor(pa, "+window.__s1m1p.dataset.m1pDropped === " + (s1Dropped + 1), "detached S1 POST 500 drop");
+    await sleep(1500);
+    const after = await m1p(pa);
+    check(await evaluate(pa, "!window.__s1m1p.isConnected"), "item 2: S1 draft section detached after openTask(S2)", "race");
+    check(pa.calls.length === calls, "item 2: detached S1 POST 500 -> 0 follow-up /api/m1 calls " + JSON.stringify(pa.calls.slice(calls)), "p500d", "race");
+    check(visible(after) === visible(before), "item 2: S2 state/focus/inputs unchanged after the S1 POST 500 (" + after.active + ")", "overwrite", "focus", "input", "errors");
+    labels.push("item 2: S1 POST held at CDP request stage, openTask(S2, true), then FULFILLED 500 (exact contract body)");
+  }
+
+  // Item 3: an M1-C radio keeps focus through a reconciliation re-read that lands in blocked -> panel h3, never body.
+  {
+    const {page: pb, post} = pages.B;
+    const blockedBody = await fetchJson(pb, "/api/m1/decision?screening=" + encodeURIComponent(S2));
+    check(blockedBody.can_save === false, "item 3: real server S2 decision view is blocked (can_save false, " + blockedBody.blocked_reason + ")", "focus");
+    check(await focus(pb, SEL.defer), "item 3: M1-C radio focused while S1 POST is held", "focus", "keyboard");
+    const recon = hold(pb, isCall("GET", "/api/m1/decision"));
+    await fulfil(pb, post.requestId, 500, ERROR_500);
+    const g = await recon;
+    await fulfil(pb, g.requestId, 200, blockedBody);
+    await waitFor(pb, M1C_STATE + " === 'blocked'", "B: M1-C re-read into blocked");
+    await sleep(500);
+    const f = await m1p(pb);
+    const radioDisabled = await evaluate(pb, "document.querySelector(" + JSON.stringify(SEL.defer) + ").matches(':disabled')");
+    check(radioDisabled && f.active === "m1c:H3", "item 3: radio-focused re-read into blocked -> focus on the M1-C panel h3, not body -> " + f.active, "focus");
+    labels.push("item 3: reconciliation GET held at request stage and FULFILLED 200 with the real server S2 blocked view");
+  }
+
+  // Post-stop: trusted record_m1_system_stop -> revision 2 with actor_choice null.
+  const stop = await h.send({cmd: "sysstop", screening: S2, parent: rev1, key: "red-stop-" + runTag});
+  check(stop.created === true && stop.actor_choice === null && stop.revision === 2, "redline: record_m1_system_stop -> revision 2, actor_choice null", "historical");
+  await emulate(page, env);
+  await page.send("Page.reload", {ignoreCache: true});
+  await waitFor(page, "document.readyState === 'complete' && typeof openTask === 'function'", "reload boot");
+  await evaluate(page, "openTask(" + JSON.stringify(S2) + ", true), true");
+  await waitFor(page, M1C_STATE + " === 'blocked'", "post-stop M1-C blocked");
+  v = await expectM1p(page, "historical", ready + " && document.querySelector('.m1p-draft .m1p-revisions li')?.dataset.revision === '2'");
+  const post = await draftView(page, h, S2);
+  check(post.current_decision_revision === 2 && post.current_actor_choice === null && post.current_draft === null,
+    "redline post-stop: server current revision 2, actor_choice null, no current draft", "historical");
+  check(v.hidden === false, "redline post-stop: section.m1p-draft stays visible with actor_choice null", "historical");
+  const postCard = v.cards.find(c => c.rev === "1");
+  check(v.cards.length === 1 && postCard.state === "HISTORICAL" && postCard.reuse === "false" && postCard.text.includes("已被第 2 版取代"),
+    "redline post-stop: Pass-1 card HISTORICAL, data-reuse-allowed=false", "historical", "reuse");
+  check(v.revisions[0] === "第 2 版 · 系统停止 · 草稿：无" && v.revisions[1] === "第 1 版 · 准备 · 草稿：historical · 已失效",
+    "redline post-stop: revision history " + JSON.stringify(v.revisions), "historical");
+  check(v.prepareDisabled && v.prepareAria === "true" && noReuse(v) && v.hint.includes("ELIMINATE_RED_LINE"),
+    "redline post-stop: prepare and reuse disabled, hint names ELIMINATE_RED_LINE " + JSON.stringify(v.hint), "reuse");
+  for (const e of MATRIX.slice(0, 4)) {
+    await emulate(page, e);
+    await sleep(200);
+    await layout(page, "redline post-stop " + e.name, e);
+    await shot(page, "redline-poststop-" + e.name);
+  }
+  labels.push("redline: REAL Pass-2 ELIMINATE_RED_LINE (unstable_supply.hit True) + record_m1_system_stop, pre- and post-stop");
+}
+
 // ---------- Run ----------
 let failure = null;
 const egress = [];
@@ -679,7 +809,7 @@ const egress = [];
   check(await port8788Closed(), "port 8788 closed before the run", "isolated");
   const version = await launchBrowser();
   labels.push("browser " + version);
-  for (const [tag, walk] of [["main", walkMain], ["race", walkRace], ["fail", walkFail]]) {
+  for (const [tag, walk] of [["main", walkMain], ["race", walkRace], ["fail", walkFail], ["redline", walkRedline]]) {
     const h = await startHarness(tag);
     try { await walk(h); } finally {
       const final = await stopHarness(h);
