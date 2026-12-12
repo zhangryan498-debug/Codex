@@ -202,9 +202,12 @@ function m1pDraftSection(screening, reloadDecision) {
     return !active || active === document.body || section.contains(active);
   };
   const setVerified = value => { verified = value === "true"; section.dataset.m1pVerified = value; };
+  // A shown alert keeps its section visible (e.g. a 500 followed by a verified blocked readback with no drafts);
+  // once the alert clears, the normal conditions alone decide.
   const applyVisibility = () => {
     const drafts = draftView?.drafts?.length ?? 0;
-    section.hidden = !(decision?.current?.actor_choice === "prepare" || drafts > 0 || state === "error" || busy);
+    section.hidden = !(decision?.current?.actor_choice === "prepare" || drafts > 0 || state === "error" || busy
+      || !alert.hidden);
   };
   const applyLocks = () => {
     const can = verified && !busy && state === "idle" && draftView?.can_prepare === true;
@@ -365,6 +368,7 @@ function m1pDraftSection(screening, reloadDecision) {
     heading.focus();
     alert.hidden = true;
     reload.hidden = true;
+    applyVisibility();
     reloadDecision();
   });
   return {

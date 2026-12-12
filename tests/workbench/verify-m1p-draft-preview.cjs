@@ -860,6 +860,49 @@ async function walkRecover(h) {
   labels.push("(e): REAL publish + 500, decision GET held across a same-screening rev-2 save, then FULFILLED 500 on GET /api/m1/draft");
 }
 
+// ---------- hidden-alert: 390x844 touch, isolated R4 case ----------
+// Request-stage POST 500 (never reaches the server, nothing persisted) -> held GET /api/m1/decision -> same-screening
+// rev 2 DEFER saved -> release -> GET /api/m1/draft succeeds with the verified blocked view and no drafts.
+// The section must stay visible so the alert (500 message + reconciliation notice) is actually rendered.
+async function walkHiddenAlert(h) {
+  const page = await openPage(h.url);
+  const env = MATRIX[3];
+  await emulate(page, env);
+  const r1 = await h.send({cmd: "save", payload: decisionPayload(h, "prepare", null, "hidden-r1")});
+  await openScreening(page, h);
+  await expectM1p(page, "idle", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
+  const req = hold(page, isCall("POST", "/api/m1/draft"));
+  const recon = hold(page, isCall("GET", "/api/m1/decision"));
+  const posts = draftPosts.length;
+  await tap(page, SEL.m1p);
+  await fulfil(page, (await req).requestId, 500, ERROR_500);
+  const g = await recon;
+  const r2 = await h.send({cmd: "save", payload: decisionPayload(h, "defer", r1.result.decision.decision_id, "hidden-r2")});
+  check(r2.result?.decision?.decision_id && r2.result.decision.decision_id !== r1.result.decision.decision_id,
+    "(f): same-screening DEFER revision 2 saved while the decision GET is held", "p500a");
+  await page.send("Fetch.continueRequest", {requestId: g.requestId});
+  const v = await expectM1p(page, "blocked", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
+  const server = await draftView(page, h, h.screening);
+  check(server.current_decision_revision === 2 && server.current_actor_choice === "defer" && !(server.drafts || []).length
+    && server.current_draft === null, "(f): server view rev 2 defer, zero drafts (request-stage 500 persisted nothing)", "p500a");
+  const rects = await evaluate(page, "(() => { const s = document.querySelector('.m1p-draft'), a = s.querySelector('.m1p-alert');"
+    + " return {section: s.getClientRects().length, alert: a.getClientRects().length, alertHeight: a.getBoundingClientRect().height,"
+    + " display: getComputedStyle(s).display}; })()");
+  check(v.verified === "true" && v.state === "blocked" && v.cards.length === 0,
+    "(f): verified blocked readback, zero cards " + JSON.stringify({state: v.state, verified: v.verified, cards: v.cards.length}), "p500a");
+  check(v.hidden === false && rects.section > 0 && rects.display !== "none",
+    "(f): section stays visible while its alert is shown " + JSON.stringify({hidden: v.hidden, ...rects}), "p500a", "errors");
+  check(!v.alertHidden && v.alertRole === "alert" && v.alert.includes("准备本地草稿未完成") && v.alert.includes("本机程序未完成请求。")
+    && v.alert.includes("已重新读取最新记录，以下为核实后的状态。") && rects.alert > 0 && rects.alertHeight > 0,
+    "(f): alert rendered with the 500 message and the reconciliation text, nonempty client rects " + JSON.stringify(v.alert), "errors");
+  check(v.status === "" && !/已准备本地草稿/.test(v.text), "(f): no success notice " + JSON.stringify(v.status), "errors");
+  check(v.prepareDisabled && v.prepareAria === "true" && noReuse(v), "(f): preparation disabled, no reuse control", "p500a");
+  check(draftPosts.length === posts + 1, "(f): exactly one POST /api/m1/draft (no automatic retry)", "p500a");
+  await layout(page, "(f) blocked " + env.name, env);
+  await shot(page, "hidden-alert-f-blocked-" + env.name);
+  labels.push("(f): request-stage POST 500, decision GET held across a same-screening rev-2 DEFER save, draft GET 200 blocked");
+}
+
 // ---------- Run ----------
 let failure = null;
 const egress = [];
@@ -868,7 +911,7 @@ const egress = [];
   const version = await launchBrowser();
   labels.push("browser " + version);
   const only = process.env.DT_M1P_ONLY;
-  const walks = [["main", walkMain], ["race", walkRace], ["fail", walkFail], ["recover", walkRecover], ["redline", walkRedline]];
+  const walks = [["main", walkMain], ["race", walkRace], ["fail", walkFail], ["recover", walkRecover], ["hidden", walkHiddenAlert], ["redline", walkRedline]];
   for (const [tag, walk] of walks.filter(([tag]) => !only || tag === only)) {
     const h = await startHarness(tag);
     try { await walk(h); } finally {
