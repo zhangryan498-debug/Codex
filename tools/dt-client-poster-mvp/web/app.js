@@ -455,12 +455,12 @@ function m1ChoicePanel(screening) {
     panel.dataset.m1cState = state;
     status.textContent = text;
   };
-  const fail = (text, state = "failed") => {
+  const fail = (text, state = "failed", {focus = true} = {}) => {
     panel.dataset.m1cState = state;
     status.textContent = "";
     alert.textContent = text;
     alert.hidden = false;
-    alert.focus();
+    if (focus) alert.focus();
   };
   const renderHistory = () => {
     history.replaceChildren(...view.history.map(record => m1cNode("li", {
@@ -551,6 +551,9 @@ function m1ChoicePanel(screening) {
   // notice: failure feedback that must survive this read (a failed save whose reopen is being honoured).
   const load = async ({focus = false, notice = ""} = {}) => {
     const seq = ++loadSeq;
+    // Locking disables the focused control; remember an M1-C (not M1-P) focus so a re-read does not drop it to <body>.
+    const held = !focus && panel.contains(document.activeElement)
+      && !draftPreview.section.contains(document.activeElement) ? document.activeElement : null;
     if (focus) title.focus();
     // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
     verified = false;
@@ -573,14 +576,20 @@ function m1ChoicePanel(screening) {
         alert.hidden = false;
       }
       if (focus) focusInside();
+      else if (held && (document.activeElement === document.body || !document.activeElement)) {
+        if (held.isConnected && !held.disabled) held.focus(); else focusInside();
+      }
       return true;
     } catch (error) {
       if (seq !== loadSeq) return null;
       retry.hidden = false;
       if (view) markUnverified();
       const readText = error.message + (error.status ? "（" + error.status + "）" : "");
+      // M1-P spec §6: a failure that started in the draft section keeps focus on the draft alert.
+      const draftOwnsFocus = draftPreview.section.contains(document.activeElement);
       draftPreview.decisionFailed(readText);
-      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed");
+      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed",
+        {focus: !draftOwnsFocus});
       return false;
     }
   };
