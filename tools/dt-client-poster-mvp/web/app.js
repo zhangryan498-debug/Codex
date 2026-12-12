@@ -162,7 +162,9 @@ function m1ChoicePanel(screening) {
     reason.value = value.reason;
   };
   const readDraft = () => {
-    try { return JSON.parse(sessionStorage.getItem(draftKey()) || "null"); } catch { return null; }
+    const key = draftKey();
+    if (!key) return null;
+    try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch { return null; }
   };
   const writeDraft = () => {
     if (!view) return;
@@ -203,7 +205,8 @@ function m1ChoicePanel(screening) {
     const blocked = !view || !view.can_save;
     group.disabled = saving || blocked;
     reason.disabled = saving || blocked;
-    undo.disabled = saving;
+    undo.disabled = saving || blocked;
+    if (!view) undo.hidden = true;
     retry.disabled = saving;
     if (saving || blocked) save.disabled = true;
   };
@@ -290,7 +293,8 @@ function m1ChoicePanel(screening) {
     writeDraft();
   });
   undo.addEventListener("click", () => {
-    if (saving) return;
+    // Undo only reverts reversible local edits on a live, editable view.
+    if (saving || !view || !view.can_save || group.disabled) return;
     setForm(committed());
     writeDraft();
     status.textContent = "已撤销未保存的修改。";
@@ -330,6 +334,8 @@ function m1ChoicePanel(screening) {
     // Item 2: the readback decides the final state; "saved" only after a good read that still allows saving.
     const revision = result.decision.decision_revision;
     sessionStorage.removeItem(draftKey());
+    // Revision N is committed; it is no longer a local, undoable edit.
+    undo.hidden = true;
     const refreshed = await load();
     setSaving(false);
     if (!refreshed) {
@@ -338,6 +344,8 @@ function m1ChoicePanel(screening) {
         group.disabled = true;
         reason.disabled = true;
         save.disabled = true;
+        undo.hidden = true;
+        undo.disabled = true;
         alert.textContent = "第 " + revision + " 版已保存，但读取最新记录失败：" + alert.textContent + " 请重新读取。";
       }
       return;
@@ -350,6 +358,8 @@ function m1ChoicePanel(screening) {
     else focusInside();
   });
   m1cPanels.set(screening, panel);
+  // Lock the form while view === null (initial loading / initial load-failed).
+  applyLocks();
   load();
   return panel;
 }

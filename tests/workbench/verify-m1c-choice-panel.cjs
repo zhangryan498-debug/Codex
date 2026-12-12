@@ -338,6 +338,8 @@ async function waitFor(page, expression, what, timeout = 20000) {
 }
 
 const STATE = "document.querySelector('.m1c-panel')?.dataset.m1cState";
+// Same pattern as verify-m1v-decision-view.cjs:37.
+const LIVE_CONTROL = /(publish|purchase|buy|checkout|order|pay|上架|发布|购买|下单|支付|结算)/i;
 async function expectState(page, state, loaded = true) {
   await waitFor(page, STATE + " === " + JSON.stringify(state), "data-m1c-state=" + state);
   check((await evaluate(page, STATE)) === state, "panel reaches " + state);
@@ -347,6 +349,13 @@ async function expectState(page, state, loaded = true) {
   const f = await form(page);
   check(f.returnsRow, state + ": unknown returns/after-sales row present");
   check(!f.evidence.includes("[object Object]"), state + ": no [object Object] in the evidence");
+  // R2 item 3c: zero live publish/purchase controls inside .m1c-panel (regex from verify-m1v-decision-view.cjs:37).
+  const live = await evaluate(page, `(() => { const re = ${LIVE_CONTROL.toString()};
+    return [...document.querySelectorAll(".m1c-panel a[href], .m1c-panel button, .m1c-panel input, .m1c-panel select, .m1c-panel textarea, .m1c-panel [role=button], .m1c-panel [role=link], .m1c-panel [role=menuitem]")]
+      .filter(e => !e.hidden && !e.disabled && e.getClientRects().length)
+      .map(e => [e.textContent, e.value, e.name, e.id, e.getAttribute("href"), e.getAttribute("aria-label"), e.getAttribute("data-action")].filter(Boolean).join(" "))
+      .filter(t => re.test(t)); })()`);
+  check(Array.isArray(live) && live.length === 0, state + ": zero live publish/purchase controls in .m1c-panel " + JSON.stringify(live));
   if (NAME_PREFIX[state]) {
     check(f.label.startsWith(NAME_PREFIX[state] + "："), state + ": accessible name " + JSON.stringify(f.label));
     ariaByState[state] = f.label;
@@ -434,6 +443,9 @@ async function walkMain(harness) {
   await expectState(page, "loading", false);
   check(new URL(held.request.url).searchParams.get("screening") === harness.screening, "GET names the screening only");
   check(!new URL(held.request.url).searchParams.has("now"), "GET carries no clock");
+  const f0 = await form(page);
+  check(f0.prepareDisabled && f0.deferDisabled && f0.reasonDisabled && f0.saveDisabled && f0.undoHidden,
+    "loading: form locked (prepare/defer/reason/save disabled, undo hidden) while view === null");
   await shot(page, "01-loading-desktop-light");
   labels.push("load-failed: FULFILLED 500 (browser-side response on GET; a server read failure is not the subject)");
   await page.send("Fetch.fulfillRequest", {requestId: held.requestId, responseCode: 500,
@@ -442,11 +454,14 @@ async function walkMain(harness) {
   await expectState(page, "load-failed", false);
   let f = await form(page);
   check(!f.retryHidden && !f.alertHidden && f.alert.includes("500"), "load-failed shows alert with status and retry");
+  check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled && f.undoHidden,
+    "initial load-failed: form locked (prepare/defer/reason/save disabled, undo hidden) while view === null");
   check(await evaluate(page, "document.activeElement === document.querySelector('.m1c-alert')"), "load-failed moves focus to the alert");
   await shot(page, "02-load-failed-desktop-light");
   await focus(page, SEL.retry);
   await key(page, "Enter");
   await expectState(page, "no-decision");
+  check((await form(page)).inPanel, "load-failed retry: focus stays inside .m1c-panel");
   f = await form(page);
   check(!f.prepare && !f.defer && f.reason === "" && f.undoHidden && f.saveDisabled, "no-decision: empty form, undo hidden, save disabled");
   check(f.current.includes("尚未决定") && f.history.length === 0, "no-decision: no current decision and empty history");
@@ -514,6 +529,7 @@ async function walkMain(harness) {
   await focus(page, SEL.retry);
   await key(page, "Enter");
   await expectState(page, "review");
+  check((await form(page)).inPanel, "failed-409 retry: focus stays inside .m1c-panel");
   f = await form(page);
   check(f.current.includes("准备") && f.current.includes("第 1 版") && f.history.join() === "1", "review shows revision 1 prepare");
   check(f.reason === "QA keyboard reason" && !f.undoHidden, "review restores the unsaved draft over the new parent");
@@ -715,6 +731,7 @@ async function walkPair(harness) {
   check((await evaluate(page, STATE)) === "load-failed" && f.status !== "已保存第 3 版。", "readback 500: state stays load-failed, never saved");
   check(f.alert.includes("第 3 版已保存") && f.alert.includes("重新读取") && !f.retryHidden && !f.retryDisabled, "readback 500: alert names r3 and offers 重新读取");
   check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled, "readback 500: edits locked on the stale view");
+  check(f.undoHidden && f.undoDisabled, "readback 500: committed revision is not locally undoable (undo hidden + disabled)");
   await shot(page, "18-readback-500-desktop-light");
   await focus(page, SEL.retry);
   await key(page, "Enter");
