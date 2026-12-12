@@ -103,6 +103,8 @@ from http.server import ThreadingHTTPServer
 mode, profile, port = sys.argv[1], Path(sys.argv[2]).resolve(), int(sys.argv[3])
 assert port != 8788
 import verify_m1_seller_mapping as vm
+# R3 P2 item 2: the D2 audit guard (verify_m1_seller_mapping.guard) is active before provisioning and serving.
+sys.addaudithook(vm.guard)
 def shape(result):
     if isinstance(result, dict) and "decision" in result:
         return result
@@ -113,6 +115,7 @@ def out(**fields):
     print("M1C " + json.dumps(fields), flush=True)
 t = vm.MappingTest()
 t.profile, t.now = profile, vm.FIRST
+clean = False
 try:
     app = t.configured()
     screen = t.screening(app)
@@ -148,7 +151,7 @@ try:
         server = ThreadingHTTPServer(("127.0.0.1", port), vm.Handler)
     server.workbench = app
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    out(url=f"http://127.0.0.1:{server.server_port}", screening=target, now=t.now)
+    out(url=f"http://127.0.0.1:{server.server_port}", screening=target, now=t.now, attempts=len(vm.EGRESS_ATTEMPTS))
     clocks = {"FIRST": vm.FIRST, "LATER": vm.LATER, "REVIEW_AT": vm.evidence.REVIEW_AT}
     for line in sys.stdin:
         command = json.loads(line)
@@ -159,15 +162,25 @@ try:
             elif command["cmd"] == "save":
                 result = shape(app.m1.save(command["payload"], now=t.now))
                 out(ok=True, result=result)
+            elif command["cmd"] == "egress_probe":
+                # Synthetic denied event for the isolated negative test: only the audit event is raised;
+                # no socket is created and nothing is sent.
+                sys.audit("socket.gethostbyaddr", "qa-synthetic-denied.invalid")
+                out(ok=True)
             elif command["cmd"] == "stop":
                 break
         except Exception as error:
             out(ok=False, error=repr(error))
     server.shutdown()
     server.server_close()
+    clean = True
 finally:
-    t.doCleanups()
-    out(closed=True)
+    try:
+        t.doCleanups()
+    except Exception as error:
+        clean = False
+        print("cleanup failed: " + repr(error), file=sys.stderr, flush=True)
+    out(closed=True, clean=clean, attempts=len(vm.EGRESS_ATTEMPTS), events=list(vm.EGRESS_ATTEMPTS))
 `;
 
 async function startHarness(mode, tag = mode) {
@@ -180,12 +193,16 @@ async function startHarness(mode, tag = mode) {
     PYTHONPATH: [path.join(ROOT, "tools", "dt-client-poster-mvp"), path.join(ROOT, "tests", "workbench")].join(path.delimiter)};
   const child = spawn(plan.python, ["-B", "-X", "utf8", "-c", HARNESS, mode, profile.dir, String(port)],
     {cwd: ROOT, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true});
-  const harness = {mode, child, profile, port, queue: [], waiters: [], stderr: ""};
+  const harness = {mode, tag, child, profile, port, queue: [], waiters: [], stderr: "", final: null};
   harnesses.push(harness);
   child.stderr.on("data", chunk => { harness.stderr += chunk; });
-  readline.createInterface({input: child.stdout}).on("line", line => {
+  const lines = readline.createInterface({input: child.stdout});
+  harness.drained = new Promise(resolve => lines.once("close", resolve));
+  lines.on("line", line => {
     if (!line.startsWith("M1C ")) return;
     const message = JSON.parse(line.slice(4));
+    // Item 2: the shutdown record (egress attempt count + clean flag) is kept for the gate, not handed to a waiter.
+    if (message.closed) { harness.final = message; return; }
     const waiter = harness.waiters.shift();
     if (waiter) waiter(message); else harness.queue.push(message);
   });
@@ -203,19 +220,55 @@ async function startHarness(mode, tag = mode) {
   };
   const ready = await harness.next(120000);
   check(ready.url === "http://127.0.0.1:" + port, mode + ": harness bound the selected QA port");
+  check(ready.attempts === 0, tag + ": D2 audit guard active, 0 egress attempts through provisioning (" + ready.attempts + ")");
   harness.url = ready.url;
   harness.screening = ready.screening;
   return harness;
 }
 
 async function stopHarness(harness) {
-  if (harness.child.exitCode !== null) return;
-  try {
-    harness.child.stdin.write(JSON.stringify({cmd: "stop"}) + "\n");
-    harness.child.stdin.end();
-  } catch {}
-  const done = await Promise.race([new Promise(resolve => harness.child.once("exit", () => resolve(true))), sleep(15000)]);
-  if (!done) harness.child.kill();
+  if (harness.child.exitCode === null) {
+    try {
+      harness.child.stdin.write(JSON.stringify({cmd: "stop"}) + "\n");
+      harness.child.stdin.end();
+    } catch {}
+    const done = await Promise.race([new Promise(resolve => harness.child.once("exit", () => resolve(true))), sleep(15000)]);
+    if (!done) harness.child.kill();
+  }
+  await Promise.race([harness.drained, sleep(3000)]);
+  return harness.final;
+}
+
+// R3 P2 item 2: per-harness egress gate. Missing count, nonzero count or unclean shutdown -> failure text.
+function egressGate(final) {
+  if (!final || typeof final.attempts !== "number") return "egress count missing";
+  if (final.attempts !== 0) return "egress attempts=" + final.attempts + " " + JSON.stringify(final.events || []);
+  if (final.clean !== true) return "harness did not shut down cleanly";
+  return null;
+}
+const egressReport = [];
+let egressNegative = null;
+
+// Isolated negative test: a synthetic denied audit event (no socket, no traffic) must be counted and must fail the gate.
+async function walkEgressNegative() {
+  const neg = await startHarness("main", "egress-neg");
+  neg.child.stdin.write(JSON.stringify({cmd: "egress_probe"}) + "\n");
+  const reply = await neg.next();
+  check(reply.ok === false && /Unexpected outbound call: socket\.gethostbyaddr/.test(reply.error),
+    "egress-neg: synthetic denied event raised by the guard " + JSON.stringify(reply));
+  const final = await stopHarness(neg);
+  check(final && final.attempts === 1 && (final.events || []).join() === "socket.gethostbyaddr" && final.clean === true,
+    "egress-neg: harness reports attempts=1 and still shuts down cleanly " + JSON.stringify(final));
+  const verdict = egressGate(final);
+  let failed = false;
+  try { assert.ok(verdict === null, "egress gate: " + verdict); } catch { failed = true; }
+  check(failed && verdict.startsWith("egress attempts=1"), "egress-neg: a nonzero count fails the verifier gate (" + verdict + ")");
+  const missing = [egressGate(null), egressGate({closed: true, clean: true}), egressGate({closed: true, clean: false, attempts: 0})];
+  check(missing[0] === "egress count missing" && missing[1] === "egress count missing" && missing[2] === "harness did not shut down cleanly",
+    "egress-neg: missing count and unclean shutdown fail the gate " + JSON.stringify(missing));
+  egressNegative = {tag: neg.tag, reply, final, verdict, missing, foreign_requests_during: foreign.length};
+  fs.mkdirSync(evidenceDir, {recursive: true});
+  fs.writeFileSync(path.join(evidenceDir, "egress-negative-test.json"), JSON.stringify(egressNegative, null, 2) + "\n");
 }
 
 // ---------- DevTools ----------
@@ -586,6 +639,7 @@ async function walkMain(harness) {
   const dark = await evaluate(page, "getComputedStyle(document.querySelector('.m1c-panel')).backgroundColor");
   check(light !== dark, "panel background follows the colour scheme (" + light + " vs " + dark + ")");
   await shot(page, "11-deferred-desktop-dark");
+  await assertNoOverflow(page, "1366x768 dark deferred");
   for (const scheme of ["light", "dark"]) {
     await emulate(page, {width: 390, height: 844, mobile: true, scheme, motion: "no-preference"});
     await sleep(250);
@@ -608,6 +662,7 @@ async function walkMain(harness) {
     a: getComputedStyle(document.querySelector('.m1c-panel')).animationName})`);
   check(motion.m && motion.t.split(",").every(v => parseFloat(v) === 0) && motion.a === "none", "reduced motion: no transitions or animations " + JSON.stringify(motion));
   await shot(page, "13-deferred-desktop-reduced-motion");
+  await assertNoOverflow(page, "1366x768 light deferred");
 }
 
 const fulfillJson = (page, requestId, code, value) => page.send("Fetch.fulfillRequest", {requestId, responseCode: code,
@@ -892,6 +947,95 @@ async function walkReopen(harness) {
     "retry after rejected read: verified, unlocked, edits kept");
 }
 
+// R3 P2 item 3: page and panel horizontal overflow, shared by the 390x844 touch walk and the 1366x768 checks.
+const OVERFLOW = `(() => { const panel = document.querySelector('.m1c-panel');
+  return {doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panel: panel.scrollWidth - panel.clientWidth, width: innerWidth, height: innerHeight}; })()`;
+const overflowChecks = [];
+async function assertNoOverflow(page, what) {
+  const o = await evaluate(page, OVERFLOW);
+  overflowChecks.push({what, ...o});
+  check(o.doc <= 0 && o.panel <= 0, what + ": page and panel horizontal overflow = 0 " + JSON.stringify(o));
+}
+
+// Real emulated touch: hit-test the element centre, then Input.dispatchTouchEvent touchStart/touchEnd there.
+const touchTrail = [];
+const touchPosts = [];
+async function tap(page, selector, what) {
+  const hit = await evaluate(page, `(() => { const e = document.querySelector(${JSON.stringify(selector)});
+    if (!e) return null; e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+    return {x, y, w: r.width, h: r.height, inView: x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight,
+            reachable: !!top && (top === e || e.contains(top)), top: top ? top.tagName.toLowerCase() + '.' + top.className : null}; })()`);
+  check(hit && hit.inView && hit.reachable && hit.w >= 44 && hit.h >= 44,
+    what + ": touch target in view, >= 44x44 and hit-tested as reachable " + JSON.stringify(hit));
+  const point = [{x: hit.x, y: hit.y, radiusX: 4, radiusY: 4, force: 1, id: 1}];
+  await page.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: point});
+  await sleep(40);
+  await page.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+  await sleep(150);
+  touchTrail.push(what + " @" + Math.round(hit.x) + "," + Math.round(hit.y) + " -> " + hit.top);
+}
+async function touchSave(page, what) {
+  const post = hold(page, isDecision("POST"));
+  await tap(page, SEL.save, what);
+  const p = await post;
+  const body = JSON.parse(p.request.postData);
+  touchPosts.push({what, keys: Object.keys(body).sort(), query: new URL(p.request.url).search, body});
+  await page.send("Fetch.continueRequest", {requestId: p.requestId});
+  return body;
+}
+async function touchReason(page, text, what) {
+  await tap(page, SEL.reason, what);
+  await evaluate(page, "document.querySelector(" + JSON.stringify(SEL.reason) + ").select(), true");
+  await typeText(page, text);
+}
+const choiceLabel = value => ".m1c-panel label.m1c-choice:has(input[value=" + value + "])";
+
+async function walkTouch(harness, scheme) {
+  const page = await openPage(harness.url);
+  await emulate(page, {width: 390, height: 844, mobile: true, scheme, motion: "no-preference"});
+  await bootOnly(page, harness);
+  check(await evaluate(page, "matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0"), "touch " + scheme + ": touch emulated");
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  await expectState(page, "no-decision");
+  await assertNoOverflow(page, "390x844 " + scheme + " touch no-decision");
+  await tap(page, choiceLabel("prepare"), scheme + " tap prepare");
+  let f = await form(page);
+  check(f.prepare && !f.defer, "touch " + scheme + ": tap selects prepare");
+  await touchReason(page, "QA touch r1 prepare " + scheme, scheme + " tap reason r1");
+  const b1 = await touchSave(page, scheme + " tap save r1");
+  await expectState(page, "saved");
+  f = await form(page);
+  check(b1.actor_choice === "prepare" && b1.parent_decision_id === null, "touch " + scheme + ": r1 POST prepare, no parent");
+  check(f.status === "已保存第 1 版。" && f.history.join() === "1" && f.current.includes("准备"), "touch " + scheme + ": saved revision 1 prepare");
+  await assertNoOverflow(page, "390x844 " + scheme + " touch r1 saved");
+  await tap(page, choiceLabel("defer"), scheme + " tap defer");
+  f = await form(page);
+  check(f.defer && !f.prepare, "touch " + scheme + ": tap switches to defer");
+  await touchReason(page, "QA touch r2 defer " + scheme, scheme + " tap reason r2");
+  const b2 = await touchSave(page, scheme + " tap save r2");
+  await expectState(page, "saved");
+  f = await form(page);
+  check(b2.actor_choice === "defer" && typeof b2.parent_decision_id === "string" && b2.parent_decision_id, "touch " + scheme + ": r2 POST defer names r1");
+  check(f.status === "已保存第 2 版。" && f.history.join() === "1,2" && f.current.includes("暂缓") && f.current.includes("第 2 版"),
+    "touch " + scheme + ": saved revision 2 defer");
+  await assertNoOverflow(page, "390x844 " + scheme + " touch r2 saved");
+  await shot(page, "22-touch-r2-saved-390-" + scheme);
+  await page.send("Page.reload", {ignoreCache: true});
+  await waitFor(page, "document.readyState === 'complete' && typeof openTask === 'function'", "touch reload boot");
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  await expectState(page, "deferred");
+  f = await form(page);
+  check(f.current.includes("暂缓") && f.current.includes("第 2 版") && f.history.join() === "1,2" && f.defer,
+    "touch " + scheme + ": reload shows deferred revision 2 from the server");
+  await assertNoOverflow(page, "390x844 " + scheme + " touch reload");
+  await shot(page, "23-touch-reload-390-" + scheme);
+  await emulate(page, {width: 1366, height: 768, mobile: false, scheme, motion: "no-preference"});
+  await sleep(250);
+  await assertNoOverflow(page, "1366x768 " + scheme + " after touch reload");
+}
+
 async function walkStop(harness) {
   const page = await openPage(harness.url);
   await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
@@ -911,6 +1055,7 @@ async function main() {
   const startedClosed = await port8788Closed();
   check(startedClosed, "port 8788 is not bound at start");
   const browserName = await launchBrowser();
+  await walkEgressNegative();
   const main = await startHarness("main");
   await walkMain(main);
   await walkShapes(main);
@@ -920,6 +1065,23 @@ async function main() {
   await walkReopen(reopen);
   const stop = await startHarness("stop");
   await walkStop(stop);
+  for (const scheme of ["light", "dark"]) await walkTouch(await startHarness("main", "touch-" + scheme), scheme);
+
+  check(touchPosts.length === 4, "four touch POSTs (r1 prepare + r2 defer, light and dark), got " + touchPosts.length);
+  for (const post of touchPosts) {
+    check(JSON.stringify(post.keys) === JSON.stringify(POST_KEYS) && !("now" in post.body) && !/now/i.test(post.query),
+      post.what + ": keys exactly " + POST_KEYS.join(",") + ", no clock");
+  }
+  // Item 2: every normal harness (main/pair/reopen/stop/touch) stops cleanly with 0 egress attempts, before PASS.
+  for (const harness of harnesses) {
+    if (harness.tag === "egress-neg") continue;
+    const final = await stopHarness(harness);
+    egressReport.push({tag: harness.tag, mode: harness.mode, attempts: final?.attempts ?? null, clean: final?.clean ?? null});
+    const verdict = egressGate(final);
+    check(verdict === null, harness.tag + ": egress gate " + (verdict || "attempts=0, clean shutdown"));
+  }
+  check(egressReport.length === 6 && egressNegative && egressNegative.final.attempts === 1,
+    "egress: six normal harnesses gated, isolated negative test ran " + JSON.stringify(egressReport));
 
   for (const state of STATES) check(reached.has(state), "state reached and asserted: " + state);
   check(reached.has("reload") && reached.has("dirty-reload"), "reload persistence and dirty-draft reload asserted");
@@ -950,7 +1112,9 @@ main().then(async ({browserName}) => {
   check(left.length === 0, "no QA profile left behind " + JSON.stringify(left));
   check(await port8788Closed(), "port 8788 is not bound after cleanup");
   const summary = {result: "PASS", checks, browser: browserName, states: [...reached], posts: posts.map(p => p.keys),
-    labels, accessible_names: ariaByState, foreign_blocked: blocked, focus_trail: focusTrail, evidence_dir: evidenceDir, artifacts, profiles_left: left, port_8788_bound: false};
+    labels, accessible_names: ariaByState, foreign_blocked: blocked, focus_trail: focusTrail, egress: egressReport, egress_negative: egressNegative,
+    touch_trail: touchTrail, touch_posts: touchPosts.map(p => ({what: p.what, keys: p.keys, actor_choice: p.body.actor_choice})),
+    overflow: overflowChecks, evidence_dir: evidenceDir, artifacts, profiles_left: left, port_8788_bound: false};
   fs.mkdirSync(evidenceDir, {recursive: true});
   fs.writeFileSync(path.join(evidenceDir, "verifier-summary.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 2));
