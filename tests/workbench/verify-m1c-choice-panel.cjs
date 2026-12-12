@@ -13,6 +13,13 @@
 // harness clock moves past the evidence review time, so the server rejects the evidence), blocked (STOP).
 // Browser-side only: load-failed (fulfilled 500 on GET, labelled), failed-network (Fetch.failRequest), saving (held POST).
 // Every browser POST to /api/m1/decision must carry exactly the five POST_FIELDS keys and no clock.
+// Round 2 (slice B, Role 2 item 7): every foreign request is failed with BlockedByClient (a probe proves it);
+// failed-network/409/422 assert empty status, unchanged history, preserved draft and focus on .m1c-alert; a third
+// workbench ("pair") walks real browser saves r1 prepare -> r2 defer -> r3 prepare, where r3's post-save GET is a
+// fulfilled 500 that must not read as saved and recovers via 重新读取 with focus inside the panel; a dirty
+// sessionStorage draft survives a full Page.reload; a CN screening shows no panel and makes no decision call;
+// object-shaped dimensions/counterevidence/gates never render "[object Object]"; four distinct accessible names and
+// the unknown returns row in every loaded state; every control :disabled while a save is in flight.
 // Node built-ins, project Python and an installed browser only. Exit 0 = all assertions passed.
 
 const assert = require("node:assert/strict");
@@ -64,6 +71,10 @@ const artifacts = [];
 const labels = [];
 const focusTrail = [];
 const foreign = [];
+const blocked = [];
+const ariaByState = {};
+const PROBE = "http://qa-foreign.invalid/m1c-probe";
+const NAME_PREFIX = {"no-decision": "待决定", review: "待审核", deferred: "已暂缓", blocked: "已阻止"};
 const profiles = [];
 const harnesses = [];
 let browser = null;
@@ -159,8 +170,8 @@ finally:
     out(closed=True)
 `;
 
-async function startHarness(mode) {
-  const profile = isolation.createProfile(plan, runTag + "-" + mode);
+async function startHarness(mode, tag = mode) {
+  const profile = isolation.createProfile(plan, runTag + "-" + tag);
   profiles.push(profile);
   const port = await isolation.freePort(registry);
   isolation.checkPort(port, registry);
@@ -273,12 +284,19 @@ async function openPage(origin) {
   const dt = browser.devtools;
   const {targetId} = await dt.send("Target.createTarget", {url: "about:blank"});
   const {sessionId} = await dt.send("Target.attachToTarget", {targetId, flatten: true});
-  const page = {sessionId, origin, holds: []};
+  const page = {sessionId, targetId, origin, holds: [], decisionCalls: []};
   page.send = (method, params, timeout) => dt.send(method, params, sessionId, timeout);
   dt.listeners.add(message => {
     if (message.sessionId !== sessionId || message.method !== "Fetch.requestPaused") return;
     const {requestId, request} = message.params;
-    if (!request.url.startsWith(origin + "/")) foreign.push(request.url);
+    if (!request.url.startsWith(origin + "/")) {
+      // Never let a foreign request leave the machine: fail it in the browser and record it.
+      foreign.push(request.url);
+      page.send("Fetch.failRequest", {requestId, errorReason: "BlockedByClient"})
+        .then(() => blocked.push(request.url), () => {});
+      return;
+    }
+    if (new URL(request.url).pathname === "/api/m1/decision") page.decisionCalls.push(request.method + " " + request.url);
     const hold = page.holds.findIndex(h => h.match(request));
     if (hold >= 0) {
       const [h] = page.holds.splice(hold, 1);
@@ -320,10 +338,29 @@ async function waitFor(page, expression, what, timeout = 20000) {
 }
 
 const STATE = "document.querySelector('.m1c-panel')?.dataset.m1cState";
-async function expectState(page, state) {
+async function expectState(page, state, loaded = true) {
   await waitFor(page, STATE + " === " + JSON.stringify(state), "data-m1c-state=" + state);
   check((await evaluate(page, STATE)) === state, "panel reaches " + state);
   reached.add(state);
+  if (!loaded) return;
+  // Item 4: once a view has loaded, the unknown returns row is present in every state.
+  const f = await form(page);
+  check(f.returnsRow, state + ": unknown returns/after-sales row present");
+  check(!f.evidence.includes("[object Object]"), state + ": no [object Object] in the evidence");
+  if (NAME_PREFIX[state]) {
+    check(f.label.startsWith(NAME_PREFIX[state] + "："), state + ": accessible name " + JSON.stringify(f.label));
+    ariaByState[state] = f.label;
+  }
+}
+
+async function assertFailed(page, state, before, expect) {
+  const f = await form(page);
+  check(f.status === "", state + ": status is empty, got " + JSON.stringify(f.status));
+  check(f.history.join() === before.join(), state + ": history unchanged " + JSON.stringify(f.history));
+  check(f.draft && f.draft.choice === expect.choice && f.draft.reason === expect.reason, state + ": stored draft preserved " + JSON.stringify(f.draft));
+  check(f[expect.choice] && f.reason === expect.reason, state + ": form keeps the draft");
+  check(f.alertFocused && !f.alertHidden, state + ": focus on .m1c-alert");
+  return f;
 }
 
 const KEYS = {Tab: {key: "Tab", code: "Tab", windowsVirtualKeyCode: 9},
@@ -348,6 +385,14 @@ const form = page => evaluate(page, `(() => { const q = s => document.querySelec
   reasonDisabled: q(${JSON.stringify(SEL.reason)}).matches(":disabled"),
   reason: q(${JSON.stringify(SEL.reason)}).value, saveDisabled: q(${JSON.stringify(SEL.save)}).disabled,
   busy: q(${JSON.stringify(SEL.save)}).getAttribute("aria-busy"), undoHidden: q(${JSON.stringify(SEL.undo)}).hidden,
+  undoDisabled: q(${JSON.stringify(SEL.undo)}).disabled, retryDisabled: q(${JSON.stringify(SEL.retry)}).disabled,
+  label: q(".m1c-panel").getAttribute("aria-label"), evidence: q(".m1c-evidence").textContent,
+  returnsRow: [...document.querySelectorAll(".m1c-evidence dt")].some(dt => dt.textContent === "退货与售后"
+    && (dt.nextElementSibling?.textContent || "").startsWith("unknown")),
+  draft: (k => k ? JSON.parse(sessionStorage.getItem(k)) : null)(Object.keys(sessionStorage).find(k => k.startsWith("m1c-draft:"))),
+  alertFocused: document.activeElement === q(".m1c-alert"),
+  inPanel: document.activeElement !== document.body && q(".m1c-panel").contains(document.activeElement),
+  active: document.activeElement?.value ?? document.activeElement?.tagName ?? null,
   retryHidden: q(${JSON.stringify(SEL.retry)}).hidden, alertHidden: q(".m1c-alert").hidden, alert: q(".m1c-alert").textContent,
   status: q(".m1c-status").textContent, current: q(".m1c-current").textContent,
   history: [...document.querySelectorAll(".m1c-history li[data-revision]")].map(li => li.dataset.revision),
@@ -386,7 +431,7 @@ async function walkMain(harness) {
   const firstGet = hold(page, isDecision("GET"));
   await openScreening(page, harness);
   const held = await firstGet;
-  await expectState(page, "loading");
+  await expectState(page, "loading", false);
   check(new URL(held.request.url).searchParams.get("screening") === harness.screening, "GET names the screening only");
   check(!new URL(held.request.url).searchParams.has("now"), "GET carries no clock");
   await shot(page, "01-loading-desktop-light");
@@ -394,7 +439,7 @@ async function walkMain(harness) {
   await page.send("Fetch.fulfillRequest", {requestId: held.requestId, responseCode: 500,
     responseHeaders: [{name: "Content-Type", value: "application/json"}],
     body: Buffer.from(JSON.stringify({error: {code: "QA_FULFILLED_500", message: "QA fulfilled 500"}})).toString("base64")});
-  await expectState(page, "load-failed");
+  await expectState(page, "load-failed", false);
   let f = await form(page);
   check(!f.retryHidden && !f.alertHidden && f.alert.includes("500"), "load-failed shows alert with status and retry");
   check(await evaluate(page, "document.activeElement === document.querySelector('.m1c-alert')"), "load-failed moves focus to the alert");
@@ -436,6 +481,7 @@ async function walkMain(harness) {
   const netBody = capture(failed.request);
   await page.send("Fetch.failRequest", {requestId: failed.requestId, errorReason: "InternetDisconnected"});
   await expectState(page, "failed-network");
+  await assertFailed(page, "failed-network", [], {choice: "prepare", reason: "QA keyboard reason"});
   f = await form(page);
   check(f.prepare && f.reason === "QA keyboard reason" && !f.alertHidden, "failed-network keeps the draft and shows the alert");
   check(netBody.parent_decision_id === null && netBody.actor_choice === "prepare", "first POST: no parent, prepare");
@@ -450,6 +496,8 @@ async function walkMain(harness) {
   await expectState(page, "saving");
   f = await form(page);
   check(f.saveDisabled && f.busy === "true" && f.status === "正在保存…", "saving: save disabled, aria-busy, status text");
+  check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.undoDisabled && f.retryDisabled,
+    "saving: choices, reason, undo and retry :disabled while the POST is in flight " + JSON.stringify(f));
   check(retryBody.idempotency_key === netBody.idempotency_key, "retry of the same draft reuses the idempotency key");
   await shot(page, "05-saving-desktop-light");
   const outside = await harness.send({cmd: "save", payload: {screening: harness.screening, parent_decision_id: null,
@@ -457,6 +505,7 @@ async function walkMain(harness) {
   check(outside.result.created === true, "in-process save created revision 1 (stale parent for the page)");
   await page.send("Fetch.continueRequest", {requestId: pending.requestId});
   await expectState(page, "failed-409");
+  await assertFailed(page, "failed-409", [], {choice: "prepare", reason: "QA keyboard reason"});
   f = await form(page);
   check(!f.retryHidden && f.alert.includes("409") && f.prepare && f.reason === "QA keyboard reason", "failed-409: retry shown, draft kept");
   await shot(page, "06-failed-409-desktop-light");
@@ -482,6 +531,7 @@ async function walkMain(harness) {
   check(body422.parent_decision_id === outside.result.decision.decision_id && body422.actor_choice === "defer", "422 POST names the new parent");
   await page.send("Fetch.continueRequest", {requestId: p422.requestId});
   await expectState(page, "failed-422");
+  await assertFailed(page, "failed-422", ["1"], {choice: "defer", reason: "QA keyboard reason"});
   f = await form(page);
   check(f.alert.includes("422") && f.defer, "failed-422: alert with status, draft kept");
   labels.push("failed-422: REAL server 422 (evidence past REVIEW_AT via the Python-only m1_clock hook)");
@@ -544,6 +594,152 @@ async function walkMain(harness) {
   await shot(page, "13-deferred-desktop-reduced-motion");
 }
 
+const fulfillJson = (page, requestId, code, value) => page.send("Fetch.fulfillRequest", {requestId, responseCode: code,
+  responseHeaders: [{name: "Content-Type", value: "application/json"}],
+  body: Buffer.from(JSON.stringify(value)).toString("base64")});
+const fetchJson = (page, url) => evaluate(page, "fetch(" + JSON.stringify(url) + ", {cache: 'no-store'}).then(r => r.json())");
+async function bootOnly(page, harness) {
+  await page.send("Page.navigate", {url: harness.url + "/"});
+  await waitFor(page, "document.readyState === 'complete' && typeof openTask === 'function'", "workbench boot");
+}
+async function replaceReason(page, text) {
+  await focus(page, SEL.reason);
+  await evaluate(page, "document.querySelector(" + JSON.stringify(SEL.reason) + ").select(), true");
+  await typeText(page, text);
+}
+async function browserSave(page, {after} = {}) {
+  const post = hold(page, isDecision("POST"));
+  await focus(page, SEL.save);
+  await key(page, "Enter");
+  const p = await post;
+  const body = capture(p.request);
+  const readback = after ? hold(page, isDecision("GET")) : null;
+  await page.send("Fetch.continueRequest", {requestId: p.requestId});
+  if (readback) await after(await readback);
+  return body;
+}
+
+// Item 3: object-shaped dimensions, counterevidence and gates (browser-fulfilled view on top of the real one).
+async function walkShapes(harness) {
+  const page = await openPage(harness.url);
+  await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
+  await bootOnly(page, harness);
+  const real = await fetchJson(page, "/api/m1/decision?screening=" + encodeURIComponent(harness.screening));
+  check(real && real.loop_product_id, "shapes: real decision view read");
+  const reason = {...(real.screening_reason || {})};
+  reason.missing_dimensions = {qa_object_dim: {label: {zh: "QA维度"}, review_state: "pending", rating: {score: 2}, reason: "QA dim reason"},
+    qa_raw_dim: {nested: {deep: 1}}};
+  reason.counterevidence = [{against: "QA claim", state: "open", reason: "QA counter reason", resolution: null}, {odd: {shape: true}}];
+  reason.pending_gates = [{gate: "QA pending gate"}, "QA string gate"];
+  const shaped = {...real, screening_reason: reason, hit_gates: [{gate: "QA hit gate", level: {sev: "high"}}]};
+  const get = hold(page, isDecision("GET"));
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  const g = await get;
+  await fulfillJson(page, g.requestId, 200, shaped);
+  labels.push("shapes: FULFILLED 200 view = real view + object-shaped missing_dimensions/counterevidence/pending_gates/hit_gates");
+  await waitFor(page, STATE + " && " + STATE + " !== 'loading'", "shapes view rendered");
+  const f = await form(page);
+  check(!f.evidence.includes("[object Object]"), "shapes: no [object Object] " + JSON.stringify(f.evidence.slice(0, 400)));
+  for (const text of ["缺口：", "QA dim reason", "反证：QA claim", "QA counter reason", "处理：unknown", "待核门槛", "QA pending gate",
+    "QA string gate", "命中门槛", "QA hit gate", "退货与售后"]) check(f.evidence.includes(text), "shapes: renders " + text);
+  check(f.returnsRow, "shapes: unknown returns row present");
+  await shot(page, "15-object-shapes-desktop-light");
+}
+
+async function walkPair(harness) {
+  const page = await openPage(harness.url);
+  await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
+  await bootOnly(page, harness);
+
+  // (a) foreign probe from a policy-free about:blank page (the workbench CSP would refuse it before interception):
+  // the request reaches Fetch, is failed with BlockedByClient, and the browser sees the refusal.
+  const cspProbe = await evaluate(page, "fetch(" + JSON.stringify(PROBE + "-csp") + ", {mode: 'no-cors'}).then(() => 'loaded', e => 'rejected:' + e.name)");
+  check(cspProbe.startsWith("rejected"), "workbench page also refuses a foreign fetch: " + cspProbe);
+  const blank = await openPage(harness.url);
+  const probe = await evaluate(blank,"fetch(" + JSON.stringify(PROBE) + ", {cache: 'no-store', mode: 'no-cors'}).then(() => 'loaded', e => 'rejected:' + e.name)");
+  check(probe.startsWith("rejected"), "foreign probe refused in the browser: " + probe);
+  await sleep(300);
+  await browser.devtools.send("Target.closeTarget", {targetId: blank.targetId}).catch(() => {});
+  await page.send("Page.bringToFront");
+  check(blocked.includes(PROBE), "foreign probe failed with BlockedByClient " + JSON.stringify({foreign, blocked}));
+
+  // Item 1: a CN screening shows no panel and makes no /api/m1/decision call.
+  const taskBody = await fetchJson(page, "/api/tasks/" + encodeURIComponent(harness.screening));
+  check(taskBody.task?.site === "PH" && taskBody.task?.source?.tool_id === "selection-offline-screen" && taskBody.task?.status === "ready",
+    "CN: real screening task is a ready PH selection-offline-screen (control)");
+  const before = page.decisionCalls.length;
+  const taskGet = hold(page, request => request.method === "GET"
+    && new URL(request.url).pathname === "/api/tasks/" + encodeURIComponent(harness.screening));
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  const tg = await taskGet;
+  await fulfillJson(page, tg.requestId, 200, {...taskBody, task: {...taskBody.task, site: "CN"}});
+  labels.push("CN: FULFILLED 200 task = real ready screening with site CN");
+  await sleep(1500);
+  check((await evaluate(page, "document.querySelectorAll('.m1c-panel').length")) === 0, "CN: 0 decision panels");
+  check(page.decisionCalls.length === before, "CN: 0 /api/m1/decision calls " + JSON.stringify(page.decisionCalls.slice(before)));
+  await shot(page, "16-cn-no-panel-desktop-light");
+
+  // (c) real browser saves: r1 prepare, then r2 defer.
+  await bootOnly(page, harness);
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  await expectState(page, "no-decision");
+  await focus(page, SEL.prepare);
+  await key(page, "Space");
+  await replaceReason(page, "QA r1 prepare");
+  const b1 = await browserSave(page);
+  await expectState(page, "saved");
+  let f = await form(page);
+  check(b1.actor_choice === "prepare" && b1.parent_decision_id === null, "r1: browser POST prepare with no parent");
+  check(f.status === "已保存第 1 版。" && f.history.join() === "1" && f.current.includes("准备") && f.focused === "1",
+    "r1: saved revision 1 prepare, focus on revision 1");
+  await focus(page, SEL.defer);
+  await key(page, "Space");
+  await replaceReason(page, "QA r2 defer");
+  const b2 = await browserSave(page);
+  await expectState(page, "saved");
+  f = await form(page);
+  check(b2.actor_choice === "defer" && typeof b2.parent_decision_id === "string" && b2.parent_decision_id, "r2: browser POST defer names r1 as parent");
+  check(f.status === "已保存第 2 版。" && f.history.join() === "1,2" && f.current.includes("暂缓") && f.current.includes("第 2 版"),
+    "r2: saved revision 2 defer");
+  labels.push("pair: REAL browser saves r1 prepare -> r2 defer -> r3 prepare (r3 readback FULFILLED 500)");
+  await shot(page, "17-pair-r2-saved-desktop-light");
+
+  // Item 2: r3 saves, but a 500 on the post-save GET must not read as saved; 重新读取 recovers (item 6 focus).
+  await focus(page, SEL.prepare);
+  await key(page, "Space");
+  await replaceReason(page, "QA r3 prepare");
+  await browserSave(page, {after: g => fulfillJson(page, g.requestId, 500, {error: {code: "QA_FULFILLED_500", message: "QA readback 500"}})});
+  await expectState(page, "load-failed");
+  await sleep(500);
+  f = await form(page);
+  check((await evaluate(page, STATE)) === "load-failed" && f.status !== "已保存第 3 版。", "readback 500: state stays load-failed, never saved");
+  check(f.alert.includes("第 3 版已保存") && f.alert.includes("重新读取") && !f.retryHidden && !f.retryDisabled, "readback 500: alert names r3 and offers 重新读取");
+  check(f.prepareDisabled && f.deferDisabled && f.reasonDisabled && f.saveDisabled, "readback 500: edits locked on the stale view");
+  await shot(page, "18-readback-500-desktop-light");
+  await focus(page, SEL.retry);
+  await key(page, "Enter");
+  await expectState(page, "review");
+  f = await form(page);
+  check(f.history.join() === "1,2,3" && f.current.includes("准备") && f.current.includes("第 3 版"), "retry: revision 3 prepare read back");
+  check(f.inPanel && f.active === "prepare", "retry: final focus inside .m1c-panel on the checked choice (" + f.active + ")");
+
+  // (d) dirty sessionStorage draft survives a full Page.reload.
+  await focus(page, SEL.defer);
+  await key(page, "Space");
+  await replaceReason(page, "QA dirty reload");
+  f = await form(page);
+  check(f.draft && f.draft.choice === "defer" && f.draft.reason === "QA dirty reload", "dirty draft stored before reload");
+  await page.send("Page.reload", {ignoreCache: true});
+  await waitFor(page, "document.readyState === 'complete' && typeof openTask === 'function'", "dirty reload boot");
+  await evaluate(page, "openTask(" + JSON.stringify(harness.screening) + ", true), true");
+  await expectState(page, "review");
+  f = await form(page);
+  check(f.defer && f.reason === "QA dirty reload" && !f.undoHidden && !f.saveDisabled && f.current.includes("第 3 版"),
+    "dirty reload: draft restored over committed revision 3");
+  reached.add("dirty-reload");
+  await shot(page, "19-dirty-reload-desktop-light");
+}
+
 async function walkStop(harness) {
   const page = await openPage(harness.url);
   await emulate(page, {width: 1366, height: 768, mobile: false, scheme: "light", motion: "no-preference"});
@@ -565,17 +761,24 @@ async function main() {
   const browserName = await launchBrowser();
   const main = await startHarness("main");
   await walkMain(main);
+  await walkShapes(main);
+  const pair = await startHarness("main", "pair");
+  await walkPair(pair);
   const stop = await startHarness("stop");
   await walkStop(stop);
 
   for (const state of STATES) check(reached.has(state), "state reached and asserted: " + state);
-  check(reached.has("reload"), "reload persistence asserted");
-  check(posts.length === 4, "four browser POSTs captured (network, 409, 422, saved), got " + posts.length);
+  check(reached.has("reload") && reached.has("dirty-reload"), "reload persistence and dirty-draft reload asserted");
+  const names = Object.keys(NAME_PREFIX).map(state => ariaByState[state]);
+  check(names.every(Boolean) && new Set(names).size === names.length, "distinct accessible names per state " + JSON.stringify(ariaByState));
+  check(posts.length === 7, "seven browser POSTs captured (network, 409, 422, saved, r1, r2, r3), got " + posts.length);
+  check(blocked.includes(PROBE), "foreign requests are failed with BlockedByClient (probe)");
+  const leaked = foreign.filter(url => url !== PROBE);
   for (const [i, post] of posts.entries()) {
     check(JSON.stringify(post.keys) === JSON.stringify(POST_KEYS), "POST " + (i + 1) + " keys exactly " + POST_KEYS.join(","));
     check(!("now" in post.body) && !/now/i.test(post.query), "POST " + (i + 1) + " has no clock");
   }
-  check(foreign.length === 0, "no browser request left the QA origin: " + JSON.stringify(foreign));
+  check(leaked.length === 0, "no browser request outside the QA origin besides the probe: " + JSON.stringify(leaked));
   check(await port8788Closed(), "port 8788 is not bound at end");
   return {browserName};
 }
@@ -593,7 +796,7 @@ main().then(async ({browserName}) => {
   check(left.length === 0, "no QA profile left behind " + JSON.stringify(left));
   check(await port8788Closed(), "port 8788 is not bound after cleanup");
   const summary = {result: "PASS", checks, browser: browserName, states: [...reached], posts: posts.map(p => p.keys),
-    labels, focus_trail: focusTrail, evidence_dir: evidenceDir, artifacts, profiles_left: left, port_8788_bound: false};
+    labels, accessible_names: ariaByState, foreign_blocked: blocked, focus_trail: focusTrail, evidence_dir: evidenceDir, artifacts, profiles_left: left, port_8788_bound: false};
   fs.mkdirSync(evidenceDir, {recursive: true});
   fs.writeFileSync(path.join(evidenceDir, "verifier-summary.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 2));
