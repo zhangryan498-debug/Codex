@@ -386,3 +386,23 @@ class DecisionStore:
         prior = {**previous_request, **previous_fields, "recorded_at": previous_request["cutoff"],
                  "decision_id": None}
         self._validate_transition(request, fields, now, (prior, None))
+
+    def with_trusted_history(self, *, now):
+        """Apply the request clock to each history snapshot read by this operation."""
+        return _TrustedHistoryStore(self, now)
+
+
+class _TrustedHistoryStore(DecisionStore):
+    def __init__(self, store, now):
+        self.tasks_dir = store.tasks_dir
+        self.workspace_id = store.workspace_id
+        self.seller_shop = store.seller_shop
+        self._clock = stamp(now)
+
+    def _history(self, folder):
+        # Historical evidence keeps its original validation time. Check the same
+        # snapshot that the caller will read or the atomic save loop may replay.
+        history = super()._history(folder)
+        if history and self._clock < stamp(history[-1][0]["recorded_at"]):
+            raise DecisionError("Request clock precedes the current decision.")
+        return history

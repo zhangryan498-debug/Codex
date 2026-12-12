@@ -1,6 +1,7 @@
 """Offline M1 seller mapping acceptance through local intake and HTTP."""
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
@@ -83,8 +84,13 @@ class MappingTest(unittest.TestCase):
                         headers["Origin"] = "http://" + address if origin is True else origin
                     path = "/api/m1/decision" if screening is None else f"/api/m1/decision?screening={screening}"
                     try:
-                        conn.request("GET" if payload is None else "POST", path,
-                                     None if payload is None else json.dumps(payload), headers)
+                        # The origin guard can close before reading a POST body.
+                        # Send headers and body together to avoid racing that close on Windows.
+                        chunks = []
+                        with patch.object(conn, "send", side_effect=chunks.append):
+                            conn.request("GET" if payload is None else "POST", path,
+                                         None if payload is None else json.dumps(payload), headers)
+                        conn.send(b"".join(chunks))
                         response = conn.getresponse()
                         return response.status, json.loads(response.read())
                     finally:
@@ -94,7 +100,8 @@ class MappingTest(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
-    def screening(self, app, revision=1, *, quote_changes=None, unknown=False, label=None):
+    def screening(self, app, revision=1, *, quote_changes=None, unknown=False, label=None,
+                  candidate_changes=None):
         # Research uses the existing offline evidence generator. Screening goes through
         # the real Workbench role queue using its saved research result and receipt.
         ident = evidence.RESEARCH_TASKS[revision - 1]
@@ -133,6 +140,8 @@ class MappingTest(unittest.TestCase):
             parameters["screening_id"] = label
         if unknown:
             parameters["candidates"][0]["boolean_gates"]["unsupported_claim"] = {"hit": None, "evidence_id": None}
+        if candidate_changes:
+            parameters["candidates"][0].update(candidate_changes)
         task = app.create_role({"site": "PH", "tool_id": selection.TOOL, "input": parameters,
                                 "request_id": parameters["screening_id"]})
         app.executor.submit(lambda: None).result(timeout=8)
@@ -237,7 +246,7 @@ class MappingTest(unittest.TestCase):
         app = self.configured()
         screen = self.screening(app)
         app.intake_m1_seller_mapping(screen, self.crosswalk())
-        first = self.post(screen, now="1900-12-12T00:00:00+08:00")
+        first = self.post(screen)
         with self.http(app) as request:
             before = self.snapshot()
             code, state = request(screen)
@@ -257,7 +266,7 @@ class MappingTest(unittest.TestCase):
             self.assertEqual(code, 200, response)
             prepare = response["decision"]
             self.assertTrue(response["created"])
-            self.assertEqual(prepare["recorded_at"], FIRST)
+            self.assertEqual(prepare["recorded_at"], self.now)
             self.assertIsNone(prepare["system_block"])
             before = self.snapshot()
             self.assertEqual(request(payload=first), (200, {"decision": prepare, "created": False}))
@@ -277,6 +286,78 @@ class MappingTest(unittest.TestCase):
             self.assertEqual(state["current"], defer)
             self.assertEqual(state["parent_decision_id"], defer["decision_id"])
             self.assertEqual(self.snapshot(), snapshot)
+
+    def test_rollback_blocks_get_and_identical_retry(self):
+        app = self.configured()
+        screen = self.screening(app)
+        app.intake_m1_seller_mapping(screen, self.crosswalk())
+        payload = self.post(screen)
+        saved_at = (datetime.fromisoformat(FIRST) + timedelta(minutes=1)).isoformat()
+        self.now = saved_at
+        with self.http(app) as request:
+            code, response = request(payload=payload)
+            self.assertEqual(code, 200, response)
+            record = response["decision"]
+            self.assertTrue(response["created"])
+            self.assertEqual(record["recorded_at"], saved_at)
+            before = self.snapshot()
+            self.now = FIRST
+            for code, error in (request(screen), request(payload=payload)):
+                self.assertEqual(code, 422, error)
+                self.assertIn("clock precedes the current decision", error["error"]["message"])
+            self.assertEqual(self.snapshot(), before)
+            self.now = saved_at
+            self.assertEqual(request(payload=payload), (200, {"decision": record, "created": False}))
+            self.assertEqual(request(screen)[1]["history"], [record])
+            self.assertEqual(self.snapshot(), before)
+
+    def test_post_rejects_clock_field_on_valid_unexpired_request(self):
+        app = self.configured()
+        screen = self.screening(app)
+        app.intake_m1_seller_mapping(screen, self.crosswalk())
+        payload = self.post(screen)
+        with self.http(app) as request:
+            before = self.snapshot()
+            self.assertEqual(request(payload={**payload, "now": FIRST})[0], 422)
+            self.assertEqual(self.snapshot(), before)
+            code, response = request(payload=payload)
+            self.assertEqual(code, 200, response)
+            self.assertTrue(response["created"])
+            self.assertEqual(response["decision"]["recorded_at"], self.now)
+
+    def test_get_preserves_distinct_pending_screening_causes_read_only(self):
+        app = self.configured()
+        dimensions = evidence.selection_input(1)["candidates"][0]["dimensions"]
+        dim = next(iter(dimensions))
+        dimensions[dim] = {"rating": None, "reason": None, "evidence_id": None}
+        missing = self.screening(app, candidate_changes={"dimensions": dimensions})
+        counter = {"against": dim, "evidence_id": dim, "reason": "Synthetic observation needs review.",
+                   "resolution_evidence_id": None, "resolution": None}
+        unresolved = self.screening(app, label="unresolved-counterevidence",
+                                    candidate_changes={"counterevidence": [counter]})
+        app.intake_m1_seller_mapping(missing, self.crosswalk())
+        app.intake_m1_seller_mapping(unresolved, self.crosswalk(loop_product_id="counterevidence-case"))
+        before = self.snapshot()
+        with self.http(app) as request:
+            states = []
+            for screen in (missing, unresolved):
+                code, payload = request(screen)
+                self.assertEqual(code, 200, payload)
+                self.assertEqual(payload["screening_state"], "PENDING_EVIDENCE")
+                self.assertEqual(self.snapshot(), before)
+                states.append(payload)
+            missing_state, unresolved_state = states
+            self.assertEqual(missing_state["proposed_action"], unresolved_state["proposed_action"])
+            missing_reason = missing_state["screening_reason"]
+            unresolved_reason = unresolved_state["screening_reason"]
+            self.assertEqual(list(missing_reason["missing_dimensions"]), [dim])
+            self.assertIsNone(missing_reason["missing_dimensions"][dim]["rating"])
+            self.assertIsNone(missing_reason["missing_dimensions"][dim]["reason"])
+            self.assertIsNone(missing_reason["missing_dimensions"][dim]["evidence_id"])
+            self.assertEqual(missing_reason["counterevidence"], [])
+            self.assertEqual(unresolved_reason["missing_dimensions"], {})
+            self.assertEqual(unresolved_reason["counterevidence"], [{**counter, "state": "PENDING_REVIEW"}])
+            self.assertEqual(self.snapshot(), before)
 
     def test_incomplete_quote_unknown_tamper_and_expiry(self):
         app = self.configured()
@@ -298,8 +379,10 @@ class MappingTest(unittest.TestCase):
             self.assertEqual(request(payload=self.post(screen, "defer"))[0], 422)
             stamp.write_bytes(raw)
             self.now = evidence.REVIEW_AT
+            before = self.snapshot()
             self.assertEqual(request(screen)[0], 422)
-            self.assertEqual(request(payload=self.post(screen, "defer", now=FIRST))[0], 422)
+            self.assertEqual(request(payload=self.post(screen, "defer"))[0], 422)
+            self.assertEqual(self.snapshot(), before)
 
     def test_wrong_scope_identity_and_workspace_with_same_sku(self):
         app = self.configured()

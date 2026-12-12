@@ -330,7 +330,8 @@ class SellerMapping:
 
     def read(self, ident, *, now):
         link, candidate, fields = self._resolve(ident, now)
-        history = self.decisions.read_history(link["loop_product_id"])
+        decisions = self.decisions.with_trusted_history(now=now)
+        history = decisions.read_history(link["loop_product_id"])
         current = history[-1] if history else None
         parent = current["decision_id"] if current else None
         allowed = []
@@ -339,32 +340,37 @@ class SellerMapping:
             for choice in ("defer", "prepare"):
                 request = self._request(link, choice, parent=parent)
                 try:
-                    self.decisions.inspect_choice(request, now=now)
+                    decisions.inspect_choice(request, now=now)
                 except decision.DecisionError as error:
                     if choice == "defer":
                         blocked = str(error)
                 else:
                     allowed.append(choice)
+        screening_reason = {
+            "match_state": candidate["match_state"],
+            "missing_dimensions": {key: candidate["dimensions"][key] for key in candidate["missing_dimensions"]},
+            "pending_gates": candidate["pending_gates"],
+            "counterevidence": candidate["counterevidence"],
+        }
         return {"loop_product_id": link["loop_product_id"], **fields, "cutoff": link["cutoff"],
-                "screening_reason": candidate["proposed_action"], "can_save": bool(allowed),
+                "screening_reason": screening_reason, "proposed_action": candidate["proposed_action"],
+                "can_save": bool(allowed),
                 "allowed_choices": allowed, "blocked_reason": blocked,
                 "current": current, "parent_decision_id": parent, "history": history}
 
     def save(self, payload, *, now):
-        # A supplied HTTP clock has no effect. Other unexpected fields are rejected.
-        data = {key: value for key, value in payload.items() if key != "now"}
-        check(data, POST_FIELDS, "Customer decision")
-        if data["actor_choice"] not in ("prepare", "defer"):
+        check(payload, POST_FIELDS, "Customer decision")
+        if payload["actor_choice"] not in ("prepare", "defer"):
             raise decision.DecisionError("A customer can only prepare or defer.")
-        link, _, _ = self._resolve(data["screening"], now)
-        request = self._request(link, data["actor_choice"], parent=data["parent_decision_id"],
-                                key=data["idempotency_key"], reason=data["reason"])
-        return self.decisions.save(request, now=now)
+        link, _, _ = self._resolve(payload["screening"], now)
+        request = self._request(link, payload["actor_choice"], parent=payload["parent_decision_id"],
+                                key=payload["idempotency_key"], reason=payload["reason"])
+        return self.decisions.with_trusted_history(now=now).save(request, now=now)
 
     def record_system_stop(self, ident, *, parent_decision_id, idempotency_key, reason, now):
         """Record a sourced stop through trusted M1 processing."""
         link, _, fields = self._resolve(ident, now)
         if fields["system_block"] != decision.STOP:
             raise decision.DecisionError("A system stop requires a sourced screening hit.")
-        return self.decisions.save(self._request(link, None, parent=parent_decision_id,
-                                                 key=idempotency_key, reason=reason), now=now)
+        request = self._request(link, None, parent=parent_decision_id, key=idempotency_key, reason=reason)
+        return self.decisions.with_trusted_history(now=now).save(request, now=now)
