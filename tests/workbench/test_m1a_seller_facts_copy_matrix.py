@@ -82,6 +82,23 @@ REQUIRED_UNKNOWN_KEYS = (
     "delivery",
 )
 
+EXPECTED_FIELD_UNITS = {
+    "product_name": "en-PH_label",
+    "pack_count": "piece",
+    "compartment_count": "compartments",
+    "dimensions_cm": "cm",
+}
+
+APPROVED_UNKNOWN_DISPLAY_TEXTS = {
+    "support": "Unknown — support terms not confirmed",
+    "returns": "Unknown — return terms not confirmed",
+    "after_sales": "Unknown — after-sales terms not confirmed",
+    "warranty": "Unknown — warranty terms not confirmed",
+    "certification": "Unknown — certification not confirmed",
+    "cod": "Unknown — COD availability not confirmed (distinct from returns and warranty)",
+    "delivery": "Unknown — delivery timing not confirmed",
+}
+
 ALLOWED_SLOT_SURFACES = {
     "title_term": "2.1",
     "composed_title": "2.1",
@@ -315,6 +332,9 @@ def validate_matrix(matrix):
     allowed_units = set(matrix.get("allowed_units", []))
     if not allowed_units or "cm" not in allowed_units:
         errors.append("allowed_units must include cm")
+    missing_field_units = sorted(set(EXPECTED_FIELD_UNITS.values()) - allowed_units)
+    if missing_field_units:
+        errors.append(f"allowed_units missing required field units: {missing_field_units}")
 
     sources = matrix.get("seller_sources", {})
     if not sources:
@@ -341,16 +361,23 @@ def validate_matrix(matrix):
         facts_by_id[fid] = fact
         sref = fact.get("seller_source_ref")
         unit = fact.get("unit")
+        field = fact.get("field")
         if not sref or sref not in sources:
             errors.append(f"fact {fid} missing valid seller_source_ref: {sref}")
         else:
-            if fact.get("field") not in sources[sref].get("fields_covered", []):
-                errors.append(f"fact {fid} field {fact.get('field')} not covered by source {sref}")
+            if field not in sources[sref].get("fields_covered", []):
+                errors.append(f"fact {fid} field {field} not covered by source {sref}")
         if not isinstance(unit, str) or not unit.strip() or unit not in allowed_units:
             errors.append(f"fact {fid} missing valid unit: {unit}")
+        expected_unit = EXPECTED_FIELD_UNITS.get(field)
+        if expected_unit is None:
+            errors.append(f"fact {fid} unrecognized field: {field!r}")
+        elif unit != expected_unit:
+            errors.append(
+                f"fact {fid} field {field!r} requires unit {expected_unit!r}, got {unit!r}"
+            )
         if fact.get("match_class") != "EXACT_SKU" or fact.get("permitted_for_copy") is not True:
             errors.append(f"fact {fid} must be EXACT_SKU and permitted_for_copy=True")
-        field = fact.get("field")
         if field == "dimensions_cm":
             vals = fact.get("value")
             if unit != "cm" or not isinstance(vals, list) or len(vals) != 3 or any(
@@ -363,6 +390,17 @@ def validate_matrix(matrix):
         elif field in ("pack_count", "compartment_count"):
             if not _is_positive_int(fact.get("value")):
                 errors.append(f"fact {fid} {field} must be a positive int, got {fact.get('value')!r}")
+        elif field == "product_name":
+            if not _is_non_empty_str(fact.get("value")):
+                errors.append(f"fact {fid} product_name must be a non-empty string")
+            else:
+                fact_hits = scan_forbidden_claims(fact["value"], matrix)
+                if fact_hits:
+                    errors.append(f"fact {fid} triggered forbidden claims: {fact_hits}")
+                try:
+                    visual_market.check_ph_copy(fact["value"])
+                except ValueError as exc:
+                    errors.append(f"fact {fid} failed visual_market.check_ph_copy: {exc}")
         elif isinstance(fact.get("value"), str):
             fact_hits = scan_forbidden_claims(fact["value"], matrix)
             if fact_hits:
@@ -371,8 +409,6 @@ def validate_matrix(matrix):
                 visual_market.check_ph_copy(fact["value"])
             except ValueError as exc:
                 errors.append(f"fact {fid} failed visual_market.check_ph_copy: {exc}")
-        elif field == "product_name":
-            errors.append(f"fact {fid} product_name must be a non-empty string")
 
     permitted_entries = matrix.get("permitted_copy", [])
     if not permitted_entries:
@@ -446,10 +482,23 @@ def validate_matrix(matrix):
                 errors.append(f"{cid} title_term must trace to exactly one seller fact")
             else:
                 src_fact = facts_by_id[fids[0]]
-                if src_fact["field"] == "product_name":
-                    expected_term = src_fact["value"]
-                elif src_fact["field"] in ("pack_count", "compartment_count"):
-                    expected_term = f"{src_fact['value']} {src_fact['unit'].capitalize()}"
+                src_field = src_fact.get("field")
+                expected_unit = EXPECTED_FIELD_UNITS.get(src_field)
+                if expected_unit is not None and src_fact.get("unit") != expected_unit:
+                    errors.append(
+                        f"{cid} source fact {fids[0]} field {src_field!r} requires unit "
+                        f"{expected_unit!r}, got {src_fact.get('unit')!r}"
+                    )
+                if src_field == "product_name":
+                    expected_term = (
+                        src_fact["value"] if _is_non_empty_str(src_fact.get("value")) else None
+                    )
+                elif src_field in ("pack_count", "compartment_count"):
+                    expected_term = (
+                        f"{src_fact['value']} {expected_unit.capitalize()}"
+                        if expected_unit is not None and _is_positive_int(src_fact.get("value"))
+                        else None
+                    )
                 else:
                     expected_term = None
                 if expected_term is None or text != expected_term:
@@ -525,6 +574,12 @@ def validate_matrix(matrix):
             errors.append(f"quarantined fact {qf.get('near_fact_id')} must not reuse seller_sources")
 
     unknowns = matrix.get("unknown_boundaries", {})
+    if not isinstance(unknowns, dict):
+        errors.append("unknown_boundaries must be a dict")
+        unknowns = {}
+    extra_unknown_keys = sorted(set(unknowns) - set(REQUIRED_UNKNOWN_KEYS))
+    if extra_unknown_keys:
+        errors.append(f"unknown_boundaries has unexpected keys: {extra_unknown_keys}")
     for key in REQUIRED_UNKNOWN_KEYS:
         row = unknowns.get(key)
         if not isinstance(row, dict):
@@ -537,8 +592,14 @@ def validate_matrix(matrix):
         if row.get("permitted_default_selection") is not None:
             errors.append(f"unknown_boundaries.{key}.permitted_default_selection must be None")
         display = row.get("display_text", "")
+        expected_display = APPROVED_UNKNOWN_DISPLAY_TEXTS[key]
         if not isinstance(display, str) or "unknown" not in display.casefold():
             errors.append(f"unknown_boundaries.{key}.display_text must explicitly state unknown")
+        elif display != expected_display:
+            errors.append(
+                f"unknown_boundaries.{key}.display_text {display!r} is not approved neutral unknown wording "
+                f"(expected {expected_display!r})"
+            )
 
     forbidden = matrix.get("forbidden_claims", {})
     for category in ("competitor", "cn_only", "warranty", "certification"):
@@ -657,6 +718,74 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
         self._assert_error_contains(
             validate_matrix(invented_count), "PC-TITLE-03", "does not match seller fact"
         )
+
+    def test_rejects_field_unit_mismatch_even_when_copy_metadata_updated_consistently(self):
+        compartment_as_cm = deepcopy(self.matrix)
+        compartment_as_cm["seller_facts"][2]["unit"] = "cm"
+        compartment_as_cm["permitted_copy"][1]["units"] = ["cm"]
+        compartment_as_cm["permitted_copy"][1]["text"] = "3 Cm"
+        compartment_as_cm["permitted_copy"][3]["units"] = ["en-PH_label", "cm", "piece"]
+        compartment_as_cm["permitted_copy"][3]["text"] = "Desk Organizer Pouch | 3 Cm | 1 Piece"
+        cm_errors = validate_matrix(compartment_as_cm)
+        self._assert_error_contains(
+            cm_errors, "fact SF-03", "compartment_count", "requires unit 'compartments'", "got 'cm'"
+        )
+        self._assert_error_contains(
+            cm_errors, "PC-TITLE-02", "compartment_count", "requires unit 'compartments'", "got 'cm'"
+        )
+        self._assert_error_contains(
+            cm_errors, "PC-TITLE-02", "text '3 Cm'", "does not match seller fact '3 Compartments'"
+        )
+
+        compartment_as_piece = deepcopy(self.matrix)
+        compartment_as_piece["seller_facts"][2]["unit"] = "piece"
+        compartment_as_piece["permitted_copy"][1]["units"] = ["piece"]
+        compartment_as_piece["permitted_copy"][1]["text"] = "3 Piece"
+        compartment_as_piece["permitted_copy"][3]["units"] = ["en-PH_label", "piece", "piece"]
+        compartment_as_piece["permitted_copy"][3]["text"] = "Desk Organizer Pouch | 3 Piece | 1 Piece"
+        self._assert_error_contains(
+            validate_matrix(compartment_as_piece),
+            "fact SF-03",
+            "compartment_count",
+            "requires unit 'compartments'",
+            "got 'piece'",
+        )
+
+        pack_as_cm = deepcopy(self.matrix)
+        pack_as_cm["seller_facts"][1]["unit"] = "cm"
+        pack_as_cm["permitted_copy"][2]["units"] = ["cm"]
+        pack_as_cm["permitted_copy"][2]["text"] = "1 Cm"
+        pack_as_cm["permitted_copy"][3]["units"] = ["en-PH_label", "compartments", "cm"]
+        pack_as_cm["permitted_copy"][3]["text"] = "Desk Organizer Pouch | 3 Compartments | 1 Cm"
+        pack_errors = validate_matrix(pack_as_cm)
+        self._assert_error_contains(
+            pack_errors, "fact SF-02", "pack_count", "requires unit 'piece'", "got 'cm'"
+        )
+        self._assert_error_contains(
+            pack_errors, "PC-TITLE-03", "pack_count", "requires unit 'piece'", "got 'cm'"
+        )
+
+        name_as_cm = deepcopy(self.matrix)
+        name_as_cm["seller_facts"][0]["unit"] = "cm"
+        name_as_cm["permitted_copy"][0]["units"] = ["cm"]
+        name_as_cm["permitted_copy"][3]["units"] = ["cm", "compartments", "piece"]
+        name_errors = validate_matrix(name_as_cm)
+        self._assert_error_contains(
+            name_errors, "fact SF-01", "product_name", "requires unit 'en-PH_label'", "got 'cm'"
+        )
+        self._assert_error_contains(
+            name_errors, "PC-TITLE-01", "product_name", "requires unit 'en-PH_label'", "got 'cm'"
+        )
+
+        dim_as_piece = deepcopy(self.matrix)
+        dim_as_piece["seller_facts"][3]["unit"] = "piece"
+        dim_as_piece["permitted_copy"][4]["units"] = ["piece"]
+        dim_as_piece["permitted_copy"][5]["units"] = ["piece"]
+        dim_errors = validate_matrix(dim_as_piece)
+        self._assert_error_contains(
+            dim_errors, "fact SF-04", "dimensions_cm", "requires unit 'cm'", "got 'piece'"
+        )
+        self._assert_error_contains(dim_errors, "PC-DIM-LINE", "must trace to dimensions_cm in cm")
 
     def test_slot_allowlist_stage_surface_and_composed_title_boundaries(self):
         for bad_slot in ("tagline", "title_terms"):
@@ -884,6 +1013,7 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
             self.assertIsNone(unknowns[key]["structured_value"])
             self.assertIsNone(unknowns[key]["permitted_default_selection"])
             self.assertIn("unknown", unknowns[key]["display_text"].casefold())
+            self.assertEqual(unknowns[key]["display_text"], APPROVED_UNKNOWN_DISPLAY_TEXTS[key])
 
         coerced_false = deepcopy(self.matrix)
         coerced_false["unknown_boundaries"]["returns"]["structured_value"] = False
@@ -896,6 +1026,46 @@ class M1ASellerFactsCopyMatrixTests(unittest.TestCase):
         self._assert_error_contains(
             validate_matrix(default_selected),
             "unknown_boundaries.support.permitted_default_selection must be None",
+        )
+
+    def test_rejects_unapproved_unknown_display_wording_while_preserving_neutral_placeholders(self):
+        self.assertEqual(validate_matrix(self.matrix), [])
+        for key, expected_placeholder in APPROVED_UNKNOWN_DISPLAY_TEXTS.items():
+            self.assertEqual(self.matrix["unknown_boundaries"][key]["display_text"], expected_placeholder)
+
+        promised_returns = deepcopy(self.matrix)
+        promised_returns["unknown_boundaries"]["returns"]["display_text"] = "Unknown — 7-day free returns"
+        self._assert_error_contains(
+            validate_matrix(promised_returns),
+            "unknown_boundaries.returns.display_text",
+            "Unknown — 7-day free returns",
+            "not approved neutral unknown wording",
+        )
+
+        unapproved_cases = (
+            ("warranty", "Unknown — 1-year warranty included"),
+            ("certification", "Unknown — FDA approved pending"),
+            ("cod", "Unknown — COD available nationwide"),
+            ("delivery", "Unknown — 24-hour express shipping"),
+            ("support", "Unknown — 24/7 free replacement"),
+            ("after_sales", "Unknown — 七天无理由退换"),
+        )
+        for key, bad_display in unapproved_cases:
+            with self.subTest(unknown_key=key, bad_display=bad_display):
+                mutated = deepcopy(self.matrix)
+                mutated["unknown_boundaries"][key]["display_text"] = bad_display
+                self._assert_error_contains(
+                    validate_matrix(mutated),
+                    f"unknown_boundaries.{key}.display_text",
+                    bad_display,
+                    "not approved neutral unknown wording",
+                )
+
+        missing_unknown_word = deepcopy(self.matrix)
+        missing_unknown_word["unknown_boundaries"]["returns"]["display_text"] = "Pending return confirmation"
+        self._assert_error_contains(
+            validate_matrix(missing_unknown_word),
+            "unknown_boundaries.returns.display_text must explicitly state unknown",
         )
 
     def test_zero_forbidden_claims_and_detectors_catch_every_seeded_example(self):
