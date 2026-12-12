@@ -821,6 +821,45 @@ async function walkRedline(h) {
   labels.push("redline: REAL Pass-2 ELIMINATE_RED_LINE (unstable_supply.hit True) + record_m1_system_stop, pre- and post-stop");
 }
 
+// ---------- recover: 390x844 touch, isolated R3 case ----------
+// Real publish of rev 1 -> browser sees 500 -> held GET /api/m1/decision -> another writer saves rev 2 (prepare) on the
+// same screening -> release the decision GET -> GET /api/m1/draft fails 500. Rev 1 must never read "草稿：无".
+async function walkRecover(h) {
+  const page = await openPage(h.url);
+  const env = MATRIX[3];
+  await emulate(page, env);
+  const r1 = await h.send({cmd: "save", payload: decisionPayload(h, "prepare", null, "recover-r1")});
+  await openScreening(page, h);
+  await expectM1p(page, "idle", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
+  const resp = hold(page, isCall("POST", "/api/m1/draft"), "response");
+  const recon = hold(page, isCall("GET", "/api/m1/decision"));
+  const posts = draftPosts.length;
+  await tap(page, SEL.m1p);
+  await fulfil(page, (await resp).requestId, 500, ERROR_500);
+  const g = await recon;
+  const r2 = await h.send({cmd: "save", payload: decisionPayload(h, "prepare", r1.result.decision.decision_id, "recover-r2")});
+  check(r2.result?.decision?.decision_id && r2.result.decision.decision_id !== r1.result.decision.decision_id,"(e): same-screening prepare revision 2 saved while the decision GET is held", "p500a");
+  const draftGet = hold(page, isCall("GET", "/api/m1/draft"));
+  await page.send("Fetch.continueRequest", {requestId: g.requestId});
+  await fulfil(page, (await draftGet).requestId, 500, ERROR_500);
+  let v = await expectM1p(page, "error", "!document.querySelector('.m1p-draft .m1p-reload').hidden");
+  const bad = unverifiedClaims(v, 1);
+  check(!bad.length, "(e): failed rev-2 draft read keeps rev 1 未核实, no absence claim " + JSON.stringify(bad), "p500a");
+  check(v.verified === "false" && v.prepareDisabled && v.prepareAria === "true" && !v.reloadHidden && !v.alertHidden,
+    "(e): unverified, preparation disabled, 重新读取 visible, alert shown", "p500a", "errors");
+  check(draftPosts.length === posts + 1, "(e): zero automatic POST during recovery", "p500a");
+  await layout(page, "(e) error " + env.name, env);
+  await shot(page, "recover-e-error-" + env.name);
+  await tap(page, SEL.reload);
+  v = await expectM1p(page, "idle", "document.querySelector('.m1p-draft').dataset.m1pVerified === 'true'");
+  check(revRow(v, 1) === "第 1 版 · 准备 · 草稿：historical · 已失效" && revRow(v, 2) === "第 2 版 · 准备 · 草稿：无"
+    && v.hint === "当前决定还没有本地草稿。" && !v.prepareDisabled,
+    "(e): verified retry -> rev 1 historical, rev 2 idle " + JSON.stringify([revRow(v, 1), revRow(v, 2), v.hint]), "p500a");
+  check(draftPosts.length === posts + 1, "(e): retry is read-only (no POST)", "p500a");
+  await shot(page, "recover-e-retried-" + env.name);
+  labels.push("(e): REAL publish + 500, decision GET held across a same-screening rev-2 save, then FULFILLED 500 on GET /api/m1/draft");
+}
+
 // ---------- Run ----------
 let failure = null;
 const egress = [];
@@ -828,7 +867,9 @@ const egress = [];
   check(await port8788Closed(), "port 8788 closed before the run", "isolated");
   const version = await launchBrowser();
   labels.push("browser " + version);
-  for (const [tag, walk] of [["main", walkMain], ["race", walkRace], ["fail", walkFail], ["redline", walkRedline]]) {
+  const only = process.env.DT_M1P_ONLY;
+  const walks = [["main", walkMain], ["race", walkRace], ["fail", walkFail], ["recover", walkRecover], ["redline", walkRedline]];
+  for (const [tag, walk] of walks.filter(([tag]) => !only || tag === only)) {
     const h = await startHarness(tag);
     try { await walk(h); } finally {
       const final = await stopHarness(h);
