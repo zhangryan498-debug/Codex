@@ -1,6 +1,7 @@
 """Run the M1-L acceptance cases with python -B -X utf8."""
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from hashlib import sha256
 import json
 import sys
@@ -16,10 +17,10 @@ from workflow_m1_decision import DecisionError
 import workflow_ph_listing_library as listing
 
 
-CASE = "clip-case"
+MATRIX = json.loads((decision_fixture.HERE / "m1a_seller_facts_copy_matrix.json").read_bytes())
+CASE = MATRIX["case_pin"]["loop_product_id"]
 DOSSIER = decision_fixture.DOSSIER
-FIRST, LATER = decision_fixture.FIRST, decision_fixture.LATER
-REVIEW_AT = decision_fixture.fixtures.REVIEW_AT
+FIRST, LATER = MATRIX["case_pin"]["as_of"], decision_fixture.LATER
 OFFLINE = {"mode": "offline", "now": FIRST}
 
 
@@ -28,42 +29,65 @@ class SellerDraftTest(unittest.TestCase):
         self.profile = decision_fixture.DecisionTest()
         self.profile.setUp()
         self.addCleanup(self.profile.doCleanups)
+        self.copy = {row["copy_id"]: row for row in MATRIX["permitted_copy"]}
+        self.seller = MATRIX["case_pin"]["seller_identity"]
+        self.catalog_ref = self.copy["PC-TITLE-01"]["seller_source_refs"][0]
+        self.spec_ref = self.copy["PC-DIM-DRAFT"]["seller_source_refs"][0]
+        supported = {
+            self.catalog_ref: {
+                "title_terms": [row["text"] for row in self.copy.values() if row["slot"] == "title_term"],
+                "search_terms": [self.copy["PC-TITLE-01"]["text"].lower()],
+                "hashtags": ["#" + self.copy["PC-TITLE-01"]["text"].replace(" ", "")],
+            },
+            self.spec_ref: {"dimensions_cm": self.copy["PC-DIM-DRAFT"]["dimensions_cm"]},
+        }
+        self.sources = {
+            ref: {"source_ref": ref, "seller_identity": self.seller, "kind": source["source_kind"],
+                  "origin": source["origin"], "observed_at": source["observed_at"],
+                  "valid_until": source["valid_until"], "values": values}
+            for ref, values in supported.items() for source in (MATRIX["seller_sources"][ref],)
+        }
         self.store = self.reader()
-        matrix = json.loads((decision_fixture.HERE / "m1a_seller_facts_copy_matrix.json").read_bytes())
-        self.copy = {row["copy_id"]: row for row in matrix["permitted_copy"]}
-        self.seller = {**matrix["case_pin"]["seller_identity"],
-                       "workspace_id": decision_fixture.WORKSPACE, "seller_shop": decision_fixture.SHOP}
 
     def reader(self, **identity):
-        return seller_draft.SellerDraftStore(self.profile.reader(**identity))
+        context = {"workspace": self.seller["workspace_id"], "shop": self.seller["seller_shop"], **identity}
+        return seller_draft.SellerDraftStore(self.profile.reader(**context), load_seller_source=self.sources.get)
 
-    def dossier(self, *, expires=REVIEW_AT, missing=False):
+    def dossier(self, *, expires=None, missing=False):
         seller = self.seller
-        title = [self.copy[key]["text"] for key in ("PC-TITLE-01", "PC-TITLE-02", "PC-TITLE-03")]
-        dimensions = self.copy["PC-DIM-DRAFT"]
+        if expires is not None:
+            self.sources[self.spec_ref]["valid_until"] = expires
+        catalog, spec = self.sources[self.catalog_ref], self.sources[self.spec_ref]
+        terms = deepcopy(catalog["values"])
+        if missing:
+            terms["hashtags"] = []
         request = next(row["input_example"] for row in listing.public_tools() if row["id"] == listing.DOSSIER)
         sku = {k: seller[k] for k in ("product_id", "sku_id", "sku_revision")}
         request.update(**sku, as_of=FIRST, evidence={
-            "source_ref": self.copy["PC-TITLE-01"]["seller_source_refs"][0],
-            "kind": "synthetic_offline_fixture", "observed_at": FIRST, "valid_until": expires,
-            "catalog": {**sku, "source_ref": dimensions["seller_source_refs"][0],
-                        "dimensions_cm": dimensions["dimensions_cm"]},
-            "search_terms": ["desk organizer pouch"], "title_terms": title,
-            "hashtags": [] if missing else ["#DeskOrganizerPouch"],
+            "source_ref": self.catalog_ref, "kind": catalog["kind"],
+            "observed_at": max(catalog["observed_at"], spec["observed_at"]),
+            "valid_until": min(catalog["valid_until"], spec["valid_until"]),
+            "catalog": {**sku, "source_ref": self.spec_ref, "dimensions_cm": list(spec["values"]["dimensions_cm"])},
+            **terms,
         })
         return request
 
-    def save_decision(self, *, choice="prepare", dossier=True, expires=REVIEW_AT, missing=False):
+    def save_decision(self, *, choice="prepare", dossier=True, expires=None, missing=False):
         sources = self.profile.evidence()
         if dossier:
             _, digest = self.store.save_dossier(DOSSIER, self.dossier(expires=expires, missing=missing),
                                                 self.seller, **OFFLINE)
             sources["dossier"] = (DOSSIER, digest)
-        sources["mapping"] = self.profile.mapping(CASE, change=lambda row: row.update(
-            dossier_task_id=DOSSIER if dossier else None, seller_identity=self.seller))
-        request = self.profile.request(sources, choice=choice)
-        record, _ = self.profile.store.save(request, now=FIRST)
+        record = self.write_decision(sources, choice=choice)
         return record, sources
+
+    def write_decision(self, sources, *, choice="prepare"):
+        mapping = MATRIX["case_pin"]["identity_mapping"]
+        sources["mapping"] = self.profile.mapping(CASE, change=lambda row: row.update(
+            dossier_task_id=sources.get("dossier", (None,))[0], seller_identity=self.seller,
+            source_ref=mapping["source_ref"], observed_at=mapping["observed_at"], valid_until=mapping["valid_until"]))
+        request = self.profile.request(sources, case=CASE, choice=choice, cutoff=FIRST)
+        return self.store.decisions.save(request, now=FIRST)[0]
 
     def drafts(self):
         return [path for path in self.profile.tasks.glob("*/" + listing.FILES["json"])
@@ -110,7 +134,7 @@ class SellerDraftTest(unittest.TestCase):
         record, _ = self.save_decision(missing=True)
         self.assertEqual(self.store.save(CASE, record["decision_id"], **OFFLINE),
                          {"state": "DRAFT_BLOCKED_MISSING_TERM_EVIDENCE", "draft": None})
-        self.assertEqual(self.profile.reader().read_current(CASE, now=FIRST), record)
+        self.assertEqual(self.reader().decisions.read_current(CASE, now=FIRST), record)
         self.assertEqual(self.drafts(), [])
 
     def test_unlinked_dossier_blocks_drafting_only(self):
@@ -149,13 +173,15 @@ class SellerDraftTest(unittest.TestCase):
         self.assertFalse((self.profile.tasks / DOSSIER).exists())
 
     def test_dossier_shop_is_rechecked_even_when_all_m1_d_pins_match(self):
-        other = self.reader(shop="other")
-        _, digest = other.save_dossier(DOSSIER, self.dossier(), {**self.seller, "seller_shop": "other"}, **OFFLINE)
-        mapping = self.profile.mapping(CASE, change=lambda row: row.update(
-            dossier_task_id=DOSSIER, seller_identity=self.seller))
-        sources = {**self.profile.evidence(), "mapping": mapping, "dossier": (DOSSIER, digest)}
-        record, _ = self.profile.store.save(self.profile.request(sources), now=FIRST)
-        with self.assertRaisesRegex(listing.WorkflowError, "matching customer decision"):
+        request = self.dossier()
+        original_sources = deepcopy(self.sources)
+        other_seller = {**self.seller, "seller_shop": "other"}
+        for source in self.sources.values():
+            source["seller_identity"] = other_seller
+        _, digest = self.reader(shop="other").save_dossier(DOSSIER, request, other_seller, **OFFLINE)
+        self.sources.update(original_sources)
+        record = self.write_decision({**self.profile.evidence(), "dossier": (DOSSIER, digest)})
+        with self.assertRaisesRegex(ValueError, "matching customer decision"):
             self.store.save(CASE, record["decision_id"], **OFFLINE)
         self.assertEqual(self.drafts(), [])
 
@@ -173,6 +199,59 @@ class SellerDraftTest(unittest.TestCase):
                         DecisionError, "saved-byte digest mismatch"):
                     operation(CASE, ident, **OFFLINE)
             path.write_bytes(original)
+
+    def test_competitor_source_and_relabelled_competitor_values_are_rejected(self):
+        facts = MATRIX["near_match_comparison"]["quarantined_facts"]
+        request = self.dossier()
+        evidence = request["evidence"]
+        rival_ref = facts[0]["source_ref"]
+        self.sources[rival_ref] = {**self.sources[self.catalog_ref], "source_ref": rival_ref,
+                                   "origin": "competitor_catalog"}
+        with self.assertRaisesRegex(ValueError, "ownership"):
+            self.store.save_dossier(DOSSIER, {**request, "evidence": {**evidence, "source_ref": rival_ref}},
+                                    self.seller, **OFFLINE)
+        with self.assertRaisesRegex(ValueError, "term is unsupported"):
+            self.store.save_dossier(DOSSIER, {**request, "evidence": {**evidence, "title_terms": [facts[0]["value"]]}},
+                                    self.seller, **OFFLINE)
+        evidence["catalog"]["dimensions_cm"] = facts[2]["value"]
+        with self.assertRaisesRegex(ValueError, "dimensions are unsupported"):
+            self.store.save_dossier(DOSSIER, request, self.seller, **OFFLINE)
+        self.assertFalse((self.profile.tasks / DOSSIER).exists())
+
+    def test_reconstruct_rejects_forged_dossier_even_with_valid_decision_digest(self):
+        request = self.dossier()
+        request["evidence"]["catalog"]["dimensions_cm"] = [28, 18, 10]
+        _, files = listing.render_workflow("PH", listing.DOSSIER, request, DOSSIER, linked=({}, None),
+                                           seller_binding={"seller_identity": self.seller})
+        folder = self.profile.tasks / DOSSIER
+        folder.mkdir()
+        for key, data in files.items():
+            (folder / listing.FILES[key]).write_bytes(data)
+        record = self.write_decision({**self.profile.evidence(),
+                                      "dossier": (DOSSIER, sha256(files["json"]).hexdigest())})
+        for operation in (self.store.save, self.store.reload, self.store.reuse):
+            with self.assertRaisesRegex(ValueError, "dimensions are unsupported"):
+                operation(CASE, record["decision_id"], **OFFLINE)
+        self.assertEqual(self.drafts(), [])
+
+    def test_future_source_cannot_be_backdated_in_the_dossier(self):
+        request = self.dossier()
+        request["as_of"] = decision_fixture.FIRST
+        request["evidence"]["observed_at"] = decision_fixture.FIRST
+        with self.assertRaisesRegex(ValueError, "original evidence"):
+            self.store.save_dossier(DOSSIER, request, self.seller, **OFFLINE)
+        self.assertFalse((self.profile.tasks / DOSSIER).exists())
+
+    def test_source_pins_are_rechecked_after_draft_save(self):
+        record, _ = self.save_decision()
+        ident = record["decision_id"]
+        draft = self.store.save(CASE, ident, **OFFLINE)["draft"]
+        self.assertEqual(draft["seller_source_sha256"],
+                         {ref: sha256(encode(row)).hexdigest() for ref, row in self.sources.items()})
+        self.sources[self.catalog_ref]["values"]["hashtags"].append("#AdditionalSellerTag")
+        for operation in (self.store.save, self.store.reload, self.store.reuse):
+            with self.assertRaisesRegex(ValueError, "changed after dossier save"):
+                operation(CASE, ident, **OFFLINE)
 
     def test_changed_draft_and_recomputed_receipt_block_reuse(self):
         record, _ = self.save_decision()
@@ -193,9 +272,9 @@ class SellerDraftTest(unittest.TestCase):
         self.store.save(CASE, ident, **OFFLINE)
         path, = self.drafts()
         originals = {name: path.with_name(name).read_bytes() for name in listing.FILES.values()}
-        stop = self.profile.request({**sources, **self.profile.evidence(2)}, choice=None, key="stop-2",
+        stop = self.profile.request({**sources, **self.profile.evidence(2)}, case=CASE, choice=None, key="stop-2",
                                     parent=ident, cutoff=LATER)
-        second, _ = self.profile.store.save(stop, now=LATER)
+        second, _ = self.store.decisions.save(stop, now=LATER)
         self.assertIsNone(second["actor_choice"])
         self.assertEqual(second["system_block"], "ELIMINATE_RED_LINE")
         now = {"mode": "offline", "now": LATER}
@@ -220,7 +299,8 @@ class SellerDraftTest(unittest.TestCase):
 
     def test_live_modes_are_denied_before_storage_or_transport(self):
         decisions = Mock()
-        store = seller_draft.SellerDraftStore(decisions)
+        source_reader = Mock()
+        store = seller_draft.SellerDraftStore(decisions, load_seller_source=source_reader)
         for operation, args in ((store.save_dossier, (DOSSIER, {}, {})), (store.save, (CASE, DOSSIER)),
                                 (store.reload, (CASE, DOSSIER)), (store.reuse, (CASE, DOSSIER))):
             for mode in ("live", "LIVE", None):
@@ -228,6 +308,7 @@ class SellerDraftTest(unittest.TestCase):
                         ValueError, "LIVE_MODE_DENIED"):
                     operation(*args, mode=mode, now=FIRST)
         self.assertEqual(decisions.mock_calls, [])
+        source_reader.assert_not_called()
 
 
 def main():
