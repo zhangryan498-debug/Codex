@@ -248,7 +248,7 @@ const TEXT_FILE = /\.(py|js|cjs|mjs|html|css|md|json|txt|cs|cmd|ps1)$/i;
 // Reads the app's customer wording table (and its drift guard) with the project Python in isolated mode.
 function customerWordingEdits() {
   const code = "import sys,json; sys.path.insert(0, sys.argv[1]); import customer_wording; print(json.dumps(customer_wording.edits()))";
-  const run = spawnSync(plan.python, ["-I", "-c", code, TOOL_DIR], {cwd: os.tmpdir(), encoding: "utf8", windowsHide: true,
+  const run = spawnSync(plan.python, ["-I", "-B", "-c", code, TOOL_DIR], {cwd: os.tmpdir(), encoding: "utf8", windowsHide: true,
     timeout: 60000});
   assert.equal(run.status, 0, "inventory: customer_wording.edits() failed: " + (run.stderr || "").trim().split("\n").pop());
   return JSON.parse(run.stdout.trim().split("\n").pop());
@@ -330,7 +330,7 @@ function phIntakeRenderParity() {
   const results = {old: saved, new: {...saved, closing_line: PH_INTAKE_CLOSING.customer}};
   const rendered = {};
   for (const kind of ["customer", "preview"]) {
-    const run = spawnSync(plan.python, ["-I", "-c", code, TOOL_DIR, kind], {cwd: os.tmpdir(), input: JSON.stringify(results),
+    const run = spawnSync(plan.python, ["-I", "-B", "-c", code, TOOL_DIR, kind], {cwd: os.tmpdir(), input: JSON.stringify(results),
       encoding: "utf8", windowsHide: true, timeout: 60000});
     assert.equal(run.status, 0, "PH intake render (" + kind + " process) failed: " + (run.stderr || "").trim().split("\n").pop());
     const out = JSON.parse(run.stdout.trim().split("\n").pop());
