@@ -172,6 +172,58 @@ class SellerDraftStore:
             raise DraftError("DRAFT_BLOCKED_HISTORICAL")
         return record, digest, current
 
+    def draft_task_id(self, decision_id):
+        """Return the deterministic task ID without touching storage."""
+        task_id(decision_id, "Customer decision")
+        return self._draft_id(decision_id)
+
+    def inspect(self, case, decision_id, *, mode, now, screening=None):
+        """Verify one revision at its proper clock and inspect its draft without writes."""
+        import os
+
+        _offline(mode)
+        folder = self._folder(self.draft_task_id(decision_id))
+        history = self.decisions._history(self.decisions._case(case))
+        if not history or stamp(now) < stamp(history[-1][0]["recorded_at"]):
+            raise DraftError("Customer decision is unavailable at this clock.")
+        for record, digest in history:
+            if record["decision_id"] == decision_id:
+                break
+        else:
+            raise DraftError("Customer decision does not belong to this case.")
+
+        current = record == history[-1][0] and (screening is None or record["source_task_ids"]["screening"] == screening)
+        if current and self.decisions.read_current(case, now=now) != record:
+            raise DraftError("Customer decision changed during inspection.")
+        exists = os.path.lexists(folder)
+        if record["actor_choice"] != "prepare" or record["system_block"] is not None:
+            if exists:
+                raise DraftError("An ineligible decision cannot have a saved draft.")
+            if "dossier" in record["source_task_ids"]:
+                dossier, _ = self.decisions._artifact("dossier", record, listing.FILES, listing.DOSSIER)
+                seller = record["seller_identity"]
+                if (dossier.get("seller_identity") != seller
+                        or self._verify_sources(dossier["source"], dossier["groups"], seller, at=dossier["as_of"])
+                        != dossier.get("seller_source_sha256")):
+                    raise DraftError("Seller source evidence changed after dossier save.")
+            return {"state": "DRAFT_BLOCKED_INELIGIBLE_DECISION" if current else "DRAFT_BLOCKED_HISTORICAL",
+                    "draft": None}
+
+        draft, expected = self._render_draft(record, digest)
+        missing = draft is None or draft["state"] == MISSING_TERMS
+        if not exists:
+            state = MISSING_TERMS if missing else "READY_TO_PREPARE"
+            return {"state": state if current else "DRAFT_BLOCKED_HISTORICAL", "draft": None}
+        if (missing or folder.is_symlink() or folder.resolve(strict=True) != folder or not folder.is_dir()
+                or {path.name for path in folder.iterdir()} != set(listing.FILES.values())
+                or any(path.is_symlink() or not path.is_file() for path in folder.iterdir())):
+            raise DraftError("Listing artifact is incomplete or unavailable.")
+        if current:
+            return {"state": "CURRENT", "draft": self.reuse(case, decision_id, mode=mode, now=now)}
+        if self._read(folder) != expected:
+            raise DraftError("Saved draft bytes do not match the decision and dossier.")
+        return {"state": "HISTORICAL", "draft": draft}
+
     def save(self, case, decision_id, *, mode, now):
         """Create at most one draft for an eligible decision, or replay its saved bytes."""
         _offline(mode)

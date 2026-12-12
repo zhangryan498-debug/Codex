@@ -80,6 +80,7 @@ import workflow_campaign_reviews
 import workflow_selection_trial
 import workflow_selection_screen
 import workflow_m1_decision
+import workflow_m1_draft_route
 import workflow_m1_seller_mapping
 import workflow_campaign_options
 import workflow_ad_experiment
@@ -434,6 +435,7 @@ class Workbench:
             if self.tasks_dir.resolve(strict=True) != profile.resolve(strict=True) / "tasks":
                 raise ValueError("M1 requires local profile task storage.")
             self.m1 = workflow_m1_seller_mapping.SellerMapping(self.tasks_dir, m1_context)
+        self.m1_draft = workflow_m1_draft_route.DraftRoute(profile, self.m1, bind_data_path)
         self.fixtures = read_json(APP / "fixtures" / "manifest.json")
         core_tools = {tool["id"]: (tool, run_role_tool) for tool in public_tools()}
         extra_tools = {tool["id"]: (tool, self.run_extra_role) for tool in role_tools_extra.public_tools()}
@@ -713,6 +715,18 @@ class Workbench:
         with self.gate:
             return self.require_m1().intake(screening, crosswalk, now=self.m1_clock(),
                                             previous_screening=previous_screening)
+
+    def register_m1_seller_source(self, source):
+        """Register independent seller evidence through trusted local intake."""
+        with self.gate:
+            self.require_m1()
+            return self.m1_draft.register_seller_source(source)
+
+    def intake_m1_seller_dossier(self, dossier_task_id, request):
+        """Bind a dossier to evidence from this Workbench's seller source store."""
+        with self.gate:
+            self.require_m1()
+            return self.m1_draft.intake_seller_dossier(dossier_task_id, request, now=self.m1_clock())
 
     def record_m1_system_stop(self, screening, *, parent_decision_id, idempotency_key, reason):
         """Trusted local processing for a sourced red-line observation."""
@@ -3709,7 +3723,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def guarded(self, action):
         try:
-            self.allowed_origin()
+            if urlsplit(self.path).path != "/api/m1/draft":
+                self.allowed_origin()
             action()
         except douyin_own_post.OwnPostError as error:
             detail = {"code": error.code, "message": str(error)}
@@ -3747,6 +3762,8 @@ class Handler(BaseHTTPRequestHandler):
             self.own_post_route(match)
         elif path == "/api/m1/decision":
             self.m1_decision(url.query)
+        elif path == "/api/m1/draft":
+            self.m1_draft(url.query)
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3836,6 +3853,16 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError(422, "m1_invalid_evidence", str(error)) from None
         self.as_json(result)
 
+    def m1_draft(self, query, *, write=False):
+        try:
+            with self.app.gate:
+                screening, decision_id = workflow_m1_draft_route.request_ids(self, query, write=write)
+                self.app.require_m1()
+                result = self.app.m1_draft.run(screening, decision_id, now=self.app.m1_clock())
+        except workflow_m1_draft_route.RouteError as error:
+            raise APIError(error.status, error.code, str(error)) from None
+        self.as_json(result)
+
     def do_POST(self):
         self.guarded(self.post)
 
@@ -3884,6 +3911,8 @@ class Handler(BaseHTTPRequestHandler):
     def post(self):
         url = urlsplit(self.path)
         path = url.path
+        if path == "/api/m1/draft":
+            return self.m1_draft(url.query, write=True)
         match = douyin_own_post.ROUTE.fullmatch(path)
         if match or self.app.own_post:
             body = self.fixture_post_body()
