@@ -62,7 +62,9 @@ class SellerDraftStore:
             raise DraftError("Seller source validity does not match the original evidence.")
         for key in TERMS:
             permitted = words["values"].get(key)
-            if not isinstance(permitted, list) or any(term not in permitted for term in terms[key]):
+            group = terms.get(key) if isinstance(terms, dict) else None
+            if (not isinstance(group, list) or not isinstance(permitted, list)
+                    or any(term not in permitted for term in group)):
                 raise DraftError("Listing term is unsupported by seller evidence.")
         if (catalog["dimensions_cm"] is not None
                 and encode(catalog["dimensions_cm"]) != encode(dimensions["values"].get("dimensions_cm"))):
@@ -123,9 +125,12 @@ class SellerDraftStore:
         seller = record["seller_identity"]
         if dossier.get("seller_identity") != seller:
             raise DraftError("The seller dossier requires a matching customer decision.")
-        source_pins = self._verify_sources(dossier["source"], dossier["groups"], seller, at=dossier["as_of"])
+        groups = dossier["groups"]
+        source_pins = self._verify_sources(dossier["source"], groups, seller, at=dossier["as_of"])
         if source_pins != dossier.get("seller_source_sha256"):
             raise DraftError("Seller source evidence changed after dossier save.")
+        if not all(groups[key] for key in TERMS):
+            return None, None
         link = {"loop_product_id": record["loop_product_id"], "seller_identity": seller,
                 "seller_source_sha256": source_pins,
                 "decision_id": record["decision_id"], "decision_sha256": decision_digest,

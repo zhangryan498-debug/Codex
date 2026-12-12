@@ -242,6 +242,26 @@ class SellerDraftTest(unittest.TestCase):
             self.store.save_dossier(DOSSIER, request, self.seller, **OFFLINE)
         self.assertFalse((self.profile.tasks / DOSSIER).exists())
 
+    def test_forged_ready_dossier_with_an_empty_group_cannot_create_a_draft(self):
+        dossier, _ = self.store.save_dossier(DOSSIER, self.dossier(missing=True), self.seller, **OFFLINE)
+        self.assertEqual(dossier["groups"]["hashtags"], [])
+        self.assertEqual(dossier["state"], "INSUFFICIENT_TERM_EVIDENCE")
+        folder = self.profile.tasks / DOSSIER
+        dossier["state"] = "SYNTHETIC_TERMS_READY"
+        raw = encode(dossier)
+        report = (folder / listing.FILES["report"]).read_bytes()
+        (folder / listing.FILES["json"]).write_bytes(raw)
+        (folder / listing.FILES["receipt"]).write_bytes(encode(listing._receipt(dossier, raw, report)))
+        record = self.write_decision({**self.profile.evidence(),
+                                      "dossier": (DOSSIER, sha256(raw).hexdigest())})
+        self.assertEqual(self.store.save(CASE, record["decision_id"], **OFFLINE),
+                         {"state": "DRAFT_BLOCKED_MISSING_TERM_EVIDENCE", "draft": None})
+        for operation in (self.store.reload, self.store.reuse):
+            with self.assertRaisesRegex(ValueError, "DRAFT_BLOCKED_MISSING_TERM_EVIDENCE"):
+                operation(CASE, record["decision_id"], **OFFLINE)
+        self.assertEqual(self.reader().decisions.read_current(CASE, now=FIRST), record)
+        self.assertEqual(self.drafts(), [])
+
     def test_source_pins_are_rechecked_after_draft_save(self):
         record, _ = self.save_decision()
         ident = record["decision_id"]
