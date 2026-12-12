@@ -1,0 +1,155 @@
+﻿PASS [isolated] port 8788 closed before the run
+PASS [isolated] browser: DevTools on loopback, disposable profile
+PASS [isolated] main: QA port 60981 is not 8788
+PASS [isolated] main: harness bound the selected QA port
+PASS [egress] main: egress audit guard active, 0 attempts through provisioning
+PASS [render] main: no prepare decision and no drafts -> section hidden, one button in DOM
+PASS [keyboard] main: rev 1 prepare -> idle, verified, button enabled 本地草稿：待准备：商品 clip-case
+PASS [render] main: idle hint
+PASS [keyboard] main: Tab from the M1-C reason reaches 准备本地草稿 ["m1c:BUTTON","m1c:BUTTON","prepare"]
+PASS [render] main: one action = exactly one POST /api/m1/draft with {screening, decision_id} only, no query/clock
+PASS [render] main: exactly one .m1p-prepare and one CURRENT card
+PASS [render] main: title === seller fixture title "Desk Organizer Pouch | 3 Compartments | 1 Piece"
+PASS [render] main: three dimensions === seller fixture dimensions_cm ["24 cm","16 cm","9 cm"]
+PASS [render] main: competitor/near-match strings absent ["SYN-observed-shop","SYN-exact-product","SYN-exact-sku","near-match"]
+PASS [render] main: success status, label 当前, button disabled
+PASS [focus,keyboard] main: focus after success moves to the current card heading (button disabled) -> card-title
+PASS [input] main: M1-C reason typed before the action is unchanged after success
+PASS [render] main: server view agrees (current draft, can_reuse true)
+PASS [schemes] shown 1366-light: emulation active 1366-light
+PASS [overflow] shown 1366-light: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] shown 1366-light: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 1366-light: text contrast >= 4.5:1 [["H4",15.4],["m1p-card-title",15.4],["m1p-badge",13.77],["m1p-title",7.18],["DD",15.4],["DD",15.4],["DD",15.4],["m1p-source",7.18]]
+PASS [schemes] shown 1366-dark: emulation active 1366-dark
+PASS [overflow] shown 1366-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] shown 1366-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 1366-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-card-title",12.51],["m1p-badge",11.04],["m1p-title",8.08],["DD",12.51],["DD",12.51],["DD",12.51],["m1p-source",8.08]]
+PASS [schemes] shown 390-light: emulation active 390-light
+PASS [overflow] shown 390-light: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] shown 390-light: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 390-light: text contrast >= 4.5:1 [["H4",15.4],["m1p-card-title",15.4],["m1p-badge",13.77],["m1p-title",7.18],["DD",15.4],["DD",15.4],["DD",15.4],["m1p-source",7.18]]
+PASS [schemes] shown 390-dark: emulation active 390-dark
+PASS [overflow] shown 390-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] shown 390-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 390-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-card-title",12.51],["m1p-badge",11.04],["m1p-title",8.08],["DD",12.51],["DD",12.51],["DD",12.51],["m1p-source",8.08]]
+PASS [schemes] shown 1366-light-reduce: emulation active 1366-light-reduce
+PASS [overflow] shown 1366-light-reduce: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] shown 1366-light-reduce: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 1366-light-reduce: text contrast >= 4.5:1 [["H4",15.4],["m1p-card-title",15.4],["m1p-badge",13.77],["m1p-title",7.18],["DD",15.4],["DD",15.4],["DD",15.4],["m1p-source",7.18]]
+PASS [motion] shown 1366-light-reduce: reduced motion, no transition/animation > 0 on .m1p-draft * []
+PASS [schemes] shown 390-dark-reduce: emulation active 390-dark-reduce
+PASS [overflow] shown 390-dark-reduce: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] shown 390-dark-reduce: every visible M1-P button >= 44x44 []
+PASS [schemes] shown 390-dark-reduce: text contrast >= 4.5:1 [["H4",12.51],["m1p-card-title",12.51],["m1p-badge",11.04],["m1p-title",8.08],["DD",12.51],["DD",12.51],["DD",12.51],["m1p-source",8.08]]
+PASS [motion] shown 390-dark-reduce: reduced motion, no transition/animation > 0 on .m1p-draft * []
+PASS [schemes] shown: panel background follows the scheme {"light":"rgb(255, 255, 255)","dark":"rgb(31, 42, 38)"}
+PASS [historical] main: revision 2 marks the Pass-1 card historical (badge, note, struck heading)
+PASS [historical] main: label and revision history list ["第 2 版 · 暂缓 · 草稿：无","第 1 版 · 准备 · 草稿：historical · 已失效"]
+PASS [reuse] main: data-reuse-allowed=false, prepare disabled, no reuse/copy control []
+PASS [reuse] main: server reuse_allowed false, can_reuse false
+PASS [schemes] historical 1366-light: emulation active 1366-light
+PASS [overflow] historical 1366-light: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] historical 1366-light: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 1366-light: text contrast >= 4.5:1 [["H4",15.4],["m1p-hint",7.18],["m1p-card-title",7.18],["m1p-badge historical",13.73],["m1p-title",7.18],["DD",7.18],["DD",7.18],["DD",7.18],["m1p-source",7.18],["m1p-note",7.18]]
+PASS [schemes] historical 1366-dark: emulation active 1366-dark
+PASS [overflow] historical 1366-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] historical 1366-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 1366-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-hint",8.08],["m1p-card-title",8.08],["m1p-badge historical",10.93],["m1p-title",8.08],["DD",8.08],["DD",8.08],["DD",8.08],["m1p-source",8.08],["m1p-note",8.08]]
+PASS [schemes] historical 390-light: emulation active 390-light
+PASS [overflow] historical 390-light: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] historical 390-light: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 390-light: text contrast >= 4.5:1 [["H4",15.4],["m1p-hint",7.18],["m1p-card-title",7.18],["m1p-badge historical",13.73],["m1p-title",7.18],["DD",7.18],["DD",7.18],["DD",7.18],["m1p-source",7.18],["m1p-note",7.18]]
+PASS [schemes] historical 390-dark: emulation active 390-dark
+PASS [overflow] historical 390-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] historical 390-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 390-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-hint",8.08],["m1p-card-title",8.08],["m1p-badge historical",10.93],["m1p-title",8.08],["DD",8.08],["DD",8.08],["DD",8.08],["m1p-source",8.08],["m1p-note",8.08]]
+PASS [schemes] historical 1366-light-reduce: emulation active 1366-light-reduce
+PASS [overflow] historical 1366-light-reduce: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] historical 1366-light-reduce: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 1366-light-reduce: text contrast >= 4.5:1 [["H4",15.4],["m1p-hint",7.18],["m1p-card-title",7.18],["m1p-badge historical",13.73],["m1p-title",7.18],["DD",7.18],["DD",7.18],["DD",7.18],["m1p-source",7.18],["m1p-note",7.18]]
+PASS [motion] historical 1366-light-reduce: reduced motion, no transition/animation > 0 on .m1p-draft * []
+PASS [schemes] historical 390-dark-reduce: emulation active 390-dark-reduce
+PASS [overflow] historical 390-dark-reduce: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] historical 390-dark-reduce: every visible M1-P button >= 44x44 []
+PASS [schemes] historical 390-dark-reduce: text contrast >= 4.5:1 [["H4",12.51],["m1p-hint",8.08],["m1p-card-title",8.08],["m1p-badge historical",10.93],["m1p-title",8.08],["DD",8.08],["DD",8.08],["DD",8.08],["m1p-source",8.08],["m1p-note",8.08]]
+PASS [motion] historical 390-dark-reduce: reduced motion, no transition/animation > 0 on .m1p-draft * []
+PASS [schemes] historical: panel background follows the scheme {"light":"rgb(255, 255, 255)","dark":"rgb(31, 42, 38)"}
+PASS [historical] main: reload re-reads GET and stays historical
+PASS [egress] main: harness shut down cleanly with 0 egress attempts
+PASS [isolated] race: QA port 56947 is not 8788
+PASS [isolated] race: harness bound the selected QA port
+PASS [egress] race: egress audit guard active, 0 attempts through provisioning
+PASS [race] race: rev 1 prepare -> idle
+PASS [keyboard] race: 准备本地草稿 focusable
+PASS [keyboard,focus] race: preparing (aria-busy, disabled, status, focus on section heading) heading
+PASS [schemes] race preparing 1366-dark-reduce: emulation active 1366-dark-reduce
+PASS [overflow] race preparing 1366-dark-reduce: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [keyboard] race preparing 1366-dark-reduce: every visible M1-P button >= 44x44 []
+PASS [schemes] race preparing 1366-dark-reduce: text contrast >= 4.5:1 [["H4",12.51],["m1p-hint",8.08]]
+PASS [motion] race preparing 1366-dark-reduce: reduced motion, no transition/animation > 0 on .m1p-draft * []
+PASS [race] race: Pass-1 response held at response stage after a real publish (status 200)
+PASS [historical] race: revision 2 saved while Pass-1 is held -> historical
+PASS [race] race: released Pass-1 200 dropped (m1pDropped +1)
+PASS [race] race: Pass-1 release cannot re-enable preparation
+PASS [overwrite,focus] race: section state/text/focus after release === snapshot before release
+PASS [p500d] (d): stale POST 500 starts no recovery (0 further /api/m1 calls)
+PASS [p500d,errors,focus] (d): state, alert and focus unchanged after the stale 500 (m1c:LI:4)
+PASS [input,p500d] (d): M1-C input preserved and preparation still disabled
+PASS [egress] race: harness shut down cleanly with 0 egress attempts
+PASS [isolated] fail: QA port 53810 is not 8788
+PASS [isolated] fail: harness bound the selected QA port
+PASS [egress] fail: egress audit guard active, 0 attempts through provisioning
+PASS [p500a,errors] (a): while reconciling: error, unverified, disabled, no current card, no success notice, safe alert
+PASS [p500a] (a): alert does not claim nothing was saved "准备本地草稿未完成：本机程序未完成请求。（500） 正在重新读取最新记录核实结果。"
+PASS [focus,touch] (a): focus from the tapped button moves to role=alert -> alert
+PASS [p500a] (a): zero automatic POST during reconciliation
+PASS [p500a] (a): reconciliation verifies the really-published draft as shown
+PASS [p500a,errors] (a): failure notice kept with the reconciled line, no 已准备 notice
+PASS [focus] (a): focus never dropped to body -> alert
+PASS [schemes] (a) shown 390-dark: emulation active 390-dark
+PASS [overflow] (a) shown 390-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] (a) shown 390-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] (a) shown 390-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-alert",7.46],["m1p-card-title",12.51],["m1p-badge",11.04],["m1p-title",8.08],["DD",12.51],["DD",12.51],["DD",12.51],["m1p-source",8.08]]
+PASS [p500b,errors] (b): failed reconciliation -> error, data-m1p-verified=false, actions disabled, alert + 重新读取
+PASS [p500b,touch] (b): 重新读取 >= 44x44 and keyboard reachable [300,44]
+PASS [p500b] (b): earlier historical cards shown locked as 未核实 · historical · 已失效
+PASS [focus] (b): focus on role=alert -> alert
+PASS [schemes] (b) error 390-dark: emulation active 390-dark
+PASS [overflow] (b) error 390-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] (b) error 390-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] (b) error 390-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-alert",7.46],["m1p-hint",8.08],["m1p-card-title",8.08],["m1p-badge historical",10.93],["m1p-title",8.08],["DD",8.08],["DD",8.08],["DD",8.08],["m1p-source",8.08],["m1p-note",8.08]]
+PASS [p500b] (b): 重新读取 recovers to a verified idle
+PASS [focus] (focus): error while focus is in M1-C keeps focus in M1-C -> m1c-reason
+PASS [input] (input): M1-C reason typed during the request survives the error and reconciliation
+PASS [errors] (errors): failure notice stays in the alert after reconciliation
+PASS [p500c] (c): Pass-2 renewal recorded in-process during recovery
+PASS [p500c] (c): preparation never re-enabled during/after the renewal reconciliation ["error:true"]
+PASS [p500c,historical,reuse] (c): renewed screening reconciles to historical (RENEWAL_PENDING), prepare disabled, no reuse
+PASS [schemes] (c) historical 390-dark: emulation active 390-dark
+PASS [overflow] (c) historical 390-dark: 0px horizontal overflow {"doc":0,"right":[]}
+PASS [touch] (c) historical 390-dark: every visible M1-P button >= 44x44 []
+PASS [schemes] (c) historical 390-dark: text contrast >= 4.5:1 [["H4",12.51],["m1p-hint",8.08],["m1p-card-title",8.08],["m1p-badge historical",10.93],["m1p-title",8.08],["DD",8.08],["DD",8.08],["DD",8.08],["m1p-source",8.08],["m1p-note",8.08]]
+PASS [egress] fail: harness shut down cleanly with 0 egress attempts
+PASS [egress] 0 foreign browser requests []
+PASS [isolated] every POST /api/m1/draft body = {screening, decision_id}, no clock
+PASS [isolated] port 8788 still closed after the run
+PASS L126 isolated — Isolated QA run exits 0 (10 checks)
+PASS L126 egress — 0 outbound requests (7 checks)
+PASS L126 keyboard — 1366x768 keyboard (12 checks)
+PASS L126 touch — 390x844 touch (11 checks)
+PASS L126 schemes — Light & Dark (34 checks)
+PASS L126 motion — prefers-reduced-motion (5 checks)
+PASS L126 overflow — 0px overflow (16 checks)
+PASS L126 render — one action renders supported seller title and dimensions (9 checks)
+PASS L126 historical — revision 2 marks Pass-1 draft historical (5 checks)
+PASS L126 reuse — and disables reuse (3 checks)
+PASS L126 race — a delayed Pass-1 response cannot re-enable preparation (4 checks)
+PASS L126 overwrite — or overwrite revision-2 state (1 checks)
+PASS L126 p500a — POST 500 (a) real publish -> auto-reconcile verifies shown (5 checks)
+PASS L126 p500b — POST 500 (b) failed reconciliation stays error (4 checks)
+PASS L126 p500c — POST 500 (c) Pass-2 renewal during recovery never re-enables prepare (3 checks)
+PASS L126 p500d — POST 500 (d) delayed/stale POST 500 dropped (3 checks)
+PASS L126 errors — errors preserved (5 checks)
+PASS L126 input — input preserved (3 checks)
+PASS L126 focus — focus preserved (8 checks)
+M1-P verifier: 135 checks passed; evidence C:\Users\Administrator\Documents\DT-wt-m1p\work\2026-12-12\m1-wave5\m1-p-evidence\verifier

@@ -1,0 +1,13 @@
+﻿base a2a95b6b exit 1; head exit 1
+normalised failure lines (base):
+node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tool
++ CategoryInfo          : NotSpecified: (Error: DT_PSD_D...IES is not set):String) [], RemoteException
+..\..\..\ADMINI~1\AppData\Local\Temp\dt-workbench-qa-<tmp>\verification.json FAIL
+diff base vs head: 
+InputObject                                                                       SideIndicator
+-----------                                                                       -------------
+node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tools\psd =>           
+node : Error: DT_PSD_DEPENDENCY missing @napi-rs/canvas@0.1.100 in <WT>\tool      <=           
+
+
+
