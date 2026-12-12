@@ -1,0 +1,44 @@
+{
+  "fixture_id": "M1-V",
+  "description": "Synthetic customer-facing decision view states for M1 (review / deferred / blocked). Fixed clock; no live data.",
+  "synthetic": true,
+  "as_of": "2026-12-12T08:00:00Z",
+  "site": "PH",
+  "currency": "PHP",
+  "states": [
+    {
+      "state": "review",
+      "loop_product_id": "SYN-M1V-001",
+      "accessible_name": "待审核：合成商品 SYN-M1V-001",
+      "evidence_time": "2026-12-10T08:00:00Z",
+      "evidence_source": "合成研究样本 r1（离线）",
+      "evidence_age_hours": 48,
+      "reason": "精确匹配且供应评级 A，等待你选择准备或暂缓",
+      "reason_code": "READY_FOR_OFFLINE_TRIAL_REVIEW",
+      "returns_after_sales": "unknown"
+    },
+    {
+      "state": "deferred",
+      "loop_product_id": "SYN-M1V-002",
+      "accessible_name": "已暂缓：合成商品 SYN-M1V-002",
+      "evidence_time": "2026-12-11T20:00:00Z",
+      "evidence_source": "合成研究样本 r2（离线）",
+      "evidence_age_hours": 12,
+      "reason": "你已选择暂缓：等待供应商补充起订量",
+      "reason_code": "CUSTOMER_DEFER",
+      "returns_after_sales": "unknown"
+    },
+    {
+      "state": "blocked",
+      "loop_product_id": "SYN-M1V-003",
+      "accessible_name": "已阻止：合成商品 SYN-M1V-003",
+      "evidence_time": "2026-12-09T08:00:00Z",
+      "evidence_source": "合成筛选样本 Pass-2（离线）",
+      "evidence_age_hours": 72,
+      "reason": "系统自动阻止：供应不稳定（红线），并非你的拒绝",
+      "reason_code": "ELIMINATE_RED_LINE",
+      "returns_after_sales": "unknown"
+    }
+  ],
+  "returns_after_sales_options": ["supported", "not_supported", "unknown"]
+}
