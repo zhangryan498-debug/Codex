@@ -16,9 +16,11 @@ from workflow_live_rehearsal import stamp
 from workflow_m1_draft_route import _json_object
 from workflow_m1_seller_mapping import digest
 from workflow_m2_context import BindingError, require_active_binding
-from workflow_m2_fields import _copy_error, evaluate_fields
-from workflow_m2_sources import SourceError, SourceStore, _active, _read_regular, _record
-from workflow_m2_variants import evaluate_variants
+from workflow_m2_fields import _copy_error, _evaluate as _evaluate_fields, evaluate_fields
+from workflow_m2_sources import (
+    SourceError, SourceStore, _active, _read_regular, _record, _source_pin, _verify_references,
+)
+from workflow_m2_variants import _matrix, _matrix_offers, _require_floor_seller, evaluate_variants
 
 
 MANIFEST_SHA256 = "beba069ea4e81f34628ef05ced4932915b898c7f23b43a5aa5a9260b7fc62e60"
@@ -126,6 +128,60 @@ def _listing(workbench, screening, decision_id, now, field_edits, price_edits):
     if len(selected) != 1 or not _same(selected[0]["seller_identity"], binding["seller_identity"]):
         raise BindingError("VISUAL_SKU_MISMATCH")
     return store, binding, active, {field["path"]: field for field in fields["fields"]}, selected[0]
+
+
+def _replacement_listing(workbench, screening, decision_id, raw, now):
+    """Preflight the prospective active graph when stored evidence is expired."""
+    store = SourceStore(workbench)
+    binding, binding_sha = store._binding(screening, decision_id, now)
+    m1_values = store._m1_values(binding)
+    records = store._records(binding, binding_sha, m1_values)
+    _verify_references(records)
+    candidate = _record(raw, binding, m1_values)
+    if candidate["kind"] != "visual":
+        raise BindingError("VISUAL_INVALID_SOURCE")
+
+    latest = {kind: (kind, revision) for kind, revision in sorted(records)}
+    candidate_key = ("visual", candidate["revision"])
+    if "visual" not in latest or candidate_key <= latest["visual"]:
+        raise SourceError("SOURCE_EXPIRED")
+    records[candidate_key] = candidate, digest(raw), raw
+    latest["visual"] = candidate_key
+    _verify_references(records, active=latest.values(), clock=stamp(now))
+
+    pins = {
+        "binding_sha256": binding_sha,
+        "sources": {kind: _source_pin(*records[key][:2]) for kind, key in latest.items()},
+        "revisions": [_source_pin(*records[key][:2]) for key in sorted(records)],
+    }
+    active = {**pins, "fingerprint_sha256": digest(encode(pins))}
+    sources = active["sources"]
+    if "seller" not in sources or "floor" not in sources:
+        raise BindingError("VARIANT_MISSING_SOURCE")
+    seller = records[latest["seller"]][0]
+    floor = records[latest["floor"]][0]
+
+    # The public E/K readers use the stored active graph, which cannot yet
+    # include the candidate. Apply their field, matrix and offer checks here
+    # to the prospective graph. Intake has no title or price edits.
+    draft = workbench.m1_draft.store.reuse(
+        binding["loop_product_id"], binding["decision_id"], mode="offline", now=now,
+    )
+    if digest(encode(draft)) != binding["draft_sha256"]:
+        raise BindingError("INVALID_EVIDENCE")
+    fields = _evaluate_fields(seller, draft, active, sources["seller"], None)
+    if fields["status"] != "VALID":
+        raise BindingError("VISUAL_FIELDS_BLOCKED")
+    _require_floor_seller(floor, sources["seller"])
+    _, rows = _matrix(seller, binding["seller_identity"])
+    offers = _matrix_offers(floor, rows, now)
+    for row in rows:
+        if row["price_cents"] not in offers[row["seller_identity"]["sku_id"]]:
+            raise BindingError("VARIANT_MISSING_PRICE_EVIDENCE")
+    selected = next(row for row in rows if row["selected_m1_sku"])
+    return store, binding, active, {field["path"]: field for field in fields["fields"]}, {
+        **selected, "currency": floor["currency"],
+    }
 
 
 def _validate(workbench, screening, raw, listing, now):
@@ -243,7 +299,12 @@ def intake_visual_manifest(workbench, screening, raw, *, origin, decision_id=Non
             raise SourceError("UNTRUSTED_SOURCE")
         sampled = workbench.m1_clock() if now is None else now
         try:
-            listing = _listing(workbench, screening, decision_id, sampled, None, None)
+            try:
+                listing = _listing(workbench, screening, decision_id, sampled, None, None)
+            except SourceError as error:
+                if error.code != "SOURCE_EXPIRED":
+                    raise
+                listing = _replacement_listing(workbench, screening, decision_id, raw, sampled)
             _validate(workbench, screening, raw, listing, sampled)
             store, binding, _, _, _ = listing
             return store.intake(

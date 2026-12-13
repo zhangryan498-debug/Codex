@@ -63,7 +63,7 @@ class ManifestBindingTest(unittest.TestCase):
 
     def configure(self, *, revision=1, description=DESCRIPTION["text"],
                   refs=SOURCE_REFS, selected_price=PRICE, sibling=True, checked=True,
-                  category="HOME_STORAGE", dimensions=(24, 16, 9)):
+                  category="HOME_STORAGE", dimensions=(24, 16, 9), floor_valid_until=None):
         seller = json.loads(SELLER_BYTES)
         model = matrix()
         model["rows"][0].update(price_cents=selected_price, dimensions_cm=list(dimensions))
@@ -85,6 +85,8 @@ class ManifestBindingTest(unittest.TestCase):
             selected_offer["variant_offers"].append(make_offer(identity, supplemental=True))
         floor = {**seller, "kind": "floor", "source_kind": "synthetic_offline",
                  "source_ref": "SYN-K-FLOOR", "references": [seller_pin], "values": selected_offer}
+        if floor_valid_until is not None:
+            floor["valid_until"] = floor_valid_until
         if checked:
             floor_pin = intake_variant_floor(self.app, self.screening, encode(floor), origin=ORIGIN)["source"]
         else:
@@ -292,6 +294,72 @@ class ManifestBindingTest(unittest.TestCase):
         with self.assertRaisesRegex(BindingError, "^VISUAL_SOURCE_PIN_MISMATCH$"):
             self.evaluate()
         self.invalid_intake({**old, "revision": 2}, "VISUAL_SOURCE_PIN_MISMATCH")
+
+    def assert_renewed_visual(self, *, expire_floor):
+        expiry = "2026-12-12T08:00:02+08:00"
+        original = self.configure(floor_valid_until=expiry if expire_floor else None)
+        old = self.intake(original if expire_floor else {**original, "valid_until": expiry})
+        pin = old["source"]
+        old_bytes = self.store.read_receipt(self.screening, self.decision_id, pin)
+        self.case.now = expiry
+        with self.assertRaisesRegex(BindingError, "^SOURCE_EXPIRED$"):
+            self.evaluate()
+
+        replacement = {**deepcopy(original), "revision": 2, "observed_at": expiry}
+        if expire_floor:
+            old_floor = original["references"][1]
+            self.invalid_intake(replacement, "SOURCE_EXPIRED")
+            floor = json.loads(self.store.read_receipt(self.screening, self.decision_id, old_floor))
+            floor.update(revision=2, observed_at=expiry, valid_until=original["valid_until"])
+            floor_pin = intake_variant_floor(self.app, self.screening, encode(floor), origin=ORIGIN)["source"]
+            replacement["references"] = [original["references"][0], floor_pin]
+
+        invalid = deepcopy(replacement)
+        invalid["values"]["manifest"]["creation_proof"]["generation_receipt_present"] = True
+        restamp(invalid["values"])
+        self.invalid_intake(invalid, "VISUAL_SPEC_NOT_APPROVED")
+        with self.assertRaisesRegex(BindingError, "^SOURCE_EXPIRED$"):
+            self.evaluate()
+
+        with patch.object(self.app, "m1_clock", side_effect=[expiry]) as clock:
+            renewed = self.intake(replacement)
+            clock.assert_called_once_with()
+        self.assertIs(renewed["created"], True)
+        result = self.evaluate()
+        self.assert_holds(result)
+        self.assertEqual(result["visual_source"], renewed["source"])
+        self.assertEqual(result["floor_source"], replacement["references"][1])
+        self.assertEqual(self.store.read_receipt(self.screening, self.decision_id, pin), old_bytes)
+        if expire_floor:
+            self.assertEqual(digest(self.store.read_receipt(self.screening, self.decision_id, old_floor)),
+                             old_floor["sha256"])
+
+        self.case.close()
+        self.case.open()
+        self.app = self.case.app
+        self.store = SourceStore(self.app)
+        self.assertEqual(self.evaluate(), result)
+        self.assertEqual(self.store.read_receipt(self.screening, self.decision_id, pin), old_bytes)
+        repeat = self.read_only(lambda: self.intake(replacement))
+        self.assertEqual(repeat, {**renewed, "created": False})
+
+    def test_expired_visual_renews_at_exclusive_boundary(self):
+        self.assert_renewed_visual(expire_floor=False)
+
+    def test_visual_renews_after_its_floor_is_refreshed(self):
+        self.assert_renewed_visual(expire_floor=True)
+
+    def test_renewal_still_requires_e_and_full_k_checks(self):
+        expiry = "2026-12-12T08:00:02+08:00"
+        original = self.configure()
+        self.intake({**original, "valid_until": expiry})
+        self.case.now = expiry
+        missing_sibling = self.configure(revision=2, sibling=False, checked=False)
+        self.invalid_intake(missing_sibling, "VARIANT_MISSING_PRICE_EVIDENCE")
+        invalid_fields = self.configure(revision=3, category="WRONG_CATEGORY")
+        self.invalid_intake(invalid_fields, "VISUAL_FIELDS_BLOCKED")
+        with self.assertRaisesRegex(BindingError, "^SOURCE_EXPIRED$"):
+            self.evaluate()
 
     def test_missing_blank_and_short_detail(self):
         for revision, (description, code) in enumerate((
