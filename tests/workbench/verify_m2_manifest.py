@@ -89,6 +89,51 @@ FORBIDDEN_RUNTIME_IMPORTS = {
 }
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HS_REQUIRED_KEYS = ("HS-01", "HS-02", "HS-06", "HS-08")
+AFFIRMATIVE_CREATION_OR_PHOTO_RE = re.compile(
+    r"(?:"
+    r"one[\s-]*click\s+creation(?:\s+(?:verified|complete|confirmed|done|ready|passed))?|"
+    r"generation\s+receipt(?:\s+(?:present|verified|confirmed|attached))?|"
+    r"verified\s+(?:front\s+)?photo(?:graph)?|"
+    r"actual\s+(?:product\s+)?angles?\s+verified|"
+    r"actual\s+front\s+photo(?:graph)?|"
+    r"rights\s+cleared|"
+    r"upload\s+authorized|"
+    r"commercial\s+sign[\s-]*off|"
+    r"published\s+listing|live\s+listing\s+verified"
+    r")",
+    re.IGNORECASE,
+)
+APPROVED_FIXTURE_MANIFEST_PATH = "tools/dt-client-poster-mvp/fixtures/manifest.json"
+APPROVED_FIXTURE_MANIFEST_SCOPE = (
+    "Authorized synthetic offline testing only. "
+    "Neither image depicts a real product. "
+    "Both markets use the same geometric artwork with distinct market and SKU labels."
+)
+APPROVED_FIXTURE_PH_RECORD_FIELDS = {
+    "file": "PH.png",
+    "site": "PH",
+    "sku": "SIM-PH-POUCH",
+    "title": "Blue travel pouch",
+    "subtitle": "Keep small essentials together",
+    "source": "product-use-flow-item1-20261118-v1/visual-local/PH/synthetic-product.png",
+}
+APPROVED_FIXTURE_PH_RECORD_KEYS = set(APPROVED_FIXTURE_PH_RECORD_FIELDS) | {"sha256"}
+SLOT_REQUIRED_FACT_IDS = {
+    "feature": ["SF-01", "SF-03", "SF-02"],
+    "advantage": ["SF-03", "SF-01"],
+    "benefit": ["SF-01", "SF-02"],
+    "proof": ["SF-04"],
+    "scene": ["SF-01", "SF-03", "SF-02", "SF-04"],
+}
+DETAIL_DESC_REQUIRED_FACT_IDS = ["SF-01", "SF-02", "SF-03", "SF-04"]
+MODULE_REQUIRED_FACT_IDS = {
+    "fit": ["SF-01", "SF-03", "SF-02"],
+    "quality": ["SF-03", "SF-02"],
+    "spec": ["SF-04"],
+    "use": ["SF-03", "SF-02"],
+    "value": [],
+    "size_choice": [],
+}
 
 
 def _extract_module_constants(py_path: Path, names: tuple[str, ...]) -> dict:
@@ -168,6 +213,215 @@ def _is_non_empty_str(value: object) -> bool:
 
 def _is_exact_int(value: object) -> bool:
     return type(value) is int
+
+
+def _exact_json_equal(a: object, b: object) -> bool:
+    """Type-sensitive deep equality for JSON values (rejects True == 1, 1 == 1.0)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(_exact_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return False
+        return all(_exact_json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _ordered_unique(items: list[str]) -> list[str]:
+    out: list[str] = []
+    for item in items:
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _check_typed_source(
+    typed_sources: dict,
+    sref: object,
+    *,
+    label: str,
+    expected_source_kind: str,
+    expected_stage: str,
+    expected_resolved_by: str,
+    expected_fields_covered: list[str] | None = None,
+    expected_field_kind: str | None = None,
+    expected_unit: str | None = None,
+    expected_applies_to_module: str | None = None,
+    expected_rights_scope: str | None = None,
+    min_words_at_least: int | None = None,
+    tag: str = "[SOURCE_DRIFT]",
+) -> list[str]:
+    errs: list[str] = []
+    if not _is_non_empty_str(sref) or sref not in typed_sources:
+        return [f"{tag} {label} references unregistered source_ref: {sref!r}"]
+    meta = typed_sources[sref]
+    if not isinstance(meta, dict):
+        return [f"{tag} {label} source metadata for {sref!r} must be an object"]
+    if meta.get("owner_identity") != "seller_identity":
+        errs.append(f"{tag} {label} source {sref!r} owner_identity must be 'seller_identity'")
+    if meta.get("source_kind") != expected_source_kind:
+        errs.append(
+            f"{tag} {label} source {sref!r} source_kind {meta.get('source_kind')!r} != {expected_source_kind!r}"
+        )
+    if meta.get("resolution_stage") != expected_stage:
+        errs.append(
+            f"{tag} {label} source {sref!r} resolution_stage {meta.get('resolution_stage')!r} != {expected_stage!r}"
+        )
+    if meta.get("resolved_by") != expected_resolved_by:
+        errs.append(
+            f"{tag} {label} source {sref!r} resolved_by {meta.get('resolved_by')!r} != {expected_resolved_by!r}"
+        )
+    if expected_field_kind is not None and meta.get("field_kind") != expected_field_kind:
+        errs.append(
+            f"{tag} {label} source {sref!r} field_kind {meta.get('field_kind')!r} != {expected_field_kind!r}"
+        )
+    if expected_unit is not None and meta.get("unit") != expected_unit:
+        errs.append(
+            f"[UNIT_DRIFT] {label} source {sref!r} unit {meta.get('unit')!r} != {expected_unit!r}"
+        )
+    if expected_fields_covered is not None and not _exact_json_equal(
+        meta.get("fields_covered"), expected_fields_covered
+    ):
+        errs.append(
+            f"{tag} {label} source {sref!r} fields_covered {meta.get('fields_covered')!r} != {expected_fields_covered!r}"
+        )
+    if expected_applies_to_module is not None and meta.get("applies_to_module") != expected_applies_to_module:
+        errs.append(
+            f"{tag} {label} source {sref!r} applies_to_module {meta.get('applies_to_module')!r} != {expected_applies_to_module!r}"
+        )
+    if expected_rights_scope is not None and meta.get("rights_scope") != expected_rights_scope:
+        errs.append(
+            f"{tag} {label} source {sref!r} rights_scope {meta.get('rights_scope')!r} != {expected_rights_scope!r}"
+        )
+    if min_words_at_least is not None:
+        mw = meta.get("min_words")
+        if not _is_exact_int(mw) or mw < min_words_at_least:
+            errs.append(
+                f"{tag} {label} source {sref!r} min_words must be int >= {min_words_at_least}, got {mw!r}"
+            )
+    return errs
+
+
+def _validate_fixture_manifest_authorization(
+    fixture_manifest: dict,
+    *,
+    manifest_key: str,
+    label: str,
+    sample_name: str | None = None,
+    actual_sha: str | None = None,
+) -> list[str]:
+    errs: list[str] = []
+    if "scope" not in fixture_manifest or not _is_non_empty_str(fixture_manifest.get("scope")):
+        errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest missing approved authorization scope")
+    elif fixture_manifest.get("scope") != APPROVED_FIXTURE_MANIFEST_SCOPE:
+        errs.append(
+            f"[UNLICENSED_SAMPLE] {label} fixture manifest scope does not match approved synthetic offline authorization: "
+            f"{fixture_manifest.get('scope')!r}"
+        )
+    if manifest_key != "PH":
+        errs.append(f"[SWAPPED_SAMPLE] {label} fixture_manifest_key must be 'PH', got {manifest_key!r}")
+    m_row = fixture_manifest.get(manifest_key)
+    if not isinstance(m_row, dict):
+        errs.append(f"[UNLICENSED_SAMPLE] {label} fixture_manifest_key {manifest_key!r} absent from manifest")
+        return errs
+    if m_row.get("site") != "PH":
+        errs.append(f"[SWAPPED_SAMPLE] {label} fixture manifest entry site must be 'PH'")
+    if sample_name is not None and m_row.get("file") != sample_name:
+        errs.append(
+            f"[SWAPPED_SAMPLE] {label} sample filename {sample_name!r} "
+            f"!= fixture manifest file {m_row.get('file')!r}"
+        )
+    if actual_sha is not None and m_row.get("sha256") != actual_sha:
+        errs.append(
+            f"[SWAPPED_SAMPLE] {label} actual sample SHA-256 {actual_sha} "
+            f"!= fixture manifest SHA-256 {m_row.get('sha256')}"
+        )
+    if set(m_row.keys()) != APPROVED_FIXTURE_PH_RECORD_KEYS:
+        errs.append(
+            f"[UNLICENSED_SAMPLE] {label} fixture manifest PH record keys {sorted(m_row.keys())!r} "
+            f"!= approved {sorted(APPROVED_FIXTURE_PH_RECORD_KEYS)!r}"
+        )
+    for k, expected_val in APPROVED_FIXTURE_PH_RECORD_FIELDS.items():
+        if m_row.get(k) != expected_val:
+            errs.append(
+                f"[UNLICENSED_SAMPLE] {label} fixture manifest PH record field {k!r} "
+                f"{m_row.get(k)!r} != approved {expected_val!r}"
+            )
+    if not isinstance(m_row.get("sha256"), str) or not HEX64_RE.fullmatch(m_row["sha256"]):
+        errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest PH record sha256 must be 64-hex")
+    return errs
+
+
+def _build_expected_copy_templates(
+    m1a_matrix: dict,
+    expected_price_formatted: str | None,
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Derive exact approved en-PH visible wording templates from pinned M1-A seller facts & permitted_copy."""
+    facts = {f["fact_id"]: f for f in m1a_matrix.get("seller_facts", [])}
+    permitted = {p["copy_id"]: p["text"] for p in m1a_matrix.get("permitted_copy", []) if isinstance(p, dict)}
+
+    name = str(facts["SF-01"]["value"])
+    pack_val = facts["SF-02"]["value"]
+    pack_unit = str(facts["SF-02"]["unit"])
+    comp_val = facts["SF-03"]["value"]
+    comp_unit = str(facts["SF-03"]["unit"])
+    dims_val = facts["SF-04"]["value"]
+    dim_unit = str(facts["SF-04"]["unit"])
+
+    pc_title_01 = permitted.get("PC-TITLE-01", name)
+    pc_title_02 = permitted.get("PC-TITLE-02", f"{comp_val} {comp_unit.capitalize()}")
+    pc_title_03 = permitted.get("PC-TITLE-03", f"{pack_val} {pack_unit.capitalize()}")
+    pc_composed = permitted.get("PC-TITLE-COMPOSED", f"{pc_title_01} | {pc_title_02} | {pc_title_03}")
+    dim_line = " × ".join(map(str, dims_val)) + f" {dim_unit}"
+    pc_dim_line = permitted.get("PC-DIM-LINE", dim_line)
+    pc_dim_draft = permitted.get("PC-DIM-DRAFT", f"Fixture dimensions: {pc_dim_line}.")
+
+    pack_lower = f"{pack_val} {pack_unit}"
+    comp_lower = f"{comp_val} {comp_unit}"
+
+    templates: dict[tuple[str, str], tuple[str, str]] = {
+        ("main_image_slot", "feature"): (pc_title_01, f"{pc_title_02} | {pc_title_03}"),
+        ("main_image_slot", "advantage"): (pc_title_02, "Separate sections for daily desk items"),
+        ("main_image_slot", "benefit"): (pc_title_01, f"{pc_title_03} for tabletop storage"),
+        ("main_image_slot", "proof"): (pc_dim_line, pc_dim_draft),
+        ("main_image_slot", "scene"): (pc_composed, f"Compact {pc_dim_line} tabletop layout"),
+        ("long_detail_description", "product_description"): (
+            EXPECTED_DESCRIPTION_FILE,
+            (
+                f"This {name} is supplied as {pack_lower} with {comp_lower} for sorting everyday desk "
+                f"essentials at home or in a study workspace. Overall dimensions measure {pc_dim_line} "
+                f"from the seller specification record. Its structured layout helps keep pens, small "
+                f"cables, and flat notes separated cleanly on a tabletop."
+            ),
+        ),
+        ("long_detail_module", "fit"): (pc_title_01, pc_composed),
+        ("long_detail_module", "quality"): (
+            pc_title_02,
+            f"{pc_title_03} organizer with {comp_lower} for sorting tabletop items.",
+        ),
+        ("long_detail_module", "spec"): (EXPECTED_PH_TYPED_MODULES["spec"][1], pc_dim_line),
+        ("long_detail_module", "use"): (
+            "Desk storage layout",
+            f"Sort pens, cables, and small stationery across {comp_lower} in {pack_lower}.",
+        ),
+        ("long_detail_module", "size_choice"): (
+            EXPECTED_PH_MODULES["size_choice"][0],
+            "Wearable sizing does not apply",
+        ),
+        ("inapplicability_statement", "size_choice"): (
+            "NON_WEARABLE_DESK_ORGANIZER",
+            f"{name} is a non-wearable desk storage item; wearable sizing does not apply.",
+        ),
+    }
+    if expected_price_formatted is not None:
+        templates[("long_detail_module", "value")] = (
+            EXPECTED_PH_TYPED_MODULES["value"][1],
+            expected_price_formatted,
+        )
+    return templates
 
 
 def _has_cjk(text: str) -> bool:
@@ -343,6 +597,11 @@ def _check_en_ph_copy(
     if UNSUPPORTED_PROMISE_RE.search(text) or ph_listing.UNVERIFIED_CLAIMS.search(ph_listing._term_key(text)):
         errs.append(f"[UNSUPPORTED_PROMISE] {label} contains unsupported promise/claim: {text!r}")
 
+    if AFFIRMATIVE_CREATION_OR_PHOTO_RE.search(text):
+        errs.append(
+            f"[CREATION_OR_PHOTO_ASSERTION] {label} makes forbidden affirmative creation/verified-photo assertion: {text!r}"
+        )
+
     folded = text.casefold()
     for literal in _near_match_literals(m1a_matrix):
         if literal.casefold() in folded:
@@ -366,12 +625,20 @@ def _validate_asset_entry(
 
     ev_ref = entry.get("fixture_use_evidence_ref")
     ev_meta = typed_sources.get(ev_ref) if isinstance(ev_ref, str) else None
-    if (
-        not _is_non_empty_str(ev_ref)
-        or not isinstance(ev_meta, dict)
-        or ev_meta.get("rights_scope") != "SYNTHETIC_FIXTURE_ONLY"
-    ):
-        errs.append(f"[UNLICENSED_SAMPLE] {label} missing valid fixture_use_evidence_ref: {ev_ref!r}")
+    ev_errs = _check_typed_source(
+        typed_sources,
+        ev_ref,
+        label=f"{label}.fixture_use_evidence_ref",
+        expected_source_kind="synthetic_offline_fixture_rights_ref",
+        expected_stage="M2-I_via_M2-S",
+        expected_resolved_by="M2-I",
+        expected_field_kind="local_static_visual_sample_rights",
+        expected_fields_covered=["local_static_sample_fixture_use"],
+        expected_rights_scope="SYNTHETIC_FIXTURE_ONLY",
+        tag="[UNLICENSED_SAMPLE]",
+    )
+    if ev_errs:
+        errs.extend(ev_errs)
 
     mode = entry.get("asset_mode")
     if mode == "supplied_local_static_sample":
@@ -432,27 +699,15 @@ def _validate_asset_entry(
                 f"!= fixture manifest parent {resolved_manifest.parent}"
             )
 
-        scope_text = fixture_manifest.get("scope", "")
-        if not isinstance(scope_text, str) or "synthetic offline" not in scope_text.casefold():
-            errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest lacks synthetic offline authorization")
-        if manifest_key != "PH":
-            errs.append(f"[SWAPPED_SAMPLE] {label} fixture_manifest_key must be 'PH', got {manifest_key!r}")
-        m_row = fixture_manifest.get(manifest_key)
-        if not isinstance(m_row, dict):
-            errs.append(f"[UNLICENSED_SAMPLE] {label} fixture_manifest_key {manifest_key!r} absent from manifest")
-        else:
-            if m_row.get("site") != "PH":
-                errs.append(f"[SWAPPED_SAMPLE] {label} fixture manifest entry site must be 'PH'")
-            if m_row.get("file") != Path(sample_path).name:
-                errs.append(
-                    f"[SWAPPED_SAMPLE] {label} sample filename {Path(sample_path).name!r} "
-                    f"!= fixture manifest file {m_row.get('file')!r}"
-                )
-            if m_row.get("sha256") != actual_sha:
-                errs.append(
-                    f"[SWAPPED_SAMPLE] {label} actual sample SHA-256 {actual_sha} "
-                    f"!= fixture manifest SHA-256 {m_row.get('sha256')}"
-                )
+        errs.extend(
+            _validate_fixture_manifest_authorization(
+                fixture_manifest,
+                manifest_key=manifest_key,
+                label=label,
+                sample_name=Path(sample_path).name,
+                actual_sha=actual_sha,
+            )
+        )
     elif mode == "specification_only":
         if entry.get("sample_path") is not None:
             errs.append(f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have sample_path=None")
@@ -539,7 +794,7 @@ def validate_m2_bundle(
         ):
             errors.append(f"[SCOPE] {doc_name} must pin PH / en-PH / PHP / synthetic_offline")
 
-    # 3. M1-A identity & matrix pin (detect stale SKU or identity drift)
+    # 3. M1-A identity & matrix pin (type-sensitive canonical equality: rejects True == 1)
     expected_case = m1a_matrix["case_pin"]
     expected_seller = expected_case["seller_identity"]
     expected_mapping = expected_case["identity_mapping"]
@@ -548,32 +803,32 @@ def validate_m2_bundle(
     if not isinstance(m_pin, dict):
         errors.append("[M1A_PIN] manifest.m1a_matrix_pin must be an object")
         m_pin = {}
-    if m_pin.get("sha256") != m1a_sha256:
+    if not _exact_json_equal(m_pin.get("sha256"), m1a_sha256):
         errors.append(f"[M1A_PIN] manifest m1a_matrix_pin.sha256 {m_pin.get('sha256')!r} != {m1a_sha256!r}")
     m_case = m_pin.get("case_pin", {}) if isinstance(m_pin.get("case_pin"), dict) else {}
-    if m_case.get("loop_product_id") != expected_case["loop_product_id"]:
+    if not _exact_json_equal(m_case.get("loop_product_id"), expected_case["loop_product_id"]):
         errors.append("[STALE_SKU] manifest loop_product_id drifted from M1-A")
-    if m_case.get("category") != expected_case["category"]:
+    if not _exact_json_equal(m_case.get("category"), expected_case["category"]):
         errors.append("[M1A_PIN] manifest category drifted from M1-A")
-    if m_case.get("template_id") != expected_case["template_id"]:
+    if not _exact_json_equal(m_case.get("template_id"), expected_case["template_id"]):
         errors.append("[M1A_PIN] manifest template_id drifted from M1-A")
     m_seller = m_case.get("seller_identity")
-    if m_seller != expected_seller:
+    if not _exact_json_equal(m_seller, expected_seller):
         errors.append(f"[STALE_SKU] manifest seller_identity {m_seller!r} != pinned M1-A {expected_seller!r}")
     m_mapping = m_case.get("identity_mapping")
-    if m_mapping != expected_mapping:
-        errors.append("[M1A_PIN] manifest identity_mapping drifted from M1-A")
+    if not _exact_json_equal(m_mapping, expected_mapping):
+        errors.append(f"[M1A_PIN] manifest identity_mapping {m_mapping!r} drifted from M1-A {expected_mapping!r}")
 
     c_pin = claims.get("m1a_matrix_pin", {})
     if not isinstance(c_pin, dict):
         errors.append("[M1A_PIN] claims.m1a_matrix_pin must be an object")
         c_pin = {}
-    if c_pin.get("sha256") != m1a_sha256:
+    if not _exact_json_equal(c_pin.get("sha256"), m1a_sha256):
         errors.append("[M1A_PIN] claims m1a_matrix_pin.sha256 mismatch")
-    if c_pin.get("loop_product_id") != expected_case["loop_product_id"]:
+    if not _exact_json_equal(c_pin.get("loop_product_id"), expected_case["loop_product_id"]):
         errors.append("[STALE_SKU] claims loop_product_id drifted from M1-A")
-    if c_pin.get("seller_identity") != expected_seller:
-        errors.append("[STALE_SKU] claims seller_identity drifted from M1-A")
+    if not _exact_json_equal(c_pin.get("seller_identity"), expected_seller):
+        errors.append(f"[STALE_SKU] claims seller_identity {c_pin.get('seller_identity')!r} drifted from M1-A")
 
     # 4. Typed source references & units
     raw_units = manifest.get("allowed_units")
@@ -597,14 +852,44 @@ def validate_m2_bundle(
     if not isinstance(typed_sources, dict) or not typed_sources:
         errors.append("[SOURCE_DRIFT] manifest.typed_source_references must be a non-empty object")
         typed_sources = {}
+    valid_source_kinds = {
+        "synthetic_offline_fixture",
+        "synthetic_offline_seller_source_ref",
+        "synthetic_offline_fixture_rights_ref",
+    }
+    valid_stages = {"M1-A", "M2-I_via_M2-S"}
     for sref, meta in typed_sources.items():
         if not isinstance(sref, str) or not sref.startswith("SYN-SELLER-"):
             errors.append(f"[SOURCE_DRIFT] source_ref must start with 'SYN-SELLER-': {sref!r}")
         if not isinstance(meta, dict) or meta.get("owner_identity") != "seller_identity":
             errors.append(f"[SOURCE_DRIFT] source {sref!r} must belong to seller_identity")
-    for m1a_sref in m1a_matrix.get("seller_sources", {}):
+            continue
+        if meta.get("source_kind") not in valid_source_kinds:
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid source_kind: {meta.get('source_kind')!r}")
+        if meta.get("resolution_stage") not in valid_stages:
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid resolution_stage: {meta.get('resolution_stage')!r}")
+        fc = meta.get("fields_covered")
+        if not isinstance(fc, list) or not fc or not all(_is_non_empty_str(x) for x in fc):
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} must declare non-empty fields_covered list")
+    for m1a_sref, m1a_smeta in m1a_matrix.get("seller_sources", {}).items():
         if m1a_sref not in typed_sources:
             errors.append(f"[SOURCE_DRIFT] manifest missing M1-A seller source {m1a_sref!r}")
+        else:
+            errors.extend(
+                _check_typed_source(
+                    typed_sources,
+                    m1a_sref,
+                    label=f"typed_source_references[{m1a_sref}]",
+                    expected_source_kind=m1a_smeta["source_kind"],
+                    expected_stage="M1-A",
+                    expected_resolved_by="M1-A_pinned_matrix",
+                    expected_fields_covered=m1a_smeta["fields_covered"],
+                )
+            )
+            if isinstance(typed_sources[m1a_sref], dict) and typed_sources[m1a_sref].get("origin") != m1a_smeta.get("origin"):
+                errors.append(
+                    f"[SOURCE_DRIFT] typed_source_references[{m1a_sref}].origin mismatch M1-A {m1a_smeta.get('origin')!r}"
+                )
 
     m1a_facts_by_id = {f["fact_id"]: f for f in m1a_matrix.get("seller_facts", [])}
 
@@ -639,17 +924,28 @@ def validate_m2_bundle(
         errors.append("[RIGHTS_FLAG] governance_and_rights.source_rights_status must be 'SYNTHETIC_FIXTURE_ONLY'")
     gov_ev_ref = gov.get("fixture_use_evidence_ref")
     gov_ev_meta = typed_sources.get(gov_ev_ref) if isinstance(gov_ev_ref, str) else None
-    if (
-        not _is_non_empty_str(gov_ev_ref)
-        or not isinstance(gov_ev_meta, dict)
-        or gov_ev_meta.get("rights_scope") != "SYNTHETIC_FIXTURE_ONLY"
-    ):
-        errors.append(
-            f"[UNLICENSED_SAMPLE] governance_and_rights.fixture_use_evidence_ref invalid or unlicensed: {gov_ev_ref!r}"
-        )
+    gov_ev_errs = _check_typed_source(
+        typed_sources,
+        gov_ev_ref,
+        label="governance_and_rights.fixture_use_evidence_ref",
+        expected_source_kind="synthetic_offline_fixture_rights_ref",
+        expected_stage="M2-I_via_M2-S",
+        expected_resolved_by="M2-I",
+        expected_field_kind="local_static_visual_sample_rights",
+        expected_fields_covered=["local_static_sample_fixture_use"],
+        expected_rights_scope="SYNTHETIC_FIXTURE_ONLY",
+        tag="[UNLICENSED_SAMPLE]",
+    )
+    if gov_ev_errs:
+        errors.extend(gov_ev_errs)
     else:
         gov_ev_path = gov.get("fixture_use_evidence_path")
         expected_ev_path = gov_ev_meta.get("local_fixture_manifest")
+        if expected_ev_path != APPROVED_FIXTURE_MANIFEST_PATH:
+            errors.append(
+                f"[UNLICENSED_SAMPLE] typed_sources[{gov_ev_ref!r}].local_fixture_manifest {expected_ev_path!r} "
+                f"!= approved {APPROVED_FIXTURE_MANIFEST_PATH!r}"
+            )
         if not _is_non_empty_str(gov_ev_path) or gov_ev_path != expected_ev_path:
             errors.append(
                 f"[RIGHTS_FLAG] governance_and_rights.fixture_use_evidence_path {gov_ev_path!r} "
@@ -657,10 +953,19 @@ def validate_m2_bundle(
             )
         else:
             try:
-                _resolve_repo_regular_file(gov_ev_path, repo_root)
-            except ValueError as exc:
+                resolved_gov_fman = _resolve_repo_regular_file(gov_ev_path, repo_root)
+                gov_fman = load_strict_json(resolved_gov_fman)
+            except (ValueError, OSError) as exc:
                 errors.append(
                     f"[UNLICENSED_SAMPLE] governance_and_rights.fixture_use_evidence_path unreadable: {exc}"
+                )
+            else:
+                errors.extend(
+                    _validate_fixture_manifest_authorization(
+                        gov_fman,
+                        manifest_key=str(gov_ev_meta.get("fixture_manifest_key", "")),
+                        label="governance_and_rights",
+                    )
                 )
     for false_key in (
         "rights_cleared",
@@ -715,34 +1020,62 @@ def validate_m2_bundle(
         errors.append("[HS_CLEARANCE] claims hs_clearances must keep HS-01/02/06/08 strictly False")
 
     # 7. Main images: P01 cover + 5 delivery positions + exact main_images.SLOTS order
+    base_copy_templates = _build_expected_copy_templates(m1a_matrix, None)
+    raw_ld_for_bindings = manifest.get("long_detail") if isinstance(manifest.get("long_detail"), dict) else {}
+    raw_tf_for_bindings = (
+        raw_ld_for_bindings.get("typed_facts")
+        if isinstance(raw_ld_for_bindings.get("typed_facts"), dict)
+        else {}
+    )
+    raw_price_for_binding = (
+        raw_tf_for_bindings.get("price") if isinstance(raw_tf_for_bindings.get("price"), dict) else {}
+    )
+    raw_dim_for_binding = (
+        raw_tf_for_bindings.get("dimensions") if isinstance(raw_tf_for_bindings.get("dimensions"), dict) else {}
+    )
+
     main_img = manifest.get("main_images", {})
     if not isinstance(main_img, dict):
         errors.append("[MAIN_IMAGES] main_images must be an object")
         main_img = {}
-    if main_img.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+    if not _exact_json_equal(main_img.get("design_dimensions_px"), [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]):
         errors.append(f"[MAIN_IMAGES] main_images.design_dimensions_px must be [{EXPECTED_MAIN_SIZE}, {EXPECTED_MAIN_SIZE}]")
-    if main_img.get("delivery_position_count") != 5:
-        errors.append("[MAIN_IMAGES] main_images.delivery_position_count must be 5")
+    if not _is_exact_int(main_img.get("delivery_position_count")) or main_img.get("delivery_position_count") != 5:
+        errors.append("[MAIN_IMAGES] main_images.delivery_position_count must be integer 5")
 
     positions = main_img.get("delivery_positions", [])
-    expected_pos_spec = [
-        ("P01", "cover", EXPECTED_COVER_FILE),
-        ("P02", "main_slot", "02-advantage/original.png"),
-        ("P03", "main_slot", "03-benefit/original.png"),
-        ("P04", "main_slot", "04-proof/original.png"),
-        ("P05", "main_slot", "05-scene/original.png"),
+    expected_delivery_positions = [
+        {
+            "position": "P01",
+            "role": "cover",
+            "file": EXPECTED_COVER_FILE,
+            "occupies_slot_position": EXPECTED_MAIN_SLOTS[0],
+        }
+    ] + [
+        {
+            "position": f"P{idx:02d}",
+            "role": "main_slot",
+            "slot": slot_name,
+            "file": f"{idx:02d}-{slot_name}/original.png",
+        }
+        for idx, slot_name in enumerate(EXPECTED_MAIN_SLOTS[1:], 2)
     ]
     if not isinstance(positions, list) or len(positions) != 5:
         errors.append("[MAIN_IMAGES] main_images.delivery_positions must contain exactly 5 positions (P01..P05)")
     else:
-        for idx, (exp_pos, exp_role, exp_file) in enumerate(expected_pos_spec):
+        for idx, exp_row in enumerate(expected_delivery_positions):
             row = positions[idx]
-            if not isinstance(row, dict) or (row.get("position"), row.get("role"), row.get("file")) != (
-                exp_pos, exp_role, exp_file
-            ):
-                errors.append(
-                    f"[MAIN_IMAGES] delivery_positions[{idx}] must be {(exp_pos, exp_role, exp_file)!r}, got {row!r}"
-                )
+            if not isinstance(row, dict) or not _exact_json_equal(row, exp_row):
+                if idx == 0:
+                    errors.append(
+                        f"[MAIN_IMAGES] delivery_positions[0] P01 cover reference mismatch "
+                        f"(expected occupies_slot_position={exp_row['occupies_slot_position']!r}, {exp_row!r}; got {row!r})"
+                    )
+                else:
+                    errors.append(
+                        f"[MAIN_IMAGES] delivery_positions[{idx}] {exp_row['position']} main_slot reference mismatch "
+                        f"(expected slot={exp_row['slot']!r}, {exp_row!r}; got {row!r})"
+                    )
 
     cover = main_img.get("cover")
     if not isinstance(cover, dict):
@@ -760,7 +1093,7 @@ def validate_m2_bundle(
             errors.append("[WRONG_P01_COVER] cover.background must be pure white '#FFFFFF'")
         if cover.get("text_overlay_added") is not False:
             errors.append("[WRONG_P01_COVER] cover.text_overlay_added must be False (overlay-free)")
-        if cover.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+        if not _exact_json_equal(cover.get("design_dimensions_px"), [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]):
             errors.append(f"[WRONG_P01_COVER] cover.design_dimensions_px must be [{EXPECTED_MAIN_SIZE}, {EXPECTED_MAIN_SIZE}]")
         errors.extend(_validate_asset_entry(cover, "main_images.cover", typed_sources, repo_root))
 
@@ -774,6 +1107,16 @@ def validate_m2_bundle(
             errors.append(
                 f"[MAIN_SLOT_ORDER] main_images.slots order {actual_slot_names!r} != expected {EXPECTED_MAIN_SLOTS!r}"
             )
+        if isinstance(positions, list) and len(positions) == 5 and len(slots) == 5:
+            pos_slot_names = [
+                positions[0].get("occupies_slot_position") if isinstance(positions[0], dict) else None
+            ] + [
+                positions[i].get("slot") if isinstance(positions[i], dict) else None for i in range(1, 5)
+            ]
+            if pos_slot_names != actual_slot_names:
+                errors.append(
+                    f"[MAIN_IMAGES] delivery_positions slot references {pos_slot_names!r} != ordered slots {actual_slot_names!r}"
+                )
         for idx, slot_entry in enumerate(slots, 1):
             if not isinstance(slot_entry, dict):
                 errors.append(f"[MAIN_SLOT_ORDER] slots[{idx - 1}] must be an object")
@@ -787,7 +1130,7 @@ def validate_m2_bundle(
                 or slot_entry.get("piece") != f"P{idx:02d}"
             ):
                 errors.append(f"[MAIN_SLOT_ORDER] slot {sname!r} has wrong order/piece")
-            if slot_entry.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+            if not _exact_json_equal(slot_entry.get("design_dimensions_px"), [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]):
                 errors.append(f"[MAIN_SLOT_SPEC] slot {sname!r} design_dimensions_px must be [1600, 1600]")
             if slot_entry.get("declared_view") not in EXPECTED_VIEWS:
                 errors.append(f"[MAIN_SLOT_SPEC] slot {sname!r} declared_view invalid: {slot_entry.get('declared_view')!r}")
@@ -795,12 +1138,99 @@ def validate_m2_bundle(
                 errors.append(f"[WRONG_P01_COVER] slot {sname!r} verified_front_photograph must be False")
             errors.extend(_validate_asset_entry(slot_entry, f"main_images.slots[{sname}]", typed_sources, repo_root))
 
+            # Inspect slot typed_fact_binding (benefit -> price, proof -> dimensions, others -> None)
+            tfb = slot_entry.get("typed_fact_binding")
+            if sname == "benefit":
+                if not isinstance(tfb, dict):
+                    errors.append("[TYPED_FACT_BINDING] slot 'benefit' typed_fact_binding must be an object")
+                else:
+                    if set(tfb.keys()) != {"fact_key", "source_ref", "currency", "inline_currency_in_copy"}:
+                        errors.append(
+                            f"[TYPED_FACT_BINDING] slot 'benefit' typed_fact_binding keys invalid: {sorted(tfb.keys())!r}"
+                        )
+                    if tfb.get("fact_key") != "price":
+                        errors.append(
+                            f"[TYPED_FACT_BINDING] slot 'benefit' typed_fact_binding.fact_key must be 'price', got {tfb.get('fact_key')!r}"
+                        )
+                    if tfb.get("currency") != "PHP" or tfb.get("currency") != raw_price_for_binding.get("currency"):
+                        errors.append(
+                            f"[UNIT_DRIFT] slot 'benefit' typed_fact_binding.currency must be 'PHP', got {tfb.get('currency')!r}"
+                        )
+                    if tfb.get("inline_currency_in_copy") is not False:
+                        errors.append(
+                            f"[INLINE_CURRENCY_OR_COPY] slot 'benefit' typed_fact_binding.inline_currency_in_copy must be False"
+                        )
+                    errors.extend(
+                        _check_typed_source(
+                            typed_sources,
+                            tfb.get("source_ref"),
+                            label="slot.benefit.typed_fact_binding.source_ref",
+                            expected_source_kind="synthetic_offline_seller_source_ref",
+                            expected_stage="M2-I_via_M2-S",
+                            expected_resolved_by="M2-I",
+                            expected_field_kind="selected_sku_price_php",
+                            expected_unit="PHP",
+                            expected_fields_covered=["price"],
+                        )
+                    )
+                    if tfb.get("source_ref") != raw_price_for_binding.get("source_ref"):
+                        errors.append(
+                            f"[SOURCE_DRIFT] slot 'benefit' typed_fact_binding.source_ref {tfb.get('source_ref')!r} "
+                            f"!= long_detail.typed_facts.price.source_ref {raw_price_for_binding.get('source_ref')!r}"
+                        )
+            elif sname == "proof":
+                m1a_sf04 = m1a_facts_by_id.get("SF-04", {})
+                if not isinstance(tfb, dict):
+                    errors.append("[TYPED_FACT_BINDING] slot 'proof' typed_fact_binding must be an object")
+                else:
+                    if set(tfb.keys()) != {"fact_key", "source_ref", "unit"}:
+                        errors.append(
+                            f"[TYPED_FACT_BINDING] slot 'proof' typed_fact_binding keys invalid: {sorted(tfb.keys())!r}"
+                        )
+                    if tfb.get("fact_key") != "dimensions":
+                        errors.append(
+                            f"[TYPED_FACT_BINDING] slot 'proof' typed_fact_binding.fact_key must be 'dimensions', got {tfb.get('fact_key')!r}"
+                        )
+                    if tfb.get("unit") != m1a_sf04.get("unit") or tfb.get("unit") != raw_dim_for_binding.get("unit"):
+                        errors.append(
+                            f"[UNIT_DRIFT] slot 'proof' typed_fact_binding.unit must be {m1a_sf04.get('unit')!r}, got {tfb.get('unit')!r}"
+                        )
+                    errors.extend(
+                        _check_typed_source(
+                            typed_sources,
+                            tfb.get("source_ref"),
+                            label="slot.proof.typed_fact_binding.source_ref",
+                            expected_source_kind="synthetic_offline_fixture",
+                            expected_stage="M1-A",
+                            expected_resolved_by="M1-A_pinned_matrix",
+                            expected_fields_covered=["dimensions_cm"],
+                        )
+                    )
+                    if tfb.get("source_ref") != m1a_sf04.get("seller_source_ref"):
+                        errors.append(
+                            f"[SOURCE_DRIFT] slot 'proof' typed_fact_binding.source_ref {tfb.get('source_ref')!r} "
+                            f"!= M1-A SF-04 {m1a_sf04.get('seller_source_ref')!r}"
+                        )
+            elif sname in EXPECTED_MAIN_SLOTS:
+                if tfb is not None:
+                    errors.append(f"[TYPED_FACT_BINDING] slot {sname!r} typed_fact_binding must be null")
+
             copy_block = slot_entry.get("copy", {})
             if not isinstance(copy_block, dict):
                 errors.append(f"[COPY_MISSING] slot {sname!r} missing copy block")
                 continue
             errors.extend(_check_en_ph_copy(copy_block.get("title", ""), f"slot.{sname}.title", m1a_matrix))
             errors.extend(_check_en_ph_copy(copy_block.get("subtitle", ""), f"slot.{sname}.subtitle", m1a_matrix))
+            if ("main_image_slot", sname) in base_copy_templates:
+                exp_t, exp_sub = base_copy_templates[("main_image_slot", sname)]
+                if copy_block.get("title") != exp_t:
+                    errors.append(
+                        f"[FACT_COPY_MISMATCH] slot.{sname}.title {copy_block.get('title')!r} != pinned fact template {exp_t!r}"
+                    )
+                if copy_block.get("subtitle") != exp_sub:
+                    errors.append(
+                        f"[FACT_COPY_MISMATCH] slot.{sname}.subtitle {copy_block.get('subtitle')!r} != pinned fact template {exp_sub!r}"
+                    )
             srefs = copy_block.get("source_refs", [])
             if not isinstance(srefs, list) or not srefs or any(sr not in typed_sources for sr in srefs):
                 errors.append(f"[SOURCE_DRIFT] slot {sname!r} invalid source_refs: {srefs!r}")
@@ -808,14 +1238,17 @@ def validate_m2_bundle(
             if not isinstance(units, list) or not units or any(u not in allowed_units for u in units):
                 errors.append(f"[UNIT_DRIFT] slot {sname!r} invalid units: {units!r}")
             fids = copy_block.get("fact_ids", [])
+            req_fids = SLOT_REQUIRED_FACT_IDS.get(sname)
             if not isinstance(fids, list) or not fids or any(fid not in m1a_facts_by_id for fid in fids):
                 errors.append(f"[SOURCE_DRIFT] slot {sname!r} references unknown fact_ids: {fids!r}")
             else:
+                if req_fids is not None and not _exact_json_equal(fids, req_fids):
+                    errors.append(f"[SOURCE_DRIFT] slot {sname!r} fact_ids {fids!r} != required {req_fids!r}")
                 expected_units = [m1a_facts_by_id[fid]["unit"] for fid in fids]
-                if units != expected_units:
+                if not _exact_json_equal(units, expected_units):
                     errors.append(f"[UNIT_DRIFT] slot {sname!r} units {units!r} != M1-A expected {expected_units!r}")
-                expected_srefs = sorted({m1a_facts_by_id[fid]["seller_source_ref"] for fid in fids})
-                if sorted(set(srefs)) != expected_srefs:
+                expected_srefs = _ordered_unique([m1a_facts_by_id[fid]["seller_source_ref"] for fid in fids])
+                if not _exact_json_equal(srefs, expected_srefs):
                     errors.append(f"[SOURCE_DRIFT] slot {sname!r} source_refs {srefs!r} != M1-A expected {expected_srefs!r}")
 
     # 8. Long detail: typed facts, >=30 word en-PH product description, exact 13 PH_MODULES
@@ -823,8 +1256,13 @@ def validate_m2_bundle(
     if not isinstance(ld, dict):
         errors.append("[LONG_DETAIL] long_detail must be an object")
         ld = {}
-    if ld.get("width_px") != EXPECTED_DETAIL_WIDTH or ld.get("mobile_preview_width_px") != EXPECTED_DETAIL_MOBILE_WIDTH:
-        errors.append("[LONG_DETAIL] long_detail widths must match 750 / 375")
+    if (
+        not _is_exact_int(ld.get("width_px"))
+        or ld.get("width_px") != EXPECTED_DETAIL_WIDTH
+        or not _is_exact_int(ld.get("mobile_preview_width_px"))
+        or ld.get("mobile_preview_width_px") != EXPECTED_DETAIL_MOBILE_WIDTH
+    ):
+        errors.append("[LONG_DETAIL] long_detail widths must match integers 750 / 375")
 
     typed_facts = ld.get("typed_facts", {})
     if not isinstance(typed_facts, dict):
@@ -858,10 +1296,27 @@ def validate_m2_bundle(
                 errors.append(
                     f"[TYPED_PHP_PRICE] price.formatted_value {price_fact.get('formatted_value')!r} != {expected_price_formatted!r}"
                 )
-        if price_fact.get("source_ref") not in typed_sources:
-            errors.append(f"[SOURCE_DRIFT] price.source_ref not in typed_source_references: {price_fact.get('source_ref')!r}")
+        errors.extend(
+            _check_typed_source(
+                typed_sources,
+                price_fact.get("source_ref"),
+                label="long_detail.typed_facts.price.source_ref",
+                expected_source_kind="synthetic_offline_seller_source_ref",
+                expected_stage="M2-I_via_M2-S",
+                expected_resolved_by="M2-I",
+                expected_field_kind="selected_sku_price_php",
+                expected_unit="PHP",
+                expected_fields_covered=["price"],
+            )
+        )
+        if price_fact.get("resolution_stage") != "M2-I_via_M2-S":
+            errors.append(
+                f"[SOURCE_DRIFT] price.resolution_stage must be 'M2-I_via_M2-S', got {price_fact.get('resolution_stage')!r}"
+            )
         if price_fact.get("verified_against_floor") is not False:
             errors.append("[TYPED_PHP_PRICE] M2-A must not claim verified_against_floor=True")
+
+    expected_copy_templates = _build_expected_copy_templates(m1a_matrix, expected_price_formatted)
 
     # Typed dimensions validation against M1-A SF-04
     dim_fact = typed_facts.get("dimensions", {})
@@ -874,14 +1329,27 @@ def validate_m2_bundle(
             errors.append("[TYPED_DIMENSIONS] dimensions.status must be 'provided'")
         if dim_fact.get("unit") != "cm":
             errors.append("[UNIT_DRIFT] typed dimensions unit must be 'cm'")
-        if dim_fact.get("values_cm") != m1a_dim.get("value"):
+        if not _exact_json_equal(dim_fact.get("values_cm"), m1a_dim.get("value")):
             errors.append(
                 f"[UNIT_DRIFT] typed dimensions values_cm {dim_fact.get('values_cm')!r} != M1-A SF-04 {m1a_dim.get('value')!r}"
             )
-        if [dim_fact.get("width"), dim_fact.get("depth"), dim_fact.get("height")] != m1a_dim.get("value"):
+        if not _exact_json_equal([dim_fact.get("width"), dim_fact.get("depth"), dim_fact.get("height")], m1a_dim.get("value")):
             errors.append("[TYPED_DIMENSIONS] typed dimensions axes mismatch M1-A SF-04")
+        if dim_fact.get("m1a_fact_id") != "SF-04":
+            errors.append(f"[SOURCE_DRIFT] typed dimensions m1a_fact_id must be 'SF-04', got {dim_fact.get('m1a_fact_id')!r}")
         if dim_fact.get("source_ref") != m1a_dim.get("seller_source_ref"):
             errors.append("[SOURCE_DRIFT] typed dimensions source_ref mismatch M1-A SF-04")
+        errors.extend(
+            _check_typed_source(
+                typed_sources,
+                dim_fact.get("source_ref"),
+                label="long_detail.typed_facts.dimensions.source_ref",
+                expected_source_kind="synthetic_offline_fixture",
+                expected_stage="M1-A",
+                expected_resolved_by="M1-A_pinned_matrix",
+                expected_fields_covered=["dimensions_cm"],
+            )
+        )
         if isinstance(m1a_dim.get("value"), list) and len(m1a_dim["value"]) == 3:
             expected_dim_formatted = " × ".join(map(str, m1a_dim["value"])) + " cm"
             if dim_fact.get("formatted_value") != expected_dim_formatted:
@@ -898,8 +1366,22 @@ def validate_m2_bundle(
             errors.append(f"[DETAIL_DESCRIPTION] export_file must be {EXPECTED_DESCRIPTION_FILE!r}")
         if desc.get("locale") != "en-PH":
             errors.append("[DETAIL_DESCRIPTION] product_description.locale must be 'en-PH'")
-        if desc.get("source_ref") not in typed_sources:
-            errors.append(f"[SOURCE_DRIFT] product_description.source_ref invalid: {desc.get('source_ref')!r}")
+        if not _is_exact_int(desc.get("min_words_required")) or desc.get("min_words_required") != 30:
+            errors.append("[DETAIL_DESCRIPTION] product_description.min_words_required must be integer 30")
+        errors.extend(
+            _check_typed_source(
+                typed_sources,
+                desc.get("source_ref"),
+                label="long_detail.product_description.source_ref",
+                expected_source_kind="synthetic_offline_seller_source_ref",
+                expected_stage="M2-I_via_M2-S",
+                expected_resolved_by="M2-I",
+                expected_field_kind="product_description_en_ph",
+                expected_unit="en-PH_text",
+                expected_fields_covered=["product_description"],
+                min_words_at_least=30,
+            )
+        )
         desc_text = desc.get("text", "")
         if not isinstance(desc_text, str) or not all(
             ch.isprintable() or ch == "\n" for ch in desc_text.replace("\r\n", "\n")
@@ -910,9 +1392,22 @@ def validate_m2_bundle(
             word_count = len(DESCRIPTION_WORDS_RE.findall(desc_text))
             if word_count < 30:
                 errors.append(f"[DESCRIPTION_TOO_SHORT] product_description has {word_count} words (< 30 required)")
+        _, exp_desc_text = expected_copy_templates[("long_detail_description", "product_description")]
+        if desc_text != exp_desc_text:
+            errors.append(
+                f"[FACT_COPY_MISMATCH] long_detail.product_description.text drifted from pinned fact template"
+            )
+        desc_fids = desc.get("fact_ids", [])
+        if not _exact_json_equal(desc_fids, DETAIL_DESC_REQUIRED_FACT_IDS):
+            errors.append(
+                f"[SOURCE_DRIFT] product_description.fact_ids {desc_fids!r} != required {DETAIL_DESC_REQUIRED_FACT_IDS!r}"
+            )
+        expected_desc_units = ["en-PH_text"] + [m1a_facts_by_id[fid]["unit"] for fid in DETAIL_DESC_REQUIRED_FACT_IDS]
         desc_units = desc.get("units", [])
-        if not isinstance(desc_units, list) or "en-PH_text" not in desc_units or any(u not in allowed_units for u in desc_units):
-            errors.append(f"[UNIT_DRIFT] product_description.units invalid: {desc_units!r}")
+        if not _exact_json_equal(desc_units, expected_desc_units):
+            errors.append(
+                f"[UNIT_DRIFT] product_description.units {desc_units!r} != expected {expected_desc_units!r}"
+            )
 
     # Exact 13 PH_MODULES in order
     modules = ld.get("modules", [])
@@ -974,6 +1469,19 @@ def validate_m2_bundle(
                         if mod.get("fact_ref") != price_fact.get("source_ref"):
                             errors.append("[SOURCE_DRIFT] module.value.fact_ref mismatch typed price source_ref")
                         errors.extend(
+                            _check_typed_source(
+                                typed_sources,
+                                mod.get("fact_ref"),
+                                label="module.value.fact_ref",
+                                expected_source_kind="synthetic_offline_seller_source_ref",
+                                expected_stage="M2-I_via_M2-S",
+                                expected_resolved_by="M2-I",
+                                expected_field_kind="selected_sku_price_php",
+                                expected_unit="PHP",
+                                expected_fields_covered=["price"],
+                            )
+                        )
+                        errors.extend(
                             _check_en_ph_copy(
                                 mod.get("body", ""),
                                 f"module.{mname}.body",
@@ -985,24 +1493,79 @@ def validate_m2_bundle(
                     elif fact_key == "dimensions":
                         if mod.get("fact_ref") != dim_fact.get("source_ref"):
                             errors.append("[SOURCE_DRIFT] module.spec.fact_ref mismatch typed dimensions source_ref")
+                        errors.extend(
+                            _check_typed_source(
+                                typed_sources,
+                                mod.get("fact_ref"),
+                                label="module.spec.fact_ref",
+                                expected_source_kind="synthetic_offline_fixture",
+                                expected_stage="M1-A",
+                                expected_resolved_by="M1-A_pinned_matrix",
+                                expected_fields_covered=["dimensions_cm"],
+                            )
+                        )
                         errors.extend(_check_en_ph_copy(mod.get("body", ""), f"module.{mname}.body", m1a_matrix))
                         if expected_dim_formatted is not None and mod.get("body") != expected_dim_formatted:
                             errors.append(
                                 f"[UNIT_DRIFT] module.spec.body {mod.get('body')!r} != {expected_dim_formatted!r}"
                             )
                 else:
+                    req_mod_fids = MODULE_REQUIRED_FACT_IDS.get(mname, [])
+                    exp_mod_srefs = _ordered_unique([m1a_facts_by_id[fid]["seller_source_ref"] for fid in req_mod_fids])
+                    if len(exp_mod_srefs) == 1 and mod.get("fact_ref") != exp_mod_srefs[0]:
+                        errors.append(
+                            f"[SOURCE_DRIFT] module {mname!r} fact_ref {mod.get('fact_ref')!r} != M1-A expected {exp_mod_srefs[0]!r}"
+                        )
+                    if req_mod_fids:
+                        cat_src = exp_mod_srefs[0]
+                        m1a_src_meta = m1a_matrix["seller_sources"][cat_src]
+                        errors.extend(
+                            _check_typed_source(
+                                typed_sources,
+                                mod.get("fact_ref"),
+                                label=f"module.{mname}.fact_ref",
+                                expected_source_kind=m1a_src_meta["source_kind"],
+                                expected_stage="M1-A",
+                                expected_resolved_by="M1-A_pinned_matrix",
+                                expected_fields_covered=m1a_src_meta["fields_covered"],
+                            )
+                        )
                     errors.extend(_check_en_ph_copy(mod.get("title", ""), f"module.{mname}.title", m1a_matrix))
                     errors.extend(_check_en_ph_copy(mod.get("body", ""), f"module.{mname}.body", m1a_matrix))
+                    if ("long_detail_module", mname) in expected_copy_templates:
+                        exp_mt, exp_mb = expected_copy_templates[("long_detail_module", mname)]
+                        if mod.get("title") != exp_mt:
+                            errors.append(
+                                f"[FACT_COPY_MISMATCH] module.{mname}.title {mod.get('title')!r} != pinned fact template {exp_mt!r}"
+                            )
+                        if mod.get("body") != exp_mb:
+                            errors.append(
+                                f"[FACT_COPY_MISMATCH] module.{mname}.body {mod.get('body')!r} != pinned fact template {exp_mb!r}"
+                            )
             elif status == "not_applicable":
                 if mname != "size_choice":
                     errors.append(f"[INAPPLICABILITY_EVIDENCE] module {mname!r} does not allow status='not_applicable'")
                 fref = mod.get("fact_ref")
                 inapp = mod.get("inapplicability_evidence")
-                if fref not in typed_sources:
-                    errors.append(f"[INAPPLICABILITY_EVIDENCE] module {mname!r} missing valid fact_ref")
+                errors.extend(
+                    _check_typed_source(
+                        typed_sources,
+                        fref,
+                        label=f"module.{mname}.fact_ref",
+                        expected_source_kind="synthetic_offline_seller_source_ref",
+                        expected_stage="M2-I_via_M2-S",
+                        expected_resolved_by="M2-I",
+                        expected_field_kind="inapplicability_evidence",
+                        expected_unit="inapplicability_rule",
+                        expected_applies_to_module="size_choice",
+                        expected_fields_covered=["size_choice_inapplicability"],
+                        tag="[INAPPLICABILITY_EVIDENCE]",
+                    )
+                )
+                exp_reason_code, exp_inapp_stmt = expected_copy_templates[("inapplicability_statement", "size_choice")]
                 if (
                     not isinstance(inapp, dict)
-                    or not _is_non_empty_str(inapp.get("reason_code"))
+                    or inapp.get("reason_code") != exp_reason_code
                     or inapp.get("source_ref") != fref
                     or inapp.get("category") != expected_case["category"]
                     or not _is_non_empty_str(inapp.get("statement"))
@@ -1012,13 +1575,20 @@ def validate_m2_bundle(
                     errors.extend(
                         _check_en_ph_copy(inapp["statement"], f"module.{mname}.inapplicability_evidence.statement", m1a_matrix)
                     )
-                if mod.get("body") != "Wearable sizing does not apply":
-                    errors.append(f"[MODULE_SPEC] size_choice not_applicable body mismatch: {mod.get('body')!r}")
+                    if inapp["statement"] != exp_inapp_stmt:
+                        errors.append(
+                            f"[FACT_COPY_MISMATCH] module.{mname}.inapplicability_evidence.statement drifted from pinned fact template"
+                        )
+                exp_sc_t, exp_sc_b = expected_copy_templates[("long_detail_module", "size_choice")]
+                if mod.get("title") != exp_sc_t or mod.get("body") != exp_sc_b:
+                    errors.append(f"[MODULE_SPEC] size_choice not_applicable title/body mismatch: {(mod.get('title'), mod.get('body'))!r}")
             elif status == "unknown":
                 if exp_needs_image:
                     errors.append(f"[MODULE_SPEC] module {mname!r} requires provided content, cannot be unknown")
                 if mod.get("fact_ref") is not None:
                     errors.append(f"[MODULE_SPEC] unknown module {mname!r} must have fact_ref=None")
+                if mod.get("claim_ids") != []:
+                    errors.append(f"[CLAIMS] unknown module {mname!r} must have empty claim_ids, got {mod.get('claim_ids')!r}")
                 if mod.get("title") != exp_label or mod.get("body") != exp_placeholder:
                     errors.append(
                         f"[UNKNOWN_WORDING] unknown module {mname!r} title/body drifted from PH_MODULES neutral placeholder"
@@ -1034,30 +1604,127 @@ def validate_m2_bundle(
         errors.append("[CLAIMS] claims.claims must be a non-empty list")
         claim_rows = []
     claims_by_id: dict[str, dict] = {}
-    expected_claim_targets: dict[tuple[str, str], tuple[str, str, list[str]]] = {}
+    expected_claim_targets: dict[tuple[str, str], dict] = {}
     for sname, srow in slots_by_name.items():
         cb = srow.get("copy", {})
         if isinstance(cb, dict):
-            expected_claim_targets[("main_image_slot", sname)] = (
-                cb.get("title", ""),
-                cb.get("subtitle", ""),
-                cb.get("claim_ids", []),
-            )
+            req_fids = SLOT_REQUIRED_FACT_IDS.get(sname, [])
+            exp_srefs = _ordered_unique([m1a_facts_by_id[fid]["seller_source_ref"] for fid in req_fids])
+            exp_units = [m1a_facts_by_id[fid]["unit"] for fid in req_fids]
+            cids = cb.get("claim_ids")
+            if not isinstance(cids, list) or not cids or not all(_is_non_empty_str(x) for x in cids) or len(cids) != len(set(cids)):
+                errors.append(f"[CLAIMS] slot {sname!r} copy.claim_ids must be a non-empty unique list of strings")
+                cids = []
+            expected_claim_targets[("main_image_slot", sname)] = {
+                "title": cb.get("title", ""),
+                "body": cb.get("subtitle", ""),
+                "claim_ids": cids,
+                "fact_ids": req_fids,
+                "source_refs": exp_srefs,
+                "units": exp_units,
+                "requires_m2i_resolution": False,
+                "inline_currency_allowed": False,
+                "source_check": {
+                    "expected_source_kind": "synthetic_offline_fixture",
+                    "expected_stage": "M1-A",
+                    "expected_resolved_by": "M1-A_pinned_matrix",
+                },
+            }
     if isinstance(desc, dict):
-        expected_claim_targets[("long_detail_description", "product_description")] = (
-            desc.get("export_file", ""),
-            desc.get("text", ""),
-            [desc.get("claim_id")] if desc.get("claim_id") else [],
-        )
+        desc_cid = desc.get("claim_id")
+        if not _is_non_empty_str(desc_cid):
+            errors.append("[CLAIMS] long_detail.product_description.claim_id must be a non-empty string")
+            desc_cids: list[str] = []
+        else:
+            desc_cids = [desc_cid]
+        expected_claim_targets[("long_detail_description", "product_description")] = {
+            "title": desc.get("export_file", ""),
+            "body": desc.get("text", ""),
+            "claim_ids": desc_cids,
+            "fact_ids": DETAIL_DESC_REQUIRED_FACT_IDS,
+            "source_refs": [desc.get("source_ref")],
+            "units": ["en-PH_text"] + [m1a_facts_by_id[fid]["unit"] for fid in DETAIL_DESC_REQUIRED_FACT_IDS],
+            "requires_m2i_resolution": True,
+            "inline_currency_allowed": False,
+            "source_check": {
+                "expected_source_kind": "synthetic_offline_seller_source_ref",
+                "expected_stage": "M2-I_via_M2-S",
+                "expected_resolved_by": "M2-I",
+                "expected_field_kind": "product_description_en_ph",
+                "expected_unit": "en-PH_text",
+                "expected_fields_covered": ["product_description"],
+                "min_words_at_least": 30,
+            },
+        }
     for mname, mrow in modules_by_name.items():
-        if mrow.get("status") in ("provided", "not_applicable"):
-            expected_claim_targets[("long_detail_module", mname)] = (
-                mrow.get("title", ""),
-                mrow.get("body", ""),
-                mrow.get("claim_ids", []),
-            )
+        mstatus = mrow.get("status")
+        if mstatus in ("provided", "not_applicable"):
+            cids = mrow.get("claim_ids")
+            if not isinstance(cids, list) or not cids or not all(_is_non_empty_str(x) for x in cids) or len(cids) != len(set(cids)):
+                errors.append(f"[CLAIMS] module {mname!r} claim_ids must be a non-empty unique list of strings")
+                cids = []
+            req_fids = MODULE_REQUIRED_FACT_IDS.get(mname, [])
+            if mname == "value":
+                spec_entry = {
+                    "title": mrow.get("title", ""),
+                    "body": mrow.get("body", ""),
+                    "claim_ids": cids,
+                    "fact_ids": [],
+                    "source_refs": [price_fact.get("source_ref")] if isinstance(price_fact, dict) else [],
+                    "units": ["PHP"],
+                    "requires_m2i_resolution": True,
+                    "inline_currency_allowed": True,
+                    "source_check": {
+                        "expected_source_kind": "synthetic_offline_seller_source_ref",
+                        "expected_stage": "M2-I_via_M2-S",
+                        "expected_resolved_by": "M2-I",
+                        "expected_field_kind": "selected_sku_price_php",
+                        "expected_unit": "PHP",
+                        "expected_fields_covered": ["price"],
+                    },
+                }
+            elif mname == "size_choice":
+                spec_entry = {
+                    "title": mrow.get("title", ""),
+                    "body": mrow.get("body", ""),
+                    "claim_ids": cids,
+                    "fact_ids": [],
+                    "source_refs": [mrow.get("fact_ref")],
+                    "units": ["inapplicability_rule"],
+                    "requires_m2i_resolution": True,
+                    "inline_currency_allowed": False,
+                    "source_check": {
+                        "expected_source_kind": "synthetic_offline_seller_source_ref",
+                        "expected_stage": "M2-I_via_M2-S",
+                        "expected_resolved_by": "M2-I",
+                        "expected_field_kind": "inapplicability_evidence",
+                        "expected_unit": "inapplicability_rule",
+                        "expected_applies_to_module": "size_choice",
+                        "expected_fields_covered": ["size_choice_inapplicability"],
+                    },
+                }
+            else:
+                exp_srefs = _ordered_unique([m1a_facts_by_id[fid]["seller_source_ref"] for fid in req_fids])
+                exp_units = [m1a_facts_by_id[fid]["unit"] for fid in req_fids]
+                spec_entry = {
+                    "title": mrow.get("title", ""),
+                    "body": mrow.get("body", ""),
+                    "claim_ids": cids,
+                    "fact_ids": req_fids,
+                    "source_refs": exp_srefs,
+                    "units": exp_units,
+                    "requires_m2i_resolution": False,
+                    "inline_currency_allowed": False,
+                    "source_check": {
+                        "expected_source_kind": "synthetic_offline_fixture",
+                        "expected_stage": "M1-A",
+                        "expected_resolved_by": "M1-A_pinned_matrix",
+                    },
+                }
+            expected_claim_targets[("long_detail_module", mname)] = spec_entry
 
     seen_targets = set()
+    actual_cids_by_target: dict[tuple[str, str], list[str]] = {}
     for row in claim_rows:
         if not isinstance(row, dict):
             errors.append("[CLAIMS] claim row must be an object")
@@ -1079,16 +1746,6 @@ def validate_m2_bundle(
         fids = row.get("fact_ids", [])
         if not isinstance(fids, list) or any(fid not in m1a_facts_by_id for fid in fids):
             errors.append(f"[SOURCE_DRIFT] claim {cid} references unknown M1-A fact_ids: {fids!r}")
-        elif row.get("requires_m2i_resolution") is False:
-            if not fids:
-                errors.append(f"[SOURCE_DRIFT] claim {cid} requires M1-A fact_ids when requires_m2i_resolution=False")
-            else:
-                expected_claim_units = [m1a_facts_by_id[fid]["unit"] for fid in fids]
-                if units != expected_claim_units:
-                    errors.append(f"[UNIT_DRIFT] claim {cid} units {units!r} != M1-A {expected_claim_units!r}")
-                expected_claim_srefs = sorted({m1a_facts_by_id[fid]["seller_source_ref"] for fid in fids})
-                if sorted(set(srefs)) != expected_claim_srefs:
-                    errors.append(f"[SOURCE_DRIFT] claim {cid} source_refs {srefs!r} != M1-A {expected_claim_srefs!r}")
 
         is_typed_price_claim = row.get("surface") == "long_detail_module" and row.get("target_key") == "value"
         inline_currency_flag = row.get("inline_currency_allowed")
@@ -1113,15 +1770,60 @@ def validate_m2_bundle(
             errors.append(f"[CLAIMS] claim {cid} points to unknown manifest target {target_key!r}")
         else:
             seen_targets.add(target_key)
-            exp_title, exp_body, exp_cids = expected_claim_targets[target_key]
-            if cid not in exp_cids:
+            actual_cids_by_target.setdefault(target_key, []).append(cid)
+            tspec = expected_claim_targets[target_key]
+            req_m2i = row.get("requires_m2i_resolution")
+            if type(req_m2i) is not bool or req_m2i is not tspec["requires_m2i_resolution"]:
+                errors.append(
+                    f"[RESOLUTION_FLAG] claim {cid} requires_m2i_resolution must be exact bool "
+                    f"{tspec['requires_m2i_resolution']}, got {req_m2i!r}"
+                )
+            if not _exact_json_equal(fids, tspec["fact_ids"]):
+                errors.append(f"[SOURCE_DRIFT] claim {cid} fact_ids {fids!r} != target expected {tspec['fact_ids']!r}")
+            if not _exact_json_equal(units, tspec["units"]):
+                errors.append(f"[UNIT_DRIFT] claim {cid} units {units!r} != target expected {tspec['units']!r}")
+            if not _exact_json_equal(srefs, tspec["source_refs"]):
+                errors.append(
+                    f"[SOURCE_DRIFT] claim {cid} source_refs {srefs!r} != target expected {tspec['source_refs']!r}"
+                )
+            if isinstance(srefs, list):
+                for sr in srefs:
+                    errors.extend(
+                        _check_typed_source(
+                            typed_sources,
+                            sr,
+                            label=f"claim.{cid}.source_refs",
+                            **tspec["source_check"],
+                        )
+                    )
+            if cid not in tspec["claim_ids"]:
                 errors.append(f"[CLAIMS] claim {cid} not listed in manifest target {target_key!r}")
-            if row.get("title") != exp_title or row.get("body") != exp_body:
+            if row.get("title") != tspec["title"] or row.get("body") != tspec["body"]:
                 errors.append(f"[CLAIMS] claim {cid} text drifted from manifest target {target_key!r}")
+            if target_key in expected_copy_templates:
+                exp_ct, exp_cb = expected_copy_templates[target_key]
+                if row.get("title") != exp_ct or row.get("body") != exp_cb:
+                    errors.append(
+                        f"[FACT_COPY_MISMATCH] claim {cid} title/body drifted from pinned fact template for {target_key!r}"
+                    )
 
     missing_claim_targets = sorted(set(expected_claim_targets) - seen_targets)
     if missing_claim_targets:
         errors.append(f"[CLAIMS] unmapped manifest surfaces in claims fixture: {missing_claim_targets!r}")
+
+    # Complete bidirectional claim ID correspondence (reject dangling or mismatched claim IDs)
+    for target_key, tspec in expected_claim_targets.items():
+        exp_cids = tspec["claim_ids"]
+        act_cids = actual_cids_by_target.get(target_key, [])
+        dangling = [c for c in exp_cids if c not in claims_by_id or c not in act_cids]
+        if dangling:
+            errors.append(
+                f"[CLAIMS] dangling or unbacked claim_id(s) on manifest target {target_key!r}: {dangling!r}"
+            )
+        elif act_cids != exp_cids:
+            errors.append(
+                f"[CLAIMS] claim_id list mismatch on target {target_key!r}: claims={act_cids!r} != manifest={exp_cids!r}"
+            )
 
     unknown_bounds = claims.get("unknown_module_boundaries", {})
     expected_unknown_mods = [m for m, r in modules_by_name.items() if r.get("status") == "unknown"]
@@ -1454,7 +2156,7 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
     _restamp_digests(m, c)
     _record("F19_cod_conflated_in_returns", "[COD_SEPARATION]", m, c)
 
-    # F20a-c: Isolated temp-dir cross-wave hygiene negative regressions (unlisted JSON, unlisted PNG, missing required)
+    # F20a-c: Isolated temp-dir cross-wave hygiene negative regressions (exact diagnostic matching)
     with tempfile.TemporaryDirectory(prefix="m2a-hygiene-faults-") as tmp_str:
         tmp_base = Path(tmp_str)
 
@@ -1464,26 +2166,29 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
             (d_unlisted_json / fname).write_text("{}\n", encoding="utf-8")
         (d_unlisted_json / "rogue.json").write_text("{}\n", encoding="utf-8")
         h_errs = run_hygiene_checks(fixtures_dir=d_unlisted_json)
-        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        exp_f20a = "[HYGIENE] fixtures/m2 contains unexpected files:"
+        h_match = next((e for e in h_errs if exp_f20a in e), None)
         results.append({
             "fault_id": "F20a_hygiene_unlisted_json",
-            "expected_code": "[HYGIENE]",
-            "detected": h_match is not None,
+            "expected_code": exp_f20a,
+            "detected": h_match is not None and len(h_errs) == 1,
             "error_count": len(h_errs),
             "matched_error": h_match,
         })
 
+        # Place rogue.png in a nested subdir so ONLY the media-specific rglob check fires (never shadowed by top-level unexpected_files)
         d_unlisted_media = tmp_base / "unlisted_media"
-        d_unlisted_media.mkdir()
+        (d_unlisted_media / "nested").mkdir(parents=True)
         for fname in sorted(REQUIRED_M2A_FIXTURE_FILES):
             (d_unlisted_media / fname).write_text("{}\n", encoding="utf-8")
-        (d_unlisted_media / "rogue.png").write_bytes(_make_minimal_png(2, 2))
+        (d_unlisted_media / "nested" / "rogue.png").write_bytes(_make_minimal_png(2, 2))
         h_errs = run_hygiene_checks(fixtures_dir=d_unlisted_media)
-        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        exp_f20b = "[HYGIENE] forbidden media/font file in fixtures/m2:"
+        h_match = next((e for e in h_errs if exp_f20b in e), None)
         results.append({
             "fault_id": "F20b_hygiene_unlisted_media",
-            "expected_code": "[HYGIENE]",
-            "detected": h_match is not None,
+            "expected_code": exp_f20b,
+            "detected": h_match is not None and len(h_errs) == 1,
             "error_count": len(h_errs),
             "matched_error": h_match,
         })
@@ -1492,11 +2197,12 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         d_missing_req.mkdir()
         (d_missing_req / "ph-manifest.json").write_text("{}\n", encoding="utf-8")
         h_errs = run_hygiene_checks(fixtures_dir=d_missing_req)
-        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        exp_f20c = "[HYGIENE] fixtures/m2 missing required M2-A files:"
+        h_match = next((e for e in h_errs if exp_f20c in e), None)
         results.append({
             "fault_id": "F20c_hygiene_missing_required",
-            "expected_code": "[HYGIENE]",
-            "detected": h_match is not None,
+            "expected_code": exp_f20c,
+            "detected": h_match is not None and len(h_errs) == 1,
             "error_count": len(h_errs),
             "matched_error": h_match,
         })
@@ -1525,18 +2231,36 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
     _restamp_digests(m, c)
     _record("F22b_gov_fixture_use_evidence_path_mismatch", "[RIGHTS_FLAG]", m, c)
 
-    # F22c: Supplied sample fixture_manifest_path mismatched from ev_meta / sample parent directory
+    # F22c: Supplied sample fixture_manifest_path mismatched from ev_meta ONLY (same parent dir -> 1 isolated diagnostic)
     with tempfile.TemporaryDirectory(prefix="m2a-fman-fault-") as tmp_str:
         tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
-        alt_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures" / "alt"
-        alt_dir.mkdir(parents=True, exist_ok=True)
-        (alt_dir / "manifest.json").write_bytes(
-            (tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures" / "manifest.json").read_bytes()
-        )
+        fix_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures"
+        (fix_dir / "alt-manifest.json").write_bytes((fix_dir / "manifest.json").read_bytes())
         m, c = deepcopy(base_manifest), deepcopy(base_claims)
-        m["main_images"]["cover"]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/alt/manifest.json"
+        m["main_images"]["cover"]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/alt-manifest.json"
         _restamp_digests(m, c)
-        _record("F22c_asset_fixture_manifest_path_mismatch", "[UNLICENSED_SAMPLE]", m, c, repo_root=tmp_repo)
+        _record(
+            "F22c_asset_fixture_manifest_path_mismatch",
+            "[UNLICENSED_SAMPLE] main_images.cover.fixture_manifest_path",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
+
+        # F22e: Supplied sample parent dir mismatched from fixture manifest parent dir ONLY (1 isolated diagnostic)
+        alt_dir = fix_dir / "alt"
+        alt_dir.mkdir(parents=True, exist_ok=True)
+        (alt_dir / "PH.png").write_bytes((fix_dir / "PH.png").read_bytes())
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_path"] = "tools/dt-client-poster-mvp/fixtures/alt/PH.png"
+        _restamp_digests(m, c)
+        _record(
+            "F22e_asset_sample_parent_dir_mismatch",
+            "[UNLICENSED_SAMPLE] main_images.cover sample parent",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
 
     # F22d: specification_only asset carries non-null fixture_manifest_path / fixture_manifest_key
     m, c = deepcopy(base_manifest), deepcopy(base_claims)
@@ -1600,6 +2324,171 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
     c["claims"][0]["inline_currency_allowed"] = None
     _restamp_digests(m, c)
     _record("F23e_non_bool_inline_currency_rejected", "[INLINE_CURRENCY_OR_COPY]", m, c)
+
+    # F24a-c: Type-sensitive identity comparison (boolean True != integer 1 in each revision field independently)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["m1a_matrix_pin"]["case_pin"]["seller_identity"]["sku_revision"] = True
+    _restamp_digests(m, c)
+    _record("F24a_bool_manifest_sku_revision_rejected", "[STALE_SKU] manifest seller_identity", m, c)
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["m1a_matrix_pin"]["seller_identity"]["sku_revision"] = True
+    _restamp_digests(m, c)
+    _record("F24b_bool_claims_sku_revision_rejected", "[STALE_SKU] claims seller_identity", m, c)
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["m1a_matrix_pin"]["case_pin"]["identity_mapping"]["mapping_revision"] = True
+    _restamp_digests(m, c)
+    _record("F24c_bool_manifest_mapping_revision_rejected", "[M1A_PIN] manifest identity_mapping", m, c)
+
+    # F25a-b: Delivery positions vs ordered designs (wrong P01 occupancy; duplicated P05 slot at P02)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["delivery_positions"][0]["occupies_slot_position"] = "advantage"
+    _restamp_digests(m, c)
+    _record("F25a_wrong_p01_occupies_slot_position", "[MAIN_IMAGES] delivery_positions[0]", m, c)
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["delivery_positions"][1]["slot"] = "scene"
+    _restamp_digests(m, c)
+    _record("F25b_duplicate_p05_slot_at_p02", "[MAIN_IMAGES] delivery_positions[1]", m, c)
+
+    # F26a-c: Fixture-use authorization binding in isolated disposable temp repo copies
+    with tempfile.TemporaryDirectory(prefix="m2a-auth-faults-") as tmp_str:
+        tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
+        fman_path = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures" / "manifest.json"
+        orig_fman = json.loads(fman_path.read_text(encoding="utf-8"))
+
+        # F26a: Explicit denial containing substring "synthetic offline" with all PH bytes/names/hashes unchanged
+        denied_fman = deepcopy(orig_fman)
+        denied_fman["scope"] = "Synthetic offline use is prohibited"
+        fman_path.write_text(json.dumps(denied_fman, indent=2) + "\n", encoding="utf-8")
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        _restamp_digests(m, c)
+        _record(
+            "F26a_fixture_manifest_explicit_denial",
+            "[UNLICENSED_SAMPLE] main_images.cover fixture manifest scope does not match approved synthetic offline authorization",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
+
+        # F26b: Missing scope key in local fixture manifest
+        missing_scope_fman = deepcopy(orig_fman)
+        del missing_scope_fman["scope"]
+        fman_path.write_text(json.dumps(missing_scope_fman, indent=2) + "\n", encoding="utf-8")
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        _restamp_digests(m, c)
+        _record(
+            "F26b_fixture_manifest_missing_scope",
+            "[UNLICENSED_SAMPLE] main_images.cover fixture manifest missing approved authorization scope",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
+
+        # F26c: Tampered PH authorization record metadata (sku changed while bytes/hashes unchanged)
+        tampered_ph_fman = deepcopy(orig_fman)
+        tampered_ph_fman["PH"]["sku"] = "SIM-PH-UNAUTHORIZED"
+        fman_path.write_text(json.dumps(tampered_ph_fman, indent=2) + "\n", encoding="utf-8")
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        _restamp_digests(m, c)
+        _record(
+            "F26c_fixture_manifest_ph_record_tampered",
+            "[UNLICENSED_SAMPLE] main_images.cover fixture manifest PH record field 'sku'",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
+
+    # F27a-h: Typed evidence consistency (wrong-but-listed source, cm price, wrong binding currency/unit, missing/non-bool resolution flag, dangling claim ID)
+    # F27a: Wrong-but-listed source on CLM-MOD-VALUE (description ref used for price claim)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["claims"][10]["source_refs"] = ["SYN-SELLER-M2-DESC-PH-DESK-001"]
+    _restamp_digests(m, c)
+    _record("F27a_wrong_but_listed_claim_price_source", "[SOURCE_DRIFT] claim CLM-MOD-VALUE", m, c)
+
+    # F27b: Synchronized wrong-but-listed source on price fact + value module + benefit binding + CLM-MOD-VALUE
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["typed_facts"]["price"]["source_ref"] = "SYN-SELLER-M2-DESC-PH-DESK-001"
+    m["long_detail"]["modules"][4]["fact_ref"] = "SYN-SELLER-M2-DESC-PH-DESK-001"
+    m["main_images"]["slots"][2]["typed_fact_binding"]["source_ref"] = "SYN-SELLER-M2-DESC-PH-DESK-001"
+    c["claims"][10]["source_refs"] = ["SYN-SELLER-M2-DESC-PH-DESK-001"]
+    _restamp_digests(m, c)
+    _record("F27b_wrong_but_listed_manifest_price_source", "[SOURCE_DRIFT] long_detail.typed_facts.price.source_ref", m, c)
+
+    # F27c: CLM-MOD-VALUE units changed to ["cm"] while PHP 199.00 stays unchanged
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["claims"][10]["units"] = ["cm"]
+    _restamp_digests(m, c)
+    _record("F27c_price_claim_cm_unit", "[UNIT_DRIFT] claim CLM-MOD-VALUE", m, c)
+
+    # F27d: Wrong currency on slot 'benefit' typed_fact_binding
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][2]["typed_fact_binding"]["currency"] = "USD"
+    _restamp_digests(m, c)
+    _record("F27d_benefit_binding_wrong_currency", "[UNIT_DRIFT] slot 'benefit' typed_fact_binding.currency", m, c)
+
+    # F27e: Wrong unit on slot 'proof' typed_fact_binding
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][3]["typed_fact_binding"]["unit"] = "mm"
+    _restamp_digests(m, c)
+    _record("F27e_proof_binding_wrong_unit", "[UNIT_DRIFT] slot 'proof' typed_fact_binding.unit", m, c)
+
+    # F27f: Missing requires_m2i_resolution on CLM-MOD-VALUE
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    del c["claims"][10]["requires_m2i_resolution"]
+    _restamp_digests(m, c)
+    _record("F27f_missing_requires_m2i_resolution", "[RESOLUTION_FLAG] claim CLM-MOD-VALUE", m, c)
+
+    # F27g: Non-boolean integer 0 in requires_m2i_resolution on CLM-SLOT-FEATURE
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["claims"][0]["requires_m2i_resolution"] = 0
+    _restamp_digests(m, c)
+    _record("F27g_non_bool_requires_m2i_resolution", "[RESOLUTION_FLAG] claim CLM-SLOT-FEATURE", m, c)
+
+    # F27h: Dangling claim ID in manifest slot claim_ids
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["copy"]["claim_ids"].append("CLM-DANGLING-999")
+    _restamp_digests(m, c)
+    _record("F27h_dangling_claim_id_in_manifest", "[CLAIMS] dangling or unbacked claim_id", m, c)
+
+    # F28a-d: Copy vs pinned facts and affirmative creation / verified-photo status (synchronized edits, unchanged flags)
+    # F28a: Synchronized wrong compartment count ("4 Compartments | 1 Piece") with unchanged metadata/flags
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["copy"]["subtitle"] = "4 Compartments | 1 Piece"
+    c["claims"][0]["body"] = "4 Compartments | 1 Piece"
+    _restamp_digests(m, c)
+    _record("F28a_sync_wrong_compartment_count", "[FACT_COPY_MISMATCH] slot.feature.subtitle", m, c)
+
+    # F28b: Synchronized wrong dimension unit in visible copy ("24 × 16 × 9 mm") with units=["cm"] unchanged
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][3]["copy"]["title"] = "24 × 16 × 9 mm"
+    m["main_images"]["slots"][3]["copy"]["subtitle"] = "Fixture dimensions: 24 × 16 × 9 mm."
+    c["claims"][3]["title"] = "24 × 16 × 9 mm"
+    c["claims"][3]["body"] = "Fixture dimensions: 24 × 16 × 9 mm."
+    _restamp_digests(m, c)
+    _record("F28b_sync_wrong_dimension_unit_in_copy", "[FACT_COPY_MISMATCH] slot.proof.title", m, c)
+
+    # F28c: Synchronized affirmative creation text ("One-click creation verified") with flags still false
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["copy"]["subtitle"] = "3 Compartments | 1 Piece. One-click creation verified"
+    c["claims"][0]["body"] = m["main_images"]["slots"][0]["copy"]["subtitle"]
+    _restamp_digests(m, c)
+    _record("F28c_sync_affirmative_creation_text", "[CREATION_OR_PHOTO_ASSERTION] slot.feature.subtitle", m, c)
+
+    # F28d: Synchronized verified front photograph assertion in description with flags still false
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["product_description"]["text"] = (
+        m["long_detail"]["product_description"]["text"] + " Verified front photograph."
+    )
+    c["claims"][5]["body"] = m["long_detail"]["product_description"]["text"]
+    _restamp_digests(m, c)
+    _record(
+        "F28d_sync_verified_front_photo_text",
+        "[CREATION_OR_PHOTO_ASSERTION] long_detail.product_description.text",
+        m,
+        c,
+    )
 
     return results
 
