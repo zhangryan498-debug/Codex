@@ -239,6 +239,10 @@ class FieldsTest(unittest.TestCase):
     def test_unsupported_medical_claims_block(self):
         for path, payload in (
             ("description", "Cures arthritis"),
+            ("description", "A cure for arthritis"),
+            ("description", "Cures for joint pain"),
+            ("description", "A permanent cure"),
+            ("description", "#CureArthritis"),
             ("description", "Treats joint pain"),
             ("description", "Heals skin irritation"),
             ("description", "Clinically  proven"),
@@ -248,12 +252,17 @@ class FieldsTest(unittest.TestCase):
         ):
             with self.subTest(path=path, payload=payload):
                 self.intake(**{path: payload})
-                self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
-                self.clear_seller()
+                try:
+                    self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
+                finally:
+                    self.clear_seller()
 
     def test_unsupported_absolute_claims_block(self):
         for path, payload in (
             ("description", "100% effective"),
+            ("description", "100% efficacy"),
+            ("description", "100 percent effectiveness"),
+            ("description", "Absolute efficacy"),
             ("description", "100% guaranteed"),
             ("description", "#1 best desk pouch"),
             ("description", "Zero risk"),
@@ -262,8 +271,16 @@ class FieldsTest(unittest.TestCase):
         ):
             with self.subTest(path=path, payload=payload):
                 self.intake(**{path: payload})
-                self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
-                self.clear_seller()
+                try:
+                    self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
+                finally:
+                    self.clear_seller()
+
+    def test_unsupported_claim_title_is_never_selectable(self):
+        self.intake(title_choices={"alt": "A cure for arthritis"})
+        self.blocked("title", "UNVERIFIED_CLAIM")
+        self.assertEqual(self.evaluate()["title_choices"], {})
+        self.error("INVALID_TITLE_CHOICE", edits={"title_choice_id": "alt"})
 
     def test_ph_copy_rejections(self):
         for path, payload, reason in (
@@ -316,6 +333,9 @@ class FieldsTest(unittest.TestCase):
             ("search_terms", "search_terms", ["Cures arthritis"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#MoneyBack"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#curesarthritis"], "UNVERIFIED_CLAIM"),
+            ("hashtags", "hashtags", ["#CureArthritis"], "UNVERIFIED_CLAIM"),
+            ("hashtags", "hashtags", ["#HealJointPain"], "UNVERIFIED_CLAIM"),
+            ("hashtags", "hashtags", ["#TreatJointPain"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#100PercentEffective"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#Pouch \u6536\u7eb3"], "INVALID_PH_COPY"),
         ):
@@ -326,9 +346,10 @@ class FieldsTest(unittest.TestCase):
                 row["values"][key] = value
                 draft = {"category": "HOME_STORAGE", "policy_facts": POLICIES}
                 active = {"binding_sha256": "a" * 64, "fingerprint_sha256": "b" * 64}
-                result = fields._evaluate(row, draft, active, {}, {})
+                result = self.read_only(lambda: fields._evaluate(row, draft, active, {}, {}))
                 self.assertEqual(result["status"], "BLOCKED")
                 match, = [field for field in result["fields"] if field["path"] == path]
+                self.assertEqual(match["status"], "BLOCKED")
                 self.assertEqual(match["reason"], reason)
                 self.assertIsNone(match["proposed"])
 

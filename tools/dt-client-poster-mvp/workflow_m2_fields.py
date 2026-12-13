@@ -20,12 +20,16 @@ CLAIM_PHRASES = (
     r"(?:doctor|physician)[\s_-]*(?:recommended|approved)|"
     r"(?:miracle|zero[\s_-]*risk|risk[\s_-]*free)|"
     r"(?:always[\s_-]*works|works[\s_-]*every[\s_-]*time|best[\s_-]*ever|most[\s_-]*effective)|"
-    r"100[\s_-]*(?:%|percent)[\s_-]*(?:effective|guaranteed|safe|risk[\s_-]*free)"
+    r"100[\s_-]*(?:%|percent)[\s_-]*(?:effective(?:ness)?|efficacy|efficacious|"
+    r"guaranteed|safe|risk[\s_-]*free)|"
+    r"absolute(?:ly)?[\s_-]+(?:effective(?:ness)?|efficacy|efficacious)|"
+    r"(?:medical|permanent|proven)[\s_-]+cures?"
 )
 UNVERIFIED_FIELD_CLAIMS = re.compile(
     rf"\b(?:{CLAIM_PHRASES})\b|"
+    r"\bcures?[\s_-]+for[\s_-]+\w|"
     r"\b(?:cures?|heals?|treats)[\s_-]+(?!and\b|or\b|for\b)\w|"
-    rf"#(?:{CLAIM_PHRASES}|(?:cures|heals|treats)[a-z]|1[\s_-]*best)|"
+    rf"#(?:{CLAIM_PHRASES}|(?:cures?|heals?|treats?)_?[a-z]|1[\s_-]*best)|"
     r"\b(?:number|no\.?)[\s_-]*1[\s_-]*best\b",
     re.IGNORECASE,
 )
