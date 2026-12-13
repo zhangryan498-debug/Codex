@@ -1,0 +1,199 @@
+"""Verify the offline M2 current and historical binding contract."""
+
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+
+EGRESS = []
+
+
+def block_egress(event, _args):
+    if event.startswith("socket.") or event in {"subprocess.Popen", "os.system", "os.startfile"}:
+        EGRESS.append(event)
+        raise AssertionError(f"Unexpected I/O: {event}")
+
+
+if __name__ == "__main__":
+    sys.addaudithook(block_egress)
+
+from m2_case import CASE, EXPIRES, FIRST, LATER, M2Case, SELLER, m1
+from workflow_lead_weekly import encode
+from workflow_m1_decision import STOP
+from workflow_m1_seller_mapping import CONTEXT, LINK, PH, digest, publish
+from workflow_m2_context import BindingError, inspect_binding, require_active_binding
+
+
+class M2ContextTest(unittest.TestCase):
+    def case(self):
+        profile = self.enterContext(TemporaryDirectory(prefix="dt-m2-context-"))
+        case = M2Case(profile)
+        self.addCleanup(case.close)
+        return case
+
+    def rejected(self, case, screening, reason, **kwargs):
+        before = case.artifact_hashes()
+        result = inspect_binding(case.app, screening, **kwargs)
+        self.assertEqual(result["reason"], reason)
+        self.assertIs(result["eligible"], False)
+        self.assertIs(result["can_reuse"], False)
+        self.assertIsNone(result["binding"])
+        self.assert_error(case, screening, reason, **kwargs)
+        self.assertEqual(case.artifact_hashes(), before)
+
+    def assert_error(self, case, screening, reason, **kwargs):
+        with self.assertRaises(BindingError) as raised:
+            require_active_binding(case.app, screening, **kwargs)
+        self.assertEqual(raised.exception.code, reason)
+
+    def test_canonical_case_restart_and_expired_stop_history(self):
+        observations = []
+        for _ in range(2):
+            case = self.case()
+            self.rejected(case, case.first, "NO_DECISION")
+            record = case.decide(case.first)
+            self.rejected(case, case.first, "MISSING_DRAFT")
+            case.save_draft(case.first, record)
+            before = case.artifact_hashes()
+
+            def clock():
+                self.assertTrue(case.app.gate._is_owned())
+                return FIRST
+
+            with patch.object(case.app, "m1_clock", side_effect=clock) as sample:
+                with patch.object(case.app.m1_draft.store, "reuse", wraps=case.app.m1_draft.store.reuse) as reuse:
+                    binding = require_active_binding(case.app, case.first)
+                    sample.assert_called_once_with()
+                    reuse.assert_called_once_with(CASE, record["decision_id"], mode="offline", now=FIRST)
+            self.assertEqual(case.artifact_hashes(), before)
+            self.assertEqual(binding["seller_identity"], SELLER)
+            self.assertEqual(binding["workspace_id"], SELLER["workspace_id"])
+            self.assertEqual(binding["loop_product_id"], CASE)
+            self.assertEqual(binding["screening"], case.first)
+            for key in ("decision_id", "decision_revision", "mapping_revision", "source_task_ids", "result_sha256"):
+                self.assertEqual(binding[key], record[key])
+            self.assertEqual(binding["dossier_version"], 1)
+            decision_file, = case.app.tasks_dir.glob("*/m1-decision-000000000001.json")
+            draft_file = case.app.tasks_dir / binding["draft_task_id"] / m1.listing.FILES["json"]
+            self.assertEqual(binding["decision_sha256"], digest(decision_file.read_bytes()))
+            self.assertEqual(binding["draft_sha256"], digest(draft_file.read_bytes()))
+            sources = {ref: digest(case.app.m1_draft._source_path(ref).read_bytes())
+                       for ref in binding["seller_source_sha256"]}
+            self.assertEqual(binding["seller_source_sha256"], sources)
+            self.assertEqual(len(sources), 2)
+
+            case.close()
+            case.open()
+            self.assertEqual(require_active_binding(case.app, case.first), binding)
+            second = case.successor(stop=True)
+            self.rejected(case, second, STOP, decision_id=record["decision_id"])
+            stop = case.app.record_m1_system_stop(
+                second, parent_decision_id=record["decision_id"], idempotency_key="m2-stop",
+                reason="The later synthetic observation withdrew supply.",
+            )[0]
+            case.close()
+            case.open()
+            stopped = inspect_binding(case.app, second)
+            self.assertEqual(stopped["current_decision_id"], stop["decision_id"])
+            self.assertEqual(stopped["drafts"], [{**binding, "draft_state": "HISTORICAL", "reuse_allowed": False}])
+            self.rejected(case, second, STOP, decision_id=stop["decision_id"])
+            self.rejected(case, second, "HISTORICAL", decision_id=record["decision_id"])
+            case.now = EXPIRES
+            self.assertEqual(inspect_binding(case.app, second), stopped)
+            self.rejected(case, second, STOP)
+            self.assert_error(case, case.first, "HISTORICAL")
+            after = case.artifact_hashes()
+            self.assertEqual({path: after[path] for path in before}, before)
+            observations.append(encode({"first": binding, "second": stopped, "artifacts": after}))
+
+        self.assertEqual(observations[0], observations[1])
+        print(json.dumps({"canonical_sha256": [digest(raw) for raw in observations],
+                          "old_artifacts_unchanged": True}, sort_keys=True), flush=True)
+
+    def test_defer_supersession_and_foreign_decision(self):
+        case = self.case()
+        prepared = case.decide(case.first)
+        case.save_draft(case.first, prepared)
+        deferred = case.decide(case.first, choice="defer", parent=prepared["decision_id"], key="m2-defer")
+        self.rejected(case, case.first, "INELIGIBLE_DECISION", decision_id=deferred["decision_id"])
+        self.rejected(case, case.first, "HISTORICAL", decision_id=prepared["decision_id"])
+        self.assert_error(case, case.first, "FOREIGN_BINDING", decision_id="f" * 32)
+        self.assert_error(case, "f" * 32, "FOREIGN_BINDING")
+
+    def test_foreign_workspace_cannot_reuse_the_same_seller_case(self):
+        case = self.case()
+        record = case.decide(case.first)
+        case.save_draft(case.first, record)
+        foreign = Path(self.enterContext(TemporaryDirectory(prefix="dt-m2-foreign-"))).resolve()
+        publish(foreign / CONTEXT, encode({
+            **PH, "workspace_id": "WS-PH-FOREIGN", "seller_shop": SELLER["seller_shop"],
+            "source_ref": "SYN-foreign-profile", "execution_authorized": False,
+        }))
+        other = type(case.app)(foreign, m1.ROOT, None, None, m1_clock=lambda: FIRST)
+        self.addCleanup(other.executor.shutdown)
+        with self.assertRaisesRegex(BindingError, "^FOREIGN_BINDING$"):
+            require_active_binding(other, case.first, decision_id=record["decision_id"])
+
+        copied_link = other.tasks_dir / case.first / LINK
+        publish(copied_link, (case.app.tasks_dir / case.first / LINK).read_bytes())
+        with self.assertRaisesRegex(BindingError, "^INVALID_EVIDENCE$"):
+            inspect_binding(other, case.first)
+
+    def test_renewal_requires_matching_decision_and_new_saved_draft(self):
+        case = self.case()
+        prepared = case.decide(case.first)
+        case.save_draft(case.first, prepared)
+        second = case.successor()
+        self.rejected(case, second, "RENEWAL_PENDING")
+        historical, = inspect_binding(case.app, second)["drafts"]
+        self.assertEqual((historical["draft_state"], historical["reuse_allowed"]), ("HISTORICAL", False))
+        self.assert_error(case, case.first, "HISTORICAL")
+        renewed = case.decide(second, parent=prepared["decision_id"], key="m2-renew")
+        self.rejected(case, second, "MISSING_DRAFT")
+        case.save_draft(second, renewed)
+        self.assertEqual(require_active_binding(case.app, second)["decision_id"], renewed["decision_id"])
+
+    def test_expiry_and_rollback_fail_closed(self):
+        case = self.case()
+        case.now = LATER
+        prepared = case.decide(case.first)
+        case.save_draft(case.first, prepared)
+        case.now = FIRST  # Still at the link cutoff, but before the recorded decision.
+        with self.assertRaisesRegex(BindingError, "^CLOCK_ROLLBACK$"):
+            inspect_binding(case.app, case.first)
+        self.assert_error(case, case.first, "CLOCK_ROLLBACK")
+        case.now = EXPIRES
+        self.rejected(case, case.first, "HISTORICAL")
+        draft, = inspect_binding(case.app, case.first)["drafts"]
+        self.assertEqual((draft["draft_state"], draft["reuse_allowed"]), ("HISTORICAL", False))
+
+    def test_corrupt_historical_draft_fails_closed(self):
+        case = self.case()
+        record = case.decide(case.first)
+        case.save_draft(case.first, record)
+        pins = require_active_binding(case.app, case.first)
+        second = case.successor(stop=True)
+        path = case.app.tasks_dir / pins["draft_task_id"] / m1.listing.FILES["report"]
+        path.write_bytes(path.read_bytes() + b"\n")
+        case.now = EXPIRES
+        before = case.artifact_hashes()
+        self.assert_error(case, second, "INVALID_EVIDENCE")
+        self.assertEqual(case.artifact_hashes(), before)
+
+
+def main():
+    if not sys.dont_write_bytecode or not sys.flags.utf8_mode:
+        raise SystemExit("Run with python -B -X utf8.")
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(M2ContextTest)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    caches = sum(path.is_dir() for path in Path(m1.ROOT).rglob("__pycache__"))
+    print(json.dumps({"tests": result.testsRun, "__pycache__": caches, "outbound_network_calls": len(EGRESS)},
+                     sort_keys=True), flush=True)
+    return int(not result.wasSuccessful() or bool(caches or EGRESS))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
