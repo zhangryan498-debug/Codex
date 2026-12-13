@@ -109,6 +109,7 @@ APPROVED_FIXTURE_MANIFEST_SCOPE = (
     "Neither image depicts a real product. "
     "Both markets use the same geometric artwork with distinct market and SKU labels."
 )
+APPROVED_FIXTURE_PH_SHA256 = "958b765afddad30a01ac504c60dfac1b05efb6515ded832f1bc2e21d7410c6fb"
 APPROVED_FIXTURE_PH_RECORD_FIELDS = {
     "file": "PH.png",
     "site": "PH",
@@ -116,8 +117,15 @@ APPROVED_FIXTURE_PH_RECORD_FIELDS = {
     "title": "Blue travel pouch",
     "subtitle": "Keep small essentials together",
     "source": "product-use-flow-item1-20261118-v1/visual-local/PH/synthetic-product.png",
+    "sha256": APPROVED_FIXTURE_PH_SHA256,
 }
-APPROVED_FIXTURE_PH_RECORD_KEYS = set(APPROVED_FIXTURE_PH_RECORD_FIELDS) | {"sha256"}
+APPROVED_FIXTURE_PH_RECORD_KEYS = set(APPROVED_FIXTURE_PH_RECORD_FIELDS)
+APPROVED_LATER_SOURCE_ORIGINS = {
+    "product_description_en_ph": "seller_listing_supplement",
+    "selected_sku_price_php": "seller_price_supplement",
+    "inapplicability_evidence": "seller_category_rule",
+    "local_static_visual_sample_rights": "local_static_visual_fixture_manifest",
+}
 SLOT_REQUIRED_FACT_IDS = {
     "feature": ["SF-01", "SF-03", "SF-02"],
     "advantage": ["SF-03", "SF-01"],
@@ -251,6 +259,7 @@ def _check_typed_source(
     expected_unit: str | None = None,
     expected_applies_to_module: str | None = None,
     expected_rights_scope: str | None = None,
+    expected_origin: str | None = None,
     min_words_at_least: int | None = None,
     tag: str = "[SOURCE_DRIFT]",
 ) -> list[str]:
@@ -296,6 +305,19 @@ def _check_typed_source(
         errs.append(
             f"{tag} {label} source {sref!r} rights_scope {meta.get('rights_scope')!r} != {expected_rights_scope!r}"
         )
+    resolved_expected_origin = expected_origin
+    if resolved_expected_origin is None and expected_field_kind in APPROVED_LATER_SOURCE_ORIGINS:
+        resolved_expected_origin = APPROVED_LATER_SOURCE_ORIGINS[expected_field_kind]
+    if resolved_expected_origin is not None:
+        actual_origin = meta.get("origin")
+        if not _is_non_empty_str(actual_origin):
+            errs.append(
+                f"{tag} {label} source {sref!r} missing origin (expected {resolved_expected_origin!r})"
+            )
+        elif actual_origin != resolved_expected_origin:
+            errs.append(
+                f"{tag} {label} source {sref!r} origin {actual_origin!r} != {resolved_expected_origin!r}"
+            )
     if min_words_at_least is not None:
         mw = meta.get("min_words")
         if not _is_exact_int(mw) or mw < min_words_at_least:
@@ -338,6 +360,11 @@ def _validate_fixture_manifest_authorization(
         errs.append(
             f"[SWAPPED_SAMPLE] {label} actual sample SHA-256 {actual_sha} "
             f"!= fixture manifest SHA-256 {m_row.get('sha256')}"
+        )
+    if actual_sha is not None and actual_sha != APPROVED_FIXTURE_PH_SHA256:
+        errs.append(
+            f"[UNLICENSED_SAMPLE] {label} actual sample SHA-256 {actual_sha} "
+            f"!= approved base SHA-256 {APPROVED_FIXTURE_PH_SHA256}"
         )
     if set(m_row.keys()) != APPROVED_FIXTURE_PH_RECORD_KEYS:
         errs.append(
@@ -817,6 +844,10 @@ def validate_m2_bundle(
         errors.append("[M1A_PIN] manifest category drifted from M1-A")
     if not _exact_json_equal(m_case.get("template_id"), expected_case["template_id"]):
         errors.append("[M1A_PIN] manifest template_id drifted from M1-A")
+    if not _exact_json_equal(m_case.get("as_of"), expected_case["as_of"]):
+        errors.append(
+            f"[M1A_PIN] manifest case_pin.as_of {m_case.get('as_of')!r} != pinned M1-A {expected_case['as_of']!r}"
+        )
     m_seller = m_case.get("seller_identity")
     if not _exact_json_equal(m_seller, expected_seller):
         errors.append(f"[STALE_SKU] manifest seller_identity {m_seller!r} != pinned M1-A {expected_seller!r}")
@@ -876,6 +907,23 @@ def validate_m2_bundle(
         fc = meta.get("fields_covered")
         if not isinstance(fc, list) or not fc or not all(_is_non_empty_str(x) for x in fc):
             errors.append(f"[SOURCE_DRIFT] source {sref!r} must declare non-empty fields_covered list")
+        if meta.get("resolution_stage") == "M2-I_via_M2-S":
+            fkind = meta.get("field_kind")
+            expected_origin = APPROVED_LATER_SOURCE_ORIGINS.get(fkind)
+            if expected_origin is None:
+                errors.append(
+                    f"[SOURCE_DRIFT] typed_source_references[{sref!r}] unapproved later field_kind {fkind!r}"
+                )
+            else:
+                actual_origin = meta.get("origin")
+                if not _is_non_empty_str(actual_origin):
+                    errors.append(
+                        f"[SOURCE_DRIFT] typed_source_references[{sref!r}] missing origin (expected {expected_origin!r})"
+                    )
+                elif actual_origin != expected_origin:
+                    errors.append(
+                        f"[SOURCE_DRIFT] typed_source_references[{sref!r}] origin {actual_origin!r} != approved {expected_origin!r}"
+                    )
     for m1a_sref, m1a_smeta in m1a_matrix.get("seller_sources", {}).items():
         if m1a_sref not in typed_sources:
             errors.append(f"[SOURCE_DRIFT] manifest missing M1-A seller source {m1a_sref!r}")
@@ -1610,8 +1658,19 @@ def validate_m2_bundle(
                     errors.append(
                         f"[UNKNOWN_WORDING] unknown module {mname!r} title/body drifted from PH_MODULES neutral placeholder"
                     )
-                if mname in ("payment", "local_returns") and mod.get("conflates_cod_with_returns_or_warranty") is not False:
-                    errors.append(f"[COD_SEPARATION] module {mname!r} must set conflates_cod_with_returns_or_warranty=False")
+                if mname in ("payment", "local_returns"):
+                    if mod.get("conflates_cod_with_returns_or_warranty") is not False:
+                        errors.append(f"[COD_SEPARATION] module {mname!r} must set conflates_cod_with_returns_or_warranty=False")
+                    expected_bref = "cod" if mname == "payment" else "returns"
+                    m1a_unknown_bounds = m1a_matrix.get("unknown_boundaries", {})
+                    if not isinstance(m1a_unknown_bounds, dict) or expected_bref not in m1a_unknown_bounds:
+                        errors.append(
+                            f"[COD_SEPARATION] M1-A matrix missing unknown_boundaries[{expected_bref!r}] for module {mname!r}"
+                        )
+                    elif mod.get("unknown_boundary_ref") != expected_bref:
+                        errors.append(
+                            f"[COD_SEPARATION] module {mname!r} unknown_boundary_ref {mod.get('unknown_boundary_ref')!r} != {expected_bref!r}"
+                        )
             else:
                 errors.append(f"[MODULE_SPEC] module {mname!r} invalid status: {status!r}")
 
@@ -2113,24 +2172,21 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         _restamp_digests(m, c)
         _record("F12a_altered_sample_bytes", "[SAMPLE_HASH_MISMATCH]", m, c, repo_root=tmp_repo)
 
-        # F12b: Altered sample pixel dimensions in pure isolation (SHA-256 matches new 120x90 PNG, pixels still claim 100x80)
-        dim_png = _make_minimal_png(120, 90, (12, 34, 56, 255))
-        dim_sha = hashlib.sha256(dim_png).hexdigest()
-        (fix_dir / "PH.png").write_bytes(dim_png)
-        orig_manifest_bytes = (fix_dir / "manifest.json").read_bytes()
-        tmp_fman = json.loads(orig_manifest_bytes.decode("utf-8"))
-        tmp_fman["PH"]["sha256"] = dim_sha
-        (fix_dir / "manifest.json").write_text(json.dumps(tmp_fman, indent=2) + "\n", encoding="utf-8")
-        m, c = deepcopy(base_manifest), deepcopy(base_claims)
-        m["main_images"]["cover"]["sample_sha256"] = dim_sha
-        m["main_images"]["slots"][0]["sample_sha256"] = dim_sha
-        m["long_detail"]["modules"][0]["sample_sha256"] = dim_sha
-        _restamp_digests(m, c)
-        _record("F12b_altered_sample_dimensions_isolated", "[SAMPLE_PIXEL_MISMATCH]", m, c, repo_root=tmp_repo)
-
-        # Restore original PH.png and manifest.json before F13
+        # Restore original PH.png before F12b so F12b varies ONLY declared dimensions in pure pixel isolation
         (fix_dir / "PH.png").write_bytes(orig_ph_bytes)
-        (fix_dir / "manifest.json").write_bytes(orig_manifest_bytes)
+
+        # F12b: Altered sample pixel dimensions in pure isolation (approved 100x80 PH.png intact, declared pixels changed to 120x90)
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_pixel_dimensions"] = [120, 90]
+        _restamp_digests(m, c)
+        _record(
+            "F12b_altered_sample_dimensions_isolated",
+            "[SAMPLE_PIXEL_MISMATCH]",
+            m,
+            c,
+            repo_root=tmp_repo,
+            exact_count=1,
+        )
 
         # F13: Swapped sample asset (CN.png referenced under PH fixture key)
         m, c = deepcopy(base_manifest), deepcopy(base_claims)
@@ -2579,18 +2635,14 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         exact_count=1,
     )
 
-    # F30: Asset-level alternate fixture manifest ref pointing to alt/manifest.json + alt/PH.png on main_images.cover only
+    # F30: Asset-level alternate fixture manifest ref pointing to alt/manifest.json + alt/PH.png (original PH bytes/record copied)
     with tempfile.TemporaryDirectory(prefix="m2a-alt-fman-fault-") as tmp_str:
         tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
         fix_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures"
         alt_dir = fix_dir / "alt"
         alt_dir.mkdir(parents=True, exist_ok=True)
-        alt_png = _make_minimal_png(100, 80, (24, 96, 168, 255))
-        alt_sha = hashlib.sha256(alt_png).hexdigest()
-        (alt_dir / "PH.png").write_bytes(alt_png)
-        alt_fman = json.loads((fix_dir / "manifest.json").read_text(encoding="utf-8"))
-        alt_fman["PH"]["sha256"] = alt_sha
-        (alt_dir / "manifest.json").write_text(json.dumps(alt_fman, indent=2) + "\n", encoding="utf-8")
+        (alt_dir / "PH.png").write_bytes((fix_dir / "PH.png").read_bytes())
+        (alt_dir / "manifest.json").write_bytes((fix_dir / "manifest.json").read_bytes())
 
         m, c = deepcopy(base_manifest), deepcopy(base_claims)
         alt_ev_meta = deepcopy(m["typed_source_references"]["SYN-SELLER-M2-VISUAL-FIXTURE-PH-001"])
@@ -2599,7 +2651,6 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         m["main_images"]["cover"]["fixture_use_evidence_ref"] = "SYN-SELLER-M2-VISUAL-FIXTURE-ALT-001"
         m["main_images"]["cover"]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/alt/manifest.json"
         m["main_images"]["cover"]["sample_path"] = "tools/dt-client-poster-mvp/fixtures/alt/PH.png"
-        m["main_images"]["cover"]["sample_sha256"] = alt_sha
         _restamp_digests(m, c)
         _record(
             "F30_asset_alternate_fixture_manifest_ref",
@@ -2632,6 +2683,97 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         c,
         exact_count=1,
     )
+
+    # F32a-b: Later seller-source origin provenance (changed price origin; missing description origin)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["typed_source_references"]["SYN-SELLER-M2-PRICE-PH-DESK-001"]["origin"] = "competitor_price"
+    _restamp_digests(m, c)
+    _record(
+        "F32a_changed_price_source_origin",
+        "[SOURCE_DRIFT] typed_source_references['SYN-SELLER-M2-PRICE-PH-DESK-001'] origin 'competitor_price'",
+        m,
+        c,
+    )
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    del m["typed_source_references"]["SYN-SELLER-M2-DESC-PH-DESK-001"]["origin"]
+    _restamp_digests(m, c)
+    _record(
+        "F32b_missing_description_source_origin",
+        "[SOURCE_DRIFT] typed_source_references['SYN-SELLER-M2-DESC-PH-DESK-001'] missing origin",
+        m,
+        c,
+    )
+
+    # F33a-b: Swapped COD vs returns unknown_boundary_ref with flags and wording unchanged
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][9]["unknown_boundary_ref"] = "returns"
+    _restamp_digests(m, c)
+    _record(
+        "F33a_payment_unknown_boundary_ref_swapped_to_returns",
+        "[COD_SEPARATION] module 'payment' unknown_boundary_ref 'returns' != 'cod'",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][10]["unknown_boundary_ref"] = "cod"
+    _restamp_digests(m, c)
+    _record(
+        "F33b_local_returns_unknown_boundary_ref_swapped_to_cod",
+        "[COD_SEPARATION] module 'local_returns' unknown_boundary_ref 'cod' != 'returns'",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    # F34a-b: Missing and expiry-time copied case_pin.as_of in manifest
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    del m["m1a_matrix_pin"]["case_pin"]["as_of"]
+    _restamp_digests(m, c)
+    _record(
+        "F34a_manifest_case_pin_missing_as_of",
+        "[M1A_PIN] manifest case_pin.as_of None != pinned M1-A '2026-12-12T08:00:00+08:00'",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["m1a_matrix_pin"]["case_pin"]["as_of"] = "2026-12-19T07:00:00+08:00"
+    _restamp_digests(m, c)
+    _record(
+        "F34b_manifest_case_pin_expiry_as_of",
+        "[M1A_PIN] manifest case_pin.as_of '2026-12-19T07:00:00+08:00' != pinned M1-A '2026-12-12T08:00:00+08:00'",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    # F35: Synchronized same-size (100x80) sample replacement at approved path in disposable copy
+    with tempfile.TemporaryDirectory(prefix="m2a-sync-replace-fault-") as tmp_str:
+        tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
+        fix_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures"
+        rep_png = _make_minimal_png(100, 80, (30, 60, 90, 255))
+        rep_sha = hashlib.sha256(rep_png).hexdigest()
+        (fix_dir / "PH.png").write_bytes(rep_png)
+        rep_fman = json.loads((fix_dir / "manifest.json").read_text(encoding="utf-8"))
+        rep_fman["PH"]["sha256"] = rep_sha
+        (fix_dir / "manifest.json").write_text(json.dumps(rep_fman, indent=2) + "\n", encoding="utf-8")
+
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_sha256"] = rep_sha
+        m["main_images"]["slots"][0]["sample_sha256"] = rep_sha
+        m["long_detail"]["modules"][0]["sample_sha256"] = rep_sha
+        _restamp_digests(m, c)
+        _record(
+            "F35_synchronized_same_size_sample_replacement",
+            "[UNLICENSED_SAMPLE] main_images.cover fixture manifest PH record field 'sha256'",
+            m,
+            c,
+            repo_root=tmp_repo,
+        )
 
     return results
 
