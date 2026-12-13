@@ -1,0 +1,369 @@
+{
+  "schema_version": "m2a-ph-claims-fixture-v1",
+  "slice_id": "M2-A",
+  "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L100-L104",
+  "plan_sha256": "826EC17EA0C67AD0411C12ECCC561E3EAD581CA937F57F579192F2ED7EA58F55",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "site": "PH",
+  "locale": "en-PH",
+  "currency": "PHP",
+  "scope": "synthetic_offline",
+  "manifest_pin": {
+    "path": "tests/workbench/fixtures/m2/ph-manifest.json",
+    "schema_version": "m2a-ph-visual-manifest-v1",
+    "manifest_canonical_sha256": "beba069ea4e81f34628ef05ced4932915b898c7f23b43a5aa5a9260b7fc62e60"
+  },
+  "m1a_matrix_pin": {
+    "path": "tests/workbench/m1a_seller_facts_copy_matrix.json",
+    "schema_version": "m1a-seller-facts-copy-matrix-v1",
+    "sha256": "10f063a50e84f49e3086546c955dddd65f158de00668431b67c358a1401217af",
+    "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+    "seller_identity": {
+      "workspace_id": "WS-PH-SYN-001",
+      "site": "PH",
+      "seller_shop": "PH-SELLER-SHOP-SYN-01",
+      "product_id": "PH-SYN-PRODUCT",
+      "sku_id": "PH-SYN-SKU",
+      "sku_revision": 1
+    }
+  },
+  "governance_and_creation_flags": {
+    "manifest_status": "MANIFEST_SPEC_ONLY",
+    "generation_receipt_present": false,
+    "one_click_creation_verified": false,
+    "verified_front_photograph_claimed": false,
+    "rights_cleared": false,
+    "upload_authorized": false,
+    "commercial_signoff_claimed": false,
+    "listing_publish_allowed": false,
+    "execution_authorized": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "hs_clearances": {
+      "HS-01": false,
+      "HS-02": false,
+      "HS-06": false,
+      "HS-08": false
+    }
+  },
+  "claims": [
+    {
+      "claim_id": "CLM-SLOT-FEATURE",
+      "surface": "main_image_slot",
+      "target_key": "feature",
+      "title": "Desk Organizer Pouch",
+      "body": "3 Compartments | 1 Piece",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-01",
+        "SF-03",
+        "SF-02"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label",
+        "compartments",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-SLOT-ADVANTAGE",
+      "surface": "main_image_slot",
+      "target_key": "advantage",
+      "title": "3 Compartments",
+      "body": "Separate sections for daily desk items",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-03",
+        "SF-01"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "compartments",
+        "en-PH_label"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-SLOT-BENEFIT",
+      "surface": "main_image_slot",
+      "target_key": "benefit",
+      "title": "Desk Organizer Pouch",
+      "body": "1 Piece for tabletop storage",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-01",
+        "SF-02"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-SLOT-PROOF",
+      "surface": "main_image_slot",
+      "target_key": "proof",
+      "title": "24 × 16 × 9 cm",
+      "body": "Fixture dimensions: 24 × 16 × 9 cm.",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-04"
+      ],
+      "source_refs": [
+        "SYN-SELLER-SPEC-PH-DESK-001"
+      ],
+      "units": [
+        "cm"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-SLOT-SCENE",
+      "surface": "main_image_slot",
+      "target_key": "scene",
+      "title": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+      "body": "Compact 24 × 16 × 9 cm tabletop layout",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-01",
+        "SF-03",
+        "SF-02",
+        "SF-04"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001",
+        "SYN-SELLER-SPEC-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label",
+        "compartments",
+        "piece",
+        "cm"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-DETAIL-DESCRIPTION",
+      "surface": "long_detail_description",
+      "target_key": "product_description",
+      "title": "product-description.en-PH.txt",
+      "body": "This Desk Organizer Pouch is supplied as 1 piece with 3 compartments for sorting everyday desk essentials at home or in a study workspace. Overall dimensions measure 24 × 16 × 9 cm from the seller specification record. Its structured layout helps keep pens, small cables, and flat notes separated cleanly on a tabletop.",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-01",
+        "SF-02",
+        "SF-03",
+        "SF-04"
+      ],
+      "source_refs": [
+        "SYN-SELLER-M2-DESC-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_text",
+        "en-PH_label",
+        "piece",
+        "compartments",
+        "cm"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": true,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-MOD-FIT",
+      "surface": "long_detail_module",
+      "target_key": "fit",
+      "title": "Desk Organizer Pouch",
+      "body": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-01",
+        "SF-03",
+        "SF-02"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label",
+        "compartments",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-MOD-QUALITY",
+      "surface": "long_detail_module",
+      "target_key": "quality",
+      "title": "3 Compartments",
+      "body": "1 Piece organizer with 3 compartments for sorting tabletop items.",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-03",
+        "SF-02"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "compartments",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-MOD-SPEC",
+      "surface": "long_detail_module",
+      "target_key": "spec",
+      "title": "Overall dimensions",
+      "body": "24 × 16 × 9 cm",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-04"
+      ],
+      "source_refs": [
+        "SYN-SELLER-SPEC-PH-DESK-001"
+      ],
+      "units": [
+        "cm"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-MOD-USE",
+      "surface": "long_detail_module",
+      "target_key": "use",
+      "title": "Desk storage layout",
+      "body": "Sort pens, cables, and small stationery across 3 compartments in 1 piece.",
+      "locale": "en-PH",
+      "fact_ids": [
+        "SF-03",
+        "SF-02"
+      ],
+      "source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "compartments",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": false,
+      "inline_currency_allowed": false
+    },
+    {
+      "claim_id": "CLM-MOD-VALUE",
+      "surface": "long_detail_module",
+      "target_key": "value",
+      "title": "Listed test price",
+      "body": "PHP 199.00",
+      "locale": "en-PH",
+      "fact_ids": [],
+      "source_refs": [
+        "SYN-SELLER-M2-PRICE-PH-DESK-001"
+      ],
+      "units": [
+        "PHP"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": true,
+      "inline_currency_allowed": true
+    },
+    {
+      "claim_id": "CLM-MOD-SIZE-CHOICE",
+      "surface": "long_detail_module",
+      "target_key": "size_choice",
+      "title": "Choosing a size",
+      "body": "Wearable sizing does not apply",
+      "locale": "en-PH",
+      "fact_ids": [],
+      "source_refs": [
+        "SYN-SELLER-M2-SIZE-NA-PH-DESK-001"
+      ],
+      "units": [
+        "inapplicability_rule"
+      ],
+      "match_class": "EXACT_SKU",
+      "requires_m2i_resolution": true,
+      "inline_currency_allowed": false
+    }
+  ],
+  "unknown_module_boundaries": {
+    "support": {
+      "status": "unknown",
+      "expected_body": "Support terms not provided",
+      "affirmative_promise_allowed": false
+    },
+    "delivery": {
+      "status": "unknown",
+      "expected_body": "Delivery and returns not confirmed",
+      "affirmative_promise_allowed": false
+    },
+    "demand": {
+      "status": "unknown",
+      "expected_body": "Sales and reviews not provided",
+      "affirmative_promise_allowed": false
+    },
+    "payment": {
+      "status": "unknown",
+      "expected_body": "COD availability not confirmed",
+      "affirmative_promise_allowed": false,
+      "distinct_from_returns_and_warranty": true
+    },
+    "local_returns": {
+      "status": "unknown",
+      "expected_body": "Return terms not confirmed\nSupport channel not confirmed",
+      "affirmative_promise_allowed": false,
+      "distinct_from_cod": true
+    },
+    "dispatch": {
+      "status": "unknown",
+      "expected_body": "Delivery timing not confirmed",
+      "affirmative_promise_allowed": false
+    },
+    "certification": {
+      "status": "unknown",
+      "expected_body": "Certification not confirmed",
+      "affirmative_promise_allowed": false
+    }
+  },
+  "recheck_at_d_contract": {
+    "required_rechecks": [
+      "final_title",
+      "selected_sku_price_php",
+      "selected_policy_terms"
+    ],
+    "must_match_all_visible_claims": true
+  },
+  "canonical_payload_sha256": "0a026dd00376b9b289b98231b3de3a31e63d918cad26b6ed6e079eb6178dd3b6"
+}
