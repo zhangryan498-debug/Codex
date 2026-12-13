@@ -29,6 +29,44 @@ HERE = Path(__file__).resolve().parent
 SELLER_BYTES = (HERE / "fixtures/m2/seller.json").read_bytes()
 ORIGIN = "trusted_local_python"
 
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
+try:
+    import campaign_price_handoff as price_oracle
+finally:
+    sys.path.pop(0)
+
+
+def floor_values(identity, expires, *, evaluation_time=FIRST, method="deterministic_calculation"):
+    receiver = "tiktok-shop-ops"
+    subject = {
+        "platform": "tiktok", "country": "PH", "currency": "PHP",
+        "sku": identity["sku_id"], "revision": identity["sku_revision"],
+        "floor_scope": "each_sku", "floor_basis": "buyer_goods_per_unit",
+    }
+    source_input = {**subject, "price_cents": 1250, "discount_cents": 50}
+    common = {
+        "input_sha256": price_oracle.digest(source_input), "rule_versions": {"SYN-LOCAL": "1"},
+        "lower_bound_cents": source_input["price_cents"] - source_input["discount_cents"],
+        "lower_bound_basis": "buyer_goods_per_unit", "seller_cost_complete": True,
+        "fees_complete": True, "unknowns": [], "conflicts": [],
+    }
+    calculation = {**subject, **common, "method": method,
+                   "producer": "synthetic-test-arithmetic"}
+    authority = {
+        **subject, **common, "schema_version": "1.1", "evidence_scope": "synthetic_offline",
+        "timezone": "Asia/Manila", "valid_from_inclusive": FIRST, "valid_until_exclusive": expires,
+        "floor_cents": 1200, "floor_inclusive": True, "lower_bound_verified": True,
+        "calculation_sha256": price_oracle.digest(calculation),
+    }
+    packet = {
+        "packet_id": "SYN-CUSTODY-FLOOR", "receiver_role": receiver,
+        "authority_sha256": price_oracle.digest(authority), "input_sha256": common["input_sha256"],
+        "payload": deepcopy(authority),
+    }
+    receipt = price_oracle.validate(authority, packet, receiver, evaluation_time, source_input, calculation)
+    return {"schema_version": "1.1", "authority": authority, "packet": packet, "receiver": receiver,
+            "source_input": source_input, "calculation": calculation, "receipt": receipt}
+
 
 class CustodyTest(unittest.TestCase):
     def setUp(self):
@@ -52,9 +90,10 @@ class CustodyTest(unittest.TestCase):
         return {**json.loads(SELLER_BYTES), **changes}
 
     def other_source(self, kind, refs, **changes):
-        values = {"schema_version": "1.1"} if kind == "floor" else {}
-        return self.seller(kind=kind, source_kind=SOURCE_KINDS[kind],
-                           source_ref=f"SYN-CUSTODY-{kind}", references=refs, values=values, **changes)
+        values = floor_values(CASE_PIN["seller_identity"], self.seller()["valid_until"]) if kind == "floor" else {}
+        fields = {"kind": kind, "source_kind": SOURCE_KINDS[kind], "source_ref": f"SYN-CUSTODY-{kind}",
+                  "references": refs, "values": values}
+        return self.seller(**{**fields, **changes})
 
     def assert_no_writes(self, action):
         before = snapshot(self.case.profile)
@@ -74,6 +113,22 @@ class CustodyTest(unittest.TestCase):
 
     def stored(self, ref):
         return next(self.store.root.glob(f"*.{ref['kind']}.{ref['revision']}/{ref['sha256']}.receipt"))
+
+    def reopen(self):
+        before = snapshot(self.case.profile)
+        self.case.close()
+        self.case.open()
+        self.assertEqual(snapshot(self.case.profile), before)
+        self.store = self.assert_no_writes(lambda: SourceStore(self.case.app))
+
+    def replace_stored_payload(self, pin, row):
+        stored = self.stored(pin)
+        binding_header = stored.read_bytes().split(b"\n", 1)[0]
+        raw = encode(row)
+        sha = digest(raw)
+        stored.unlink()
+        stored.with_name(sha + ".receipt").write_bytes(binding_header + b"\n" + raw)
+        return {**pin, "sha256": sha}
 
     def test_m1_without_m2_storage(self):
         before = self.case.artifact_hashes()
@@ -105,9 +160,7 @@ class CustodyTest(unittest.TestCase):
         pin = first["source"]
         self.assertEqual(pin["sha256"], digest(SELLER_BYTES))
         before_restart = self.active()
-        self.case.close()
-        self.case.open()
-        self.store = SourceStore(self.case.app)
+        self.reopen()
         self.assertEqual(self.assert_no_writes(lambda: self.receipt(pin)), SELLER_BYTES)
         self.assertEqual(self.assert_no_writes(self.intake), {**first, "created": False})
         self.assertEqual(self.assert_no_writes(self.active), before_restart)
@@ -171,6 +224,79 @@ class CustodyTest(unittest.TestCase):
         self.rejected("MISSING_SOURCE_BYTES", self.active)
         self.rejected("MISSING_SOURCE_BYTES", lambda: self.receipt(visual))
         self.rejected("MISSING_SOURCE_BYTES", lambda: self.intake(encode(self.seller(revision=3))))
+
+    def test_missing_seller_slot_cannot_be_republished_after_restart(self):
+        seller = self.intake()["source"]
+        visual = self.intake(encode(self.other_source("visual", [seller])))["source"]
+        self.assertFalse(self.assert_no_writes(self.intake)["created"])
+        stored = self.stored(seller)
+        stored.unlink()
+        stored.parent.rmdir()
+        self.reopen()
+        self.rejected("MISSING_SOURCE_BYTES", self.active)
+        self.rejected("MISSING_SOURCE_BYTES", lambda: self.receipt(visual))
+        self.rejected("MISSING_SOURCE_BYTES", self.intake)
+
+    def test_floor_round_trip_and_stale_active_evidence(self):
+        seller = self.intake()["source"]
+        expires = (stamp(FIRST) + timedelta(seconds=1)).isoformat()
+        row = self.other_source("floor", [seller], values=floor_values(CASE_PIN["seller_identity"], expires))
+        evidence = row["values"]
+        oracle = price_oracle.validate(
+            evidence["authority"], evidence["packet"], evidence["receiver"], FIRST,
+            evidence["source_input"], evidence["calculation"],
+        )
+        self.assertEqual(oracle, evidence["receipt"])
+        self.assertEqual((oracle["field_gate"], oracle["system_receipt"], oracle["errors"]),
+                         ("pass", "accepted", []))
+        raw = encode(row)
+        self.rejected("SOURCE_EXPIRED", lambda: self.intake(raw, now=expires))
+        pin = self.intake(raw)["source"]
+        self.reopen()
+        self.assertEqual(self.assert_no_writes(self.active)["sources"]["floor"], pin)
+        self.assertEqual(self.assert_no_writes(lambda: self.receipt(pin)), raw)
+        self.rejected("SOURCE_EXPIRED", lambda: self.active(now=expires))
+        self.rejected("SOURCE_EXPIRED", lambda: self.intake(raw, now=expires))
+        self.assertEqual(self.assert_no_writes(lambda: self.receipt(pin, now=expires)), raw)
+
+    def test_bad_floor_evidence_fails_admission_and_restart(self):
+        seller = self.intake()["source"]
+        row = self.other_source("floor", [seller])
+        valid = row["values"]
+        authority, packet, source_input, calculation, receipt = (
+            valid[key] for key in ("authority", "packet", "source_input", "calculation", "receipt")
+        )
+        foreign = floor_values({**CASE_PIN["seller_identity"], "sku_revision": 2}, row["valid_until"])
+        self.assertEqual(foreign["receipt"]["system_receipt"], "accepted")
+        nonindependent = floor_values(CASE_PIN["seller_identity"], row["valid_until"], method="model_verified")
+        self.assertEqual(nonindependent["receipt"]["system_receipt"], "rejected")
+        nonindependent["receipt"].update(field_gate="pass", system_receipt="accepted", errors=[])
+        expires = (stamp(FIRST) + timedelta(seconds=1)).isoformat()
+        invalid = {
+            "version only": {"schema_version": "1.1"},
+            "authority changed": {**valid, "authority": {**authority, "floor_cents": 1199}},
+            "packet changed": {**valid, "packet": {**packet, "packet_id": "SYN-CHANGED"}},
+            "input changed": {**valid, "source_input": {**source_input, "discount_cents": 49}},
+            "calculation changed": {**valid, "calculation": {**calculation, "lower_bound_cents": 1201}},
+            "nonindependent calculation with bound hashes": nonindependent,
+            "identity mismatch": foreign,
+            "wrong receiver": {**valid, "receiver": "douyin-shop-ops"},
+            "rejected receipt": {**valid, "receipt": {**receipt, "system_receipt": "rejected"}},
+            "failed field gate": {**valid, "receipt": {**receipt, "field_gate": "fail"}},
+            "receipt errors": {**valid, "receipt": {**receipt, "errors": [{"field": "calculation"}]}},
+            "evaluation at exclusive end": floor_values(CASE_PIN["seller_identity"], expires,
+                                                        evaluation_time=expires),
+        }
+        pin = self.intake(encode(row))["source"]
+        for label, values in invalid.items():
+            with self.subTest(evidence=label):
+                bad_row = {**row, "values": values}
+                self.rejected("INVALID_SOURCE", lambda: self.intake(encode({**bad_row, "revision": 2})))
+                bad_pin = self.replace_stored_payload(pin, bad_row)
+                self.reopen()
+                self.rejected("INVALID_SOURCE", self.active)
+                self.rejected("INVALID_SOURCE", lambda: self.receipt(bad_pin))
+                self.replace_stored_payload(bad_pin, row)
 
     def test_corrupt_bytes_and_ambiguous_disk_slot(self):
         source = self.intake()["source"]
@@ -252,6 +378,24 @@ class CustodyTest(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 self.rejected("FOREIGN_SOURCE", lambda: self.intake(encode(self.seller(**changes))))
+
+    def test_nested_browser_facts_fail_admission_and_restart_for_every_kind(self):
+        for kind in SOURCE_KINDS:
+            with self.subTest(kind=kind):
+                row = self.seller() if kind == "seller" else self.other_source(kind, [])
+                row["values"]["synthetic_supplement"] = [{"source_kind": row["source_kind"]}]
+                raw = encode(row)
+                bad_row = {**row, "values": {**row["values"], "supplement": [
+                    {"facts": {"browser_facts": {"category": "invented"}}},
+                ]}}
+                self.rejected("INVALID_SOURCE", lambda: self.intake(encode(bad_row)))
+                pin = self.intake(raw)["source"]
+                bad_pin = self.replace_stored_payload(pin, bad_row)
+                self.reopen()
+                self.rejected("INVALID_SOURCE", self.active)
+                self.rejected("INVALID_SOURCE", lambda: self.receipt(bad_pin))
+                self.replace_stored_payload(bad_pin, row)
+                self.assertEqual(self.assert_no_writes(lambda: self.receipt(pin)), raw)
 
     def test_catalogue_drift_in_supplement_and_m1_storage(self):
         values = deepcopy(self.seller()["values"])

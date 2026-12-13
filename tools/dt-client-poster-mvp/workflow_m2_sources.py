@@ -6,11 +6,13 @@ supply those bytes, their provenance, the clock, or the receipt pins.
 """
 
 import errno
+import json
 import os
 from pathlib import Path
 import re
 import stat
 from tempfile import TemporaryDirectory
+from zoneinfo import ZoneInfo
 
 from workflow_lead_weekly import encode
 from workflow_live_rehearsal import stamp
@@ -35,6 +37,8 @@ SOURCE_FIELDS = {
 HEX = r"[0-9a-f]{64}"
 REVISION = r"[1-9][0-9]{0,17}"
 SLOT = re.compile(rf"({HEX})\.({'|'.join(KINDS)})\.({REVISION})")
+FLOOR_RECEIVER = "tiktok-shop-ops"
+FLOOR_BASIS = "buyer_goods_per_unit"
 
 
 class SourceError(BindingError):
@@ -82,6 +86,104 @@ def _ref(ref):
     return _key(ref["kind"], ref["revision"])
 
 
+def _contains_browser_facts(value):
+    if isinstance(value, dict):
+        return any(
+            key.casefold().replace("-", "_") in {"browser_facts", "browserfacts"}
+            or (key in {"origin", "provenance", "source_kind"}
+                and item in ("browser", "browser_supplied"))
+            or _contains_browser_facts(item)
+            for key, item in value.items()
+        )
+    return isinstance(value, list) and any(_contains_browser_facts(item) for item in value)
+
+
+def _price_digest(value):
+    # The v1.1 handoff hashes compact JSON, unlike the Workbench receipt envelope.
+    return digest(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8"))
+
+
+def _nonblank(value):
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
+def _validate_floor(row):
+    """Verify the synthetic handoff and its receipt at the recorded observation."""
+    values = row["values"]
+    authority, packet, source_input, calculation, receipt = (
+        values[key] for key in ("authority", "packet", "source_input", "calculation", "receipt")
+    )
+    if (values["schema_version"] != "1.1" or values["receiver"] != FLOOR_RECEIVER
+            or not all(isinstance(record, dict)
+                       for record in (authority, packet, source_input, calculation, receipt))):
+        raise SourceError("INVALID_SOURCE")
+
+    identity = row["seller_identity"]
+    subject = {
+        "platform": "tiktok", "country": PH["site"], "currency": PH["currency"],
+        "sku": identity["sku_id"], "revision": identity["sku_revision"],
+        "floor_scope": "each_sku", "floor_basis": FLOOR_BASIS,
+    }
+    for record in (authority, source_input, calculation):
+        if encode({key: record[key] for key in subject}) != encode(subject):
+            raise SourceError("INVALID_SOURCE")
+
+    input_sha = _price_digest(source_input)
+    calculation_sha = _price_digest(calculation)
+    shared = {
+        "input_sha256": input_sha, "lower_bound_basis": FLOOR_BASIS,
+        "lower_bound_cents": authority["lower_bound_cents"], "rule_versions": authority["rule_versions"],
+        "seller_cost_complete": True, "fees_complete": True, "unknowns": [], "conflicts": [],
+    }
+    for record in (authority, calculation):
+        if encode({key: record[key] for key in shared}) != encode(shared):
+            raise SourceError("INVALID_SOURCE")
+
+    lower, floor = authority["lower_bound_cents"], authority["floor_cents"]
+    inclusive = authority["floor_inclusive"]
+    rules = authority["rule_versions"]
+    if (authority["schema_version"] != "1.1" or authority["evidence_scope"] != PH["scope"]
+            or authority["calculation_sha256"] != calculation_sha
+            or authority["lower_bound_verified"] is not True
+            or type(floor) is not int or floor < 0 or type(lower) is not int
+            or type(inclusive) is not bool or lower < floor or (lower == floor and not inclusive)
+            or not isinstance(rules, dict) or not rules
+            or not all(_nonblank(key) and _nonblank(value) for key, value in rules.items())
+            or not _nonblank(calculation["producer"])
+            or calculation["method"] not in ("deterministic_calculation", "independently_reviewed")):
+        raise SourceError("INVALID_SOURCE")
+
+    authority_sha = _price_digest(authority)
+    if (packet["receiver_role"] != FLOOR_RECEIVER or not _nonblank(packet["packet_id"])
+            or packet["authority_sha256"] != authority_sha or packet["input_sha256"] != input_sha
+            or encode(packet["payload"]) != encode(authority)):
+        raise SourceError("INVALID_SOURCE")
+    evaluation_time = receipt["evaluation_time"]
+    expected_receipt = {
+        "schema_version": "1.1", "scope": PH["scope"], "release_status": "not_authorized",
+        "receiver_role": FLOOR_RECEIVER, "packet_id": packet["packet_id"],
+        "authority_sha256": authority_sha, "input_sha256": input_sha,
+        "calculation_sha256": calculation_sha, "packet_sha256": _price_digest(packet),
+        "evaluation_time": evaluation_time, "field_gate": "pass",
+        "system_receipt": "accepted", "errors": [],
+    }
+    if receipt != expected_receipt:
+        raise SourceError("INVALID_SOURCE")
+
+    if not _nonblank(authority["timezone"]):
+        raise SourceError("INVALID_SOURCE")
+    zone = ZoneInfo(authority["timezone"])
+    start, evaluated, end = (
+        stamp(value) for value in
+        (authority["valid_from_inclusive"], evaluation_time, authority["valid_until_exclusive"])
+    )
+    if (not start <= evaluated <= stamp(row["observed_at"]) < end
+            or any(value.astimezone(zone).utcoffset() != value.utcoffset()
+                   for value in (start, evaluated, end))):
+        raise SourceError("INVALID_SOURCE")
+
+
 def _record(raw, binding, m1_values):
     try:
         row = _json_object(raw)
@@ -102,7 +204,8 @@ def _record(raw, binding, m1_values):
             raise SourceError("UNTRUSTED_SOURCE")
         if row["m1_source_sha256"] != binding["seller_source_sha256"]:
             raise SourceError("CATALOGUE_DRIFT")
-        if (not isinstance(row["values"], dict) or not isinstance(row["references"], list)
+        if (not isinstance(row["values"], dict) or _contains_browser_facts(row["values"])
+                or not isinstance(row["references"], list)
                 or stamp(row["observed_at"]) >= stamp(row["valid_until"])):
             raise SourceError("INVALID_SOURCE")
         if kind == "seller":
@@ -111,8 +214,8 @@ def _record(raw, binding, m1_values):
                 raise SourceError("CATALOGUE_DRIFT")
             if row["values"].get("policy_facts") != dict.fromkeys(POLICY_FACTS):
                 raise SourceError("INVALID_SOURCE")
-        elif kind == "floor" and row["values"].get("schema_version") != "1.1":
-            raise SourceError("INVALID_SOURCE")
+        elif kind == "floor":
+            _validate_floor(row)
         keys = [_ref(ref) for ref in row["references"]]
         if len(set(keys)) != len(keys):
             raise SourceError("AMBIGUOUS_SOURCE_REVISION")
@@ -130,7 +233,10 @@ def _source_pin(row, sha):
 def _active(row, clock):
     if clock < stamp(row["observed_at"]):
         raise SourceError("SOURCE_CLOCK_ROLLBACK")
-    if clock >= stamp(row["valid_until"]):
+    expiry = stamp(row["valid_until"])
+    if row["kind"] == "floor":
+        expiry = min(expiry, stamp(row["values"]["authority"]["valid_until_exclusive"]))
+    if clock >= expiry:
         raise SourceError("SOURCE_EXPIRED")
 
 
@@ -178,6 +284,10 @@ class SourceStore:
     The fingerprint commits to every stored revision for the binding.
     read_receipt returns exact bytes for a pin, including historical pins.
     Use the same clock and hold the gate when combining active and read_receipt.
+
+    Floor values carry v1.1 authority, packet, source_input, calculation,
+    receiver and the accepted handoff receipt. Active use expires at the
+    earlier of the source expiry and the price authority's exclusive end.
     """
 
     def __init__(self, workbench):
@@ -256,10 +366,11 @@ class SourceStore:
             now = self.workbench.m1_clock() if now is None else now
             binding, binding_sha = self._binding(screening, decision_id, now)
             values = self._m1_values(binding)
+            records = self._records(binding, binding_sha, values)
+            _verify_references(records)
             row = _record(raw, binding, values)
             key = row["kind"], row["revision"]
             sha = digest(raw)
-            records = self._records(binding, binding_sha, values)
             existing = records.get(key)
             if existing is not None and existing[2] != raw:
                 raise SourceError("SOURCE_REVISION_CONFLICT")
