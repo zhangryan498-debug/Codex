@@ -1124,6 +1124,24 @@ def _check_source_pins_obj(
             f"source_pins.sources must contain exact 4 kinds {sorted(EXPECTED_SOURCE_KINDS)!r}",
         )
         return {}
+    for kind in sorted(EXPECTED_SOURCE_KINDS):
+        s_pin = sources.get(kind)
+        if (
+            not isinstance(s_pin, dict)
+            or set(s_pin.keys()) != {"kind", "revision", "sha256"}
+            or s_pin.get("kind") != kind
+            or type(s_pin.get("revision")) is not int
+            or s_pin["revision"] < 1
+            or not isinstance(s_pin.get("sha256"), str)
+            or not HEX64_RE.match(s_pin["sha256"])
+        ):
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{surface}.sources.{kind}",
+                f"invalid source pin entry for {kind!r}: {s_pin!r}",
+            )
+            return {}
     if not isinstance(revisions, list) or not revisions:
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{surface}.revisions", "source_pins.revisions must be non-empty list")
         return {}
@@ -1549,7 +1567,7 @@ def _audit_visible_text_positions(
         if k_idx + 1 < len(ordered_keys):
             next_key = ordered_keys[k_idx + 1]
             next_parent = next_key.rsplit(".", 1)[0] if "." in next_key else ""
-            if next_parent == parent and not (next_key.startswith("section_readback.") and next_key.endswith(".missing")):
+            if parent and next_parent == parent and not (next_key.startswith("section_readback.") and next_key.endswith(".missing")):
                 same_dl_next_leaf = next_key.rsplit(".", 1)[-1]
 
         expected_line_count = max(1, len(expected_val.split("\n")))
@@ -1584,7 +1602,7 @@ def _audit_visible_text_positions(
                 parent_prefixes.append(f"{pass_name}.attempt.0.lifecycle")
             if _surface_has_fault(faults, *parent_prefixes):
                 continue
-            if _text_triggers_wording_fault(actual_val, allow_ui_chrome=False):
+            if _text_triggers_wording_fault(actual_val, allow_ui_chrome=True):
                 continue
             _add_fault(
                 faults,
@@ -1829,8 +1847,9 @@ def _audit_single_pass(
     )
 
     # 6. Pass-1 detailed section_readback 2.1, 2.2, 2.3, 2.4 & choices checks.
+    section_23_row_refs: dict[str, str] | None = None
     if not is_historical:
-        _audit_pass1_sections(
+        section_23_row_refs = _audit_pass1_sections(
             faults,
             refs,
             fields,
@@ -1855,6 +1874,7 @@ def _audit_single_pass(
         pass_name,
         fields,
         history_item=history_item,
+        section_23_row_refs=section_23_row_refs,
         expected_seller=expected_seller,
         expected_source_ref=expected_source_ref,
         expected_title=expected_title,
@@ -1961,7 +1981,7 @@ def _audit_pass1_sections(
     expected_price_cents: int,
     expected_sibling_price_cents: int,
     expected_floor_cents: int,
-) -> None:
+) -> dict[str, str]:
     manifest = refs["manifest"]
     claims_doc = refs["claims"]
     policy_set = refs["home_storage_policy"]
@@ -2139,6 +2159,7 @@ def _audit_pass1_sections(
         (1, "SYN-SIBLING-1", expected_sibling_price_cents, expected_floor_cents, expected_floor_cents, 0, expected_weight + 1, ["Color 1", "Large"], False, True, [1250]),
     ]
     section_row_refs: list[str] = []
+    section_23_row_refs: dict[str, str] = {}
     for ridx, exp_sku, exp_price, exp_floor, exp_lb, exp_stock, exp_wt, exp_axis_vals, exp_sel_m1, exp_sib, exp_price_choices in row_specs:
         base = f"section_readback.2.3.rows.{ridx}"
         ok_rsi, rsi_obj = _try_parse_json_str(fields.get(f"{base}.seller_identity"))
@@ -2151,6 +2172,7 @@ def _audit_pass1_sections(
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"pass_1.{base}.row_ref", f"invalid row_ref {row_ref_val!r}")
         else:
             section_row_refs.append(row_ref_val)
+            section_23_row_refs[exp_sku] = row_ref_val
         ok_av, av_obj = _try_parse_json_str(fields.get(f"{base}.axis_values"))
         if not ok_av or not _strict_json_equal(av_obj, exp_axis_vals):
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.axis_values", f"row axis_values {fields.get(f'{base}.axis_values')!r} != {exp_axis_vals!r}")
@@ -2372,20 +2394,110 @@ def _audit_pass1_sections(
     ok_ps, ps_obj = _try_parse_json_str(fields.get("attempt.0.payload.policy_selections"))
     ok_st, st_obj = _try_parse_json_str(fields.get("attempt.0.payload.selected_terms"))
 
-    # Bind title_choice_id select options, selected label, and value to 2.1 title_choices and edits.
+    # Validate section_readback.2.1.title_choices and title_choice_id unconditionally (fail closed).
+    expected_title_choices = {"short": seller_vals["title_terms"][0]}
+    ok_tc, tc_obj = _try_parse_json_str(fields.get("section_readback.2.1.title_choices"))
+    if not ok_tc or not isinstance(tc_obj, dict):
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            "pass_1.section_readback.2.1.title_choices",
+            f"2.1 title_choices must be a JSON object, got {fields.get('section_readback.2.1.title_choices')!r}",
+        )
+    elif not _strict_json_equal(tc_obj, expected_title_choices):
+        _add_fault(
+            faults,
+            "SOURCE_SUBSTITUTION",
+            "pass_1.section_readback.2.1.title_choices",
+            f"2.1 title_choices {tc_obj!r} != expected {expected_title_choices!r}",
+        )
+    if fields.get("section_readback.2.1.title_choice_id") != "null":
+        _add_fault(
+            faults,
+            "SOURCE_SUBSTITUTION",
+            "pass_1.section_readback.2.1.title_choice_id",
+            f"2.1 title_choice_id must be 'null', got {fields.get('section_readback.2.1.title_choice_id')!r}",
+        )
+
+    # Validate attempt.0.payload.edits fail-closed before accessing keys or formatting values.
+    tc_edit: str | None = None
+    tc_edit_valid = True
+    p_edits: dict[str, int] = {}
+    p_edits_valid = True
+    if (
+        not ok_edits
+        or not isinstance(edits_obj, dict)
+        or not set(edits_obj.keys()).issubset({"price_edits", "title_choice_id"})
+        or "price_edits" not in edits_obj
+        or not isinstance(edits_obj["price_edits"], dict)
+    ):
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            "pass_1.attempt.0.payload.edits",
+            f"attempt.0.payload.edits must be a dict with price_edits dict and optional title_choice_id, got {fields.get('attempt.0.payload.edits')!r}",
+        )
+        tc_edit_valid = False
+        p_edits_valid = False
+    else:
+        if "title_choice_id" in edits_obj:
+            raw_tc_edit = edits_obj["title_choice_id"]
+            if raw_tc_edit is not None and not isinstance(raw_tc_edit, str):
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    "pass_1.attempt.0.payload.edits.title_choice_id",
+                    f"edits.title_choice_id must be str or null, got {type(raw_tc_edit).__name__}",
+                )
+                tc_edit_valid = False
+            else:
+                tc_edit = raw_tc_edit
+        for pe_k, pe_v in edits_obj["price_edits"].items():
+            if not isinstance(pe_k, str) or not HEX64_RE.match(pe_k) or type(pe_v) is not int:
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    "pass_1.attempt.0.payload.edits.price_edits",
+                    f"invalid price_edits entry {pe_k!r}: {pe_v!r} (expected 64-hex key and exact int value)",
+                )
+                p_edits_valid = False
+            else:
+                p_edits[pe_k] = pe_v
+        if tc_edit_valid and p_edits_valid and not _strict_json_equal(edits_obj, {"price_edits": {}}):
+            if tc_edit is not None:
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    "pass_1.attempt.0.payload.edits.title_choice_id",
+                    f"default unmodified fixture expects no title_choice_id edit, got {tc_edit!r}",
+                )
+            if p_edits:
+                _add_fault(
+                    faults,
+                    "PRICE_DRIFT",
+                    "pass_1.attempt.0.payload.edits.price_edits",
+                    f"default unmodified fixture expects empty price_edits, got {p_edits!r}",
+                )
+            if tc_edit is None and not p_edits:
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    "pass_1.attempt.0.payload.edits",
+                    f"default unmodified fixture expects edits={{'price_edits': {{}}}}, got {edits_obj!r}",
+                )
+
+    # Bind title_choice_id select options, selected label, and value unconditionally to expected 2.1 title_choices and edits.
     if "title_choice_id" in choices_by_name:
-        ok_tc, tc_obj = _try_parse_json_str(fields.get("section_readback.2.1.title_choices"))
-        if ok_tc and isinstance(tc_obj, dict):
-            ch_title = choices_by_name["title_choice_id"]
-            exp_title_opts = ["沿用原标题"] + [str(v) for v in tc_obj.values()]
-            if ch_title["options"] != exp_title_opts:
-                _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.choices.title_choice_id.options", f"options {ch_title['options']!r} != {exp_title_opts!r}")
-            tc_edit = edits_obj.get("title_choice_id") if ok_edits and isinstance(edits_obj, dict) else None
+        ch_title = choices_by_name["title_choice_id"]
+        exp_title_opts = ["沿用原标题"] + [str(v) for v in expected_title_choices.values()]
+        if ch_title["options"] != exp_title_opts:
+            _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.choices.title_choice_id.options", f"options {ch_title['options']!r} != {exp_title_opts!r}")
+        if tc_edit_valid:
             if tc_edit is None:
                 exp_tval, exp_tsel = "", "沿用原标题"
             else:
                 exp_tval = json.dumps(tc_edit, ensure_ascii=False, separators=(",", ":"))
-                exp_tsel = str(tc_obj.get(tc_edit, ""))
+                exp_tsel = str(expected_title_choices.get(tc_edit, ""))
             if ch_title["value"] != exp_tval or ch_title.get("selected") != exp_tsel:
                 _add_fault(
                     faults,
@@ -2394,27 +2506,27 @@ def _audit_pass1_sections(
                     f"title control value/selected ({ch_title['value']!r}, {ch_title.get('selected')!r}) != expected ({exp_tval!r}, {exp_tsel!r})",
                 )
 
-    # Bind primary row price select options, selected label, and value to 2.3 row price and edits.price_edits.
+    # Bind primary row price select options, selected label, and value to 2.3 row price and validated edits.price_edits.
     if primary_row_ref and primary_row_ref in choices_by_name:
         ch_price = choices_by_name[primary_row_ref]
         base_price_str = f"PHP {expected_price_cents / 100:.2f}"
         exp_price_opts = [f"沿用 {base_price_str}", "PHP 200.00"]
         if ch_price["options"] != exp_price_opts:
             _add_fault(faults, "PRICE_DRIFT", "pass_1.choices.price_control.options", f"price options {ch_price['options']!r} != {exp_price_opts!r}")
-        p_edits = edits_obj.get("price_edits") if ok_edits and isinstance(edits_obj, dict) and isinstance(edits_obj.get("price_edits"), dict) else {}
-        p_edit_val = p_edits.get(primary_row_ref)
-        if p_edit_val is None:
-            exp_pval, exp_psel = "", f"沿用 {base_price_str}"
-        else:
-            exp_pval = json.dumps(p_edit_val, separators=(",", ":"))
-            exp_psel = f"PHP {int(p_edit_val) / 100:.2f}"
-        if ch_price["value"] != exp_pval or ch_price.get("selected") != exp_psel:
-            _add_fault(
-                faults,
-                "PRICE_DRIFT",
-                "pass_1.choices.price_control.selected",
-                f"price control value/selected ({ch_price['value']!r}, {ch_price.get('selected')!r}) != expected ({exp_pval!r}, {exp_psel!r})",
-            )
+        if p_edits_valid:
+            p_edit_val = p_edits.get(primary_row_ref)
+            if p_edit_val is None:
+                exp_pval, exp_psel = "", f"沿用 {base_price_str}"
+            else:
+                exp_pval = json.dumps(p_edit_val, separators=(",", ":"))
+                exp_psel = f"PHP {p_edit_val / 100:.2f}"
+            if ch_price["value"] != exp_pval or ch_price.get("selected") != exp_psel:
+                _add_fault(
+                    faults,
+                    "PRICE_DRIFT",
+                    "pass_1.choices.price_control.selected",
+                    f"price control value/selected ({ch_price['value']!r}, {ch_price.get('selected')!r}) != expected ({exp_pval!r}, {exp_psel!r})",
+                )
 
     for slot in EXPECTED_POLICY_SLOTS:
         slot_status = fields.get(f"section_readback.2.4.slots.{slot}.status")
@@ -2537,6 +2649,85 @@ def _audit_pass1_sections(
                             f"rendered select label {ch.get('selected')!r} disagrees with value {cv_obj!r} (expected {exp_sel_lbl!r})",
                         )
 
+    # Positional visible-text verification for all 7 rendered <select> option blocks in pass_1.text.
+    non_policy_select_blocks: list[tuple[str, str, str, str, int]] = [
+        ("title_choice_id", "卖家标题", "description · VALID", "SOURCE_SUBSTITUTION", 0),
+    ]
+    if primary_row_ref:
+        non_policy_select_blocks.append(
+            (primary_row_ref, f"{expected_seller['sku_id']} 价格", "规格与价格依据", "PRICE_DRIFT", max(0, sec23_start))
+        )
+    for ctrl_name, ctrl_label, term_line, fault_code, start_at in non_policy_select_blocks:
+        if ctrl_name not in choices_by_name:
+            continue
+        exp_vis_opts = choices_by_name[ctrl_name]["options"]
+        lbl_pos = next((idx for idx in range(start_at, len(text_lines)) if text_lines[idx] == ctrl_label), -1)
+        if lbl_pos < 0:
+            _add_fault(
+                faults,
+                fault_code,
+                f"pass_1.text.choices.{ctrl_name}",
+                f"missing visible <select> label {ctrl_label!r} for {ctrl_name}",
+            )
+            continue
+        end_pos = next(
+            (
+                idx
+                for idx in range(lbl_pos + 1, min(len(text_lines), lbl_pos + len(exp_vis_opts) + 6))
+                if text_lines[idx] == term_line
+            ),
+            min(len(text_lines), lbl_pos + 1 + len(exp_vis_opts)),
+        )
+        actual_vis_opts = text_lines[lbl_pos + 1 : end_pos]
+        if actual_vis_opts != exp_vis_opts:
+            _add_fault(
+                faults,
+                fault_code,
+                f"pass_1.text.choices.{ctrl_name}",
+                f"visible <select> options under {ctrl_label!r} ({actual_vis_opts!r}) != choices[{ctrl_name!r}].options ({exp_vis_opts!r})",
+            )
+
+    sec24_start = next((idx for idx, ln in enumerate(text_lines) if ln.strip() == "2.4 · 服务条款"), -1)
+    pol_cursor = sec24_start + 1 if sec24_start >= 0 else 0
+    for slot, ctrl_label in (
+        ("cod_fulfilment", "货到付款"),
+        ("returns_policy", "退货"),
+        ("warranty_policy", "保修"),
+        ("delivery_sla", "配送时效"),
+        ("category_certification", "类目认证"),
+    ):
+        if slot not in choices_by_name:
+            continue
+        exp_vis_opts = choices_by_name[slot]["options"]
+        lbl_pos = next((idx for idx in range(pol_cursor, len(text_lines)) if text_lines[idx] == ctrl_label), -1)
+        if lbl_pos < 0:
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot),
+                f"pass_1.text.choices.{slot}",
+                f"missing visible 2.4 <select> label {ctrl_label!r} for {slot}",
+            )
+            continue
+        end_pos = next(
+            (
+                idx
+                for idx in range(lbl_pos + 1, min(len(text_lines), lbl_pos + len(exp_vis_opts) + 6))
+                if text_lines[idx] == "choices"
+            ),
+            min(len(text_lines), lbl_pos + 1 + len(exp_vis_opts)),
+        )
+        actual_vis_opts = text_lines[lbl_pos + 1 : end_pos]
+        if actual_vis_opts != exp_vis_opts:
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot),
+                f"pass_1.text.choices.{slot}",
+                f"visible 2.4 <select> options under {ctrl_label!r} ({actual_vis_opts!r}) != choices[{slot!r}].options ({exp_vis_opts!r})",
+            )
+        pol_cursor = end_pos + 1
+
+    return section_23_row_refs
+
 
 def _audit_attempt_fields(
     faults: list[dict[str, str]],
@@ -2545,6 +2736,7 @@ def _audit_attempt_fields(
     fields: dict[str, str],
     *,
     history_item: dict[str, Any] | None,
+    section_23_row_refs: dict[str, str] | None = None,
     expected_seller: dict[str, Any],
     expected_source_ref: str,
     expected_title: str,
@@ -2886,6 +3078,31 @@ def _audit_attempt_fields(
             f"incomplete 2.3 row price coverage for expected SKUs {sorted(expected_skus)!r}",
         )
 
+    if section_23_row_refs is not None:
+        sku_to_attempt_ref = {sku: ref for ref, sku in row_sku_map.items()}
+        for ridx, exp_sku in ((0, expected_seller["sku_id"]), (1, "SYN-SIBLING-1")):
+            sec_ref = section_23_row_refs.get(exp_sku)
+            att_ref = sku_to_attempt_ref.get(exp_sku)
+            if sec_ref is not None and att_ref is not None and sec_ref != att_ref:
+                _add_fault(
+                    faults,
+                    "READBACK_MISMATCH",
+                    f"{pass_name}.section_readback.2.3.rows.{ridx}.row_ref",
+                    f"2.3 section row_ref {sec_ref!r} for {exp_sku} != attempt.0.payload.fields row_ref {att_ref!r}",
+                )
+            elif (
+                sec_ref is not None
+                and len(extracted_refs) == 2
+                and extracted_refs[ridx] != sec_ref
+                and not _surface_has_fault(faults, f"{pass_name}.section_readback.2.3.rows.{ridx}.row_ref")
+            ):
+                _add_fault(
+                    faults,
+                    "READBACK_MISMATCH",
+                    f"{pass_name}.section_readback.2.3.rows.{ridx}.row_ref",
+                    f"2.3 section row_ref {sec_ref!r} at index {ridx} != extracted attempt row_ref {extracted_refs[ridx]!r}",
+                )
+
     for row_ref, sku_id in row_sku_map.items():
         is_primary = sku_id == expected_seller["sku_id"]
         exp_price = expected_price_cents if is_primary else expected_sibling_price_cents
@@ -3200,6 +3417,16 @@ def run_text_only_fault_tests(
         repl = 'returned\n{"selection":{"id":"warranty-limited","version":"v1"},"terms":{"coverage_days":90}}'
         return t.replace(needle, repl, 1)
 
+    def _mutate_p2_returned_warranty_ui_chrome(t: str) -> str:
+        needle = 'returned\n{"selection":{"id":"warranty-limited","version":"v1"},"terms":{"coverage_days":45}}'
+        repl = "returned\n保修"
+        return t.replace(needle, repl, 1)
+
+    def _mutate_p1_select_warranty_90(t: str) -> str:
+        needle = 'warranty-limited · {"coverage_days":45}'
+        repl = 'warranty-limited · {"coverage_days":90}'
+        return t.replace(needle, repl, 1)
+
     cases = [
         ("TXT-01", "pass_1", "SOURCE_SUBSTITUTION", lambda t: t + "\nSource: SYN-COMP-NEAR-PH-002", None),
         ("TXT-02", "pass_1", "COMPETITOR_DIMENSIONS", lambda t: t + "\nDimensions: 28 × 18 × 10 cm", None),
@@ -3245,6 +3472,20 @@ def run_text_only_fault_tests(
             "pass_1",
             "SOURCE_SUBSTITUTION",
             lambda t: t.replace(expected_title, "Desk Organizer Pouch | Modified | 1 Piece", 1),
+            None,
+        ),
+        (
+            "TXT-20",
+            "pass_2",
+            "UNSUPPORTED_WARRANTY",
+            _mutate_p2_returned_warranty_ui_chrome,
+            None,
+        ),
+        (
+            "TXT-21",
+            "pass_1",
+            "UNSUPPORTED_WARRANTY",
+            _mutate_p1_select_warranty_90,
             None,
         ),
     ]
@@ -3349,6 +3590,7 @@ def run_malformed_input_tests(
         separators=(",", ":"),
     )
     primary_row_ref = pass_1_json["fields"].get("section_readback.2.3.rows.0.row_ref", "")
+    sibling_row_ref = pass_1_json["fields"].get("section_readback.2.3.rows.1.row_ref", "")
 
     def _swap_cod_choice_to_unavailable(chs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for c in chs:
@@ -3366,6 +3608,35 @@ def run_malformed_input_tests(
 
     def _change_hist_envelope_id(hist: list[dict[str, Any]]) -> None:
         hist[0]["receipt"]["envelope"]["envelope_id"] = "11111111111111111111111111111111"
+
+    def _with_title_choices_null_and_tampered_control(snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        old_tc = out["fields"]["section_readback.2.1.title_choices"]
+        out["fields"]["section_readback.2.1.title_choices"] = "null"
+        out["text"] = out["text"].replace(f"title_choices\n{old_tc}", "title_choices\nnull", 1)
+        for c in out["choices"]:
+            if c["name"] == "title_choice_id":
+                c["options"] = ["沿用原标题", "Invented Title"]
+                c["selected"] = "Invented Title"
+        out["text"] = out["text"].replace("卖家标题\n沿用原标题\nDesk Organizer Pouch", "卖家标题\n沿用原标题\nInvented Title", 1)
+        return out, out["text"] + "\n"
+
+    def _with_sibling_row_ref_tampered(snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        fake_ref = "f" * 64
+        out["fields"]["section_readback.2.3.rows.1.row_ref"] = fake_ref
+        out["text"] = out["text"].replace(f"row_ref\n{sibling_row_ref}", f"row_ref\n{fake_ref}", 1)
+        return out, out["text"] + "\n"
+
+    def _with_source_pins_seller_entry(snap: dict[str, Any], seller_val: Any) -> dict[str, Any]:
+        out = deepcopy(snap)
+        sp = json.loads(out["fields"]["attempt.0.payload.source_pins"])
+        sp["sources"]["seller"] = seller_val
+        out["fields"]["attempt.0.payload.source_pins"] = json.dumps(sp, ensure_ascii=False, separators=(",", ":"))
+        return out
+
+    mal33_p1, mal33_p1t = _with_title_choices_null_and_tampered_control(pass_1_json)
+    mal37_p1, mal37_p1t = _with_sibling_row_ref_tampered(pass_1_json)
 
     malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
         ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
@@ -3567,6 +3838,71 @@ def run_malformed_input_tests(
             _with_history_mutation(pass_2_json, _change_hist_envelope_id),
             pass_2_txt,
         ),
+        # Round 4 regressions (Items 2, 3, 4):
+        (
+            "MAL-33-title-choices-null-tampered-control",
+            "SOURCE_SUBSTITUTION",
+            mal33_p1,
+            mal33_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-34-edits-unhashable-title-choice-id",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_field(pass_1_json, "attempt.0.payload.edits", '{"title_choice_id":["bad"],"price_edits":{}}'),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-35-edits-non-int-price",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_field(
+                pass_1_json,
+                "attempt.0.payload.edits",
+                json.dumps({"price_edits": {primary_row_ref: "bad"}}, separators=(",", ":")),
+            ),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-36-edits-bool-price",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_field(
+                pass_1_json,
+                "attempt.0.payload.edits",
+                json.dumps({"price_edits": {primary_row_ref: True}}, separators=(",", ":")),
+            ),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-37-section-23-sibling-row-ref-mismatch",
+            "READBACK_MISMATCH",
+            mal37_p1,
+            mal37_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-38-source-pins-sources-seller-null",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_source_pins_seller_entry(pass_1_json, None),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-39-source-pins-sources-seller-empty-dict",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_source_pins_seller_entry(pass_1_json, {}),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
     ]
     failures: list[str] = []
     passed = 0
@@ -3582,28 +3918,40 @@ def run_malformed_input_tests(
         else:
             failures.append(f"{cid}: expected {exp_code}, got {sorted(codes)}")
 
-    # MAL-28: CLI/Mode-A malformed top-level structure (list root) returns structured nonzero FAIL without unhandled exception.
-    total_cases = len(malformed_cases) + 1
-    cli_tmp = Path(tempfile.mkdtemp(prefix="m2q-mal-", dir=str(_pick_short_temp_base())))
-    try:
-        (cli_tmp / "pass-1.json").write_text("[]\n", encoding="utf-8")
-        (cli_tmp / "pass-1.txt").write_text(pass_1_txt, encoding="utf-8")
-        (cli_tmp / "pass-2.json").write_text(json.dumps(pass_2_json, ensure_ascii=False), encoding="utf-8")
-        (cli_tmp / "pass-2.txt").write_text(pass_2_txt, encoding="utf-8")
-        cli_summary = run_verification(snapshots_dir=cli_tmp)
-        cli_codes = {f["code"] for f in cli_summary.get("intact_audit", {}).get("faults", [])}
-        if (
-            cli_summary.get("status") == "FAIL"
-            and "INVALID_SNAPSHOT_STRUCTURE" in cli_codes
-            and cli_summary.get("mutation_suites_skipped_invalid_input") is True
-        ):
-            passed += 1
-        else:
-            failures.append(f"MAL-28-cli-list-root-fails-closed: unexpected summary status={cli_summary.get('status')!r}, codes={sorted(cli_codes)}")
-    except Exception as exc:  # pragma: no cover - defensive guard
-        failures.append(f"MAL-28-cli-list-root-fails-closed: raised unhandled {type(exc).__name__}: {exc}")
-    finally:
-        _remove_dir_with_retries(cli_tmp, raise_on_failure=False)
+    # CLI/Mode-A malformed structure checks: list root, empty-dict snapshot, and invalid JSON syntax.
+    cli_negative_specs = [
+        ("MAL-28-cli-list-root-fails-closed", "[]\n", pass_1_txt),
+        (
+            "MAL-40-cli-empty-dict-snapshot-fails-closed",
+            '{"text":"","fields":{},"labels":[],"actions":[],"choices":[]}\n',
+            "\n",
+        ),
+        ("MAL-41-cli-invalid-json-syntax-fails-closed", "{not-json\n", "\n"),
+    ]
+    total_cases = len(malformed_cases) + len(cli_negative_specs)
+    for cli_cid, p1_json_raw, p1_txt_raw in cli_negative_specs:
+        cli_tmp = Path(tempfile.mkdtemp(prefix="m2q-mal-", dir=str(_pick_short_temp_base())))
+        try:
+            (cli_tmp / "pass-1.json").write_text(p1_json_raw, encoding="utf-8")
+            (cli_tmp / "pass-1.txt").write_text(p1_txt_raw, encoding="utf-8")
+            (cli_tmp / "pass-2.json").write_text(json.dumps(pass_2_json, ensure_ascii=False), encoding="utf-8")
+            (cli_tmp / "pass-2.txt").write_text(pass_2_txt, encoding="utf-8")
+            cli_summary = run_verification(snapshots_dir=cli_tmp)
+            cli_codes = {f["code"] for f in cli_summary.get("intact_audit", {}).get("faults", [])}
+            if (
+                cli_summary.get("status") == "FAIL"
+                and "INVALID_SNAPSHOT_STRUCTURE" in cli_codes
+                and cli_summary.get("mutation_suites_skipped_invalid_input") is True
+            ):
+                passed += 1
+            else:
+                failures.append(
+                    f"{cli_cid}: unexpected summary status={cli_summary.get('status')!r}, codes={sorted(cli_codes)}"
+                )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            failures.append(f"{cli_cid}: raised unhandled {type(exc).__name__}: {exc}")
+        finally:
+            _remove_dir_with_retries(cli_tmp, raise_on_failure=False)
 
     return passed, total_cases, failures
 
@@ -3737,16 +4085,34 @@ def run_verification(*, snapshots_dir: Path | None = None) -> dict[str, Any]:
         else:
             disposable_work_dir, active_snap_dir, export_meta = _export_fresh_snapshots_via_recovery()
 
-        p1_json, p1_txt, p2_json, p2_txt, snap_digests = _load_snapshot_pair(active_snap_dir)
-
-        intact_faults = audit_two_pass_snapshots(refs, p1_json, p1_txt, p2_json, p2_txt)
-        p1_shape_ok = _validate_snapshot_shape([], "pass_1", p1_json, p1_txt)
-        p2_shape_ok = _validate_snapshot_shape([], "pass_2", p2_json, p2_txt)
-        mutation_suites_skipped = not (p1_shape_ok and p2_shape_ok)
+        snap_digests: dict[str, str] = {}
+        try:
+            p1_json, p1_txt, p2_json, p2_txt, snap_digests = _load_snapshot_pair(active_snap_dir)
+        except (json.JSONDecodeError, ValueError, UnicodeDecodeError, FileNotFoundError) as exc:
+            intact_faults = [
+                {
+                    "code": "INVALID_SNAPSHOT_STRUCTURE",
+                    "surface": "snapshots_dir",
+                    "detail": f"failed to load snapshot pair: {type(exc).__name__}: {exc}",
+                }
+            ]
+            p1_shape_ok = False
+            p2_shape_ok = False
+            mutation_suites_skipped = True
+        else:
+            intact_faults = audit_two_pass_snapshots(refs, p1_json, p1_txt, p2_json, p2_txt)
+            p1_shape_ok = _validate_snapshot_shape([], "pass_1", p1_json, p1_txt)
+            p2_shape_ok = _validate_snapshot_shape([], "pass_2", p2_json, p2_txt)
+            mutation_suites_skipped = not (p1_shape_ok and p2_shape_ok) or bool(intact_faults)
 
         if mutation_suites_skipped:
             seeded_matrix: list[dict[str, Any]] = []
-            seeded_failures = ["skipped: input snapshot failed top-level shape validation"]
+            skip_reason = (
+                "skipped: input snapshot failed top-level shape validation"
+                if not (p1_shape_ok and p2_shape_ok)
+                else "skipped: input snapshot failed intact audit validation"
+            )
+            seeded_failures = [skip_reason]
             text_only_passed, text_only_total, text_only_failures = 0, 0, []
             malformed_passed, malformed_total, malformed_failures = 0, 0, []
         else:
