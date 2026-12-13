@@ -900,16 +900,18 @@ def validate_m2_bundle(
         if not isinstance(meta, dict) or meta.get("owner_identity") != "seller_identity":
             errors.append(f"[SOURCE_DRIFT] source {sref!r} must belong to seller_identity")
             continue
-        if meta.get("source_kind") not in valid_source_kinds:
-            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid source_kind: {meta.get('source_kind')!r}")
-        if meta.get("resolution_stage") not in valid_stages:
-            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid resolution_stage: {meta.get('resolution_stage')!r}")
+        source_kind = meta.get("source_kind")
+        if not _is_non_empty_str(source_kind) or source_kind not in valid_source_kinds:
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid source_kind: {source_kind!r}")
+        resolution_stage = meta.get("resolution_stage")
+        if not _is_non_empty_str(resolution_stage) or resolution_stage not in valid_stages:
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} has invalid resolution_stage: {resolution_stage!r}")
         fc = meta.get("fields_covered")
         if not isinstance(fc, list) or not fc or not all(_is_non_empty_str(x) for x in fc):
             errors.append(f"[SOURCE_DRIFT] source {sref!r} must declare non-empty fields_covered list")
-        if meta.get("resolution_stage") == "M2-I_via_M2-S":
+        if resolution_stage == "M2-I_via_M2-S":
             fkind = meta.get("field_kind")
-            expected_origin = APPROVED_LATER_SOURCE_ORIGINS.get(fkind)
+            expected_origin = APPROVED_LATER_SOURCE_ORIGINS.get(fkind) if _is_non_empty_str(fkind) else None
             if expected_origin is None:
                 errors.append(
                     f"[SOURCE_DRIFT] typed_source_references[{sref!r}] unapproved later field_kind {fkind!r}"
@@ -2774,6 +2776,50 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
             c,
             repo_root=tmp_repo,
         )
+
+    # F36a-f: Unhashable JSON array/object values in typed_source_references loop (no TypeError)
+    for fault_id, field_name, bad_val, expected_prefix in (
+        (
+            "F36a_unhashable_later_field_kind_list",
+            "field_kind",
+            [],
+            "[SOURCE_DRIFT] typed_source_references['SYN-SELLER-M2-PRICE-PH-DESK-001'] unapproved later field_kind",
+        ),
+        (
+            "F36b_unhashable_later_field_kind_dict",
+            "field_kind",
+            {},
+            "[SOURCE_DRIFT] typed_source_references['SYN-SELLER-M2-PRICE-PH-DESK-001'] unapproved later field_kind",
+        ),
+        (
+            "F36c_unhashable_source_kind_list",
+            "source_kind",
+            [],
+            "[SOURCE_DRIFT] source 'SYN-SELLER-M2-PRICE-PH-DESK-001' has invalid source_kind",
+        ),
+        (
+            "F36d_unhashable_source_kind_dict",
+            "source_kind",
+            {},
+            "[SOURCE_DRIFT] source 'SYN-SELLER-M2-PRICE-PH-DESK-001' has invalid source_kind",
+        ),
+        (
+            "F36e_unhashable_resolution_stage_list",
+            "resolution_stage",
+            [],
+            "[SOURCE_DRIFT] source 'SYN-SELLER-M2-PRICE-PH-DESK-001' has invalid resolution_stage",
+        ),
+        (
+            "F36f_unhashable_resolution_stage_dict",
+            "resolution_stage",
+            {},
+            "[SOURCE_DRIFT] source 'SYN-SELLER-M2-PRICE-PH-DESK-001' has invalid resolution_stage",
+        ),
+    ):
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["typed_source_references"]["SYN-SELLER-M2-PRICE-PH-DESK-001"][field_name] = deepcopy(bad_val)
+        _restamp_digests(m, c)
+        _record(fault_id, expected_prefix, m, c)
 
     return results
 
