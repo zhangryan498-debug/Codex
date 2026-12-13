@@ -278,7 +278,7 @@ async function accessibility(page, panel, mobile) {
       && result.height === (mobile ? 844 : 768), scheme + " " + JSON.stringify(result));
   }
 }
-// Hold a real response in Playwright until a newer UI state has committed.
+// A local denial must not reach the journal. Other delays hold a real response.
 async function delayed(page, url, trigger, advance, fault = false) {
   let intercepted = false;
   const held = Promise.withResolvers();
@@ -287,8 +287,8 @@ async function delayed(page, url, trigger, advance, fault = false) {
   await page.route(url, async interception => {
     try {
       intercepted = true;
-      const response = await interception.fetch();
-      assert.equal(response.status(), 200);
+      const response = fault === "local-429" ? null : await interception.fetch();
+      if (response) assert.equal(response.status(), 200);
       held.resolve();
       await release.promise;
       if (fault) await interception.fulfill({status: 429, json: {error: {code: "late_error"}}});
@@ -535,6 +535,80 @@ async function exercise(page, origin, command, mobile, dir) {
   await open(await command("defer"));
   await waitText(notice, "INELIGIBLE_DECISION");
   check(!await choices.count() && (await history.innerText()).includes("HISTORICAL"), "renewal and defer read-only history");
+
+  for (const loss of ["lost-result", "offline", 503]) {
+    const active = await command("terminal");
+    await open(active);
+    const scope = await pendingKey();
+    const [prior] = JSON.parse(await raw.textContent());
+    assert.equal(prior.outcome, terminal);
+    await panel.locator(".m2-new-intent").click();
+    assert.equal(await simulate.count(), 0);
+    await choosePolicies(panel);
+    await validateListing(panel);
+    const count = posts.length;
+    const start = lookups.length;
+    await page.route(origin + dry, async request => {
+      if (loss === 503) return request.fulfill({status: 503, json: {error: {code: "unavailable"}}});
+      if (loss === "lost-result") assert.equal((await request.fetch()).status(), 200);
+      await request.abort("internetdisconnected");
+    }, {times: 1});
+    await simulate.click();
+    await waitText(notice, loss === "lost-result" ? "模拟已完成" : "未查到");
+    const key = submissions().at(-1).body.idempotency_key;
+    assert.notEqual(key, prior.idempotency_key);
+    assert.deepEqual(lookups.slice(start), [key]);
+    if (loss === "lost-result") {
+      const [latest, previous, ...extra] = JSON.parse(await raw.textContent());
+      assert.deepEqual(previous, prior);
+      assert.equal(extra.length, 0);
+      assert.notEqual(latest.envelope_id, prior.envelope_id);
+      assert.equal(latest.idempotency_key, key);
+      const text = await history.innerText();
+      check(latest.outcome === accepted && text.includes(accepted) && text.indexOf(accepted) < text.indexOf(terminal)
+        && await pending(scope) === null && posts.length === count + 1 && !await simulate.count(),
+        "terminal A then committed B with lost reply recovers B above A by key once without reload");
+    } else {
+      assert.equal(await pending(scope), key);
+      await open(active);
+      await waitText(notice, "未查到");
+      assert.equal(await pendingKey(), scope);
+      assert.deepEqual(lookups.slice(start), [key, key]);
+      assert.deepEqual(JSON.parse(await raw.textContent()), [prior]);
+      check(await pending(scope) === key && await panel.locator(".m2-lookup").isEnabled()
+        && await panel.locator(".m2-stage button:enabled").count() === 1 && await validate.isDisabled()
+        && !await panel.locator(".m2-new-intent, .m2-simulate, select:enabled").count() && posts.length === count + 1,
+        "terminal A then uncommitted B " + loss + " retains B and allows lookup only on same preview reload");
+    }
+  }
+
+  for (const replacement of [null, "replacement-key"]) {
+    const active = await command("fresh");
+    await open(active, true);
+    const scope = await pendingKey();
+    const entry = panel.locator(".m2-entry");
+    const count = posts.length;
+    const start = lookups.length;
+    await delayed(page, origin + dry, () => simulate.click(), async () => {
+      assert.equal(await pending(scope), submissions().at(-1).body.idempotency_key);
+      await entry.click();
+      assert.equal(await entry.getAttribute("aria-expanded"), "false");
+      if (replacement) await page.evaluate(([k, value]) => sessionStorage.setItem(k, JSON.stringify(value)),
+        [scope, replacement]);
+    }, "local-429");
+    assert.equal(await pending(scope), replacement);
+    assert.ok(await focused(entry) && !await notice.count());
+    const response = page.waitForResponse(origin + route + "?screening=" + active.screen);
+    await entry.click();
+    assert.deepEqual((await (await response).json()).history, []);
+    await waitText(notice, replacement ? "未查到" : "请先核对");
+    assert.equal(await pendingKey(), scope);
+    assert.equal(await pending(scope), replacement);
+    assert.deepEqual(lookups.slice(start), replacement ? [replacement] : []);
+    check(await validate.isEnabled() === !replacement && !await simulate.count() && posts.length === count + 1
+      && !(await notice.innerText()).includes("429"), "local 429 after collapse leaves no history or stale feedback, "
+      + (replacement ? "preserves replacement key" : "unlocks same-scope validation without retry"));
+  }
 
   for (const endpoint of [route, dry]) {
     for (const fault of [false, true]) {

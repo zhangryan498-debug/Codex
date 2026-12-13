@@ -3561,6 +3561,7 @@ function m2Listing(screening, live) {
       } else if (item.outcome === terminal) {
         announce("模拟已终止，未发布。如需再次模拟，请重新核对。");
         action("开始新的模拟意向", "new-intent", () => {
+          attempt = undefined;
           lock(false);
           resetFeedback();
           validate.focus();
@@ -3585,6 +3586,7 @@ function m2Listing(screening, live) {
       return true;
     }
     async function lookup(key) {
+      const expectedId = attempt?.idempotency_key === key ? attempt.envelope_id : undefined;
       busy = true;
       actions.replaceChildren();
       message.textContent = "正在按本次提交标识查询历史…";
@@ -3597,7 +3599,7 @@ function m2Listing(screening, live) {
             && result.screening === screening && result.workspace_id === view.workspace_id
             && result.loop_product_id === view.loop_product_id && result.current_decision_id === token.decision_id
             && result.binding?.decision_revision === token.decision_revision && result.preview_sha256 === view.preview_sha256
-            && admit(result.lookup, key, attempt?.envelope_id)) return;
+            && admit(result.lookup, key, expectedId)) return;
       } catch { /* A lost lookup proves nothing about the reservation. */ }
       finally { busy = false; }
       if (current()) unresolved(key, "未查到可核实的回执");
@@ -3624,15 +3626,17 @@ function m2Listing(screening, live) {
           {method: "POST", mode: "same-origin", redirect: "error",
             headers: {"Content-Type": "application/json", "X-DT-Local": "1"}, body: JSON.stringify(payload)});
         const result = await response.json().catch(() => null);
+        const denied = response.status >= 400 && response.status < 500;
+        // A denial settles its own stored key even when the panel has closed.
+        if (denied && !reconcile && read(pendingKey) === key) sessionStorage.removeItem(pendingKey);
         if (!current()) return;
         if (response.ok && result && !result.error && admit(result, key, payload.envelope_id)) return;
-        if (response.status >= 400 && response.status < 500) {
+        if (denied) {
           const reason = m2Failure(response.status, result?.error?.code);
           if (reconcile) {
             settle(attempt);
             announce(reason + " · 状态仍未确定，仅可核对状态。");
           } else {
-            sessionStorage.removeItem(pendingKey);
             lock(true);
             announce(reason + " · 本次未提交，请刷新或重新打开任务后再核对。");
           }
@@ -3722,7 +3726,8 @@ function m2Listing(screening, live) {
     stage.before(n("div", {class: "m1p-actions"}, validate, undo));
     const latest = records.find(row => row.lifecycle_state === "CURRENT");
     const verified = latest && m2AttemptMatches(latest, view, latest.idempotency_key);
-    if (verified) {
+    const pendingAfterTerminal = verified && latest.outcome === terminal && pending && latest.idempotency_key !== pending;
+    if (verified && !pendingAfterTerminal) {
       if (pending) sessionStorage.removeItem(pendingKey);
       const payload = latest.receipt?.envelope?.payload;
       if (!saved && payload) {
@@ -3740,13 +3745,13 @@ function m2Listing(screening, live) {
     } else if (records.some(row => row.outcome === uncertain && !row.reuse_allowed)) {
       lock(true);
       message.textContent = "历史模拟结果未确定，禁止再次提交。";
+    } else if (pendingAfterTerminal || (!latest && pending)) {
+      lock(true);
+      lookup(pending);
     } else if (verified) {
       settle(latest);
     } else if (latest) {
       unresolved(latest.idempotency_key, "回执未核实");
-    } else if (pending) {
-      lock(true);
-      lookup(pending);
     } else message.textContent = "请先核对当前修改。";
     body.addEventListener("focusin", event => {
       if (event.target.dataset.focus && event.target !== summary) {
