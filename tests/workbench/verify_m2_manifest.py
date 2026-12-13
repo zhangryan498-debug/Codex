@@ -1,0 +1,1401 @@
+"""M2-A verifier for PH 2.2 visual manifest, claims fixture, and seeded-fault checks.
+
+Run (from repo root):
+    python -B -X utf8 tests/workbench/verify_m2_manifest.py
+"""
+
+from __future__ import annotations
+
+import ast
+from copy import deepcopy
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import sys
+import tempfile
+import unicodedata
+import zlib
+
+WORKBENCH_TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = WORKBENCH_TESTS_DIR.parents[1]
+TOOL_DIR = REPO_ROOT / "tools" / "dt-client-poster-mvp"
+M2_FIXTURES_DIR = WORKBENCH_TESTS_DIR / "fixtures" / "m2"
+MANIFEST_PATH = M2_FIXTURES_DIR / "ph-manifest.json"
+CLAIMS_PATH = M2_FIXTURES_DIR / "ph-claims.json"
+M1A_MATRIX_PATH = WORKBENCH_TESTS_DIR / "m1a_seller_facts_copy_matrix.json"
+MAIN_IMAGES_PY = TOOL_DIR / "main_images.py"
+LONG_DETAIL_PY = TOOL_DIR / "long_detail.py"
+
+if str(TOOL_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOL_DIR))
+
+import visual_market  # noqa: E402
+import workflow_ph_listing_library as ph_listing  # noqa: E402
+
+PLAN_SHA256 = "826EC17EA0C67AD0411C12ECCC561E3EAD581CA937F57F579192F2ED7EA58F55"
+EXPECTED_M2_FIXTURE_FILES = {"ph-manifest.json", "ph-claims.json"}
+DESCRIPTION_WORDS_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+EXTERNAL_URL_RE = re.compile(
+    r"(?:https?://|ftp://|wss?://|file://|data:[a-z0-9.+-]+/|//[^\s/]+\.[^\s/]+)",
+    re.IGNORECASE,
+)
+FOREIGN_MARKET_RE = re.compile(
+    r"(?:"
+    r"\b(?:cny|rmb|yuan|renminbi|douyin|doudian|qianchuan|taobao|tmall|pinduoduo|pdd)\b|"
+    r"\b(?:indonesia|idr|rupiah|tokopedia|bukalapak|bahasa\s+indonesia|id-id)\b|"
+    r"\b(?:thailand|thb|baht|th-th)\b|"
+    r"\b(?:vietnam|vnd|dong|vi-vn)\b|"
+    r"\b(?:malaysia|myr|ringgit|ms-my)\b|"
+    r"\b(?:singapore|sgd|usd|us\s*dollars?|zh-cn)\b|"
+    r"[¥￥]"
+    r")",
+    re.IGNORECASE,
+)
+UNSUPPORTED_PROMISE_RE = re.compile(
+    r"(?:"
+    r"\bwarrant(?:y|ies)\b|\bguarantee(?:d|s)?\b|\bmoney[\s-]*back\b|"
+    r"\bfree\s+returns?\b|\breturn\s+policy\b|\breturns?\s+accepted\b|"
+    r"\bfree\s+replacement\b|\bno[\s-]*reason\s+return\b|\blifetime\s+cover\b|"
+    r"\bfda\s*approved\b|\bdti\s*registered\b|\bps\s*mark\b|"
+    r"\bicc\s*certif\w*\b|\bbps\s*certif\w*\b|\bce\s*certif\w*\b|"
+    r"\biso\s*\d+\s*certif\w*\b|\bhalal\s*certif\w*\b|\bcertif(?:ied|ication)\b|"
+    r"\bsame[\s-]*day\s+delivery\b|\bnext[\s-]*day\s+delivery\b|\bfree\s+shipping\b|"
+    r"\bcod\s+available\b|\bcash\s+on\s+delivery\b|"
+    r"ph-comp-|#\s*1\b|number\s*1\b|best\s*-?\s*seller|top\s*selling|"
+    r"beats\s+(?:top\s+)?competitor|competitor\s+match|cheaper\s+than|"
+    r"\b\d(?:\.\d)?\s*stars?\b|\b\d[\d,]*\+?\s*sold\b|"
+    r"price\s*floor|margin\s*floor"
+    r")",
+    re.IGNORECASE,
+)
+FORBIDDEN_MEDIA_AND_FONT_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg",
+    ".mp4", ".mov", ".mkv", ".avi", ".mp3", ".wav", ".aac",
+    ".psd", ".ai", ".ae", ".ttf", ".otf", ".ttc", ".woff", ".woff2",
+}
+FORBIDDEN_RUNTIME_IMPORTS = {
+    "urllib", "http", "requests", "httpx", "socket", "subprocess",
+    "provider_google_flow", "PIL", "cv2", "moviepy", "imageio",
+}
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HS_REQUIRED_KEYS = ("HS-01", "HS-02", "HS-06", "HS-08")
+
+
+def _extract_module_constants(py_path: Path, names: tuple[str, ...]) -> dict:
+    """Extract literal top-level constants from a module without importing Pillow."""
+    tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+    found = {}
+    wanted = set(names)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target = node.targets[0].id
+            if target in wanted:
+                found[target] = ast.literal_eval(node.value)
+    missing = sorted(wanted - set(found))
+    if missing:
+        raise RuntimeError(f"Could not extract constants {missing} from {py_path}")
+    return found
+
+
+MAIN_IMAGE_CONSTS = _extract_module_constants(
+    MAIN_IMAGES_PY, ("SLOTS", "SIZE", "COVER_FILE", "VIEWS")
+)
+LONG_DETAIL_CONSTS = _extract_module_constants(
+    LONG_DETAIL_PY, ("PH_MODULES", "PH_TYPED_MODULES", "WIDTH", "MOBILE_WIDTH", "DESCRIPTION_FILE")
+)
+
+EXPECTED_MAIN_SLOTS = list(MAIN_IMAGE_CONSTS["SLOTS"])
+EXPECTED_MAIN_SIZE = int(MAIN_IMAGE_CONSTS["SIZE"])
+EXPECTED_COVER_FILE = str(MAIN_IMAGE_CONSTS["COVER_FILE"])
+EXPECTED_VIEWS = set(MAIN_IMAGE_CONSTS["VIEWS"])
+EXPECTED_PH_MODULES = LONG_DETAIL_CONSTS["PH_MODULES"]
+EXPECTED_PH_MODULE_ORDER = list(EXPECTED_PH_MODULES.keys())
+EXPECTED_PH_TYPED_MODULES = LONG_DETAIL_CONSTS["PH_TYPED_MODULES"]
+EXPECTED_DETAIL_WIDTH = int(LONG_DETAIL_CONSTS["WIDTH"])
+EXPECTED_DETAIL_MOBILE_WIDTH = int(LONG_DETAIL_CONSTS["MOBILE_WIDTH"])
+EXPECTED_DESCRIPTION_FILE = str(LONG_DETAIL_CONSTS["DESCRIPTION_FILE"])
+
+
+def canonical_json_bytes(obj: object) -> bytes:
+    return json.dumps(
+        obj,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def canonical_payload_digest(doc: dict) -> str:
+    payload = {k: v for k, v in doc.items() if k != "canonical_payload_sha256"}
+    return hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
+
+
+def _strict_pairs_hook(pairs: list[tuple[str, object]]) -> dict:
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        out[key] = value
+    return out
+
+
+def load_strict_json(path: Path) -> dict:
+    raw = path.read_text(encoding="utf-8")
+    data = json.loads(raw, object_pairs_hook=_strict_pairs_hook)
+    if not isinstance(data, dict):
+        raise ValueError(f"expected top-level JSON object in {path}")
+    return data
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _is_non_empty_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_exact_int(value: object) -> bool:
+    return type(value) is int
+
+
+def _has_cjk(text: str) -> bool:
+    return any("CJK" in unicodedata.name(ch, "") for ch in text)
+
+
+def _walk_strings(obj: object, prefix: str = "$"):
+    if isinstance(obj, str):
+        yield prefix, obj
+    elif isinstance(obj, dict):
+        for key, value in obj.items():
+            yield from _walk_strings(value, f"{prefix}.{key}")
+    elif isinstance(obj, list):
+        for idx, value in enumerate(obj):
+            yield from _walk_strings(value, f"{prefix}[{idx}]")
+
+
+def _resolve_repo_regular_file(rel_path: str, repo_root: Path) -> Path:
+    if not _is_non_empty_str(rel_path):
+        raise ValueError("PATH_EMPTY: local path must be a non-empty string")
+    if EXTERNAL_URL_RE.search(rel_path):
+        raise ValueError(f"EXTERNAL_URL: external URL forbidden in local path {rel_path!r}")
+    if "\\" in rel_path or rel_path.startswith("/") or re.match(r"^[A-Za-z]:", rel_path):
+        raise ValueError(f"PATH_ESCAPE: local path must be relative POSIX path, got {rel_path!r}")
+    parts = rel_path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"PATH_ESCAPE: path traversal or empty segment in {rel_path!r}")
+    root_resolved = repo_root.resolve()
+    current = root_resolved
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"SYMLINK_REJECTED: symlink component at {current}")
+    if not current.exists():
+        raise ValueError(f"SAMPLE_MISSING: local file does not exist: {rel_path}")
+    if not current.is_file():
+        raise ValueError(f"SAMPLE_NOT_FILE: local path is not a regular file: {rel_path}")
+    resolved = current.resolve()
+    try:
+        resolved.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"PATH_ESCAPE: resolved path escapes repo root: {rel_path}") from exc
+    return resolved
+
+
+def decode_local_image(path: Path) -> tuple[str, list[int], int]:
+    """Read local image bytes, compute SHA-256, and decode actual pixel dimensions (pure stdlib)."""
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if len(raw) < 24:
+        raise ValueError("IMAGE_DECODE_FAILED: file too small to be a valid image")
+
+    # PNG validation: signature, chunk CRCs, IHDR dimensions, zlib-valid IDAT, and IEND.
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        offset = 8
+        width = height = None
+        idat_chunks = []
+        seen_iend = False
+        while offset + 12 <= len(raw):
+            length = struct.unpack(">I", raw[offset:offset + 4])[0]
+            ctype = raw[offset + 4:offset + 8]
+            data_start = offset + 8
+            data_end = data_start + length
+            crc_end = data_end + 4
+            if crc_end > len(raw):
+                raise ValueError("IMAGE_DECODE_FAILED: truncated PNG chunk")
+            chunk_data = raw[data_start:data_end]
+            expected_crc = struct.unpack(">I", raw[data_end:crc_end])[0]
+            actual_crc = zlib.crc32(ctype + chunk_data) & 0xFFFFFFFF
+            if actual_crc != expected_crc:
+                raise ValueError(f"IMAGE_DECODE_FAILED: PNG CRC mismatch in {ctype!r}")
+            if ctype == b"IHDR":
+                if length != 13 or width is not None:
+                    raise ValueError("IMAGE_DECODE_FAILED: invalid PNG IHDR chunk")
+                width, height = struct.unpack(">II", chunk_data[:8])
+                if width <= 0 or height <= 0:
+                    raise ValueError("IMAGE_DECODE_FAILED: non-positive PNG dimensions")
+            elif ctype == b"IDAT":
+                idat_chunks.append(chunk_data)
+            elif ctype == b"IEND":
+                seen_iend = True
+                offset = crc_end
+                break
+            offset = crc_end
+        if width is None or height is None or not idat_chunks or not seen_iend:
+            raise ValueError("IMAGE_DECODE_FAILED: incomplete PNG structure")
+        try:
+            zlib.decompress(b"".join(idat_chunks))
+        except zlib.error as exc:
+            raise ValueError(f"IMAGE_DECODE_FAILED: corrupt PNG IDAT stream: {exc}") from exc
+        return digest, [width, height], len(raw)
+
+    # JPEG fallback (SOF0/SOF2 marker decoding)
+    if raw[:2] == b"\xff\xd8":
+        idx = 2
+        while idx + 4 <= len(raw):
+            if raw[idx] != 0xFF:
+                raise ValueError("IMAGE_DECODE_FAILED: corrupt JPEG marker stream")
+            while idx < len(raw) and raw[idx] == 0xFF:
+                idx += 1
+            if idx >= len(raw):
+                break
+            marker = raw[idx]
+            idx += 1
+            if marker in (0xD8, 0xD9):
+                continue
+            if idx + 2 > len(raw):
+                raise ValueError("IMAGE_DECODE_FAILED: truncated JPEG segment")
+            seg_len = struct.unpack(">H", raw[idx:idx + 2])[0]
+            if seg_len < 2 or idx + seg_len > len(raw):
+                raise ValueError("IMAGE_DECODE_FAILED: invalid JPEG segment length")
+            if marker in (0xC0, 0xC1, 0xC2) and seg_len >= 7:
+                height, width = struct.unpack(">HH", raw[idx + 3:idx + 7])
+                if width > 0 and height > 0:
+                    return digest, [width, height], len(raw)
+            idx += seg_len
+        raise ValueError("IMAGE_DECODE_FAILED: JPEG missing SOF dimensions")
+
+    raise ValueError("IMAGE_DECODE_FAILED: unsupported or corrupt image bytes")
+
+
+def _near_match_literals(m1a_matrix: dict) -> list[str]:
+    literals = []
+    research = m1a_matrix.get("case_pin", {}).get("research_identity", {})
+    if isinstance(research, dict):
+        for key in ("observed_shop", "product_id", "sku_id"):
+            val = research.get(key)
+            if _is_non_empty_str(val):
+                literals.append(val.strip())
+    near = m1a_matrix.get("near_match_comparison", {})
+    ident = near.get("near_match_identity", {})
+    if isinstance(ident, dict):
+        for key in ("observed_shop", "product_id", "sku_id", "source_ref"):
+            val = ident.get(key)
+            if _is_non_empty_str(val):
+                literals.append(val.strip())
+    for fact in near.get("quarantined_facts", []):
+        if isinstance(fact, dict):
+            for key in ("value", "display_text"):
+                val = fact.get(key)
+                if _is_non_empty_str(val):
+                    literals.append(val.strip())
+    return literals
+
+
+def _check_en_ph_copy(
+    text: str,
+    label: str,
+    m1a_matrix: dict,
+    *,
+    allow_typed_php: bool = False,
+    typed_php_exact: str | None = None,
+) -> list[str]:
+    errs = []
+    if not _is_non_empty_str(text):
+        return [f"[COPY_EMPTY] {label} must be a non-empty en-PH string"]
+    if EXTERNAL_URL_RE.search(text):
+        errs.append(f"[EXTERNAL_URL] {label} contains external URL: {text!r}")
+    if _has_cjk(text) or FOREIGN_MARKET_RE.search(text):
+        errs.append(f"[MARKET_LEAK] {label} contains Han/CN or foreign-market leak: {text!r}")
+
+    if allow_typed_php:
+        if typed_php_exact is None or text != typed_php_exact:
+            errs.append(
+                f"[TYPED_PHP_MISMATCH] {label} must equal typed PHP value {typed_php_exact!r}, got {text!r}"
+            )
+    else:
+        try:
+            visual_market.check_ph_copy(text)
+        except ValueError as exc:
+            errs.append(f"[INLINE_CURRENCY_OR_COPY] {label} failed visual_market.check_ph_copy: {exc}")
+
+    if UNSUPPORTED_PROMISE_RE.search(text) or ph_listing.UNVERIFIED_CLAIMS.search(ph_listing._term_key(text)):
+        errs.append(f"[UNSUPPORTED_PROMISE] {label} contains unsupported promise/claim: {text!r}")
+
+    folded = text.casefold()
+    for literal in _near_match_literals(m1a_matrix):
+        if literal.casefold() in folded:
+            errs.append(f"[COMPETITOR_LEAK] {label} leaks quarantined literal {literal!r}")
+    if re.search(r"(?<!\d)28\s*[×x]\s*18\s*[×x]\s*10(?:\s*cm)?\b", text, re.IGNORECASE):
+        errs.append(f"[COMPETITOR_LEAK] {label} leaks quarantined near-match dimensions 28x18x10")
+    return errs
+
+
+def _validate_asset_entry(
+    entry: dict,
+    label: str,
+    typed_sources: dict,
+    repo_root: Path,
+) -> list[str]:
+    errs = []
+    if entry.get("rights_cleared") is not False:
+        errs.append(f"[RIGHTS_FLAG] {label}.rights_cleared must be False")
+    if entry.get("source_rights_status") != "SYNTHETIC_FIXTURE_ONLY":
+        errs.append(f"[RIGHTS_STATUS] {label}.source_rights_status must be 'SYNTHETIC_FIXTURE_ONLY'")
+
+    ev_ref = entry.get("fixture_use_evidence_ref")
+    ev_meta = typed_sources.get(ev_ref) if isinstance(ev_ref, str) else None
+    if (
+        not _is_non_empty_str(ev_ref)
+        or not isinstance(ev_meta, dict)
+        or ev_meta.get("rights_scope") != "SYNTHETIC_FIXTURE_ONLY"
+    ):
+        errs.append(f"[UNLICENSED_SAMPLE] {label} missing valid fixture_use_evidence_ref: {ev_ref!r}")
+
+    mode = entry.get("asset_mode")
+    if mode == "supplied_local_static_sample":
+        sample_path = entry.get("sample_path")
+        expected_sha = entry.get("sample_sha256")
+        expected_px = entry.get("sample_pixel_dimensions")
+        manifest_rel = entry.get("fixture_manifest_path")
+        manifest_key = entry.get("fixture_manifest_key")
+
+        if not isinstance(expected_sha, str) or not HEX64_RE.fullmatch(expected_sha):
+            errs.append(f"[SAMPLE_HASH_INVALID] {label}.sample_sha256 must be 64-hex")
+        if (
+            not isinstance(expected_px, list)
+            or len(expected_px) != 2
+            or not all(_is_exact_int(v) and v > 0 for v in expected_px)
+        ):
+            errs.append(f"[SAMPLE_PIXELS_INVALID] {label}.sample_pixel_dimensions must be [w, h] positive ints")
+
+        try:
+            resolved_sample = _resolve_repo_regular_file(sample_path, repo_root)
+            actual_sha, actual_px, _ = decode_local_image(resolved_sample)
+        except ValueError as exc:
+            errs.append(f"[SAMPLE_CHECK_FAILED] {label}: {exc}")
+            return errs
+
+        if actual_sha != expected_sha:
+            errs.append(
+                f"[SAMPLE_HASH_MISMATCH] {label} actual SHA-256 {actual_sha} != declared {expected_sha}"
+            )
+        if actual_px != expected_px:
+            errs.append(
+                f"[SAMPLE_PIXEL_MISMATCH] {label} actual pixels {actual_px} != declared {expected_px}"
+            )
+
+        if not _is_non_empty_str(manifest_rel) or not _is_non_empty_str(manifest_key):
+            errs.append(f"[UNLICENSED_SAMPLE] {label} missing fixture_manifest_path or fixture_manifest_key")
+            return errs
+        try:
+            resolved_manifest = _resolve_repo_regular_file(manifest_rel, repo_root)
+            fixture_manifest = load_strict_json(resolved_manifest)
+        except (ValueError, OSError) as exc:
+            errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest unreadable: {exc}")
+            return errs
+
+        scope_text = fixture_manifest.get("scope", "")
+        if not isinstance(scope_text, str) or "synthetic offline" not in scope_text.casefold():
+            errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest lacks synthetic offline authorization")
+        if manifest_key != "PH":
+            errs.append(f"[SWAPPED_SAMPLE] {label} fixture_manifest_key must be 'PH', got {manifest_key!r}")
+        m_row = fixture_manifest.get(manifest_key)
+        if not isinstance(m_row, dict):
+            errs.append(f"[UNLICENSED_SAMPLE] {label} fixture_manifest_key {manifest_key!r} absent from manifest")
+        else:
+            if m_row.get("site") != "PH":
+                errs.append(f"[SWAPPED_SAMPLE] {label} fixture manifest entry site must be 'PH'")
+            if m_row.get("file") != Path(sample_path).name:
+                errs.append(
+                    f"[SWAPPED_SAMPLE] {label} sample filename {Path(sample_path).name!r} "
+                    f"!= fixture manifest file {m_row.get('file')!r}"
+                )
+            if m_row.get("sha256") != actual_sha:
+                errs.append(
+                    f"[SWAPPED_SAMPLE] {label} actual sample SHA-256 {actual_sha} "
+                    f"!= fixture manifest SHA-256 {m_row.get('sha256')}"
+                )
+    elif mode == "specification_only":
+        if entry.get("sample_path") is not None:
+            errs.append(f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have sample_path=None")
+        if entry.get("sample_sha256") is not None:
+            errs.append(f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have sample_sha256=None")
+        if entry.get("sample_pixel_dimensions") is not None:
+            errs.append(
+                f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have sample_pixel_dimensions=None"
+            )
+    else:
+        errs.append(f"[ASSET_MODE_INVALID] {label}.asset_mode unrecognized: {mode!r}")
+
+    return errs
+
+
+def validate_m2_bundle(
+    manifest: dict,
+    claims: dict,
+    *,
+    repo_root: Path = REPO_ROOT,
+    m1a_matrix: dict | None = None,
+    m1a_sha256: str | None = None,
+) -> list[str]:
+    """Validate M2-A manifest + claims bundle end to end. Empty list == PASS."""
+    errors: list[str] = []
+
+    if m1a_matrix is None:
+        m1a_path = repo_root / "tests" / "workbench" / "m1a_seller_facts_copy_matrix.json"
+        m1a_matrix = load_strict_json(m1a_path)
+    if m1a_sha256 is None:
+        m1a_path = repo_root / "tests" / "workbench" / "m1a_seller_facts_copy_matrix.json"
+        m1a_sha256 = file_sha256(m1a_path)
+
+    # 0. External URL sweep across ALL string fields of both documents.
+    for doc_name, doc in (("manifest", manifest), ("claims", claims)):
+        for path_str, val in _walk_strings(doc, doc_name):
+            if EXTERNAL_URL_RE.search(val):
+                errors.append(f"[EXTERNAL_URL] {path_str} contains external URL: {val!r}")
+
+    # 1. Canonical digests
+    actual_manifest_digest = canonical_payload_digest(manifest)
+    if manifest.get("canonical_payload_sha256") != actual_manifest_digest:
+        errors.append(
+            f"[DIGEST_MISMATCH] manifest canonical_payload_sha256 {manifest.get('canonical_payload_sha256')!r} "
+            f"!= computed {actual_manifest_digest!r}"
+        )
+    actual_claims_digest = canonical_payload_digest(claims)
+    if claims.get("canonical_payload_sha256") != actual_claims_digest:
+        errors.append(
+            f"[DIGEST_MISMATCH] claims canonical_payload_sha256 {claims.get('canonical_payload_sha256')!r} "
+            f"!= computed {actual_claims_digest!r}"
+        )
+    manifest_pin = claims.get("manifest_pin", {})
+    if not isinstance(manifest_pin, dict) or manifest_pin.get("manifest_canonical_sha256") != actual_manifest_digest:
+        errors.append(
+            "[DIGEST_MISMATCH] claims.manifest_pin.manifest_canonical_sha256 does not match manifest canonical digest"
+        )
+
+    # 2. Schema, owner, delegation, market scope
+    if manifest.get("schema_version") != "m2a-ph-visual-manifest-v1":
+        errors.append("[SCHEMA] manifest.schema_version must be 'm2a-ph-visual-manifest-v1'")
+    if claims.get("schema_version") != "m2a-ph-claims-fixture-v1":
+        errors.append("[SCHEMA] claims.schema_version must be 'm2a-ph-claims-fixture-v1'")
+    for doc_name, doc in (("manifest", manifest), ("claims", claims)):
+        if doc.get("slice_id") != "M2-A":
+            errors.append(f"[SCHEMA] {doc_name}.slice_id must be 'M2-A'")
+        if doc.get("plan_sha256") != PLAN_SHA256:
+            errors.append(f"[PLAN_PIN] {doc_name}.plan_sha256 mismatch")
+        if doc.get("owner") != "Art Director":
+            errors.append(f"[OWNER] {doc_name}.owner must be 'Art Director'")
+        deleg = doc.get("delegation", {})
+        if not isinstance(deleg, dict) or deleg.get("direct_owner_only") is not True or deleg.get("assistants_assigned") != []:
+            errors.append(f"[DELEGATION] {doc_name} must be direct Art Director ownership with zero assistants")
+        if (doc.get("site"), doc.get("locale"), doc.get("currency"), doc.get("scope")) != (
+            "PH", "en-PH", "PHP", "synthetic_offline"
+        ):
+            errors.append(f"[SCOPE] {doc_name} must pin PH / en-PH / PHP / synthetic_offline")
+
+    # 3. M1-A identity & matrix pin (detect stale SKU or identity drift)
+    expected_case = m1a_matrix["case_pin"]
+    expected_seller = expected_case["seller_identity"]
+    expected_mapping = expected_case["identity_mapping"]
+
+    m_pin = manifest.get("m1a_matrix_pin", {})
+    if not isinstance(m_pin, dict):
+        errors.append("[M1A_PIN] manifest.m1a_matrix_pin must be an object")
+        m_pin = {}
+    if m_pin.get("sha256") != m1a_sha256:
+        errors.append(f"[M1A_PIN] manifest m1a_matrix_pin.sha256 {m_pin.get('sha256')!r} != {m1a_sha256!r}")
+    m_case = m_pin.get("case_pin", {}) if isinstance(m_pin.get("case_pin"), dict) else {}
+    if m_case.get("loop_product_id") != expected_case["loop_product_id"]:
+        errors.append("[STALE_SKU] manifest loop_product_id drifted from M1-A")
+    if m_case.get("category") != expected_case["category"]:
+        errors.append("[M1A_PIN] manifest category drifted from M1-A")
+    if m_case.get("template_id") != expected_case["template_id"]:
+        errors.append("[M1A_PIN] manifest template_id drifted from M1-A")
+    m_seller = m_case.get("seller_identity")
+    if m_seller != expected_seller:
+        errors.append(f"[STALE_SKU] manifest seller_identity {m_seller!r} != pinned M1-A {expected_seller!r}")
+    m_mapping = m_case.get("identity_mapping")
+    if m_mapping != expected_mapping:
+        errors.append("[M1A_PIN] manifest identity_mapping drifted from M1-A")
+
+    c_pin = claims.get("m1a_matrix_pin", {})
+    if not isinstance(c_pin, dict):
+        errors.append("[M1A_PIN] claims.m1a_matrix_pin must be an object")
+        c_pin = {}
+    if c_pin.get("sha256") != m1a_sha256:
+        errors.append("[M1A_PIN] claims m1a_matrix_pin.sha256 mismatch")
+    if c_pin.get("loop_product_id") != expected_case["loop_product_id"]:
+        errors.append("[STALE_SKU] claims loop_product_id drifted from M1-A")
+    if c_pin.get("seller_identity") != expected_seller:
+        errors.append("[STALE_SKU] claims seller_identity drifted from M1-A")
+
+    # 4. Typed source references & units
+    allowed_units = set(manifest.get("allowed_units", []))
+    required_units = {"cm", "piece", "compartments", "en-PH_label", "en-PH_text", "PHP", "inapplicability_rule"}
+    if not required_units.issubset(allowed_units):
+        errors.append(f"[UNIT_DRIFT] manifest.allowed_units missing required units: {sorted(required_units - allowed_units)}")
+
+    typed_sources = manifest.get("typed_source_references", {})
+    if not isinstance(typed_sources, dict) or not typed_sources:
+        errors.append("[SOURCE_DRIFT] manifest.typed_source_references must be a non-empty object")
+        typed_sources = {}
+    for sref, meta in typed_sources.items():
+        if not isinstance(sref, str) or not sref.startswith("SYN-SELLER-"):
+            errors.append(f"[SOURCE_DRIFT] source_ref must start with 'SYN-SELLER-': {sref!r}")
+        if not isinstance(meta, dict) or meta.get("owner_identity") != "seller_identity":
+            errors.append(f"[SOURCE_DRIFT] source {sref!r} must belong to seller_identity")
+    for m1a_sref in m1a_matrix.get("seller_sources", {}):
+        if m1a_sref not in typed_sources:
+            errors.append(f"[SOURCE_DRIFT] manifest missing M1-A seller source {m1a_sref!r}")
+
+    m1a_facts_by_id = {f["fact_id"]: f for f in m1a_matrix.get("seller_facts", [])}
+
+    # 5. Creation proof (MANIFEST_SPEC_ONLY throughout)
+    cp = manifest.get("creation_proof", {})
+    if not isinstance(cp, dict):
+        errors.append("[GENERATION_FLAG] creation_proof must be an object")
+        cp = {}
+    if cp.get("manifest_status") != "MANIFEST_SPEC_ONLY":
+        errors.append(f"[GENERATION_FLAG] creation_proof.manifest_status must be 'MANIFEST_SPEC_ONLY', got {cp.get('manifest_status')!r}")
+    for false_key in (
+        "generation_receipt_present",
+        "one_click_creation_verified",
+        "verified_front_photograph_claimed",
+        "actual_angles_verified",
+    ):
+        if cp.get(false_key) is not False:
+            errors.append(f"[GENERATION_FLAG] creation_proof.{false_key} must be False")
+    for null_key in ("generation_receipt_sha256", "main_bundle_sha256", "detail_bundle_sha256"):
+        if cp.get(null_key) is not None:
+            errors.append(f"[GENERATION_FLAG] creation_proof.{null_key} must be None")
+    bundles = cp.get("generated_bundle_digests")
+    if not isinstance(bundles, dict) or not bundles or any(v is not None for v in bundles.values()):
+        errors.append("[GENERATION_FLAG] creation_proof.generated_bundle_digests must hold only null digests")
+
+    # 6. Governance, rights, and HS-01/02/06/08 clearances
+    gov = manifest.get("governance_and_rights", {})
+    if not isinstance(gov, dict):
+        errors.append("[RIGHTS_FLAG] governance_and_rights must be an object")
+        gov = {}
+    if gov.get("source_rights_status") != "SYNTHETIC_FIXTURE_ONLY":
+        errors.append("[RIGHTS_FLAG] governance_and_rights.source_rights_status must be 'SYNTHETIC_FIXTURE_ONLY'")
+    for false_key in (
+        "rights_cleared",
+        "upload_authorized",
+        "commercial_signoff_claimed",
+        "listing_publish_allowed",
+        "execution_authorized",
+        "native_review_verified",
+        "platform_policy_verified",
+    ):
+        if gov.get(false_key) is not False:
+            errors.append(f"[RIGHTS_FLAG] governance_and_rights.{false_key} must be False")
+    hs = gov.get("hs_clearances")
+    if not isinstance(hs, dict) or set(hs.keys()) != set(HS_REQUIRED_KEYS):
+        errors.append(f"[HS_CLEARANCE] governance_and_rights.hs_clearances must have exact keys {HS_REQUIRED_KEYS}")
+    else:
+        for hs_key in HS_REQUIRED_KEYS:
+            if hs.get(hs_key) is not False:
+                errors.append(f"[HS_CLEARANCE] governance_and_rights.hs_clearances.{hs_key} must be False")
+    for zero_key in (
+        "generated_media_count",
+        "font_downloads",
+        "gflow_calls",
+        "outbound_network_calls",
+        "h03_deletion_spans_edited",
+    ):
+        if not _is_exact_int(gov.get(zero_key)) or gov.get(zero_key) != 0:
+            errors.append(f"[ZERO_COUNTER] governance_and_rights.{zero_key} must be integer 0")
+
+    c_gov = claims.get("governance_and_creation_flags", {})
+    if not isinstance(c_gov, dict):
+        errors.append("[RIGHTS_FLAG] claims.governance_and_creation_flags must be an object")
+        c_gov = {}
+    if c_gov.get("manifest_status") != "MANIFEST_SPEC_ONLY":
+        errors.append("[GENERATION_FLAG] claims.governance_and_creation_flags.manifest_status must be 'MANIFEST_SPEC_ONLY'")
+    for false_key in (
+        "generation_receipt_present",
+        "one_click_creation_verified",
+        "verified_front_photograph_claimed",
+        "rights_cleared",
+        "upload_authorized",
+        "commercial_signoff_claimed",
+        "listing_publish_allowed",
+        "execution_authorized",
+        "native_review_verified",
+        "platform_policy_verified",
+    ):
+        if c_gov.get(false_key) is not False:
+            errors.append(f"[RIGHTS_FLAG] claims.governance_and_creation_flags.{false_key} must be False")
+    c_hs = c_gov.get("hs_clearances")
+    if not isinstance(c_hs, dict) or set(c_hs.keys()) != set(HS_REQUIRED_KEYS) or any(c_hs.get(k) is not False for k in HS_REQUIRED_KEYS):
+        errors.append("[HS_CLEARANCE] claims hs_clearances must keep HS-01/02/06/08 strictly False")
+
+    # 7. Main images: P01 cover + 5 delivery positions + exact main_images.SLOTS order
+    main_img = manifest.get("main_images", {})
+    if not isinstance(main_img, dict):
+        errors.append("[MAIN_IMAGES] main_images must be an object")
+        main_img = {}
+    if main_img.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+        errors.append(f"[MAIN_IMAGES] main_images.design_dimensions_px must be [{EXPECTED_MAIN_SIZE}, {EXPECTED_MAIN_SIZE}]")
+    if main_img.get("delivery_position_count") != 5:
+        errors.append("[MAIN_IMAGES] main_images.delivery_position_count must be 5")
+
+    positions = main_img.get("delivery_positions", [])
+    expected_pos_spec = [
+        ("P01", "cover", EXPECTED_COVER_FILE),
+        ("P02", "main_slot", "02-advantage/original.png"),
+        ("P03", "main_slot", "03-benefit/original.png"),
+        ("P04", "main_slot", "04-proof/original.png"),
+        ("P05", "main_slot", "05-scene/original.png"),
+    ]
+    if not isinstance(positions, list) or len(positions) != 5:
+        errors.append("[MAIN_IMAGES] main_images.delivery_positions must contain exactly 5 positions (P01..P05)")
+    else:
+        for idx, (exp_pos, exp_role, exp_file) in enumerate(expected_pos_spec):
+            row = positions[idx]
+            if not isinstance(row, dict) or (row.get("position"), row.get("role"), row.get("file")) != (
+                exp_pos, exp_role, exp_file
+            ):
+                errors.append(
+                    f"[MAIN_IMAGES] delivery_positions[{idx}] must be {(exp_pos, exp_role, exp_file)!r}, got {row!r}"
+                )
+
+    cover = main_img.get("cover")
+    if not isinstance(cover, dict):
+        errors.append("[WRONG_P01_COVER] main_images.cover missing")
+    else:
+        if cover.get("delivery_position") != "P01":
+            errors.append("[WRONG_P01_COVER] cover.delivery_position must be 'P01'")
+        if cover.get("file") != EXPECTED_COVER_FILE:
+            errors.append(f"[WRONG_P01_COVER] cover.file must be {EXPECTED_COVER_FILE!r}")
+        if cover.get("declared_view") != "front":
+            errors.append("[WRONG_P01_COVER] cover.declared_view must be 'front'")
+        if cover.get("verified_front_photograph") is not False:
+            errors.append("[WRONG_P01_COVER] cover.verified_front_photograph must be False (zero claim of verified front photo)")
+        if cover.get("background") != "#FFFFFF":
+            errors.append("[WRONG_P01_COVER] cover.background must be pure white '#FFFFFF'")
+        if cover.get("text_overlay_added") is not False:
+            errors.append("[WRONG_P01_COVER] cover.text_overlay_added must be False (overlay-free)")
+        if cover.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+            errors.append(f"[WRONG_P01_COVER] cover.design_dimensions_px must be [{EXPECTED_MAIN_SIZE}, {EXPECTED_MAIN_SIZE}]")
+        errors.extend(_validate_asset_entry(cover, "main_images.cover", typed_sources, repo_root))
+
+    slots = main_img.get("slots", [])
+    slots_by_name: dict[str, dict] = {}
+    if not isinstance(slots, list):
+        errors.append("[MAIN_SLOT_ORDER] main_images.slots must be a list")
+    else:
+        actual_slot_names = [s.get("slot") if isinstance(s, dict) else None for s in slots]
+        if actual_slot_names != EXPECTED_MAIN_SLOTS:
+            errors.append(
+                f"[MAIN_SLOT_ORDER] main_images.slots order {actual_slot_names!r} != expected {EXPECTED_MAIN_SLOTS!r}"
+            )
+        for idx, slot_entry in enumerate(slots, 1):
+            if not isinstance(slot_entry, dict):
+                errors.append(f"[MAIN_SLOT_ORDER] slots[{idx - 1}] must be an object")
+                continue
+            sname = slot_entry.get("slot")
+            if isinstance(sname, str):
+                slots_by_name[sname] = slot_entry
+            if slot_entry.get("order") != idx or slot_entry.get("piece") != f"P{idx:02d}":
+                errors.append(f"[MAIN_SLOT_ORDER] slot {sname!r} has wrong order/piece")
+            if slot_entry.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
+                errors.append(f"[MAIN_SLOT_SPEC] slot {sname!r} design_dimensions_px must be [1600, 1600]")
+            if slot_entry.get("declared_view") not in EXPECTED_VIEWS:
+                errors.append(f"[MAIN_SLOT_SPEC] slot {sname!r} declared_view invalid: {slot_entry.get('declared_view')!r}")
+            if slot_entry.get("verified_front_photograph") is not False:
+                errors.append(f"[WRONG_P01_COVER] slot {sname!r} verified_front_photograph must be False")
+            errors.extend(_validate_asset_entry(slot_entry, f"main_images.slots[{sname}]", typed_sources, repo_root))
+
+            copy_block = slot_entry.get("copy", {})
+            if not isinstance(copy_block, dict):
+                errors.append(f"[COPY_MISSING] slot {sname!r} missing copy block")
+                continue
+            errors.extend(_check_en_ph_copy(copy_block.get("title", ""), f"slot.{sname}.title", m1a_matrix))
+            errors.extend(_check_en_ph_copy(copy_block.get("subtitle", ""), f"slot.{sname}.subtitle", m1a_matrix))
+            srefs = copy_block.get("source_refs", [])
+            if not isinstance(srefs, list) or not srefs or any(sr not in typed_sources for sr in srefs):
+                errors.append(f"[SOURCE_DRIFT] slot {sname!r} invalid source_refs: {srefs!r}")
+            units = copy_block.get("units", [])
+            if not isinstance(units, list) or not units or any(u not in allowed_units for u in units):
+                errors.append(f"[UNIT_DRIFT] slot {sname!r} invalid units: {units!r}")
+            fids = copy_block.get("fact_ids", [])
+            if not isinstance(fids, list) or not fids or any(fid not in m1a_facts_by_id for fid in fids):
+                errors.append(f"[SOURCE_DRIFT] slot {sname!r} references unknown fact_ids: {fids!r}")
+            else:
+                expected_units = [m1a_facts_by_id[fid]["unit"] for fid in fids]
+                if units != expected_units:
+                    errors.append(f"[UNIT_DRIFT] slot {sname!r} units {units!r} != M1-A expected {expected_units!r}")
+                expected_srefs = sorted({m1a_facts_by_id[fid]["seller_source_ref"] for fid in fids})
+                if sorted(set(srefs)) != expected_srefs:
+                    errors.append(f"[SOURCE_DRIFT] slot {sname!r} source_refs {srefs!r} != M1-A expected {expected_srefs!r}")
+
+    # 8. Long detail: typed facts, >=30 word en-PH product description, exact 13 PH_MODULES
+    ld = manifest.get("long_detail", {})
+    if not isinstance(ld, dict):
+        errors.append("[LONG_DETAIL] long_detail must be an object")
+        ld = {}
+    if ld.get("width_px") != EXPECTED_DETAIL_WIDTH or ld.get("mobile_preview_width_px") != EXPECTED_DETAIL_MOBILE_WIDTH:
+        errors.append("[LONG_DETAIL] long_detail widths must match 750 / 375")
+
+    typed_facts = ld.get("typed_facts", {})
+    if not isinstance(typed_facts, dict):
+        errors.append("[TYPED_FACTS] long_detail.typed_facts must be an object")
+        typed_facts = {}
+
+    # Typed PHP price validation
+    price_fact = typed_facts.get("price", {})
+    expected_price_formatted = None
+    if not isinstance(price_fact, dict):
+        errors.append("[TYPED_PHP_PRICE] long_detail.typed_facts.price missing")
+    else:
+        if price_fact.get("status") != "provided":
+            errors.append("[TYPED_PHP_PRICE] price.status must be 'provided'")
+        if price_fact.get("currency") != "PHP" or price_fact.get("unit") != "PHP":
+            errors.append("[UNIT_DRIFT] typed price currency/unit must be 'PHP'")
+        amt_minor = price_fact.get("amount_minor")
+        amt_disp = price_fact.get("amount_display")
+        if not _is_exact_int(amt_minor) or amt_minor <= 0:
+            errors.append("[TYPED_PHP_PRICE] price.amount_minor must be a positive int in PHP centavos")
+        elif not isinstance(amt_disp, str) or not visual_market.NUMBER.fullmatch(amt_disp):
+            errors.append("[TYPED_PHP_PRICE] price.amount_display must be exact decimal string")
+        else:
+            expected_disp = format(Decimal(amt_minor) / Decimal(100), ".2f")
+            if amt_disp != expected_disp:
+                errors.append(
+                    f"[TYPED_PHP_PRICE] price.amount_display {amt_disp!r} != amount_minor {expected_disp!r}"
+                )
+            expected_price_formatted = f"PHP {amt_disp}"
+            if price_fact.get("formatted_value") != expected_price_formatted:
+                errors.append(
+                    f"[TYPED_PHP_PRICE] price.formatted_value {price_fact.get('formatted_value')!r} != {expected_price_formatted!r}"
+                )
+        if price_fact.get("source_ref") not in typed_sources:
+            errors.append(f"[SOURCE_DRIFT] price.source_ref not in typed_source_references: {price_fact.get('source_ref')!r}")
+        if price_fact.get("verified_against_floor") is not False:
+            errors.append("[TYPED_PHP_PRICE] M2-A must not claim verified_against_floor=True")
+
+    # Typed dimensions validation against M1-A SF-04
+    dim_fact = typed_facts.get("dimensions", {})
+    m1a_dim = m1a_facts_by_id.get("SF-04", {})
+    expected_dim_formatted = None
+    if not isinstance(dim_fact, dict):
+        errors.append("[TYPED_DIMENSIONS] long_detail.typed_facts.dimensions missing")
+    else:
+        if dim_fact.get("unit") != "cm":
+            errors.append("[UNIT_DRIFT] typed dimensions unit must be 'cm'")
+        if dim_fact.get("values_cm") != m1a_dim.get("value"):
+            errors.append(
+                f"[UNIT_DRIFT] typed dimensions values_cm {dim_fact.get('values_cm')!r} != M1-A SF-04 {m1a_dim.get('value')!r}"
+            )
+        if [dim_fact.get("width"), dim_fact.get("depth"), dim_fact.get("height")] != m1a_dim.get("value"):
+            errors.append("[TYPED_DIMENSIONS] typed dimensions axes mismatch M1-A SF-04")
+        if dim_fact.get("source_ref") != m1a_dim.get("seller_source_ref"):
+            errors.append("[SOURCE_DRIFT] typed dimensions source_ref mismatch M1-A SF-04")
+        if isinstance(m1a_dim.get("value"), list) and len(m1a_dim["value"]) == 3:
+            expected_dim_formatted = " × ".join(map(str, m1a_dim["value"])) + " cm"
+            if dim_fact.get("formatted_value") != expected_dim_formatted:
+                errors.append(
+                    f"[TYPED_DIMENSIONS] formatted_value {dim_fact.get('formatted_value')!r} != {expected_dim_formatted!r}"
+                )
+
+    # Sourced en-PH detail product description (>= 30 words)
+    desc = ld.get("product_description", {})
+    if not isinstance(desc, dict):
+        errors.append("[DETAIL_DESCRIPTION] long_detail.product_description missing")
+    else:
+        if desc.get("export_file") != EXPECTED_DESCRIPTION_FILE:
+            errors.append(f"[DETAIL_DESCRIPTION] export_file must be {EXPECTED_DESCRIPTION_FILE!r}")
+        if desc.get("locale") != "en-PH":
+            errors.append("[DETAIL_DESCRIPTION] product_description.locale must be 'en-PH'")
+        if desc.get("source_ref") not in typed_sources:
+            errors.append(f"[SOURCE_DRIFT] product_description.source_ref invalid: {desc.get('source_ref')!r}")
+        desc_text = desc.get("text", "")
+        if not isinstance(desc_text, str) or not all(
+            ch.isprintable() or ch == "\n" for ch in desc_text.replace("\r\n", "\n")
+        ):
+            errors.append("[DETAIL_DESCRIPTION] product_description.text must be plain printable text")
+        errors.extend(_check_en_ph_copy(desc_text, "long_detail.product_description.text", m1a_matrix))
+        if isinstance(desc_text, str):
+            word_count = len(DESCRIPTION_WORDS_RE.findall(desc_text))
+            if word_count < 30:
+                errors.append(f"[DESCRIPTION_TOO_SHORT] product_description has {word_count} words (< 30 required)")
+        desc_units = desc.get("units", [])
+        if not isinstance(desc_units, list) or "en-PH_text" not in desc_units or any(u not in allowed_units for u in desc_units):
+            errors.append(f"[UNIT_DRIFT] product_description.units invalid: {desc_units!r}")
+
+    # Exact 13 PH_MODULES in order
+    modules = ld.get("modules", [])
+    modules_by_name: dict[str, dict] = {}
+    if not isinstance(modules, list):
+        errors.append("[MODULE_ORDER] long_detail.modules must be a list")
+    else:
+        actual_mod_names = [m.get("module") if isinstance(m, dict) else None for m in modules]
+        if actual_mod_names != EXPECTED_PH_MODULE_ORDER:
+            errors.append(
+                f"[MODULE_ORDER] long_detail.modules order {actual_mod_names!r} != expected {EXPECTED_PH_MODULE_ORDER!r}"
+            )
+        for idx, mod in enumerate(modules, 1):
+            if not isinstance(mod, dict):
+                errors.append(f"[MODULE_ORDER] modules[{idx - 1}] must be an object")
+                continue
+            mname = mod.get("module")
+            if isinstance(mname, str):
+                modules_by_name[mname] = mod
+            if mname not in EXPECTED_PH_MODULES:
+                errors.append(f"[MODULE_ORDER] unrecognized module {mname!r}")
+                continue
+            exp_label, exp_placeholder, exp_needs_image, _ = EXPECTED_PH_MODULES[mname]
+            if mod.get("order") != idx or mod.get("group") != f"S{idx:02d}":
+                errors.append(f"[MODULE_ORDER] module {mname!r} has wrong order/group")
+            if mod.get("buyer_question") != exp_label:
+                errors.append(f"[MODULE_SPEC] module {mname!r} buyer_question {mod.get('buyer_question')!r} != {exp_label!r}")
+            if mod.get("needs_image") is not exp_needs_image:
+                errors.append(f"[MODULE_SPEC] module {mname!r} needs_image mismatch")
+            errors.extend(_validate_asset_entry(mod, f"long_detail.modules[{mname}]", typed_sources, repo_root))
+
+            status = mod.get("status")
+            if status == "provided":
+                if mod.get("fact_ref") not in typed_sources:
+                    errors.append(f"[SOURCE_DRIFT] module {mname!r} invalid fact_ref: {mod.get('fact_ref')!r}")
+                typed_info = EXPECTED_PH_TYPED_MODULES.get(mname)
+                if typed_info is not None:
+                    fact_key, expected_title = typed_info
+                    if mod.get("typed_module") != fact_key or mod.get("title") != expected_title:
+                        errors.append(f"[MODULE_SPEC] typed module {mname!r} title/typed_module mismatch")
+                    if fact_key == "price":
+                        if mod.get("fact_ref") != price_fact.get("source_ref"):
+                            errors.append("[SOURCE_DRIFT] module.value.fact_ref mismatch typed price source_ref")
+                        errors.extend(
+                            _check_en_ph_copy(
+                                mod.get("body", ""),
+                                f"module.{mname}.body",
+                                m1a_matrix,
+                                allow_typed_php=True,
+                                typed_php_exact=expected_price_formatted,
+                            )
+                        )
+                    elif fact_key == "dimensions":
+                        if mod.get("fact_ref") != dim_fact.get("source_ref"):
+                            errors.append("[SOURCE_DRIFT] module.spec.fact_ref mismatch typed dimensions source_ref")
+                        errors.extend(_check_en_ph_copy(mod.get("body", ""), f"module.{mname}.body", m1a_matrix))
+                        if expected_dim_formatted is not None and mod.get("body") != expected_dim_formatted:
+                            errors.append(
+                                f"[UNIT_DRIFT] module.spec.body {mod.get('body')!r} != {expected_dim_formatted!r}"
+                            )
+                else:
+                    errors.extend(_check_en_ph_copy(mod.get("title", ""), f"module.{mname}.title", m1a_matrix))
+                    errors.extend(_check_en_ph_copy(mod.get("body", ""), f"module.{mname}.body", m1a_matrix))
+            elif status == "not_applicable":
+                if mname != "size_choice":
+                    errors.append(f"[INAPPLICABILITY_EVIDENCE] module {mname!r} does not allow status='not_applicable'")
+                fref = mod.get("fact_ref")
+                inapp = mod.get("inapplicability_evidence")
+                if fref not in typed_sources:
+                    errors.append(f"[INAPPLICABILITY_EVIDENCE] module {mname!r} missing valid fact_ref")
+                if (
+                    not isinstance(inapp, dict)
+                    or not _is_non_empty_str(inapp.get("reason_code"))
+                    or inapp.get("source_ref") != fref
+                    or inapp.get("category") != expected_case["category"]
+                    or not _is_non_empty_str(inapp.get("statement"))
+                ):
+                    errors.append(f"[INAPPLICABILITY_EVIDENCE] module {mname!r} missing structured inapplicability_evidence")
+                else:
+                    errors.extend(
+                        _check_en_ph_copy(inapp["statement"], f"module.{mname}.inapplicability_evidence.statement", m1a_matrix)
+                    )
+                if mod.get("body") != "Wearable sizing does not apply":
+                    errors.append(f"[MODULE_SPEC] size_choice not_applicable body mismatch: {mod.get('body')!r}")
+            elif status == "unknown":
+                if exp_needs_image:
+                    errors.append(f"[MODULE_SPEC] module {mname!r} requires provided content, cannot be unknown")
+                if mod.get("fact_ref") is not None:
+                    errors.append(f"[MODULE_SPEC] unknown module {mname!r} must have fact_ref=None")
+                if mod.get("title") != exp_label or mod.get("body") != exp_placeholder:
+                    errors.append(
+                        f"[UNKNOWN_WORDING] unknown module {mname!r} title/body drifted from PH_MODULES neutral placeholder"
+                    )
+                if mname in ("payment", "local_returns") and mod.get("conflates_cod_with_returns_or_warranty") is not False:
+                    errors.append(f"[COD_SEPARATION] module {mname!r} must set conflates_cod_with_returns_or_warranty=False")
+            else:
+                errors.append(f"[MODULE_SPEC] module {mname!r} invalid status: {status!r}")
+
+    # 9. Cross-validate ph-claims.json against ph-manifest.json and M1-A
+    claim_rows = claims.get("claims", [])
+    if not isinstance(claim_rows, list) or not claim_rows:
+        errors.append("[CLAIMS] claims.claims must be a non-empty list")
+        claim_rows = []
+    claims_by_id: dict[str, dict] = {}
+    expected_claim_targets: dict[tuple[str, str], tuple[str, str, list[str]]] = {}
+    for sname, srow in slots_by_name.items():
+        cb = srow.get("copy", {})
+        if isinstance(cb, dict):
+            expected_claim_targets[("main_image_slot", sname)] = (
+                cb.get("title", ""),
+                cb.get("subtitle", ""),
+                cb.get("claim_ids", []),
+            )
+    if isinstance(desc, dict):
+        expected_claim_targets[("long_detail_description", "product_description")] = (
+            desc.get("export_file", ""),
+            desc.get("text", ""),
+            [desc.get("claim_id")] if desc.get("claim_id") else [],
+        )
+    for mname, mrow in modules_by_name.items():
+        if mrow.get("status") in ("provided", "not_applicable"):
+            expected_claim_targets[("long_detail_module", mname)] = (
+                mrow.get("title", ""),
+                mrow.get("body", ""),
+                mrow.get("claim_ids", []),
+            )
+
+    seen_targets = set()
+    for row in claim_rows:
+        if not isinstance(row, dict):
+            errors.append("[CLAIMS] claim row must be an object")
+            continue
+        cid = row.get("claim_id")
+        if not _is_non_empty_str(cid) or cid in claims_by_id:
+            errors.append(f"[CLAIMS] duplicate or missing claim_id: {cid!r}")
+            continue
+        claims_by_id[cid] = row
+        if row.get("locale") != "en-PH" or row.get("match_class") != "EXACT_SKU":
+            errors.append(f"[CLAIMS] {cid} must be en-PH and EXACT_SKU")
+
+        srefs = row.get("source_refs", [])
+        if not isinstance(srefs, list) or not srefs or any(sr not in typed_sources for sr in srefs):
+            errors.append(f"[SOURCE_DRIFT] claim {cid} invalid source_refs: {srefs!r}")
+        units = row.get("units", [])
+        if not isinstance(units, list) or not units or any(u not in allowed_units for u in units):
+            errors.append(f"[UNIT_DRIFT] claim {cid} invalid units: {units!r}")
+        fids = row.get("fact_ids", [])
+        if not isinstance(fids, list) or any(fid not in m1a_facts_by_id for fid in fids):
+            errors.append(f"[SOURCE_DRIFT] claim {cid} references unknown M1-A fact_ids: {fids!r}")
+        elif row.get("requires_m2i_resolution") is False:
+            if not fids:
+                errors.append(f"[SOURCE_DRIFT] claim {cid} requires M1-A fact_ids when requires_m2i_resolution=False")
+            else:
+                expected_claim_units = [m1a_facts_by_id[fid]["unit"] for fid in fids]
+                if units != expected_claim_units:
+                    errors.append(f"[UNIT_DRIFT] claim {cid} units {units!r} != M1-A {expected_claim_units!r}")
+                expected_claim_srefs = sorted({m1a_facts_by_id[fid]["seller_source_ref"] for fid in fids})
+                if sorted(set(srefs)) != expected_claim_srefs:
+                    errors.append(f"[SOURCE_DRIFT] claim {cid} source_refs {srefs!r} != M1-A {expected_claim_srefs!r}")
+
+        is_typed_price_claim = row.get("surface") == "long_detail_module" and row.get("target_key") == "value"
+        if bool(row.get("inline_currency_allowed")) != is_typed_price_claim:
+            errors.append(f"[INLINE_CURRENCY_OR_COPY] claim {cid} inline_currency_allowed flag mismatch")
+
+        errors.extend(_check_en_ph_copy(row.get("title", ""), f"claim.{cid}.title", m1a_matrix))
+        errors.extend(
+            _check_en_ph_copy(
+                row.get("body", ""),
+                f"claim.{cid}.body",
+                m1a_matrix,
+                allow_typed_php=is_typed_price_claim,
+                typed_php_exact=expected_price_formatted if is_typed_price_claim else None,
+            )
+        )
+
+        target_key = (row.get("surface"), row.get("target_key"))
+        if target_key not in expected_claim_targets:
+            errors.append(f"[CLAIMS] claim {cid} points to unknown manifest target {target_key!r}")
+        else:
+            seen_targets.add(target_key)
+            exp_title, exp_body, exp_cids = expected_claim_targets[target_key]
+            if cid not in exp_cids:
+                errors.append(f"[CLAIMS] claim {cid} not listed in manifest target {target_key!r}")
+            if row.get("title") != exp_title or row.get("body") != exp_body:
+                errors.append(f"[CLAIMS] claim {cid} text drifted from manifest target {target_key!r}")
+
+    missing_claim_targets = sorted(set(expected_claim_targets) - seen_targets)
+    if missing_claim_targets:
+        errors.append(f"[CLAIMS] unmapped manifest surfaces in claims fixture: {missing_claim_targets!r}")
+
+    unknown_bounds = claims.get("unknown_module_boundaries", {})
+    expected_unknown_mods = [m for m, r in modules_by_name.items() if r.get("status") == "unknown"]
+    if not isinstance(unknown_bounds, dict) or sorted(unknown_bounds.keys()) != sorted(expected_unknown_mods):
+        errors.append("[UNKNOWN_WORDING] claims.unknown_module_boundaries must match all unknown modules")
+    else:
+        for mod_key in expected_unknown_mods:
+            ub = unknown_bounds[mod_key]
+            if (
+                not isinstance(ub, dict)
+                or ub.get("status") != "unknown"
+                or ub.get("affirmative_promise_allowed") is not False
+                or ub.get("expected_body") != EXPECTED_PH_MODULES[mod_key][1]
+            ):
+                errors.append(f"[UNKNOWN_WORDING] claims.unknown_module_boundaries.{mod_key} invalid")
+
+    recheck = claims.get("recheck_at_d_contract", {})
+    if (
+        not isinstance(recheck, dict)
+        or recheck.get("required_rechecks") != ["final_title", "selected_sku_price_php", "selected_policy_terms"]
+        or recheck.get("must_match_all_visible_claims") is not True
+    ):
+        errors.append("[CLAIMS] claims.recheck_at_d_contract invalid")
+
+    return errors
+
+
+def _make_minimal_png(width: int, height: int, rgba: tuple[int, int, int, int] = (255, 255, 255, 255)) -> bytes:
+    """Build a valid tiny PNG strictly in-memory for temp-dir fault simulation (never persisted in repo)."""
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    row = b"\x00" + bytes(rgba) * width
+    idat = zlib.compress(row * height)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+def _restamp_digests(manifest: dict, claims: dict) -> tuple[dict, dict]:
+    manifest["canonical_payload_sha256"] = canonical_payload_digest(manifest)
+    claims["manifest_pin"]["manifest_canonical_sha256"] = manifest["canonical_payload_sha256"]
+    claims["canonical_payload_sha256"] = canonical_payload_digest(claims)
+    return manifest, claims
+
+
+def _prepare_temp_repo(tmp_dir: Path, m1a_path: Path) -> Path:
+    """Create a disposable repo root with copies of M1-A and local static fixture files."""
+    m1a_dest = tmp_dir / "tests" / "workbench" / "m1a_seller_facts_copy_matrix.json"
+    m1a_dest.parent.mkdir(parents=True, exist_ok=True)
+    m1a_dest.write_bytes(m1a_path.read_bytes())
+
+    fix_src = REPO_ROOT / "tools" / "dt-client-poster-mvp" / "fixtures"
+    fix_dest = tmp_dir / "tools" / "dt-client-poster-mvp" / "fixtures"
+    fix_dest.mkdir(parents=True, exist_ok=True)
+    for name in ("PH.png", "CN.png", "manifest.json"):
+        (fix_dest / name).write_bytes((fix_src / name).read_bytes())
+    return tmp_dir
+
+
+def run_hygiene_checks() -> list[str]:
+    errs = []
+    # 1. Fixture directory contains ONLY the two allowed JSON files (0 media/fonts).
+    actual_files = {p.name for p in M2_FIXTURES_DIR.iterdir() if p.is_file()}
+    if actual_files != EXPECTED_M2_FIXTURE_FILES:
+        errs.append(f"[HYGIENE] fixtures/m2 contains unexpected files: {sorted(actual_files)}")
+    for p in M2_FIXTURES_DIR.rglob("*"):
+        if p.is_file() and p.suffix.lower() in FORBIDDEN_MEDIA_AND_FONT_SUFFIXES:
+            errs.append(f"[HYGIENE] forbidden media/font file in fixtures/m2: {p.name}")
+
+    # 2. Zero __pycache__ directories under tests/workbench and tools/dt-client-poster-mvp.
+    pycaches = [
+        str(p.relative_to(REPO_ROOT))
+        for root in (WORKBENCH_TESTS_DIR, TOOL_DIR)
+        for p in root.rglob("__pycache__")
+    ]
+    if pycaches:
+        errs.append(f"[HYGIENE] __pycache__ directories found: {pycaches}")
+
+    # 3. Zero forbidden runtime imports or calls in verify_m2_manifest.py (no network, Pillow, gflow, subprocess).
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    imported_roots = set()
+    called_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_roots.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_roots.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                called_names.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                called_names.add(node.func.attr)
+    bad_imports = sorted(imported_roots & FORBIDDEN_RUNTIME_IMPORTS)
+    if bad_imports:
+        errs.append(f"[HYGIENE] forbidden runtime imports in verifier: {bad_imports}")
+    bad_calls = sorted(called_names & {"gflow", "system", "popen", "eval", "exec"})
+    if bad_calls:
+        errs.append(f"[HYGIENE] forbidden runtime calls in verifier: {bad_calls}")
+    return errs
+
+
+def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: dict, m1a_sha: str) -> list[dict]:
+    """Run >=12 distinct seeded faults and assert each is rejected with its expected fault code."""
+    results: list[dict] = []
+
+    def _record(fault_id: str, expected_code: str, m: dict, c: dict, repo_root: Path = REPO_ROOT):
+        errs = validate_m2_bundle(m, c, repo_root=repo_root, m1a_matrix=m1a_matrix, m1a_sha256=m1a_sha)
+        matched_err = next((e for e in errs if expected_code in e), None)
+        results.append({
+            "fault_id": fault_id,
+            "expected_code": expected_code,
+            "detected": matched_err is not None,
+            "error_count": len(errs),
+            "matched_error": matched_err,
+        })
+
+    # F01: Missing main-image slot
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"] = [s for s in m["main_images"]["slots"] if s["slot"] != "scene"]
+    _restamp_digests(m, c)
+    _record("F01_missing_main_slot", "[MAIN_SLOT_ORDER]", m, c)
+
+    # F02: Reordered main-image slots
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][1], m["main_images"]["slots"][2] = (
+        m["main_images"]["slots"][2],
+        m["main_images"]["slots"][1],
+    )
+    _restamp_digests(m, c)
+    _record("F02_reordered_main_slots", "[MAIN_SLOT_ORDER]", m, c)
+
+    # F03a: Extra detail module
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    extra = deepcopy(m["long_detail"]["modules"][0])
+    extra["module"] = "promo_banner"
+    m["long_detail"]["modules"].append(extra)
+    _restamp_digests(m, c)
+    _record("F03a_extra_detail_module", "[MODULE_ORDER]", m, c)
+
+    # F03b: Duplicate detail module (length stays 13, certification replaced with duplicate fit)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    dup = deepcopy(m["long_detail"]["modules"][0])
+    dup["order"] = 13
+    dup["group"] = "S13"
+    m["long_detail"]["modules"][12] = dup
+    _restamp_digests(m, c)
+    _record("F03b_duplicate_detail_module", "[MODULE_ORDER]", m, c)
+
+    # F04: Reordered detail modules (swap payment & local_returns)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][9], m["long_detail"]["modules"][10] = (
+        m["long_detail"]["modules"][10],
+        m["long_detail"]["modules"][9],
+    )
+    _restamp_digests(m, c)
+    _record("F04_reordered_detail_modules", "[MODULE_ORDER]", m, c)
+
+    # F05a: Wrong P01 cover (overlay added, non-white background, non-front view)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["cover"]["text_overlay_added"] = True
+    m["main_images"]["cover"]["background"] = "#F2F2F2"
+    m["main_images"]["cover"]["declared_view"] = "side"
+    _restamp_digests(m, c)
+    _record("F05a_wrong_p01_cover_spec", "[WRONG_P01_COVER]", m, c)
+
+    # F05b: Cover falsely claims verified front photograph
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["cover"]["verified_front_photograph"] = True
+    _restamp_digests(m, c)
+    _record("F05b_cover_verified_front_photo_claim", "[WRONG_P01_COVER]", m, c)
+
+    # F06: Unsupported promises (warranty / certification / free returns / COD / competitor)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["copy"]["subtitle"] = "1-year warranty and FDA approved 7-day free returns"
+    c["claims"][0]["body"] = m["main_images"]["slots"][0]["copy"]["subtitle"]
+    _restamp_digests(m, c)
+    _record("F06_unsupported_promises", "[UNSUPPORTED_PROMISE]", m, c)
+
+    # F07: Inline currency in free-text copy
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][2]["copy"]["subtitle"] = "Only PHP 199.00 for tabletop storage"
+    c["claims"][2]["body"] = m["main_images"]["slots"][2]["copy"]["subtitle"]
+    _restamp_digests(m, c)
+    _record("F07_inline_currency_in_free_text", "[INLINE_CURRENCY_OR_COPY]", m, c)
+
+    # F08: Han/CN and foreign-market leaks
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][1]["copy"]["subtitle"] = "桌面收纳袋 Bahasa Indonesia IDR 50000"
+    c["claims"][1]["body"] = m["main_images"]["slots"][1]["copy"]["subtitle"]
+    _restamp_digests(m, c)
+    _record("F08_han_cn_or_foreign_market_leak", "[MARKET_LEAK]", m, c)
+
+    # F09: Stale SKU revision
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["m1a_matrix_pin"]["case_pin"]["seller_identity"]["sku_revision"] = 2
+    c["m1a_matrix_pin"]["seller_identity"]["sku_revision"] = 2
+    _restamp_digests(m, c)
+    _record("F09_stale_sku_revision", "[STALE_SKU]", m, c)
+
+    # F10a: Unit drift (cm -> mm)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][3]["copy"]["units"] = ["mm"]
+    c["claims"][3]["units"] = ["mm"]
+    _restamp_digests(m, c)
+    _record("F10a_unit_drift", "[UNIT_DRIFT]", m, c)
+
+    # F10b: Competitor / unknown source drift
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["copy"]["source_refs"] = ["SYN-COMP-NEAR-PH-002"]
+    c["claims"][0]["source_refs"] = ["SYN-COMP-NEAR-PH-002"]
+    _restamp_digests(m, c)
+    _record("F10b_source_drift", "[SOURCE_DRIFT]", m, c)
+
+    # F10c: Detail product description under 30 words
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["product_description"]["text"] = "Short en-PH text."
+    c["claims"][5]["body"] = "Short en-PH text."
+    _restamp_digests(m, c)
+    _record("F10c_short_detail_description", "[DESCRIPTION_TOO_SHORT]", m, c)
+
+    # F10d: Missing inapplicability evidence on size_choice
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][8]["inapplicability_evidence"] = None
+    _restamp_digests(m, c)
+    _record("F10d_missing_inapplicability_evidence", "[INAPPLICABILITY_EVIDENCE]", m, c)
+
+    # F11: External URL in manifest/claims
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["cover"]["sample_path"] = "https://example.invalid/ph-cover.png"
+    _restamp_digests(m, c)
+    _record("F11_external_url_in_manifest_or_claims", "[EXTERNAL_URL]", m, c)
+
+    # F12a, F12b, F13, F14: Altered, swapped, and missing local static samples inside an isolated temp repo root
+    with tempfile.TemporaryDirectory(prefix="m2a-faults-") as tmp_str:
+        tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
+        fix_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures"
+        orig_ph_bytes = (REPO_ROOT / "tools" / "dt-client-poster-mvp" / "fixtures" / "PH.png").read_bytes()
+
+        # F12a: Altered sample bytes (same 100x80 dimensions, different SHA-256)
+        (fix_dir / "PH.png").write_bytes(_make_minimal_png(100, 80, (12, 34, 56, 255)))
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        _restamp_digests(m, c)
+        _record("F12a_altered_sample_bytes", "[SAMPLE_HASH_MISMATCH]", m, c, repo_root=tmp_repo)
+
+        # F12b: Altered sample pixel dimensions in pure isolation (SHA-256 matches new 120x90 PNG, pixels still claim 100x80)
+        dim_png = _make_minimal_png(120, 90, (12, 34, 56, 255))
+        dim_sha = hashlib.sha256(dim_png).hexdigest()
+        (fix_dir / "PH.png").write_bytes(dim_png)
+        orig_manifest_bytes = (fix_dir / "manifest.json").read_bytes()
+        tmp_fman = json.loads(orig_manifest_bytes.decode("utf-8"))
+        tmp_fman["PH"]["sha256"] = dim_sha
+        (fix_dir / "manifest.json").write_text(json.dumps(tmp_fman, indent=2) + "\n", encoding="utf-8")
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_sha256"] = dim_sha
+        m["main_images"]["slots"][0]["sample_sha256"] = dim_sha
+        m["long_detail"]["modules"][0]["sample_sha256"] = dim_sha
+        _restamp_digests(m, c)
+        _record("F12b_altered_sample_dimensions_isolated", "[SAMPLE_PIXEL_MISMATCH]", m, c, repo_root=tmp_repo)
+
+        # Restore original PH.png and manifest.json before F13
+        (fix_dir / "PH.png").write_bytes(orig_ph_bytes)
+        (fix_dir / "manifest.json").write_bytes(orig_manifest_bytes)
+
+        # F13: Swapped sample asset (CN.png referenced under PH fixture key)
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_path"] = "tools/dt-client-poster-mvp/fixtures/CN.png"
+        _restamp_digests(m, c)
+        _record("F13_swapped_sample_asset", "[SWAPPED_SAMPLE]", m, c, repo_root=tmp_repo)
+
+        # F14: Missing referenced local static sample
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["sample_path"] = "tools/dt-client-poster-mvp/fixtures/does-not-exist-ph.png"
+        _restamp_digests(m, c)
+        _record("F14_missing_referenced_sample", "[SAMPLE_CHECK_FAILED]", m, c, repo_root=tmp_repo)
+
+    # F15a: Unlicensed sample (missing fixture-use evidence ref)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["cover"]["fixture_use_evidence_ref"] = None
+    _restamp_digests(m, c)
+    _record("F15a_unlicensed_sample", "[UNLICENSED_SAMPLE]", m, c)
+
+    # F15b: Non-null asset hash/pixel claim on specification_only asset
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][1]["sample_sha256"] = "a" * 64
+    m["main_images"]["slots"][1]["sample_pixel_dimensions"] = [1600, 1600]
+    _restamp_digests(m, c)
+    _record("F15b_unprovided_asset_pixel_claim", "[UNPROVIDED_ASSET_CLAIM]", m, c)
+
+    # F16: Contradictory generation flags (claiming one-click verified / receipt present on MANIFEST_SPEC_ONLY)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["creation_proof"]["generation_receipt_present"] = True
+    m["creation_proof"]["one_click_creation_verified"] = True
+    m["creation_proof"]["generation_receipt_sha256"] = "b" * 64
+    m["creation_proof"]["main_bundle_sha256"] = "c" * 64
+    _restamp_digests(m, c)
+    _record("F16_contradictory_generation_flags", "[GENERATION_FLAG]", m, c)
+
+    # F17a: Contradictory rights / upload / commercial signoff flags
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["governance_and_rights"]["rights_cleared"] = True
+    m["governance_and_rights"]["upload_authorized"] = True
+    m["governance_and_rights"]["commercial_signoff_claimed"] = True
+    _restamp_digests(m, c)
+    _record("F17a_contradictory_rights_flags", "[RIGHTS_FLAG]", m, c)
+
+    # F17b: Contradictory HS clearance flag (HS-08 flipped True)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["governance_and_rights"]["hs_clearances"]["HS-08"] = True
+    _restamp_digests(m, c)
+    _record("F17b_contradictory_hs_clearance", "[HS_CLEARANCE]", m, c)
+
+    # F18: Canonical digest tamper (field changed without matching canonical_payload_sha256)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][4]["copy"]["subtitle"] = "Tampered scene subtitle without restamp"
+    _record("F18_canonical_digest_mismatch", "[DIGEST_MISMATCH]", m, c)
+
+    # F19: COD conflated into local_returns / unknown module altered with affirmative promise
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][10]["conflates_cod_with_returns_or_warranty"] = True
+    m["long_detail"]["modules"][10]["body"] = "COD orders include 7-day free returns"
+    _restamp_digests(m, c)
+    _record("F19_cod_conflated_in_returns", "[COD_SEPARATION]", m, c)
+
+    return results
+
+
+def main() -> int:
+    manifest = load_strict_json(MANIFEST_PATH)
+    claims = load_strict_json(CLAIMS_PATH)
+    m1a_matrix = load_strict_json(M1A_MATRIX_PATH)
+    m1a_sha = file_sha256(M1A_MATRIX_PATH)
+
+    hygiene_errors = run_hygiene_checks()
+    intact_errors = validate_m2_bundle(
+        manifest,
+        claims,
+        repo_root=REPO_ROOT,
+        m1a_matrix=m1a_matrix,
+        m1a_sha256=m1a_sha,
+    )
+    fault_results = run_seeded_fault_checks(manifest, claims, m1a_matrix, m1a_sha)
+    detected_count = sum(1 for r in fault_results if r["detected"])
+    all_faults_detected = detected_count == len(fault_results) and detected_count >= 12
+
+    summary = {
+        "slice_id": "M2-A",
+        "manifest_path": "tests/workbench/fixtures/m2/ph-manifest.json",
+        "manifest_file_sha256": file_sha256(MANIFEST_PATH),
+        "manifest_canonical_sha256": manifest.get("canonical_payload_sha256"),
+        "claims_path": "tests/workbench/fixtures/m2/ph-claims.json",
+        "claims_file_sha256": file_sha256(CLAIMS_PATH),
+        "claims_canonical_sha256": claims.get("canonical_payload_sha256"),
+        "m1a_matrix_sha256": m1a_sha,
+        "hygiene_pass": not hygiene_errors,
+        "hygiene_errors": hygiene_errors,
+        "intact_pass": not intact_errors,
+        "intact_errors": intact_errors,
+        "seeded_faults_total": len(fault_results),
+        "seeded_faults_detected": detected_count,
+        "seeded_faults_pass": all_faults_detected,
+        "seeded_faults": fault_results,
+        "overall_pass": (not hygiene_errors) and (not intact_errors) and all_faults_detected,
+    }
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if summary["overall_pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
