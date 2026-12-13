@@ -23,7 +23,7 @@ if __name__ == "__main__":
 
 from m2_case import CASE, EXPIRES, FIRST, LATER, M2Case, SELLER, m1
 from server import Workbench
-from verify_m1_draft_route import ACTIVE_WRITES, record_writes
+from verify_m1_draft_route import ACTIVE_WRITES, record_writes, snapshot
 from workflow_lead_weekly import encode
 from workflow_m1_decision import STOP
 from workflow_m1_seller_mapping import CONTEXT, LINK, PH, digest, publish
@@ -196,13 +196,37 @@ class M2ContextTest(unittest.TestCase):
         }))
         other = type(case.app)(foreign, m1.ROOT, None, None, m1_clock=lambda: FIRST)
         self.addCleanup(other.executor.shutdown)
-        with self.assertRaisesRegex(BindingError, "^FOREIGN_BINDING$"):
-            require_active_binding(other, case.first, decision_id=record["decision_id"])
+        writes = []
+        with patch.dict(ACTIVE_WRITES, {foreign: writes}):
+            self.assert_read_errors(other, case.first, "FOREIGN_BINDING", decision_id=record["decision_id"])
 
         copied_link = other.tasks_dir / case.first / LINK
         publish(copied_link, (case.app.tasks_dir / case.first / LINK).read_bytes())
-        with self.assertRaisesRegex(BindingError, "^INVALID_EVIDENCE$"):
-            inspect_binding(other, case.first)
+        before = snapshot(foreign)
+        with patch.dict(ACTIVE_WRITES, {foreign: writes}):
+            self.assert_read_errors(other, case.first, "FOREIGN_BINDING", decision_id=record["decision_id"])
+        self.assertEqual(writes, [])
+        self.assertEqual(snapshot(foreign), before)
+
+    def test_competing_screening_claim_fails_without_writes(self):
+        case = self.case()
+        record = case.decide(case.first)
+        case.save_draft(case.first, record)
+        self.assertEqual(require_active_binding(case.app, case.first)["decision_id"], record["decision_id"])
+
+        mapping = case.app.m1
+        link, _ = mapping._read_link(case.first)
+        competing_screen, competing_pin = mapping._screening(case._screening(2))
+        competing_claim = {**link, "screening": competing_pin, "cutoff": competing_screen["as_of"],
+                           "research": competing_screen["upstream"]["research"]}
+        mapping._claim(link).write_bytes(encode(competing_claim))
+
+        before = case.artifact_hashes()
+        writes = []
+        with patch.dict(ACTIVE_WRITES, {case.profile: writes}):
+            self.assert_read_errors(case.app, case.first, "FOREIGN_BINDING", decision_id=record["decision_id"])
+        self.assertEqual(writes, [])
+        self.assertEqual(case.artifact_hashes(), before)
 
     def test_renewal_requires_matching_decision_and_new_saved_draft(self):
         case = self.case()
@@ -245,9 +269,12 @@ class M2ContextTest(unittest.TestCase):
         case.save_draft(case.first, record)
         pins = require_active_binding(case.app, case.first)
         second = case.successor(stop=True)
+        case.now = EXPIRES
+        historical, = inspect_binding(case.app, second)["drafts"]
+        self.assertEqual((historical["draft_state"], historical["draft_task_id"]),
+                         ("HISTORICAL", pins["draft_task_id"]))
         path = case.app.tasks_dir / pins["draft_task_id"] / m1.listing.FILES["report"]
         path.write_bytes(path.read_bytes() + b"\n")
-        case.now = EXPIRES
         before = case.artifact_hashes()
         writes = []
         with patch.dict(ACTIVE_WRITES, {case.profile: writes}):

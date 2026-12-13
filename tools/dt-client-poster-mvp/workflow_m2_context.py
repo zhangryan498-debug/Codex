@@ -59,7 +59,7 @@ def _inspect(workbench, screening, decision_id, now):
     try:
         link, _ = mapping._read_link(screening)
     except DecisionConflict as error:
-        raise BindingError("INVALID_EVIDENCE") from error
+        raise BindingError("FOREIGN_BINDING") from error
     if os.path.lexists(mapping._claim({**link, "previous_screening": screening})):
         raise BindingError("SUPERSEDED_SCREENING")
 
