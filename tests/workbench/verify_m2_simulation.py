@@ -141,6 +141,28 @@ class SimulationTest(unittest.TestCase):
             self.configure(checked=False)
         self.rejects(self.request(), "VARIANT_NO_SELLABLE_STOCK")
 
+    def test_each_reader_status_blocks_admission_independently(self):
+        self.ready()
+        request = self.request()
+        self.read_only(simulation.build_envelope, self.app, request)
+
+        for reader_name, key, valid_status, code in (
+            ("evaluate_fields", "status", "VALID", "SIMULATION_FIELDS_BLOCKED"),
+            ("evaluate_manifest", "manifest_status", "MANIFEST_SPEC_ONLY", "SIMULATION_VISUAL_BLOCKED"),
+            ("evaluate_variants", "status", "VALID", "SIMULATION_VARIANTS_BLOCKED"),
+        ):
+            with self.subTest(reader=reader_name):
+                reader = getattr(simulation, reader_name)
+
+                def blocked_reader(*args, **kwargs):
+                    result = reader(*args, **kwargs)
+                    self.assertEqual(result[key], valid_status)
+                    return {**result, key: "BLOCKED"}
+
+                with patch.object(simulation, reader_name, side_effect=blocked_reader) as blocked:
+                    self.rejects(request, code)
+                    blocked.assert_called_once()
+
     def test_policy_missing_source_exclusion_and_certificate(self):
         row = self.configure()
         self.intake(row)
@@ -264,6 +286,32 @@ class SimulationTest(unittest.TestCase):
                 self.assertEqual(self.read_only(simulation.load_receipt, encode(receipt)), receipt)
         uncertain = self.read_only(simulation.finish_simulation, envelope, None, completion="uncertain")
         self.assertEqual({row["status"] for row in uncertain["fields"]}, {"MISSING"})
+
+    def test_single_missing_or_divergent_complete_readback_is_terminal(self):
+        envelope = self.envelope()
+        proposed = {row["path"]: row["proposed"] for row in envelope["payload"]["fields"]}
+        title_path = "2.1.title"
+        weight_path = "2.1.package_weight_g"
+        missing_title = proposed.copy()
+        del missing_title[title_path]
+        divergent_weight = {**proposed, weight_path: proposed[weight_path] + 1}
+
+        for actual, path, status, reason in (
+            (missing_title, title_path, "MISSING", "REQUIRED_READBACK_MISSING"),
+            (divergent_weight, weight_path, "MISMATCH", "DIVERGENT_READBACK"),
+        ):
+            with self.subTest(path=path):
+                receipt = self.read_only(simulation.finish_simulation, envelope, actual,
+                                         completion="complete")
+                self.assertEqual(receipt["outcome"], "SIMULATED_DRY_RUN_FAILED_TERMINAL")
+                rows = {row["path"]: row for row in receipt["fields"]}
+                self.assertEqual(len(receipt["fields"]), len(proposed))
+                self.assertEqual(
+                    {field: row["status"] for field, row in rows.items()},
+                    {**dict.fromkeys(proposed, "MATCH"), path: status},
+                )
+                self.assertEqual(rows[path]["reason"], reason)
+                self.assertEqual(self.read_only(simulation.load_receipt, encode(receipt)), receipt)
 
     def test_reload_rejects_all_offline_overrides_and_forged_acceptance(self):
         envelope = self.envelope()
