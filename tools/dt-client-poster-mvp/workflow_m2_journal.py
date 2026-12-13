@@ -69,8 +69,8 @@ def _view(attempt, *, created=False, active=True):
     }
 
 
-def _proof(receipt):
-    return receipt["outcome"] == simulation.ACCEPTED or receipt["completion"] == "terminal"
+def _settled(receipt):
+    return receipt["outcome"] in (simulation.ACCEPTED, simulation.TERMINAL)
 
 
 class JournalStore:
@@ -196,7 +196,7 @@ class JournalStore:
                 or not _same(receipt["envelope"], attempt["envelope"])):
             raise BindingError(INVALID)
         if kind == "resolution":
-            if not _proof(receipt):
+            if not _settled(receipt):
                 raise BindingError(INVALID)
             binding = attempt["envelope"]["payload"]["binding"]
             self._original_binding(binding, when, history, sources, value["source_pins"])
@@ -377,7 +377,7 @@ class JournalStore:
             receipt = simulation.load_receipt(raw)
             if not _same(receipt["envelope"], envelope):
                 raise BindingError(INVALID)
-            if not _proof(receipt):
+            if not _settled(receipt):
                 return _view(attempt)
             pins = SourceStore(self.workbench).active(screening, decision_id=decision, now=now.isoformat())
             resolution = {"receipt": receipt, "source_pins": pins}

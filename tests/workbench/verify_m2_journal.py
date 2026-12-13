@@ -1,13 +1,14 @@
 """Offline custody and recovery checks against the accepted M1 and M2 stores."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import sys
 from threading import Barrier
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from verify_m2_context import EGRESS, block_egress
 
@@ -15,7 +16,7 @@ if __name__ == "__main__":
     sys.addaudithook(block_egress)
 
 import verify_m2_simulation as fixture
-from m2_case import EXPIRES, FIRST, LATER
+from m2_case import EXPIRES, FIRST, LATER, m1
 from workflow_m2_context import BindingError
 import workflow_m2_journal as journal
 import workflow_m2_simulation as simulation
@@ -144,21 +145,24 @@ class JournalTest(unittest.TestCase):
         self.restart(read_local_proof=lambda key: proof["raw"] if key == ident else None)
         self.case.now = simulation.stamp(FIRST).replace(second=2).isoformat()
 
-        with patch.object(simulation, "simulate", side_effect=AssertionError("recovery simulated")):
-            for key in (request["idempotency_key"], "fresh"):
-                self.denied(journal.LOCKED, self.journal.submit, {**request, "idempotency_key": key})
+        with patch.object(simulation, "simulate", side_effect=AssertionError("recovery simulated")) as run:
             pending = self.inspect()["history"][0]
             self.assertEqual(pending["outcome"], simulation.UNCERTAIN)
             self.assertIsNone(pending["receipt"])
-            self.assertEqual(self.read_only(self.journal.reconcile, self.screening, ident), pending)
-            proof["raw"] = fixture.encode(simulation.finish_simulation(envelope, {}, completion="uncertain"))
-            self.assertEqual(self.read_only(self.journal.reconcile, self.screening, ident), pending)
+            uncertain = simulation.finish_simulation(envelope, {}, completion="uncertain")
+            for raw in (None, fixture.encode(uncertain)):
+                proof["raw"] = raw
+                self.assertEqual(self.read_only(self.journal.reconcile, self.screening, ident), pending)
+                for key in (request["idempotency_key"], "fresh"):
+                    self.denied(journal.LOCKED, self.journal.submit, {**request, "idempotency_key": key})
             foreign = simulation.build_envelope(self.app, {**request, "idempotency_key": "foreign"})
             proof["raw"] = fixture.encode(simulation.finish_simulation(foreign, {}, completion="terminal"))
             self.denied(journal.INVALID, self.journal.reconcile, self.screening, ident)
             actual = {row["path"]: row["proposed"] for row in envelope["payload"]["fields"]}
             proof["raw"] = fixture.encode(simulation.finish_simulation(envelope, actual, completion="complete"))
-            resolved = self.journal.reconcile(self.screening, ident)
+            with patch.object(self.app, "m1_clock", side_effect=[self.case.now]) as clock:
+                resolved = self.journal.reconcile(self.screening, ident)
+            clock.assert_called_once_with()
             self.assertTrue(resolved["created"])
             self.assertEqual(resolved["outcome"], simulation.ACCEPTED)
             self.assertEqual(self.records()[0].read_bytes(), untouched)
@@ -167,6 +171,74 @@ class JournalTest(unittest.TestCase):
             self.assertEqual(self.read_only(self.journal.reconcile, self.screening, ident),
                              {**resolved, "created": False})
             self.assertEqual(self.read_only(self.journal.submit, request), {**resolved, "created": False})
+        run.assert_not_called()
+
+    def check_completed_terminal_proof(self, path, status, reason):
+        request = self.start()
+
+        def readback(envelope):
+            actual = {row["path"]: row["proposed"] for row in envelope["payload"]["fields"]}
+            if status == "MISSING":
+                del actual[path]
+            else:
+                actual[path] += 1
+            return simulation.finish_simulation(envelope, actual, completion="complete")
+
+        # Simulate a reservation surviving a restart before its result was stored.
+        envelope = self.reservation(request)
+        ident = envelope["envelope_id"]
+        proof = readback(envelope)
+        self.assertEqual(proof["outcome"], simulation.TERMINAL)
+        self.assertEqual([(row["path"], row["status"], row["reason"])
+                          for row in proof["fields"] if row["status"] != "MATCH"],
+                         [(path, status, reason)])
+        reservation, = self.records()
+        original = reservation.read_bytes()
+        reader = Mock(return_value=fixture.encode(proof))
+        self.restart(read_local_proof=reader)
+        self.case.now = simulation.stamp(FIRST).replace(second=2).isoformat()
+
+        with patch.object(simulation, "simulate", side_effect=AssertionError("recovery simulated")) as run:
+            resolved = self.journal.reconcile(self.screening, ident)
+            self.assertTrue(resolved["created"])
+            self.assertEqual(resolved["envelope_id"], ident)
+            self.assertEqual(resolved["outcome"], simulation.TERMINAL)
+            self.assertEqual(resolved["receipt"], proof)
+            reader.assert_called_once_with(ident)
+            original_path, resolution_path = self.records()
+            self.assertEqual(original_path, reservation)
+            self.assertEqual(original_path.read_bytes(), original)
+            event = json.loads(resolution_path.read_bytes())
+            self.assertEqual((event["kind"], event["envelope_id"], event["previous_sha256"]),
+                             ("resolution", ident, json.loads(original)["sha256"]))
+            self.assertEqual(event["value"]["receipt"], proof)
+
+            reader.reset_mock()
+            self.restart(read_local_proof=reader)
+            replay = {**resolved, "created": False}
+            self.assertEqual(self.inspect()["history"], [replay])
+            self.assertEqual(self.read_only(self.journal.reconcile, self.screening, ident), replay)
+            self.assertEqual(self.read_only(self.journal.submit, request), replay)
+            reader.assert_not_called()
+        run.assert_not_called()
+
+        fresh = {**request, "idempotency_key": "explicit-retry"}
+        with patch.object(simulation, "build_envelope", wraps=simulation.build_envelope) as build:
+            with patch.object(simulation, "simulate", side_effect=readback) as run:
+                accepted_intent = self.journal.submit(fresh)
+        build.assert_called_once_with(self.app, fresh, now=self.case.now)
+        run.assert_called_once()
+        self.assertTrue(accepted_intent["created"])
+        self.assertNotEqual(accepted_intent["envelope_id"], ident)
+        self.assertEqual(accepted_intent["outcome"], resolved["outcome"])
+        self.assertEqual(accepted_intent["receipt"]["fields"], resolved["receipt"]["fields"])
+        self.assertEqual(len(self.records()), 4)
+
+    def test_completed_proof_with_missing_title_settles_terminal(self):
+        self.check_completed_terminal_proof("2.1.title", "MISSING", "REQUIRED_READBACK_MISSING")
+
+    def test_completed_proof_with_divergent_weight_settles_terminal(self):
+        self.check_completed_terminal_proof("2.1.package_weight_g", "MISMATCH", "DIVERGENT_READBACK")
 
     def test_uncertain_result_resolution_and_terminal_retry(self):
         request = self.start()
@@ -215,12 +287,9 @@ class JournalTest(unittest.TestCase):
                     event["value"]["receipt"] = simulation.finish_simulation(foreign, {}, completion="terminal")
                 event.pop("sha256")
                 event["sha256"] = fixture.digest(fixture.encode(event))
-                resolution.write_bytes(fixture.encode(event))
-                try:
-                    with self.assertRaises(BindingError):
-                        self.inspect()
-                finally:
-                    resolution.write_bytes(good)
+                code = "INVALID_SIMULATION_RECEIPT" if mutation == "permit_publish" else journal.INVALID
+                self.check_corruption(request, envelope["envelope_id"], code,
+                                      self.damaged_bytes(resolution, fixture.encode(event)))
 
     def test_terminal_result_allows_only_explicit_fresh_intent(self):
         request = self.start()
@@ -260,14 +329,49 @@ class JournalTest(unittest.TestCase):
     def test_pending_renewal_and_later_defer(self):
         request = self.start()
         envelope = self.reservation(request)
+        proof = Mock(return_value=fixture.encode(simulation.simulate(envelope)))
+        self.restart(read_local_proof=proof)
         pending = self.inspect()["history"][0]
         self.assertEqual(pending["envelope_id"], envelope["envelope_id"])
+        self.assertEqual(pending["outcome"], simulation.UNCERTAIN)
         second = self.case.successor()
-        self.check_historical(second, request, pending, "RENEWAL_PENDING", journal.HISTORICAL)
-        defer = self.case.decide(second, choice="defer", parent=self.decision_id, key="defer")
-        self.check_historical(second, request, pending, "INELIGIBLE_DECISION", journal.HISTORICAL)
-        self.denied(journal.INELIGIBLE, self.journal.submit,
-                    {**request, "screening": second, "decision_id": defer["decision_id"]})
+        with patch.object(simulation, "simulate", side_effect=AssertionError("historical simulation")) as run:
+            self.check_historical(second, request, pending, "RENEWAL_PENDING", journal.HISTORICAL)
+            defer = self.case.decide(second, choice="defer", parent=self.decision_id, key="defer")
+            self.check_historical(second, request, pending, "INELIGIBLE_DECISION", journal.HISTORICAL)
+            self.denied(journal.INELIGIBLE, self.journal.submit,
+                        {**request, "screening": second, "decision_id": defer["decision_id"]})
+        proof.assert_not_called()
+        run.assert_not_called()
+
+    def test_current_submission_rejects_nonmember_and_stale_preview(self):
+        request = self.start()
+        self.read_only(simulation.build_envelope, self.app, request)
+        with patch.object(simulation, "simulate", side_effect=AssertionError("invalid simulation")) as run:
+            self.denied("NONMEMBER_DECISION", self.journal.submit, {**request, "decision_id": "f" * 32})
+            self.denied("STALE_PREVIEW", self.journal.submit, {**request, "preview_sha256": "0" * 64})
+        run.assert_not_called()
+        self.assertFalse(self.journal.root.exists())
+
+    def test_fresh_key_after_terminal_still_requires_fresh_evidence(self):
+        expiry = simulation.stamp(FIRST).replace(second=2).isoformat()
+        row = self.configure(floor_valid_until=expiry)
+        self.intake(row)
+        self.policy(row)
+        self.journal = journal.JournalStore(self.app)
+        request = self.request()
+        with patch.object(simulation, "simulate", side_effect=lambda envelope:
+                          simulation.finish_simulation(envelope, {}, completion="terminal")):
+            terminal = self.journal.submit(request)
+        self.assertEqual(terminal["outcome"], simulation.TERMINAL)
+        fresh = {**request, "idempotency_key": "new-with-expired-floor"}
+        self.read_only(simulation.build_envelope, self.app, fresh)
+        self.case.now = expiry
+        with patch.object(self.journal, "_append", side_effect=AssertionError("stale reservation")) as append:
+            with patch.object(simulation, "simulate", side_effect=AssertionError("stale simulation")) as run:
+                self.denied("SOURCE_EXPIRED", self.journal.submit, fresh)
+        append.assert_not_called()
+        run.assert_not_called()
 
     def test_expired_history_and_rollback(self):
         request = self.start()
@@ -280,56 +384,102 @@ class JournalTest(unittest.TestCase):
         self.case.now = EXPIRES
         self.check_historical(self.screening, request, accepted, "HISTORICAL", "EXPIRED_EVIDENCE")
 
+    def check_corruption(self, request, ident, code, damage):
+        screening = request["screening"]
+        operations = ((self.journal.inspect, (screening,)),
+                      (self.journal.submit, (request,)),
+                      (self.journal.reconcile, (screening, ident)))
+        with patch.object(simulation, "simulate", side_effect=AssertionError("corruption admitted")) as run:
+            baseline = fixture.snapshot(self.case.profile)
+            history, replay, reconciled = [self.read_only(fn, *args) for fn, args in operations]
+            self.assertEqual(replay, reconciled)
+            self.assertFalse(replay["created"])
+            self.assertIn(replay["outcome"], (simulation.ACCEPTED, simulation.TERMINAL))
+            self.assertEqual(replay["envelope_id"], ident)
+            self.assertIn(replay, history["history"])
+            with damage:
+                for fn, args in operations:
+                    with self.subTest(operation=fn.__name__):
+                        self.denied(code, fn, *args)
+            self.assertEqual(fixture.snapshot(self.case.profile), baseline)
+            self.assertEqual([self.read_only(fn, *args) for fn, args in operations],
+                             [history, replay, reconciled])
+        run.assert_not_called()
+
+    @staticmethod
+    @contextmanager
+    def damaged_bytes(path, bad):
+        original = path.read_bytes() if path.exists() else None
+        path.write_bytes(bad)
+        try:
+            yield
+        finally:
+            if original is None:
+                path.unlink()
+            else:
+                path.write_bytes(original)
+
+    @staticmethod
+    @contextmanager
+    def directory_in_place_of(path):
+        original = path.read_bytes()
+        path.unlink()
+        path.mkdir()
+        try:
+            yield
+        finally:
+            path.rmdir()
+            path.write_bytes(original)
+
     def test_corrupt_paths_records_and_links_prevent_all_operations(self):
         request = self.start()
         accepted = self.journal.submit(request)
         reservation, result = self.records()
-        raw = reservation.read_bytes()
         good = result.read_bytes()
         ident = accepted["envelope_id"]
-
-        def blocked():
-            for operation, args in ((self.journal.inspect, (self.screening,)),
-                                    (self.journal.submit, (request,)),
-                                    (self.journal.reconcile, (self.screening, ident))):
-                with self.assertRaises(BindingError):
-                    self.read_only(operation, *args)
-
-        reservation.write_bytes(b'{"partial":')
-        blocked()
-        reservation.write_bytes(raw)
         event = json.loads(good)
         event["previous_sha256"] = "0" * 64
         event.pop("sha256")
         event["sha256"] = fixture.digest(fixture.encode(event))
-        result.write_bytes(fixture.encode(event))
-        blocked()
-        result.write_bytes(good)
-        rogue = reservation.parent / "rogue"
-        rogue.write_bytes(good)
-        blocked()
-        rogue.unlink()
-        result.unlink()
-        result.mkdir()
-        blocked()
-        result.rmdir()
-        result.write_bytes(good)
-        source = next(self.store.root.rglob("*.receipt"))
-        source_bytes = source.read_bytes()
-        source.write_bytes(b"corrupt source")
-        blocked()
-        source.write_bytes(source_bytes)
-        draft = self.app.tasks_dir / accepted["receipt"]["envelope"]["payload"]["binding"]["draft_task_id"]
-        artifact = next(draft.iterdir())
-        artifact_bytes = artifact.read_bytes()
-        artifact.write_bytes(b"corrupt historical draft")
-        second = self.case.successor()
-        self.denied("INVALID_EVIDENCE", self.journal.inspect, second)
-        artifact.write_bytes(artifact_bytes)
-        decision = next(self.app.m1.decisions._case(self.case.crosswalk["loop_product_id"])
-                        .glob("m1-decision-*.json"))
-        decision.write_bytes(b"corrupt older decision")
-        self.denied("INVALID_EVIDENCE", self.journal.inspect, second)
+        for label, code, damage in (
+            ("partial reservation", journal.INVALID, self.damaged_bytes(reservation, b'{"partial":')),
+            ("broken result link", journal.INVALID, self.damaged_bytes(result, fixture.encode(event))),
+            ("rogue record", journal.INVALID, self.damaged_bytes(result.parent / "rogue", good)),
+            ("event directory", "INVALID_SOURCE_PATH", self.directory_in_place_of(result)),
+            ("redirected case", "INVALID_SOURCE_PATH", self.redirected(result.parent)),
+            ("redirected event", "INVALID_SOURCE_PATH", self.redirected(result)),
+        ):
+            with self.subTest(fault=label):
+                self.check_corruption(request, ident, code, damage)
+
+    def test_older_evidence_corruption_prevents_all_operations(self):
+        first = self.start()
+        with patch.object(simulation, "simulate", side_effect=lambda envelope:
+                          simulation.finish_simulation(envelope, {}, completion="terminal")):
+            terminal = self.journal.submit(first)
+        payload = terminal["receipt"]["envelope"]["payload"]
+        draft = self.app.tasks_dir / payload["binding"]["draft_task_id"] / m1.listing.FILES["report"]
+        folder = self.app.m1.decisions._case(self.case.crosswalk["loop_product_id"])
+        decision, = folder.glob("m1-decision-*.json")
+        source_pin = payload["source_pins"]["sources"]["seller"]
+        source, = self.store.root.rglob(source_pin["sha256"] + ".receipt")
+
+        self.case.now = simulation.stamp(FIRST).replace(second=2).isoformat()
+        renewal = self.case.decide(self.screening, parent=self.decision_id, key="later-prepare")
+        self.case.save_draft(self.screening, renewal)
+        self.decision_id = renewal["decision_id"]
+        self.ready()
+        request = self.request(idempotency_key="later-intent")
+        accepted = self.journal.submit(request)
+        self.assertEqual(accepted["outcome"], simulation.ACCEPTED)
+        self.assertEqual([row["lifecycle_state"] for row in self.inspect()["history"]],
+                         ["CURRENT", "HISTORICAL"])
+
+        for path, code in ((draft, "INVALID_EVIDENCE"), (decision, "INVALID_EVIDENCE"),
+                           (source, "INVALID_SOURCE_DIGEST")):
+            with self.subTest(fault=path.name):
+                self.check_corruption(request, accepted["envelope_id"], code,
+                                      self.damaged_bytes(path, path.read_bytes() + b"\n"))
 
     @staticmethod
     def symlink(path, target):
@@ -342,6 +492,23 @@ class JournalTest(unittest.TestCase):
                 raise
             import _winapi
             _winapi.CreateJunction(str(target), str(path))
+
+    @contextmanager
+    def redirected(self, path):
+        directory = path.is_dir()
+        target = self.case.profile / "redirect-target"
+        path.rename(target)
+        try:
+            self.symlink(path, target)
+            try:
+                yield
+            finally:
+                if directory and os.name == "nt":
+                    path.rmdir()
+                else:
+                    path.unlink()
+        finally:
+            target.rename(path)
 
     def test_redirected_storage_fails_at_initialization_and_access(self):
         self.ready()
