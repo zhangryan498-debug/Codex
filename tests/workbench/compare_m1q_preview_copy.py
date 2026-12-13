@@ -127,6 +127,28 @@ def _matrix_lookup(matrix):
     }
 
 
+def _status_segment_matches(value, required_label):
+    """Compare the normalized status segment before the middle dot strictly against required_label."""
+    if not isinstance(value, str):
+        return False
+    status_segment = " ".join(value.split("·", 1)[0].split())
+    return status_segment.casefold() == required_label.casefold()
+
+
+def _aria_label_has_exact_status(aria_label, required_label):
+    if not isinstance(aria_label, str):
+        return False
+    segments = [" ".join(part.split()).casefold() for part in aria_label.split("：")]
+    return required_label.casefold() in segments
+
+
+def _revision_row_has_exact_status(row_text, required_label):
+    if not isinstance(row_text, str) or "草稿：" not in row_text:
+        return False
+    draft_part = row_text.split("草稿：", 1)[1]
+    return _status_segment_matches(draft_part, required_label)
+
+
 def _strip_fixed_source_cn_chrome(text):
     if not isinstance(text, str):
         return text
@@ -657,10 +679,18 @@ def _check_pass1_phase(faults, matrix, ref_data, phase):
             "pass_1_active.api.can_reuse",
             f"Pass-1 API can_reuse {api.get('can_reuse')!r} != {p1_contract['reuse_enabled']!r}",
         )
+    drafts = api.get("drafts")
+    if not isinstance(drafts, list) or len(drafts) != 1:
+        _add_fault(
+            faults,
+            "LIFECYCLE_STATE_MISMATCH",
+            "pass_1_active.api.drafts",
+            f"expected exactly 1 API draft in Pass-1 preview, got {len(drafts) if isinstance(drafts, list) else type(drafts).__name__}",
+        )
     draft = api.get("current_draft")
     if not isinstance(draft, dict) or draft.get("draft_state") != "CURRENT" or draft.get("reuse_allowed") is not True:
         _add_fault(faults, "LIFECYCLE_STATE_MISMATCH", "pass_1_active.api.current_draft", "missing CURRENT reusable Pass-1 draft")
-        return None
+        return evidence.get("draft_files")
 
     if dom.get("state") != "shown" or dom.get("verified") != "true" or dom.get("sectionVisible") is not True:
         _add_fault(
@@ -670,16 +700,17 @@ def _check_pass1_phase(faults, matrix, ref_data, phase):
             f"Pass-1 DOM expected state='shown', verified='true', visible=True; got {dom.get('state')!r}/{dom.get('verified')!r}/{dom.get('sectionVisible')!r}",
         )
     cards = dom.get("cards") or []
-    current_cards = [c for c in cards if c.get("draftState") == "CURRENT"]
-    if len(current_cards) != 1:
+    if not isinstance(cards, list) or len(cards) != 1 or cards[0].get("draftState") != "CURRENT":
         _add_fault(
             faults,
             "LIFECYCLE_STATE_MISMATCH",
             "pass_1_active.dom.cards",
-            f"expected exactly 1 CURRENT card in Pass-1 preview, got {len(current_cards)}",
+            f"expected exactly 1 DOM card in total with draftState='CURRENT' in Pass-1 preview, "
+            f"got count={len(cards) if isinstance(cards, list) else type(cards).__name__}, "
+            f"states={[c.get('draftState') for c in cards] if isinstance(cards, list) else None!r}",
         )
-        return None
-    card = current_cards[0]
+        return evidence.get("draft_files")
+    card = cards[0]
     if card.get("cardVisible") is not True or card.get("reuseAllowed") != "true":
         _add_fault(faults, "LIFECYCLE_STATE_MISMATCH", "pass_1_active.dom.card", "Pass-1 CURRENT card not visible/reusable")
 
@@ -761,10 +792,8 @@ def _check_pass2_phase(faults, matrix, ref_data, phase_name, phase, pass1_files,
     badge_has_box = isinstance(badge_rect, dict) and (badge_rect.get("width", 0) > 0) and (badge_rect.get("height", 0) > 0)
     aria_label = dom.get("ariaLabel") or ""
     rev1_row = next((r.get("text", "") for r in (dom.get("revisions") or []) if str(r.get("revision")) == "1"), "")
-    has_visible_historical = (
-        isinstance(badge_visible_text, str)
-        and required_label.casefold() in badge_visible_text.casefold()
-    )
+    has_visible_historical = _status_segment_matches(badge_visible_text, required_label)
+    has_text_historical = _status_segment_matches(badge_text, required_label)
 
     if card.get("draftState") != "HISTORICAL" or card.get("cardVisible") is not True:
         _add_fault(
@@ -777,29 +806,29 @@ def _check_pass2_phase(faults, matrix, ref_data, phase_name, phase, pass1_files,
         not badge_visible
         or not badge_has_box
         or not has_visible_historical
-        or required_label.casefold() not in badge_text.casefold()
+        or not has_text_historical
     ):
         _add_fault(
             faults,
             "MISSING_HISTORICAL_LABEL",
             f"{phase_name}.dom.card.badge",
-            f"superseded Pass-2 preview missing visible {required_label!r} label: "
+            f"superseded Pass-2 preview missing exact visible {required_label!r} label: "
             f"badgeVisibleText={badge_visible_text!r}, badgeText={badge_text!r}, "
             f"badgeVisible={badge_visible!r}, badgeRect={badge_rect!r}",
         )
-    if required_label.casefold() not in aria_label.casefold():
+    if not _aria_label_has_exact_status(aria_label, required_label):
         _add_fault(
             faults,
             "MISSING_HISTORICAL_LABEL",
             f"{phase_name}.dom.ariaLabel",
-            f"section aria-label missing {required_label!r}: {aria_label!r}",
+            f"section aria-label missing exact {required_label!r} status: {aria_label!r}",
         )
-    if required_label.casefold() not in rev1_row.casefold():
+    if not _revision_row_has_exact_status(rev1_row, required_label):
         _add_fault(
             faults,
             "MISSING_HISTORICAL_LABEL",
             f"{phase_name}.dom.revisions[rev=1]",
-            f"revision 1 history row missing {required_label!r}: {rev1_row!r}",
+            f"revision 1 history row missing exact {required_label!r} status: {rev1_row!r}",
         )
     if card.get("reuseAllowed") != "false":
         _add_fault(faults, "REUSE_NOT_DISABLED", f"{phase_name}.dom.card.reuseAllowed", "superseded card must have reuseAllowed='false'")

@@ -258,6 +258,52 @@ class M1QPreviewCopyComparatorTests(unittest.TestCase):
             report["faults"],
         )
 
+    def test_r2_p2_regression_1_opposite_historical_badge_label_rejected_each_pass2_phase(self):
+        # Round 2 P2 Finding 1: Replacing "historical" with "nonhistorical" or "not historical"
+        # in badgeVisibleText, badgeText, and cardText while keeping ariaLabel and revisions intact
+        # must exit 1 with MISSING_HISTORICAL_LABEL in each Pass-2 phase.
+        for phase_name in ("pass_2_pre_stop", "pass_2_superseded"):
+            for bad_label in ("nonhistorical", "not historical"):
+                with self.subTest(phase=phase_name, bad_label=bad_label):
+                    mutated = deepcopy(self.real_bundle)
+                    card = mutated[phase_name]["dom"]["cards"][0]
+                    bad_badge = f"{bad_label} · 已失效"
+                    card["badgeText"] = bad_badge
+                    card["badgeVisibleText"] = bad_badge
+                    card["cardText"] = card["cardText"].replace("historical · 已失效", bad_badge, 1)
+                    proc, report = self._write_mutated_and_run(
+                        f"r2-p2-f1-{phase_name}-{bad_label.replace(' ', '_')}",
+                        mutated,
+                    )
+                    self.assertEqual(proc.returncode, 1, f"Expected exit 1 for {bad_badge!r} on {phase_name}")
+                    self.assertEqual(report["fault_codes"], ["MISSING_HISTORICAL_LABEL"], report["faults"])
+                    self.assertTrue(
+                        any(
+                            f["code"] == "MISSING_HISTORICAL_LABEL" and f["surface"] == f"{phase_name}.dom.card.badge"
+                            for f in report["faults"]
+                        ),
+                        report["faults"],
+                    )
+
+    def test_r2_p2_regression_2_extra_visible_card_in_pass1_fails_closed(self):
+        # Round 2 P2 Finding 2: Appending an extra visible HISTORICAL card (with "FDA approved" in cardText)
+        # to pass_1_active.dom.cards while leaving the original Pass-1 card and API untouched
+        # must exit 1 with LIFECYCLE_STATE_MISMATCH on pass_1_active.dom.cards.
+        mutated = deepcopy(self.real_bundle)
+        extra_card = deepcopy(self.real_bundle["pass_2_superseded"]["dom"]["cards"][0])
+        extra_card["cardText"] = f"{extra_card['cardText']} FDA approved"
+        mutated["pass_1_active"]["dom"]["cards"].append(extra_card)
+        proc, report = self._write_mutated_and_run("r2-p2-f2-pass1-extra-card", mutated)
+        self.assertEqual(proc.returncode, 1, f"Expected exit 1 for extra Pass-1 card, got {proc.returncode}")
+        self.assertEqual(report["fault_codes"], ["LIFECYCLE_STATE_MISMATCH"], report["faults"])
+        self.assertTrue(
+            any(
+                f["code"] == "LIFECYCLE_STATE_MISMATCH" and f["surface"] == "pass_1_active.dom.cards"
+                for f in report["faults"]
+            ),
+            report["faults"],
+        )
+
     def test_rejects_fabricated_provenance_governance_drift_and_pass1_byte_tamper(self):
         # Fabricated capture mode rejected.
         fake_prov = deepcopy(self.real_bundle)
