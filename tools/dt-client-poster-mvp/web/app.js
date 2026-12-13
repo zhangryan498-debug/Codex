@@ -3474,10 +3474,6 @@ function m2Listing(screening, live) {
     body.append(n("h5", {}, "历史记录 · 只读，不可复用"));
     facts(body, {revision_history, drafts, history}, "");
     const rawHistory = body.querySelector('[data-path="history"]');
-    if (history.length) {
-      rawHistory.tabIndex = 0;
-      rawHistory.setAttribute("aria-label", "历史原始记录");
-    }
     details(body, "当前范围与来源", scope, "");
     const stage = n("section", {class: "m2-stage", "aria-label": "离线模拟"});
     const message = n("p", {role: "status", tabIndex: -1, class: "m2-notice"});
@@ -3491,7 +3487,8 @@ function m2Listing(screening, live) {
     const accepted = "SIMULATED_DRY_RUN_ACCEPTED";
     const uncertain = "SIMULATED_SUBMIT_UNCERTAIN";
     const terminal = "SIMULATED_DRY_RUN_FAILED_TERMINAL";
-    const pendingKey = JSON.stringify(["m2-attempt", profile, view.workspace_id, view.loop_product_id]);
+    const pendingKey = JSON.stringify(["m2-attempt", profile, view.workspace_id, view.loop_product_id,
+      screening, token.decision_id, view.preview_sha256]);
     const pending = read(pendingKey);
     let locked = false;
     let validated;
@@ -3500,6 +3497,11 @@ function m2Listing(screening, live) {
     const records = [...history];
 
     function displayHistory() {
+      if (records.length) {
+        rawHistory.textContent = JSON.stringify(records);
+        rawHistory.tabIndex = 0;
+        rawHistory.setAttribute("aria-label", "历史原始记录");
+      }
       receipts.replaceChildren();
       records.forEach((item, i) => {
         const {receipt, ...identity} = item;
@@ -3621,16 +3623,18 @@ function m2Listing(screening, live) {
         const response = await fetch("/api/m2/listing/" + (reconcile ? "reconcile" : "dry-run"),
           {method: "POST", mode: "same-origin", redirect: "error",
             headers: {"Content-Type": "application/json", "X-DT-Local": "1"}, body: JSON.stringify(payload)});
-        const result = await response.json();
+        const result = await response.json().catch(() => null);
         if (!current()) return;
-        if (response.ok && !result.error && admit(result, key, payload.envelope_id)) return;
+        if (response.ok && result && !result.error && admit(result, key, payload.envelope_id)) return;
         if (response.status >= 400 && response.status < 500) {
-          const reason = m2Failure(response.status, result.error?.code);
+          const reason = m2Failure(response.status, result?.error?.code);
           if (reconcile) {
             settle(attempt);
             announce(reason + " · 状态仍未确定，仅可核对状态。");
           } else {
-            unresolved(key, reason);
+            sessionStorage.removeItem(pendingKey);
+            lock(true);
+            announce(reason + " · 本次未提交，请刷新或重新打开任务后再核对。");
           }
           return;
         }
@@ -3717,15 +3721,32 @@ function m2Listing(screening, live) {
     undo.disabled = controls.every(c => !c.select.value);
     stage.before(n("div", {class: "m1p-actions"}, validate, undo));
     const latest = records.find(row => row.lifecycle_state === "CURRENT");
-    if (pending) {
+    const verified = latest && m2AttemptMatches(latest, view, latest.idempotency_key);
+    if (verified) {
+      if (pending) sessionStorage.removeItem(pendingKey);
+      const payload = latest.receipt?.envelope?.payload;
+      if (!saved && payload) {
+        for (const {name, path, select, values} of controls) {
+          const value = path === "2.3.rows" ? payload.edits?.price_edits?.[name]
+            : path === "2.1.title" ? payload.edits?.title_choice_id : payload.policy_selections?.[name];
+          const code = JSON.stringify(value);
+          if (values.has(code)) select.value = code;
+        }
+      }
+    }
+    if (records.some(row => row.outcome === accepted)) {
       lock(true);
-      lookup(pending);
+      message.textContent = "已有成功模拟回执，未发布。禁止重复提交。";
     } else if (records.some(row => row.outcome === uncertain && !row.reuse_allowed)) {
       lock(true);
       message.textContent = "历史模拟结果未确定，禁止再次提交。";
+    } else if (verified) {
+      settle(latest);
     } else if (latest) {
-      if (m2AttemptMatches(latest, view, latest.idempotency_key)) settle(latest);
-      else unresolved(latest.idempotency_key, "回执未核实");
+      unresolved(latest.idempotency_key, "回执未核实");
+    } else if (pending) {
+      lock(true);
+      lookup(pending);
     } else message.textContent = "请先核对当前修改。";
     body.addEventListener("focusin", event => {
       if (event.target.dataset.focus && event.target !== summary) {

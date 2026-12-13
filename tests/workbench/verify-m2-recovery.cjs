@@ -173,8 +173,9 @@ async function openListing(page, screen, mobile = false) {
   return panel;
 }
 
+const policyNames = ["cod_fulfilment", "returns_policy", "warranty_policy", "delivery_sla", "category_certification"];
 async function choosePolicies(panel) {
-  for (const name of ["cod_fulfilment", "returns_policy", "warranty_policy", "delivery_sla", "category_certification"]) {
+  for (const name of policyNames) {
     await panel.locator("[name=" + name + "]").selectOption({index: 1});
   }
 }
@@ -220,8 +221,9 @@ function guardSnapshot(data, stopped) {
     assert.ok(text.includes("MANIFEST_SPEC_ONLY") && text.includes("PHP ") && text.includes("库存 0"));
     assert.equal(fields["section_readback.2.2.generation_receipt_present"], "false");
     assert.equal(Object.keys(fields).filter(key => /^section_readback\.2\.2\.modules\.\d+\.module$/.test(key)).length, 13);
-    assert.equal(choices.filter(c => c.value).length, 5);
+    assert.ok(policyNames.every(name => choices.find(c => c.name === name)?.value));
   }
+  assert.equal(JSON.parse(fields.history)[0].outcome, accepted);
   const rows = JSON.parse(fields["attempt.0.payload.fields"]);
   assert.ok(rows.length > 20);
   for (const [i, row] of rows.entries()) {
@@ -318,6 +320,12 @@ async function exercise(page, origin, command, mobile, dir) {
     if (key) lookups.push(key);
   });
   const submissions = () => posts.filter(p => p.url === dry);
+  const pendingKey = () => panel.evaluate(node => {
+    const field = name => node.querySelector('[data-path="' + name + '"]').textContent;
+    return JSON.stringify(["m2-attempt", context.session.profile, field("workspace_id"), field("loop_product_id"),
+      field("screening"), field("current_decision_id"), field("preview_sha256")]);
+  });
+  const pending = key => page.evaluate(k => JSON.parse(sessionStorage.getItem(k)), key);
   const panel = listing(page);
   const validate = panel.locator(".m2-validate");
   const simulate = panel.locator(".m2-simulate");
@@ -381,8 +389,17 @@ async function exercise(page, origin, command, mobile, dir) {
     async () => assert.equal(await simulate.count(), 0));
   await waitText(history, accepted);
   check(submissions().length === 1 && !await simulate.count(), "in-flight and settled double-submit lock");
+  const raw = panel.locator('[data-path="history"]');
+  const live = JSON.parse(await raw.textContent());
+  check(live[0]?.outcome === accepted && await raw.getAttribute("aria-label") === "历史原始记录"
+    && await raw.evaluate(n => n.tabIndex === 0), "live raw history is current and keyboard accessible");
+  await page.evaluate(() => sessionStorage.clear());
   await open(info);
   await waitText(history, accepted);
+  assert.equal(live[0].created, true);
+  assert.deepEqual(JSON.parse(await raw.textContent()), [{...live[0], created: false}]);
+  assert.deepEqual(await values(), before);
+  check(await validate.isDisabled(), "cold reload restores locked receipt choices without session storage");
   const rejected = await panel.evaluate(node => {
     const record = JSON.parse(node.querySelector('[data-path="history"]').textContent)[0];
     const {binding, preview_sha256} = record.receipt.envelope.payload;
@@ -410,7 +427,7 @@ async function exercise(page, origin, command, mobile, dir) {
   assert.equal(await exportSnapshot(panel, dir, true), digest);
   check(!!digest && submissions().length === 1, "same receipt after stop, no duplicate");
 
-  for (const code of [401, 429, 409, 422, 0, "lost-result"]) {
+  for (const code of [401, 429, 409, 422, 0, 503, "lost-result"]) {
     const active = await command("fresh");
     await open(active, true);
     if (code === 409) await command("preview");
@@ -424,24 +441,65 @@ async function exercise(page, origin, command, mobile, dir) {
       return r.fulfill({status: code, json: {error: {code: "denied"}}});
     }, {times: 1});
     const count = submissions().length;
+    const key = await pendingKey();
+    const priorLookups = lookups.length;
     await simulate.click();
     if (code === "lost-result") await waitText(history, accepted);
-    else await waitText(notice, code ? String(code) : "未查到");
+    else await waitText(notice, code && code < 500 ? String(code) : "未查到");
     assert.deepEqual(await values(), before);
     assert.equal(submissions().length, count + 1);
     if (!code || code === "lost-result") assert.equal(lookups.at(-1), submissions().at(-1).body.idempotency_key);
     check(!await simulate.count() && await focused(notice) && !await panel.locator(".m2-result").count()
       && (code === "lost-result" || !(await history.innerText()).includes(accepted)),
       "submission " + (code || "offline") + " remains locked with scoped feedback");
-    if (!code) {
+    if (!code || code === 503) {
+      assert.equal(await pending(key), submissions().at(-1).body.idempotency_key);
       await open(active);
       await waitText(notice, "未查到");
-      check(!await simulate.count() && await validate.isDisabled(), "lost submission stays locked across reload");
+      check(!await simulate.count() && await validate.isDisabled() && submissions().length === count + 1,
+        (code || "offline") + " stays locked across reload");
+      await command("preview");
+      await open(active);
+      check(await pendingKey() !== key && await validate.isEnabled() && !await pending(await pendingKey())
+        && submissions().length === count + 1, "P2 does not inherit unresolved P1");
+    } else if (code !== "lost-result") {
+      assert.match(await notice.innerText(), /本次未提交/);
+      if (code === 409) assert.match(await notice.innerText(), /STALE_PREVIEW/);
+      check(await pending(key) === null && await validate.isDisabled() && lookups.length === priorLookups
+        && !await panel.locator(".m2-lookup").count(), code + " clears pending without blind retry");
+      if (code === 422) continue;
+      await open(active);
+      check(await validate.isEnabled() && submissions().length === count + 1, code + " same-profile reload unlocks");
+      if (code === 409) {
+        assert.notEqual(await pendingKey(), key);
+        await choosePolicies(panel);
+        await validateListing(panel);
+        await simulateListing(panel);
+        check(JSON.parse(await raw.textContent())[0]?.outcome === accepted && submissions().length === count + 2,
+          "refreshed P2 validates and simulates once with immediate raw history");
+      }
+    } else {
+      await command("preview");
+      await open(active);
+      await waitText(history, "HISTORICAL · 禁止复用");
+      check((await history.innerText()).includes(accepted) && await validate.isDisabled()
+        && !await panel.locator("select:enabled").count() && !await simulate.count()
+        && submissions().length === count + 1 && (await notice.innerText()).includes("禁止重复提交"),
+        "historical acceptance locks edits and duplicate submission after preview refresh");
     }
   }
 
   for (const kind of ["crash", "uncertain", "partial", "terminal"]) {
-    await open(await command(kind));
+    const active = await command(kind);
+    await open(active);
+    if (kind === "uncertain") {
+      const key = await pendingKey();
+      const priorLookups = lookups.length;
+      await page.evaluate(k => sessionStorage.setItem(k, JSON.stringify("stale-key")), key);
+      await open(active);
+      check(await panel.locator(".m2-reconcile").isVisible() && await pending(key) === null
+        && lookups.length === priorLookups, "server uncertainty overrides stale pending key on reload");
+    }
     const count = submissions().length;
     if (kind === "crash" || kind === "uncertain") {
       await waitText(history, uncertain);
@@ -570,9 +628,17 @@ module.exports = {listing, openListing, activate, choosePolicies, validateListin
 
 if (require.main === module) (async () => {
   qa.refuseUnsafe(process.argv.slice(2));
-  const dir = process.env.DT_M2C_SNAPSHOTS || fs.mkdtempSync(path.join(os.tmpdir(), "m2-c-snapshots-"));
-  await run(false, dir);
-  await run(true, dir);
+  const output = process.env.DT_M2C_SNAPSHOTS;
+  const dir = output || fs.mkdtempSync(path.join(os.tmpdir(), "m2-c-snapshots-"));
+  try {
+    await run(false, dir);
+    await run(true, dir);
+  } finally {
+    if (!output) {
+      fs.rmSync(dir, {recursive: true, force: true});
+      check(!fs.existsSync(dir), "removed temporary snapshot directory");
+    }
+  }
   check(!errors.length, "zero external requests or unexpected operations");
   console.log(JSON.stringify({checks, externalRequests: errors.length, helpers: Object.keys(module.exports)}));
 })().catch(error => { console.error(error, errors); process.exitCode = 1; });
