@@ -46,6 +46,16 @@ from workflow_lead_weekly import encode as canonical_encode  # noqa: E402
 
 TITLE_UI_PREFIX = "标题："
 EXPECTED_DIM_LABELS = ["长", "宽", "高"]
+SELLER_IDENTITY_KEYS = ("workspace_id", "site", "seller_shop", "product_id", "sku_id", "sku_revision")
+SELLER_IDENTITY_MATRIX_PINS = ("site", "product_id", "sku_id", "sku_revision")
+SKU_SEGMENT_RE = re.compile(r"^SKU\s+(\S+)\s+第\s+(\d+)\s+版$")
+FIXED_CARD_TITLE_RE = re.compile(r"第 \d+ 版决定的草稿")
+FIXED_HISTORICAL_NOTE_RE = re.compile(
+    r"第 \d+ 版决定的草稿，(?:因筛选或状态更新已失效|已被第 \d+ 版取代)，不能复用。"
+)
+FIXED_SOURCE_PREFIX_RE = re.compile(r"来源：卖家资料")
+FIXED_SOURCE_DECISION_DRAFT_RE = re.compile(r"·\s*第 \d+ 版决定\s*·\s*草稿")
+FIXED_SOURCE_SKU_REV_RE = re.compile(r"(SKU\s+\S+)\s+第 \d+ 版")
 
 SIGNOFF_STATEMENT = {
     "commercial_signoff": False,
@@ -117,6 +127,74 @@ def _matrix_lookup(matrix):
     }
 
 
+def _strip_fixed_source_cn_chrome(text):
+    if not isinstance(text, str):
+        return text
+    cleaned = FIXED_SOURCE_PREFIX_RE.sub(" ", text, count=1)
+    cleaned = FIXED_SOURCE_DECISION_DRAFT_RE.sub(" ", cleaned, count=1)
+    cleaned = FIXED_SOURCE_SKU_REV_RE.sub(r"\1", cleaned, count=1)
+    return cleaned
+
+
+def _strip_fixed_card_cn_chrome(text, *, is_historical):
+    """Strip only fixed M1-P Chinese UI chrome labels, leaving product copy and extra text intact."""
+    if not isinstance(text, str):
+        return text
+    cleaned = text
+    if is_historical:
+        cleaned = FIXED_HISTORICAL_NOTE_RE.sub(" ", cleaned, count=1)
+    cleaned = FIXED_CARD_TITLE_RE.sub(" ", cleaned, count=1)
+    if is_historical:
+        cleaned = cleaned.replace("已失效", " ", 1)
+    else:
+        cleaned = cleaned.replace("当前", " ", 1)
+    cleaned = cleaned.replace(TITLE_UI_PREFIX, " ", 1)
+    for dim_label in EXPECTED_DIM_LABELS:
+        cleaned = re.sub(rf"{re.escape(dim_label)}(?=\s*\d)", " ", cleaned, count=1)
+    return _strip_fixed_source_cn_chrome(cleaned)
+
+
+def _validate_seller_identity(faults, surface, identity, expected_seller, forbidden_shops):
+    if not isinstance(identity, dict):
+        _add_fault(faults, "SELLER_SOURCE_MISMATCH", surface, "missing seller_identity")
+        return False
+    ok = True
+    for key in SELLER_IDENTITY_KEYS:
+        if key not in identity:
+            _add_fault(faults, "SELLER_SOURCE_MISMATCH", f"{surface}.{key}", f"missing seller_identity.{key}")
+            ok = False
+    for key in ("workspace_id", "seller_shop"):
+        val = identity.get(key)
+        if not isinstance(val, str) or not val.strip():
+            _add_fault(
+                faults,
+                "SELLER_SOURCE_MISMATCH",
+                f"{surface}.{key}",
+                f"{key} must be a non-empty string, got {val!r}",
+            )
+            ok = False
+    for field in SELLER_IDENTITY_MATRIX_PINS:
+        val = identity.get(field)
+        exp = expected_seller[field]
+        if isinstance(val, bool) or val != exp:
+            _add_fault(
+                faults,
+                "SELLER_SOURCE_MISMATCH",
+                f"{surface}.{field}",
+                f"{field} {val!r} != expected {exp!r}",
+            )
+            ok = False
+    if identity.get("seller_shop") in forbidden_shops:
+        _add_fault(
+            faults,
+            "SELLER_SOURCE_MISMATCH",
+            f"{surface}.seller_shop",
+            f"seller_shop {identity.get('seller_shop')!r} collides with competitor observed_shop",
+        )
+        ok = False
+    return ok
+
+
 def _scan_text_for_forbidden(faults, matrix, surface, text, *, include_cjk=True):
     if not isinstance(text, str):
         _add_fault(faults, "INVALID_COPY_VALUE", surface, f"expected string, got {type(text).__name__}")
@@ -124,7 +202,6 @@ def _scan_text_for_forbidden(faults, matrix, surface, text, *, include_cjk=True)
     hits = scan_forbidden_claims(text, matrix)
     for category, reasons in hits.items():
         if category == "cn_only" and not include_cjk:
-            # For mixed CN UI chrome container text, still reject explicit CN commerce/currency tokens.
             if CN_ONLY_RE.search(text):
                 _add_fault(
                     faults,
@@ -221,31 +298,20 @@ def _check_seller_evidence_and_sources(faults, matrix, ref_data, phase_name, dra
         )
         draft_hashes = {}
 
-    # Check seller identity matches M1-A SKU pin and never reuses competitor shop/product/SKU.
+    # Check seller identity matches M1-A SKU pins, allows runtime workspace/shop, and never reuses competitor shops.
     draft_seller = draft.get("seller_identity")
     expected_seller = ref_data["seller_identity"]
     forbidden_shops = {
         ref_data["research_identity"]["observed_shop"],
         ref_data["near_match_identity"]["observed_shop"],
     }
-    if not isinstance(draft_seller, dict):
-        _add_fault(faults, "SELLER_SOURCE_MISMATCH", f"{phase_name}.api.seller_identity", "missing seller_identity")
-    else:
-        for field in ("site", "product_id", "sku_id", "sku_revision"):
-            if draft_seller.get(field) != expected_seller[field]:
-                _add_fault(
-                    faults,
-                    "SELLER_SOURCE_MISMATCH",
-                    f"{phase_name}.api.seller_identity.{field}",
-                    f"{field} {draft_seller.get(field)!r} != expected {expected_seller[field]!r}",
-                )
-        if draft_seller.get("seller_shop") in forbidden_shops:
-            _add_fault(
-                faults,
-                "SELLER_SOURCE_MISMATCH",
-                f"{phase_name}.api.seller_identity.seller_shop",
-                f"seller_shop {draft_seller.get('seller_shop')!r} collides with competitor observed_shop",
-            )
+    _validate_seller_identity(
+        faults,
+        f"{phase_name}.api.seller_identity",
+        draft_seller,
+        expected_seller,
+        forbidden_shops,
+    )
 
     # Check actual registered seller source records captured from server custody.
     sources_map = (seller_evidence or {}).get("seller_sources")
@@ -288,6 +354,21 @@ def _check_seller_evidence_and_sources(faults, matrix, ref_data, phase_name, dra
                 "SELLER_SOURCE_MISMATCH",
                 f"{surface_prefix}.{sref}.kind",
                 f"kind {rec.get('kind')!r} != expected {matrix_src['source_kind']!r}",
+            )
+        rec_seller = rec.get("seller_identity")
+        _validate_seller_identity(
+            faults,
+            f"{surface_prefix}.{sref}.seller_identity",
+            rec_seller,
+            expected_seller,
+            forbidden_shops,
+        )
+        if isinstance(draft_seller, dict) and isinstance(rec_seller, dict) and rec_seller != draft_seller:
+            _add_fault(
+                faults,
+                "SELLER_SOURCE_MISMATCH",
+                f"{surface_prefix}.{sref}.seller_identity",
+                f"source record seller_identity {rec_seller!r} != draft seller_identity {draft_seller!r}",
             )
         obs = _try_parse_iso(rec.get("observed_at"))
         until = _try_parse_iso(rec.get("valid_until"))
@@ -363,12 +444,19 @@ def _check_seller_evidence_and_sources(faults, matrix, ref_data, phase_name, dra
                 )
         sku_id = expected_seller["sku_id"]
         sku_rev = str(expected_seller["sku_revision"])
-        if f"SKU {sku_id}" not in source_text or f"第 {sku_rev} 版" not in source_text:
+        segments = [seg.strip() for seg in source_text.split("·")]
+        sku_segments = [seg for seg in segments if seg.startswith("SKU ")]
+        parsed_sku_pair = None
+        if len(sku_segments) == 1:
+            sku_match = SKU_SEGMENT_RE.match(sku_segments[0])
+            if sku_match:
+                parsed_sku_pair = (sku_match.group(1), sku_match.group(2))
+        if parsed_sku_pair != (sku_id, sku_rev):
             _add_fault(
                 faults,
                 "SELLER_SOURCE_MISMATCH",
                 f"{phase_name}.dom.sourceText",
-                f"rendered .m1p-source missing seller SKU {sku_id!r} rev {sku_rev}: {source_text!r}",
+                f"rendered .m1p-source SKU/revision segment {sku_segments!r} != expected ({sku_id!r}, {sku_rev!r}): {source_text!r}",
             )
         task_id = draft.get("draft_task_id")
         if not isinstance(task_id, str) or task_id not in source_text:
@@ -488,9 +576,33 @@ def _check_copy_units_and_claims(faults, matrix, ref_data, phase_name, draft, ca
                     f"rendered dimension {actual_item!r} != expected {expected_item!r}",
                 )
 
-    # 4. Full rendered card text scan (competitor/warranty/certification + CN commerce/currency tokens)
+    # 4. Rendered card copy outside the title: strip fixed Chinese UI labels and scan remaining content with CJK enabled.
+    is_historical = (card or {}).get("draftState") == "HISTORICAL" or draft.get("draft_state") == "HISTORICAL"
     card_text = (card or {}).get("cardText", "")
-    _scan_text_for_forbidden(faults, matrix, f"{phase_name}.dom.cardText", card_text, include_cjk=False)
+    stripped_card_text = _strip_fixed_card_cn_chrome(card_text, is_historical=is_historical)
+    _scan_text_for_forbidden(faults, matrix, f"{phase_name}.dom.cardText", stripped_card_text, include_cjk=True)
+    card_title_text = (card or {}).get("cardTitleText")
+    if isinstance(card_title_text, str):
+        _scan_text_for_forbidden(
+            faults,
+            matrix,
+            f"{phase_name}.dom.cardTitleText",
+            FIXED_CARD_TITLE_RE.sub(" ", card_title_text, count=1),
+            include_cjk=True,
+        )
+    source_text = (card or {}).get("sourceText")
+    if isinstance(source_text, str):
+        _scan_text_for_forbidden(
+            faults,
+            matrix,
+            f"{phase_name}.dom.sourceText",
+            _strip_fixed_source_cn_chrome(source_text),
+            include_cjk=True,
+        )
+    note_text = (card or {}).get("noteText")
+    if isinstance(note_text, str):
+        stripped_note = FIXED_HISTORICAL_NOTE_RE.sub(" ", note_text, count=1) if is_historical else note_text
+        _scan_text_for_forbidden(faults, matrix, f"{phase_name}.dom.noteText", stripped_note, include_cjk=True)
 
     # 5. Governance & unknown policy flags stay closed (never coerced to False/True)
     for flag in (
@@ -643,11 +755,16 @@ def _check_pass2_phase(faults, matrix, ref_data, phase_name, phase, pass1_files,
 
     # Required visible "historical" label check on the superseded Pass-2 preview.
     badge_text = card.get("badgeText") or ""
+    badge_visible_text = card.get("badgeVisibleText")
     badge_visible = card.get("badgeVisible") is True
     badge_rect = card.get("badgeRect") or {}
     badge_has_box = isinstance(badge_rect, dict) and (badge_rect.get("width", 0) > 0) and (badge_rect.get("height", 0) > 0)
     aria_label = dom.get("ariaLabel") or ""
     rev1_row = next((r.get("text", "") for r in (dom.get("revisions") or []) if str(r.get("revision")) == "1"), "")
+    has_visible_historical = (
+        isinstance(badge_visible_text, str)
+        and required_label.casefold() in badge_visible_text.casefold()
+    )
 
     if card.get("draftState") != "HISTORICAL" or card.get("cardVisible") is not True:
         _add_fault(
@@ -656,13 +773,19 @@ def _check_pass2_phase(faults, matrix, ref_data, phase_name, phase, pass1_files,
             f"{phase_name}.dom.card",
             f"superseded card must be visible with data-draft-state='HISTORICAL', got {card.get('draftState')!r}/visible={card.get('cardVisible')!r}",
         )
-    if not badge_visible or not badge_has_box or required_label.casefold() not in badge_text.casefold():
+    if (
+        not badge_visible
+        or not badge_has_box
+        or not has_visible_historical
+        or required_label.casefold() not in badge_text.casefold()
+    ):
         _add_fault(
             faults,
             "MISSING_HISTORICAL_LABEL",
             f"{phase_name}.dom.card.badge",
             f"superseded Pass-2 preview missing visible {required_label!r} label: "
-            f"badgeText={badge_text!r}, badgeVisible={badge_visible!r}, badgeRect={badge_rect!r}",
+            f"badgeVisibleText={badge_visible_text!r}, badgeText={badge_text!r}, "
+            f"badgeVisible={badge_visible!r}, badgeRect={badge_rect!r}",
         )
     if required_label.casefold() not in aria_label.casefold():
         _add_fault(
@@ -782,6 +905,7 @@ def apply_seeded_fault(bundle, fault_name):
         p1_card["cardText"] = f"{p1_card['cardText']} {injected}"
     elif fault_name == "missing_historical_label":
         p2_card["badgeText"] = "已失效"
+        p2_card["badgeVisibleText"] = "已失效"
         p2_card["badgeVisible"] = False
         p2["dom"]["ariaLabel"] = p2["dom"]["ariaLabel"].replace("historical", "已失效")
         for row in p2["dom"].get("revisions", []):

@@ -380,6 +380,24 @@ const captureDom = page => evaluate(page, `(() => {
     const r = el.getBoundingClientRect();
     return el.getClientRects().length > 0 && r.width > 0 && r.height > 0;
   };
+  const visibleText = el => {
+    if (!isVisible(el)) return '';
+    const rendered = String(el.innerText ?? '').trim();
+    if (!rendered) return '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let cur = node.parentElement;
+      let shown = Boolean(cur);
+      while (cur && cur !== el) {
+        if (!isVisible(cur)) { shown = false; break; }
+        cur = cur.parentElement;
+      }
+      if (shown && node.nodeValue) parts.push(node.nodeValue);
+    }
+    const walked = parts.join('').replace(/\\s+/g, ' ').trim();
+    return walked.length <= rendered.length ? walked : rendered;
+  };
   const b = s.querySelector('.m1p-prepare');
   return {
     state: s.dataset.m1pState,
@@ -407,6 +425,7 @@ const captureDom = page => evaluate(page, `(() => {
         cardTitleText: cardTitleEl ? cardTitleEl.textContent : '',
         cardTitleStruck: cardTitleEl ? getComputedStyle(cardTitleEl).textDecorationLine : '',
         badgeText: badgeEl ? badgeEl.textContent : '',
+        badgeVisibleText: visibleText(badgeEl),
         badgeVisible: isVisible(badgeEl),
         badgeRect: badgeRect ? {width: +badgeRect.width.toFixed(2), height: +badgeRect.height.toFixed(2)} : null,
         titleText: titleEl ? titleEl.textContent : '',

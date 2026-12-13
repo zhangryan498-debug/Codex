@@ -179,6 +179,85 @@ class M1QPreviewCopyComparatorTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("MISSING_HISTORICAL_LABEL", report["fault_codes"])
 
+    def test_r1_p2_regression_1_wrong_displayed_sku_revision_fails_each_phase(self):
+        # Finding 1: DOM-only change of "SKU PH-SYN-SKU 第 1 版" -> "SKU PH-SYN-SKU 第 2 版"
+        # must exit 1 with SELLER_SOURCE_MISMATCH in each phase while "第 1 版决定" stays intact.
+        for phase_name in ("pass_1_active", "pass_2_pre_stop", "pass_2_superseded"):
+            with self.subTest(phase=phase_name):
+                mutated = deepcopy(self.real_bundle)
+                card = mutated[phase_name]["dom"]["cards"][0]
+                self.assertIn("第 1 版决定", card["sourceText"])
+                self.assertIn("SKU PH-SYN-SKU 第 1 版", card["sourceText"])
+                card["sourceText"] = card["sourceText"].replace("SKU PH-SYN-SKU 第 1 版", "SKU PH-SYN-SKU 第 2 版", 1)
+                card["cardText"] = card["cardText"].replace("SKU PH-SYN-SKU 第 1 版", "SKU PH-SYN-SKU 第 2 版", 1)
+                proc, report = self._write_mutated_and_run(f"r1-p2-f1-sku-rev-{phase_name}", mutated)
+                self.assertEqual(proc.returncode, 1, f"Expected exit 1 on {phase_name}, got {proc.returncode}")
+                self.assertEqual(report["fault_codes"], ["SELLER_SOURCE_MISMATCH"], report["faults"])
+                self.assertTrue(
+                    any(
+                        f["code"] == "SELLER_SOURCE_MISMATCH" and f["surface"] == f"{phase_name}.dom.sourceText"
+                        for f in report["faults"]
+                    ),
+                    report["faults"],
+                )
+
+    def test_r1_p2_regression_2_source_owner_mismatch_draft_only_seller_shop(self):
+        # Finding 2: Draft-only seller_shop change to another non-matrix shop with both source records
+        # unchanged must exit 1 with SELLER_SOURCE_MISMATCH; consistent runtime workspace/shop stays valid.
+        mutated = deepcopy(self.real_bundle)
+        mutated["pass_1_active"]["api_draft_view"]["current_draft"]["seller_identity"]["seller_shop"] = (
+            "SYN-other-runtime-shop"
+        )
+        proc, report = self._write_mutated_and_run("r1-p2-f2-source-owner-draft-shop", mutated)
+        self.assertEqual(proc.returncode, 1, f"Expected exit 1 on draft-only seller_shop drift, got {proc.returncode}")
+        self.assertEqual(report["fault_codes"], ["SELLER_SOURCE_MISMATCH"], report["faults"])
+        flagged_surfaces = {f["surface"] for f in report["faults"]}
+        self.assertIn("pass_1_active.seller_evidence.SYN-SELLER-CAT-PH-DESK-001.seller_identity", flagged_surfaces)
+        self.assertIn("pass_1_active.seller_evidence.SYN-SELLER-SPEC-PH-DESK-001.seller_identity", flagged_surfaces)
+
+    def test_r1_p2_regression_3_cn_only_product_copy_outside_title(self):
+        # Finding 3: Appending only "桌面收纳袋" to rendered card copy with titles unchanged
+        # must exit 1 with FORBIDDEN_CN_ONLY_STRING, while normal Chinese UI controls still pass.
+        mutated = deepcopy(self.real_bundle)
+        p1_card = mutated["pass_1_active"]["dom"]["cards"][0]
+        p1_card["cardText"] = f"{p1_card['cardText']} 桌面收纳袋"
+        proc, report = self._write_mutated_and_run("r1-p2-f3-cn-only-card-copy", mutated)
+        self.assertEqual(proc.returncode, 1, f"Expected exit 1 on CN product copy outside title, got {proc.returncode}")
+        self.assertEqual(report["fault_codes"], ["FORBIDDEN_CN_ONLY_STRING"], report["faults"])
+        self.assertTrue(
+            any(
+                f["code"] == "FORBIDDEN_CN_ONLY_STRING" and f["surface"] == "pass_1_active.dom.cardText"
+                for f in report["faults"]
+            ),
+            report["faults"],
+        )
+
+    def test_r1_p2_regression_4_hidden_historical_child_text_fails_closed(self):
+        # Finding 4: A visible badge whose rendered text shows only "已失效" while "historical" sits in a
+        # display:none child (so badgeText, badgeVisible, badgeRect, ariaLabel, and revisions stay intact)
+        # must exit 1 with MISSING_HISTORICAL_LABEL.
+        p2_card_intact = self.real_bundle["pass_2_superseded"]["dom"]["cards"][0]
+        self.assertIn("historical", (p2_card_intact.get("badgeVisibleText") or "").casefold())
+
+        mutated = deepcopy(self.real_bundle)
+        card = mutated["pass_2_superseded"]["dom"]["cards"][0]
+        self.assertTrue(card["badgeVisible"])
+        self.assertGreater(card["badgeRect"]["width"], 0)
+        self.assertGreater(card["badgeRect"]["height"], 0)
+        self.assertIn("historical", card["badgeText"].casefold())
+        self.assertIn("historical", mutated["pass_2_superseded"]["dom"]["ariaLabel"].casefold())
+        card["badgeVisibleText"] = "已失效"
+        proc, report = self._write_mutated_and_run("r1-p2-f4-hidden-historical-child", mutated)
+        self.assertEqual(proc.returncode, 1, f"Expected exit 1 on hidden historical child text, got {proc.returncode}")
+        self.assertEqual(report["fault_codes"], ["MISSING_HISTORICAL_LABEL"], report["faults"])
+        self.assertTrue(
+            any(
+                f["code"] == "MISSING_HISTORICAL_LABEL" and f["surface"] == "pass_2_superseded.dom.card.badge"
+                for f in report["faults"]
+            ),
+            report["faults"],
+        )
+
     def test_rejects_fabricated_provenance_governance_drift_and_pass1_byte_tamper(self):
         # Fabricated capture mode rejected.
         fake_prov = deepcopy(self.real_bundle)
