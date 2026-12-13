@@ -1,7 +1,8 @@
 """Read M2 bindings from the existing local M1 evidence stores.
 
-Both entry points sample the Workbench clock once under its shared gate.
-Callers that act on a binding must hold that same gate through the action.
+Both entry points accept a caller-sampled clock under the shared Workbench
+gate or sample it once inside the gate. Callers that act on a binding must
+hold that same gate through the action.
 """
 
 import os
@@ -49,6 +50,8 @@ def _inspect(workbench, screening, decision_id, now):
         raise BindingError("M1_WORKSPACE_REQUIRED")
 
     task_id(screening, "Screening")
+    if decision_id is not None:
+        task_id(decision_id, "Customer decision")
     path = mapping.tasks / screening / LINK
     if not os.path.lexists(path):
         raise BindingError("FOREIGN_BINDING")
@@ -58,7 +61,7 @@ def _inspect(workbench, screening, decision_id, now):
     except DecisionConflict as error:
         raise BindingError("INVALID_EVIDENCE") from error
     if os.path.lexists(mapping._claim({**link, "previous_screening": screening})):
-        raise BindingError("HISTORICAL")
+        raise BindingError("SUPERSEDED_SCREENING")
 
     case = link["loop_product_id"]
     decisions = mapping.decisions
@@ -93,19 +96,19 @@ def _inspect(workbench, screening, decision_id, now):
 
     system_block = fields["system_block"] or (current and current["system_block"])
     if decision_id is not None and not any(record["decision_id"] == decision_id for record, _ in history):
-        raise BindingError("FOREIGN_BINDING")
+        raise BindingError("NONMEMBER_DECISION")
     if decision_id is not None and decision_id != current["decision_id"]:
         reason = "HISTORICAL"
     elif system_block:
         reason = STOP
-    elif not fresh:
-        reason = "HISTORICAL"
     elif current is None:
         reason = "NO_DECISION"
     elif current["source_task_ids"]["screening"] != screening:
         reason = "RENEWAL_PENDING"
     elif current["actor_choice"] != "prepare":
         reason = "INELIGIBLE_DECISION"
+    elif not fresh:
+        reason = "HISTORICAL"
     elif active is None:
         reason = "MISSING_DRAFT"
     else:
@@ -119,6 +122,7 @@ def _inspect(workbench, screening, decision_id, now):
         "screening_state": fields["screening_state"],
         "system_block": system_block,
         "current_decision_id": current and current["decision_id"],
+        "fresh": fresh,
         "eligible": reason is None,
         "can_reuse": reason is None,
         "reason": reason,
@@ -127,22 +131,29 @@ def _inspect(workbench, screening, decision_id, now):
     }
 
 
-def inspect_binding(workbench, screening, *, decision_id=None):
+def inspect_binding(workbench, screening, *, decision_id=None, now=None):
     """Expose verified current and historical receipts without writing."""
     with workbench.gate:
         try:
-            return _inspect(workbench, screening, decision_id, workbench.m1_clock())
+            sampled = workbench.m1_clock() if now is None else now
+            return _inspect(workbench, screening, decision_id, sampled)
         except BindingError:
             raise
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
             raise BindingError("INVALID_EVIDENCE") from error
 
 
-def require_active_binding(workbench, screening, *, decision_id=None):
+def require_active_binding(workbench, screening, *, decision_id=None, now=None):
     """Return the current pins or raise BindingError before any simulation."""
     # M1 inspect delegates CURRENT draft verification to SellerDraftStore.reuse
     # with this same clock and offline mode.
-    result = inspect_binding(workbench, screening, decision_id=decision_id)
+    result = inspect_binding(workbench, screening, decision_id=decision_id, now=now)
     if not result["eligible"]:
+        if (
+            result["reason"] == "HISTORICAL"
+            and not result["fresh"]
+            and (decision_id is None or decision_id == result["current_decision_id"])
+        ):
+            raise BindingError("EXPIRED_EVIDENCE")
         raise BindingError(result["reason"])
     return result["binding"]

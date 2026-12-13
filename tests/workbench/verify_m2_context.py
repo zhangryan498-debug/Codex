@@ -1,5 +1,6 @@
 """Verify the offline M2 current and historical binding contract."""
 
+from datetime import timedelta
 import json
 from pathlib import Path
 import sys
@@ -21,6 +22,8 @@ if __name__ == "__main__":
     sys.addaudithook(block_egress)
 
 from m2_case import CASE, EXPIRES, FIRST, LATER, M2Case, SELLER, m1
+from server import Workbench
+from verify_m1_draft_route import ACTIVE_WRITES, record_writes
 from workflow_lead_weekly import encode
 from workflow_m1_decision import STOP
 from workflow_m1_seller_mapping import CONTEXT, LINK, PH, digest, publish
@@ -34,20 +37,80 @@ class M2ContextTest(unittest.TestCase):
         self.addCleanup(case.close)
         return case
 
-    def rejected(self, case, screening, reason, **kwargs):
+    def rejected(self, case, screening, reason, *, error_code=None, **kwargs):
         before = case.artifact_hashes()
         result = inspect_binding(case.app, screening, **kwargs)
         self.assertEqual(result["reason"], reason)
         self.assertIs(result["eligible"], False)
         self.assertIs(result["can_reuse"], False)
         self.assertIsNone(result["binding"])
-        self.assert_error(case, screening, reason, **kwargs)
+        self.assert_error(case.app, screening, error_code or reason, **kwargs)
+        self.assertEqual(case.artifact_hashes(), before)
+        return result
+
+    def assert_error(self, app, screening, code, *, entrypoint=require_active_binding, **kwargs):
+        with self.assertRaises(BindingError) as raised:
+            entrypoint(app, screening, **kwargs)
+        self.assertEqual(raised.exception.code, code)
+
+    def assert_read_errors(self, app, screening, code, **kwargs):
+        for entrypoint in (inspect_binding, require_active_binding):
+            with self.subTest(entrypoint=entrypoint.__name__):
+                self.assert_error(app, screening, code, entrypoint=entrypoint, **kwargs)
+
+    def test_unconfigured_workspace_rejects_without_writes(self):
+        profile = Path(self.enterContext(TemporaryDirectory(prefix="dt-m2-unconfigured-"))).resolve()
+        app = Workbench(profile, m1.ROOT, None, None, m1_clock=lambda: FIRST)
+        self.addCleanup(app.executor.shutdown)
+        self.assertFalse((profile / CONTEXT).exists())
+        writes = []
+        with patch.dict(ACTIVE_WRITES, {profile: writes}):
+            self.assert_read_errors(app, "a" * 32, "M1_WORKSPACE_REQUIRED")
+        self.assertEqual(writes, [])
+        self.assertFalse((profile / CONTEXT).exists())
+
+    def test_predecision_rollback_and_expired_no_decision(self):
+        case = self.case()
+        before = case.artifact_hashes()
+        link = json.loads((case.app.tasks_dir / case.first / LINK).read_bytes())
+        rollback = (m1.decision.stamp(link["cutoff"]) - timedelta(seconds=1)).isoformat()
+        self.assert_read_errors(case.app, case.first, "CLOCK_ROLLBACK", now=rollback)
+        expired = self.rejected(case, case.first, "NO_DECISION", now=EXPIRES)
+        self.assertIs(expired["fresh"], False)
+        self.assertIsNone(expired["current_decision_id"])
+        self.assertEqual(expired["drafts"], [])
         self.assertEqual(case.artifact_hashes(), before)
 
-    def assert_error(self, case, screening, reason, **kwargs):
-        with self.assertRaises(BindingError) as raised:
-            require_active_binding(case.app, screening, **kwargs)
-        self.assertEqual(raised.exception.code, reason)
+    def test_malformed_screening_and_decision_ids(self):
+        case = self.case()
+        before = case.artifact_hashes()
+        for invalid in ("", "not-hex", "a" * 31, "A" * 32, 42):
+            with self.subTest(invalid=invalid):
+                self.assert_read_errors(case.app, invalid, "INVALID_EVIDENCE")
+                self.assert_read_errors(case.app, case.first, "INVALID_EVIDENCE", decision_id=invalid)
+        self.assertEqual(case.artifact_hashes(), before)
+
+    def test_optional_clock_sample_for_both_entrypoints(self):
+        case = self.case()
+        record = case.decide(case.first)
+        case.save_draft(case.first, record)
+        before = case.artifact_hashes()
+
+        def clock():
+            self.assertTrue(case.app.gate._is_owned())
+            return FIRST
+
+        for entrypoint in (inspect_binding, require_active_binding):
+            with self.subTest(entrypoint=entrypoint.__name__):
+                with patch.object(case.app, "m1_clock", side_effect=clock) as sample:
+                    implicit = entrypoint(case.app, case.first, decision_id=record["decision_id"])
+                    sample.assert_called_once_with()
+                    sample.reset_mock()
+                    with case.app.gate:
+                        explicit = entrypoint(case.app, case.first, decision_id=record["decision_id"], now=FIRST)
+                    sample.assert_not_called()
+                self.assertEqual(explicit, implicit)
+        self.assertEqual(case.artifact_hashes(), before)
 
     def test_canonical_case_restart_and_expired_stop_history(self):
         observations = []
@@ -59,15 +122,9 @@ class M2ContextTest(unittest.TestCase):
             case.save_draft(case.first, record)
             before = case.artifact_hashes()
 
-            def clock():
-                self.assertTrue(case.app.gate._is_owned())
-                return FIRST
-
-            with patch.object(case.app, "m1_clock", side_effect=clock) as sample:
-                with patch.object(case.app.m1_draft.store, "reuse", wraps=case.app.m1_draft.store.reuse) as reuse:
-                    binding = require_active_binding(case.app, case.first)
-                    sample.assert_called_once_with()
-                    reuse.assert_called_once_with(CASE, record["decision_id"], mode="offline", now=FIRST)
+            with patch.object(case.app.m1_draft.store, "reuse", wraps=case.app.m1_draft.store.reuse) as reuse:
+                binding = require_active_binding(case.app, case.first)
+                reuse.assert_called_once_with(CASE, record["decision_id"], mode="offline", now=FIRST)
             self.assertEqual(case.artifact_hashes(), before)
             self.assertEqual(binding["seller_identity"], SELLER)
             self.assertEqual(binding["workspace_id"], SELLER["workspace_id"])
@@ -102,9 +159,11 @@ class M2ContextTest(unittest.TestCase):
             self.rejected(case, second, STOP, decision_id=stop["decision_id"])
             self.rejected(case, second, "HISTORICAL", decision_id=record["decision_id"])
             case.now = EXPIRES
-            self.assertEqual(inspect_binding(case.app, second), stopped)
+            self.assertIs(stopped["fresh"], True)
+            self.assertEqual(inspect_binding(case.app, second), {**stopped, "fresh": False})
             self.rejected(case, second, STOP)
-            self.assert_error(case, case.first, "HISTORICAL")
+            self.rejected(case, second, "HISTORICAL", decision_id=record["decision_id"])
+            self.assert_read_errors(case.app, case.first, "SUPERSEDED_SCREENING")
             after = case.artifact_hashes()
             self.assertEqual({path: after[path] for path in before}, before)
             observations.append(encode({"first": binding, "second": stopped, "artifacts": after}))
@@ -120,8 +179,11 @@ class M2ContextTest(unittest.TestCase):
         deferred = case.decide(case.first, choice="defer", parent=prepared["decision_id"], key="m2-defer")
         self.rejected(case, case.first, "INELIGIBLE_DECISION", decision_id=deferred["decision_id"])
         self.rejected(case, case.first, "HISTORICAL", decision_id=prepared["decision_id"])
-        self.assert_error(case, case.first, "FOREIGN_BINDING", decision_id="f" * 32)
-        self.assert_error(case, "f" * 32, "FOREIGN_BINDING")
+        expired = self.rejected(case, case.first, "INELIGIBLE_DECISION",
+                                decision_id=deferred["decision_id"], now=EXPIRES)
+        self.assertIs(expired["fresh"], False)
+        self.assert_read_errors(case.app, case.first, "NONMEMBER_DECISION", decision_id="f" * 32)
+        self.assert_read_errors(case.app, "f" * 32, "FOREIGN_BINDING")
 
     def test_foreign_workspace_cannot_reuse_the_same_seller_case(self):
         case = self.case()
@@ -150,7 +212,10 @@ class M2ContextTest(unittest.TestCase):
         self.rejected(case, second, "RENEWAL_PENDING")
         historical, = inspect_binding(case.app, second)["drafts"]
         self.assertEqual((historical["draft_state"], historical["reuse_allowed"]), ("HISTORICAL", False))
-        self.assert_error(case, case.first, "HISTORICAL")
+        expired = self.rejected(case, second, "RENEWAL_PENDING", now=EXPIRES)
+        self.assertIs(expired["fresh"], False)
+        self.assertEqual(expired["drafts"], [historical])
+        self.assert_read_errors(case.app, case.first, "SUPERSEDED_SCREENING")
         renewed = case.decide(second, parent=prepared["decision_id"], key="m2-renew")
         self.rejected(case, second, "MISSING_DRAFT")
         case.save_draft(second, renewed)
@@ -160,14 +225,18 @@ class M2ContextTest(unittest.TestCase):
         case = self.case()
         case.now = LATER
         prepared = case.decide(case.first)
+        self.rejected(case, case.first, "MISSING_DRAFT")
+        expired = self.rejected(case, case.first, "HISTORICAL", error_code="EXPIRED_EVIDENCE", now=EXPIRES)
+        self.assertIs(expired["fresh"], False)
+        self.assertEqual(expired["drafts"], [])
         case.save_draft(case.first, prepared)
         case.now = FIRST  # Still at the link cutoff, but before the recorded decision.
-        with self.assertRaisesRegex(BindingError, "^CLOCK_ROLLBACK$"):
-            inspect_binding(case.app, case.first)
-        self.assert_error(case, case.first, "CLOCK_ROLLBACK")
+        self.assert_read_errors(case.app, case.first, "CLOCK_ROLLBACK")
         case.now = EXPIRES
-        self.rejected(case, case.first, "HISTORICAL")
-        draft, = inspect_binding(case.app, case.first)["drafts"]
+        expired = self.rejected(case, case.first, "HISTORICAL", error_code="EXPIRED_EVIDENCE")
+        self.assertIs(expired["fresh"], False)
+        self.assert_error(case.app, case.first, "EXPIRED_EVIDENCE", decision_id=prepared["decision_id"])
+        draft, = expired["drafts"]
         self.assertEqual((draft["draft_state"], draft["reuse_allowed"]), ("HISTORICAL", False))
 
     def test_corrupt_historical_draft_fails_closed(self):
@@ -180,13 +249,17 @@ class M2ContextTest(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b"\n")
         case.now = EXPIRES
         before = case.artifact_hashes()
-        self.assert_error(case, second, "INVALID_EVIDENCE")
+        writes = []
+        with patch.dict(ACTIVE_WRITES, {case.profile: writes}):
+            self.assert_read_errors(case.app, second, "INVALID_EVIDENCE")
+        self.assertEqual(writes, [])
         self.assertEqual(case.artifact_hashes(), before)
 
 
 def main():
     if not sys.dont_write_bytecode or not sys.flags.utf8_mode:
         raise SystemExit("Run with python -B -X utf8.")
+    sys.addaudithook(record_writes)
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(M2ContextTest)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     caches = sum(path.is_dir() for path in Path(m1.ROOT).rglob("__pycache__"))
