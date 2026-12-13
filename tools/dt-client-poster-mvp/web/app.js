@@ -186,6 +186,7 @@ function m1pDraftSection(screening, reloadDecision) {
     && t.decision_id === (decision.current?.decision_id ?? null)
     && t.decision_revision === (decision.current?.decision_revision ?? null)
     && (t.decision_revision ?? 0) >= (m1pHighWater.get(t.loop_product_id) ?? 0);
+  const listing = m2Listing(screening, live);
   const drop = () => { dropped += 1; section.dataset.m1pDropped = String(dropped); };
   const matches = (t, body) => body && body.screening === screening && body.loop_product_id === t.loop_product_id
     && (body.current_decision_id ?? null) === t.decision_id
@@ -201,7 +202,7 @@ function m1pDraftSection(screening, reloadDecision) {
     const active = document.activeElement;
     return !active || active === document.body || section.contains(active);
   };
-  const setVerified = value => { verified = value === "true"; section.dataset.m1pVerified = value; };
+  const setVerified = value => { verified = value === "true"; if (!verified) listing.invalidate(); section.dataset.m1pVerified = value; };
   // A shown alert keeps its section visible (e.g. a 500 followed by a verified blocked readback with no drafts);
   // once the alert clears, the normal conditions alone decide.
   const applyVisibility = () => {
@@ -279,6 +280,7 @@ function m1pDraftSection(screening, reloadDecision) {
     reconciling = false;
     m1pHighWater.set(body.loop_product_id, body.current_decision_revision ?? 0);
     setVerified("true");
+    listing.sync(body, token());
     const next = stateOf(body);
     const reason = body.blocked_reason ? (M1P_BLOCKED[body.blocked_reason] ?? "") + "（" + body.blocked_reason + "）" : "";
     hint.textContent = next === "idle" ? "当前决定还没有本地草稿。" : next === "shown" ? "" : reason;
@@ -373,6 +375,7 @@ function m1pDraftSection(screening, reloadDecision) {
   });
   return {
     section,
+    listing: listing.root,
     // M1-C started a decision re-read (reopen / reload / save readback): every pending M1-P request is now stale.
     invalidate() {
       epoch += 1;
@@ -429,7 +432,7 @@ function m1ChoicePanel(screening) {
   panel.append(title, status, alert, retry, evidence, current, form, historyTitle, history);
   // M1-P: draft preview below 决定记录; its reconciliation re-reads the decision through this panel's load().
   const draftPreview = m1pDraftSection(screening, () => load());
-  panel.append(draftPreview.section);
+  panel.append(draftPreview.section, draftPreview.listing);
 
   let view = null;
   let saving = false;
@@ -3208,3 +3211,307 @@ el("planned-save").addEventListener("click", () => plannedAction(false));
 el("planned-render").addEventListener("click", () => plannedAction(true));
 initialize();
 
+
+// M2-F. The M1 preview owns the lifetime of this panel. All references are
+// reconstructed from the latest GET. Storage holds only bounded selections.
+function m2Listing(screening, live) {
+  const n = m1cNode;
+  const button = (label, name) => n("button", {type: "button", class: "m1p-button m2-" + name, textContent: label});
+  const entry = button("核对上架资料", "entry");
+  const id = "m2-" + screening;
+  const body = n("div", {id, hidden: true});
+  const root = n("section", {class: "m2-listing", hidden: true, "aria-label": "本地上架核对"}, entry, body);
+  entry.setAttribute("aria-controls", id);
+  let epoch = 0;
+  let draft;
+  let token;
+  let profile;
+  let resume;
+  let listeners;
+  const index = () => JSON.stringify(["m2", profile, screening, draft.current_decision_id]);
+  function read(key) {
+    try { return JSON.parse(sessionStorage.getItem(key)); } catch { return null; }
+  }
+  function collapse() {
+    epoch++;
+    listeners?.abort();
+    listeners = new AbortController();
+    resume = null;
+    body.replaceChildren();
+    body.hidden = true;
+    entry.setAttribute("aria-expanded", "false");
+    entry.textContent = "核对上架资料";
+  }
+  entry.onclick = () => {
+    if (body.hidden) open(true);
+    else {
+      try { sessionStorage.removeItem(index()); } catch {}
+      collapse();
+    }
+  };
+  document.addEventListener("dt-view", () => {
+    if (root.getClientRects().length && document.activeElement === el("workspace")) resume?.();
+  });
+
+  async function open(explicit) {
+    const turn = ++epoch;
+    const current = () => epoch === turn && live(token) && context.session?.profile === profile;
+    const status = n("p", {role: "status", tabIndex: -1}, "正在读取本地资料…");
+    body.hidden = false;
+    body.replaceChildren(status);
+    entry.textContent = "收起上架资料";
+    entry.setAttribute("aria-expanded", "true");
+    try {
+      const response = await fetch("/api/m2/listing?screening=" + encodeURIComponent(screening),
+        {cache: "no-store", mode: "same-origin", redirect: "error", headers: {"X-DT-Local": "1"}});
+      const view = await response.json();
+      if (!current()) return;
+      if (!response.ok || view.error || view.screening !== screening || view.loop_product_id !== draft.loop_product_id
+          || view.current_decision_id !== draft.current_decision_id || !view.workspace_id
+          || !view.section_readback || !Array.isArray(view.history)) {
+        status.textContent = "无法核实资料，请重新打开任务。" + (view.error?.code || "");
+        return;
+      }
+      const key = JSON.stringify(["m2", profile, view.workspace_id, screening, view.current_decision_id, view.preview_sha256]);
+      if (!explicit && read(index()) !== key) sessionStorage.removeItem(index());
+      render(view, key, current, status);
+    } catch {
+      if (current()) status.textContent = "本地资料读取失败，请收起后重试。";
+    }
+  }
+
+  function render(view, key, current, status) {
+    const sections = view.section_readback;
+    const editable = view.eligible === true && view.can_reuse === true && view.binding?.decision_id === token.decision_id
+      && view.binding.decision_revision === token.decision_revision && view.binding.workspace_id === view.workspace_id
+      && /^[a-f0-9]{64}$/i.test(view.preview_sha256) && Boolean(profile);
+    const saved = editable ? read(key) : null;
+    const controls = [];
+    const targets = new Map();
+    const summary = n("div", {class: "m2-summary", tabIndex: -1, role: "alert", hidden: true, "data-focus": "summary"});
+    const undo = button("撤销本地修改", "undo");
+    const validate = button("核对修改", "validate");
+    validate.dataset.focus = "validate";
+    undo.dataset.focus = "undo";
+    let revision = 0;
+    let focus = saved?.focus;
+    function persist() {
+      if (!current() || !editable) return;
+      const values = Object.fromEntries(controls.map(c => [c.name, c.select.value]));
+      try {
+        sessionStorage.setItem(key, JSON.stringify({values, focus}));
+        sessionStorage.setItem(index(), JSON.stringify(key));
+      } catch { status.textContent = "当前修改仅保留在此页，无法在刷新后恢复。"; }
+    }
+    function resetFeedback() {
+      revision++;
+      validate.disabled = false;
+      summary.hidden = true;
+      summary.replaceChildren();
+      for (const target of targets.values()) {
+        target.removeAttribute("aria-invalid");
+        target.removeAttribute("aria-describedby");
+      }
+      body.querySelectorAll(".m2-error, .m2-result").forEach(node => node.remove());
+      undo.disabled = controls.every(c => !c.select.value);
+      status.textContent = undo.disabled ? "当前为本地原值。" : "修改仅保存在本机当前窗口，尚未核对。";
+    }
+    function choice(parent, path, name, label, baseline, options) {
+      if (!editable || !options.length) return;
+      const select = n("select", {name, "data-focus": name}, n("option", {value: ""}, baseline));
+      const values = new Map();
+      for (const [value, text] of options) {
+        const code = JSON.stringify(value);
+        values.set(code, value);
+        select.append(n("option", {value: code}, text));
+      }
+      if (values.has(saved?.values?.[name])) select.value = saved.values[name];
+      controls.push({name, select, path, values});
+      targets.set(name, select);
+      select.onchange = () => { resetFeedback(); persist(); };
+      parent.append(n("label", {}, label, select));
+    }
+    // Keep exact units, nulls and source metadata alongside the readable summaries.
+    function facts(parent, object, prefix) {
+      const list = n("dl");
+      for (const [field, value] of Object.entries(object)) {
+        list.append(n("dt", {}, field), n("dd", {"data-path": prefix + field},
+          typeof value === "string" ? value : JSON.stringify(value)));
+      }
+      if (list.childElementCount) parent.append(list);
+    }
+    function details(parent, label, data, prefix) {
+      const box = n("details", {}, n("summary", {"data-focus": prefix}, label));
+      facts(box, data, prefix);
+      parent.append(box);
+    }
+    function card(parent, title) {
+      const box = n("div", {class: "m2-card"}, n("strong", {}, title));
+      parent.append(box);
+      return box;
+    }
+
+    status.textContent = editable ? "仅核对本地资料。撤销只恢复本地原值，不改变历史记录。" : "只读 · 禁止复用 · " + (view.reason || "状态未核实");
+    body.append(summary);
+    for (const blocker of view.blockers) body.append(n("p", {class: "m2-block"}, blocker.path + " · " + blocker.reason));
+    const labels = {"2.1": "商品信息", "2.2": "图片与详情规格", "2.3": "规格、价格与库存", "2.4": "服务条款"};
+    for (const [section, label] of Object.entries(labels)) {
+      const box = n("section", {}, n("h5", {}, section + " · " + label));
+      body.append(box);
+      const data = sections[section];
+      const prefix = "section_readback." + section + ".";
+      if (!data) {
+        box.append(n("p", {"data-path": prefix + "missing"}, "资料未知 · " +
+          (view.blockers.find(b => b.path === section)?.reason || view.reason || "unknown")));
+        continue;
+      }
+      if (section === "2.1") {
+        const {fields, ...meta} = data;
+        fields.forEach((row, i) => {
+          const item = card(box, row.path + " · " + row.status);
+          item.tabIndex = -1;
+          targets.set("2.1." + row.path, item);
+          facts(item, row, prefix + "fields." + i + ".");
+          if (row.path === "title") choice(item, "2.1.title", "title_choice_id", "卖家标题", "沿用原标题",
+            Object.entries(data.title_choices || {}));
+        });
+        details(box, "字段来源与卖家选项", meta, prefix);
+      } else if (section === "2.2") {
+        const {cover, slots, modules, ...meta} = data;
+        box.append(n("p", {}, data.manifest_status + " · 仅规格，未核实生成、授权或上传。"));
+        for (const [group, rows] of [["cover", [cover]], ["slots", slots], ["modules", modules]]) {
+          rows.forEach((row, i) => {
+            const title = row.slot || row.module || "P01 封面";
+            details(box, title + " · " + row.asset_mode, row, prefix + group + "." + (group === "cover" ? "" : i + "."));
+          });
+        }
+        details(box, "生成、权利与交付记录", meta, prefix);
+      } else if (section === "2.3") {
+        const {rows, ...meta} = data;
+        const php = cents => "PHP " + (cents / 100).toFixed(2);
+        facts(box, meta, prefix);
+        rows.forEach((row, i) => {
+          const item = card(box, row.seller_identity.sku_id + " · " + row.status + " · 库存 " + row.stock);
+          item.append(n("p", {}, php(row.price_cents) + " · 底价 " + (row.floor_inclusive ? "≥ " : "> ") + php(row.floor_cents)));
+          choice(item, "2.3.rows", row.row_ref, row.seller_identity.sku_id + " 价格", "沿用 " + php(row.price_cents),
+            row.price_choices_cents.filter(price => price !== row.price_cents).map(price => [price, php(price)]));
+          details(item, "规格与价格依据", row, prefix + "rows." + i + ".");
+        });
+      } else {
+        const {slots, ...meta} = data;
+        const names = {cod_fulfilment: "货到付款", returns_policy: "退货", warranty_policy: "保修",
+          delivery_sla: "配送时效", category_certification: "类目认证"};
+        for (const [slot, label] of Object.entries(names)) {
+          const row = slots[slot];
+          const item = card(box, label + " · " + (row?.status || "未知"));
+          if (!row) continue;
+          const options = row.choices.filter(c => c.status === "ELIGIBLE")
+            .map(({id, version, terms}) => [{id, version}, id + " · " + JSON.stringify(terms)]);
+          if (row.inapplicability) {
+            const {id, version, reason} = row.inapplicability;
+            options.push([{inapplicability_ref: {id, version}}, "有依据不适用 · " + reason]);
+          }
+          if (!options.length) item.append(n("p", {}, "未知 · 无可选条款"));
+          choice(item, "2.4." + slot, slot, label, "请选择", options);
+          facts(item, row, prefix + "slots." + slot + ".");
+        }
+        details(box, "条款来源与适用范围", meta, prefix);
+      }
+    }
+    const {section_readback, history, revision_history, drafts, ...scope} = view;
+    body.append(n("h5", {}, "历史记录 · 只读，不可复用"));
+    facts(body, {revision_history, drafts, history}, "");
+    details(body, "当前范围与来源", scope, "");
+    if (!editable) return;
+
+    function showError(message, errors = []) {
+      summary.hidden = false;
+      summary.textContent = message;
+      for (const {path, reason} of errors) {
+        const matches = controls.filter(c => c.path === path || path === "edits" && !c.path.startsWith("2.4")
+          || ["policy_selections", "2.4"].includes(path) && c.path.startsWith("2.4")).map(c => c.select);
+        if (!matches.length && targets.has(path)) matches.push(targets.get(path));
+        summary.append(n("p", {}, path + " · " + reason));
+        for (const target of matches) {
+          const error = n("p", {id: id + "-error-" + body.querySelectorAll(".m2-error").length, class: "m2-error"}, reason);
+          target.after(error);
+          target.setAttribute("aria-invalid", "true");
+          target.setAttribute("aria-describedby", error.id);
+        }
+      }
+      if (body.contains(document.activeElement) || document.activeElement === document.body) summary.focus();
+    }
+    undo.onclick = () => {
+      for (const c of controls) c.select.value = "";
+      resetFeedback();
+      status.textContent = "已撤销本地修改。历史记录未改变。";
+      validate.focus();
+      persist();
+    };
+    validate.onclick = async () => {
+      resetFeedback();
+      const request = revision;
+      const edits = {};
+      const policy_selections = {};
+      for (const {name, path, values, select} of controls) {
+        if (!values.has(select.value)) continue;
+        const value = values.get(select.value);
+        if (path === "2.3.rows") (edits.price_edits ??= {})[name] = value;
+        else if (path === "2.1.title") edits.title_choice_id = value;
+        else policy_selections[name] = value;
+      }
+      const payload = {screening, decision_id: token.decision_id, preview_sha256: view.preview_sha256, edits, policy_selections};
+      validate.disabled = true;
+      status.textContent = "正在核对…";
+      const active = () => current() && revision === request;
+      try {
+        const response = await fetch("/api/m2/listing/validate", {method: "POST", mode: "same-origin", redirect: "error",
+          headers: {"Content-Type": "application/json", "X-DT-Local": "1"}, body: JSON.stringify(payload)});
+        const result = await response.json();
+        if (!active()) return;
+        status.textContent = "";
+        if (!response.ok || result.error || result.status !== "VALID" || result.field_errors?.length
+            || !Array.isArray(result.fields) || !result.fields.length || result.fields.some(row => row.status !== "VALID")
+            || !["screening", "decision_id", "preview_sha256"].every(k => result[k] === payload[k])) {
+          showError("核对未通过 · " + (result.error?.code || "请重新读取资料"), result.field_errors);
+          return;
+        }
+        status.textContent = "本地核对通过，未提交、未发布。";
+        const results = n("div", {class: "m2-result"});
+        details(results, "核对结果", result, "validation.");
+        body.append(results);
+        if (document.activeElement === document.body) status.focus();
+      } catch {
+        if (active()) { status.textContent = ""; showError("核对失败，修改已保留，请重试。"); }
+      } finally {
+        if (active()) validate.disabled = false;
+      }
+    };
+    undo.disabled = controls.every(c => !c.select.value);
+    body.append(n("div", {class: "m1p-actions"}, validate, undo));
+    body.addEventListener("focusin", event => {
+      if (event.target.dataset.focus && event.target !== summary) {
+        focus = event.target.dataset.focus;
+        persist();
+      }
+    }, {signal: listeners.signal});
+    resume = () => {
+      const target = Array.from(body.querySelectorAll("[data-focus]")).find(node => node.dataset.focus === focus);
+      if (current() && target && root.getClientRects().length) target.focus();
+    };
+    persist();
+    if ([entry, document.body, el("workspace")].includes(document.activeElement)) resume();
+  }
+  return {
+    root,
+    invalidate() { collapse(); root.hidden = true; },
+    sync(value, fence) {
+      collapse();
+      draft = value;
+      token = fence;
+      profile = context.session?.profile;
+      root.hidden = !draft.drafts?.length;
+      if (!root.hidden && profile && read(index())) open(false);
+    },
+  };
+}
