@@ -382,6 +382,60 @@ def _try_parse_json_str(value: Any) -> tuple[bool, Any]:
         return False, None
 
 
+def _strict_json_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, int) or isinstance(b, int):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        if set(a.keys()) != set(b.keys()):
+            return False
+        return all(_strict_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return False
+        return all(_strict_json_equal(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
+
+
+def _extract_valid_policy_key(sel: Any) -> tuple[str, str] | None:
+    if not isinstance(sel, dict) or set(sel.keys()) != {"id", "version"}:
+        return None
+    sid = sel.get("id")
+    sver = sel.get("version")
+    if not isinstance(sid, str) or not isinstance(sver, str):
+        return None
+    return (sid, sver)
+
+
+def _policy_slot_fault_code(slot_name: str) -> str:
+    return {
+        "cod_fulfilment": "COD_CONFLATION",
+        "returns_policy": "UNSUPPORTED_RETURNS",
+        "warranty_policy": "UNSUPPORTED_WARRANTY",
+        "delivery_sla": "UNSUPPORTED_DELIVERY",
+        "category_certification": "UNSUPPORTED_CERTIFICATION",
+    }.get(slot_name, "COD_CONFLATION")
+
+
+def _module_body_fault_code(mod_name: str) -> str:
+    if mod_name == "support":
+        return "UNSUPPORTED_WARRANTY"
+    if mod_name in ("delivery", "dispatch"):
+        return "UNSUPPORTED_DELIVERY"
+    if mod_name == "local_returns":
+        return "UNSUPPORTED_RETURNS"
+    if mod_name == "certification":
+        return "UNSUPPORTED_CERTIFICATION"
+    if mod_name == "payment":
+        return "COD_CONFLATION"
+    if mod_name == "value":
+        return "PRICE_DRIFT"
+    if mod_name == "spec":
+        return "COMPETITOR_DIMENSIONS"
+    return "SOURCE_SUBSTITUTION"
+
+
 def _add_fault(faults: list[dict[str, str]], code: str, surface: str, detail: str) -> None:
     faults.append({"code": code, "surface": surface, "detail": detail})
 
@@ -394,6 +448,15 @@ def load_reference_bundle() -> dict[str, Any]:
     m1a_matrix = load_strict_json(M1A_MATRIX_PATH)
     faults_fixture = load_strict_json(FAULTS_PATH)
 
+    pins = {
+        "ph_manifest_sha256": file_sha256_upper(MANIFEST_PATH),
+        "ph_claims_sha256": file_sha256_upper(CLAIMS_PATH),
+        "ph_policies_sha256": file_sha256_upper(POLICIES_PATH),
+        "seller_sha256": file_sha256_upper(SELLER_PATH),
+        "m1a_matrix_sha256": file_sha256_upper(M1A_MATRIX_PATH),
+        "ph_preview_faults_sha256": file_sha256_upper(FAULTS_PATH),
+    }
+
     # Verify reference fixture integrity and non-sign-off pins.
     if canonical_payload_digest(manifest) != manifest.get("canonical_payload_sha256"):
         raise AssertionError("ph-manifest.json canonical_payload_sha256 mismatch")
@@ -401,6 +464,32 @@ def load_reference_bundle() -> dict[str, Any]:
         raise AssertionError("ph-claims.json canonical_payload_sha256 mismatch")
     if claims.get("manifest_pin", {}).get("manifest_canonical_sha256") != manifest["canonical_payload_sha256"]:
         raise AssertionError("ph-claims.json manifest_pin mismatch")
+
+    manifest_m1a_sha = manifest.get("m1a_matrix_pin", {}).get("sha256")
+    if not isinstance(manifest_m1a_sha, str) or manifest_m1a_sha.upper() != pins["m1a_matrix_sha256"]:
+        raise AssertionError("ph-manifest.json m1a_matrix_pin.sha256 mismatch against m1a_seller_facts_copy_matrix.json")
+
+    if not _strict_json_equal(m1a_matrix.get("case_pin", {}).get("seller_identity"), seller.get("seller_identity")):
+        raise AssertionError("m1a_seller_facts_copy_matrix.json seller_identity mismatch against seller.json")
+
+    expected_title = " | ".join(seller["values"]["title_terms"])
+    pc_title = next(
+        (item for item in m1a_matrix.get("permitted_copy", []) if isinstance(item, dict) and item.get("copy_id") == "PC-TITLE-COMPOSED"),
+        None,
+    )
+    if pc_title is None or pc_title.get("text") != expected_title:
+        raise AssertionError("m1a_seller_facts_copy_matrix.json PC-TITLE-COMPOSED mismatch against seller title")
+
+    sf_dims = next(
+        (item for item in m1a_matrix.get("seller_facts", []) if isinstance(item, dict) and item.get("fact_id") == "SF-04"),
+        None,
+    )
+    if (
+        sf_dims is None
+        or sf_dims.get("unit") != "cm"
+        or not _strict_json_equal(sf_dims.get("value"), seller["values"]["dimensions_cm"])
+    ):
+        raise AssertionError("m1a_seller_facts_copy_matrix.json SF-04 dimensions mismatch against seller.json")
 
     home_storage_policy = next(
         (ps for ps in policies.get("policy_sets", []) if ps.get("id") == "ph-home_storage"),
@@ -417,14 +506,7 @@ def load_reference_bundle() -> dict[str, Any]:
         "seller": seller,
         "m1a_matrix": m1a_matrix,
         "faults_fixture": faults_fixture,
-        "pins": {
-            "ph_manifest_sha256": file_sha256_upper(MANIFEST_PATH),
-            "ph_claims_sha256": file_sha256_upper(CLAIMS_PATH),
-            "ph_policies_sha256": file_sha256_upper(POLICIES_PATH),
-            "seller_sha256": file_sha256_upper(SELLER_PATH),
-            "m1a_matrix_sha256": file_sha256_upper(M1A_MATRIX_PATH),
-            "ph_preview_faults_sha256": file_sha256_upper(FAULTS_PATH),
-        },
+        "pins": pins,
     }
 
 
@@ -704,11 +786,10 @@ def _check_seller_identity_obj(
     if not isinstance(identity, dict):
         _add_fault(faults, "SOURCE_SUBSTITUTION", surface, "seller_identity must be a JSON object")
         return
-    expected_shop = expected_seller["seller_shop"]
     for key in ("workspace_id", "site", "seller_shop", "product_id", "sku_revision"):
         val = identity.get(key)
         exp = expected_seller[key]
-        if isinstance(val, bool) or val != exp:
+        if not _strict_json_equal(val, exp):
             _add_fault(
                 faults,
                 "SOURCE_SUBSTITUTION",
@@ -716,19 +797,12 @@ def _check_seller_identity_obj(
                 f"{key}={val!r} != expected {exp!r}",
             )
     exp_sku = allow_sku_id if allow_sku_id is not None else expected_seller["sku_id"]
-    if identity.get("sku_id") != exp_sku:
+    if not _strict_json_equal(identity.get("sku_id"), exp_sku):
         _add_fault(
             faults,
             "SOURCE_SUBSTITUTION",
             f"{surface}.sku_id",
             f"sku_id={identity.get('sku_id')!r} != expected {exp_sku!r}",
-        )
-    if identity.get("seller_shop") != expected_shop:
-        _add_fault(
-            faults,
-            "SOURCE_SUBSTITUTION",
-            f"{surface}.seller_shop",
-            f"seller_shop={identity.get('seller_shop')!r} != {expected_shop!r}",
         )
 
 
@@ -747,6 +821,15 @@ def _check_policy_slot_entry(
     slot_def = policy_set["slots"][slot_name]
 
     if slot_name == "cod_fulfilment":
+        key = _extract_valid_policy_key(sel)
+        if key is None:
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{surface}.selection",
+                f"invalid cod_fulfilment selection structure: {sel!r}",
+            )
+            return
         if isinstance(terms, dict):
             extra_keys = set(terms.keys()) - {"available"}
             if extra_keys or any(
@@ -760,33 +843,33 @@ def _check_policy_slot_entry(
                     f"cod_fulfilment terms conflated with non-COD keys: {sorted(extra_keys)!r}",
                 )
         choices = {(c["id"], c["version"]): c["terms"] for c in slot_def["choices"]}
-        key = (sel.get("id"), sel.get("version")) if isinstance(sel, dict) else None
-        if key not in choices or terms != choices[key]:
+        if key not in choices or not _strict_json_equal(terms, choices[key]):
             if not any(f["code"] == "COD_CONFLATION" and f["surface"] == surface for f in faults):
                 _add_fault(faults, "COD_CONFLATION", surface, f"unsupported cod_fulfilment selection/terms: {entry!r}")
 
-    elif slot_name == "returns_policy":
+    elif slot_name in ("returns_policy", "warranty_policy", "delivery_sla"):
+        key = _extract_valid_policy_key(sel)
+        if key is None:
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{surface}.selection",
+                f"invalid {slot_name} selection structure: {sel!r}",
+            )
+            return
         choices = {(c["id"], c["version"]): c["terms"] for c in slot_def["choices"]}
-        key = (sel.get("id"), sel.get("version")) if isinstance(sel, dict) else None
-        if key not in choices or terms != choices[key]:
-            _add_fault(faults, "UNSUPPORTED_RETURNS", surface, f"unsupported returns_policy selection/terms: {entry!r}")
-
-    elif slot_name == "warranty_policy":
-        choices = {(c["id"], c["version"]): c["terms"] for c in slot_def["choices"]}
-        key = (sel.get("id"), sel.get("version")) if isinstance(sel, dict) else None
-        if key not in choices or terms != choices[key]:
-            _add_fault(faults, "UNSUPPORTED_WARRANTY", surface, f"unsupported warranty_policy selection/terms: {entry!r}")
-
-    elif slot_name == "delivery_sla":
-        choices = {(c["id"], c["version"]): c["terms"] for c in slot_def["choices"]}
-        key = (sel.get("id"), sel.get("version")) if isinstance(sel, dict) else None
-        if key not in choices or terms != choices[key]:
-            _add_fault(faults, "UNSUPPORTED_DELIVERY", surface, f"unsupported delivery_sla selection/terms: {entry!r}")
+        if key not in choices or not _strict_json_equal(terms, choices[key]):
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot_name),
+                surface,
+                f"unsupported {slot_name} selection/terms: {entry!r}",
+            )
 
     elif slot_name == "category_certification":
         inapp = slot_def.get("inapplicability")
         expected_sel = {"inapplicability_ref": {"id": inapp["id"], "version": inapp["version"]}}
-        if sel != expected_sel or terms is not None:
+        if not _strict_json_equal(sel, expected_sel) or terms is not None:
             _add_fault(
                 faults,
                 "UNSUPPORTED_CERTIFICATION",
@@ -808,7 +891,8 @@ def _check_policy_exclusions(
         for rule in pair:
             slot_entry = selected_map.get(rule["slot"])
             sel = slot_entry.get("selection") if isinstance(slot_entry, dict) else slot_entry
-            if not isinstance(sel, dict) or sel.get("id") != rule["id"] or sel.get("version") != rule["version"]:
+            key = _extract_valid_policy_key(sel)
+            if key != (rule["id"], rule["version"]):
                 matched = False
                 break
         if matched:
@@ -1023,11 +1107,27 @@ def _audit_single_pass(
         if choices:
             _add_fault(faults, "HIDDEN_HISTORICAL_LABEL", f"{pass_name}.choices", "Pass 2 historical view must expose zero active select choices")
         ok_blk, blk_obj = _try_parse_json_str(fields.get("blockers"))
-        if not ok_blk or blk_obj != [{"path": "listing", "reason": "ELIMINATE_RED_LINE"}]:
+        if not ok_blk or not _strict_json_equal(blk_obj, [{"path": "listing", "reason": "ELIMINATE_RED_LINE"}]):
             _add_fault(faults, "HIDDEN_HISTORICAL_LABEL", f"{pass_name}.blockers", f"unexpected blockers {fields.get('blockers')!r}")
         for sec in ("2.1", "2.2", "2.3", "2.4"):
             if fields.get(f"section_readback.{sec}.missing") != EXPECTED_PASS2_MISSING_LABEL:
                 _add_fault(faults, "HIDDEN_HISTORICAL_LABEL", f"{pass_name}.section_readback.{sec}.missing", "missing historical unknown banner")
+        env_id_p2 = fields.get("attempt.0.envelope_id")
+        if isinstance(env_id_p2, str) and env_id_p2 and env_id_p2 not in text:
+            _add_fault(
+                faults,
+                "CROSS_PASS_RECEIPT_DRIFT",
+                f"{pass_name}.text.envelope_id",
+                f"Pass 2 visible text missing envelope_id {env_id_p2!r}",
+            )
+        rec_sha_p2 = fields.get("attempt.0.receipt.receipt_sha256")
+        if isinstance(rec_sha_p2, str) and rec_sha_p2 and rec_sha_p2 not in text:
+            _add_fault(
+                faults,
+                "CROSS_PASS_RECEIPT_DRIFT",
+                f"{pass_name}.text.receipt_sha256",
+                f"Pass 2 visible text missing receipt_sha256 {rec_sha_p2!r}",
+            )
 
     # 5. History JSON consistency.
     ok_hist, hist_obj = _try_parse_json_str(fields.get("history"))
@@ -1102,7 +1202,7 @@ def _audit_single_pass(
                 f"unexpected PHP price token {m.group(0)!r} (allowed: {sorted(allowed_php_amounts)})",
             )
 
-    return {
+    meta = {
         "screening": fields.get("screening"),
         "current_decision_id": fields.get("current_decision_id"),
         "envelope_id": fields.get("attempt.0.envelope_id"),
@@ -1119,6 +1219,44 @@ def _audit_single_pass(
         "selected_terms": fields.get("attempt.0.payload.selected_terms"),
         "revision_history": fields.get("revision_history"),
     }
+
+    # 9. Validate pin formats (HEX32, HEX64, non-empty strings) before cross-pass comparison.
+    for key in ("screening", "current_decision_id", "envelope_id"):
+        val = meta.get(key)
+        if not isinstance(val, str) or not HEX32_RE.match(val):
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{pass_name}.pins.{key}",
+                f"{key} must be 32-char lowercase hex, got {val!r}",
+            )
+    for key in (
+        "payload_sha256",
+        "receipt_sha256",
+        "canonical_payload_sha256",
+        "preview_sha256",
+        "binding_sha256",
+        "source_fingerprint_sha256",
+    ):
+        val = meta.get(key)
+        if not isinstance(val, str) or not HEX64_RE.match(val):
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{pass_name}.pins.{key}",
+                f"{key} must be 64-char lowercase hex, got {val!r}",
+            )
+    for key in ("idempotency_key", "recorded_at", "section_sha256", "payload_fields", "selected_terms"):
+        val = meta.get(key)
+        if not isinstance(val, str) or not val.strip():
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"{pass_name}.pins.{key}",
+                f"{key} must be a non-empty string, got {val!r}",
+            )
+
+    return meta
 
 
 def _audit_pass1_sections(
@@ -1170,19 +1308,23 @@ def _audit_pass1_sections(
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", "description mismatch or < 30 words")
         elif exp_path == "search_terms":
             ok_j, obj = _try_parse_json_str(prop)
-            if not ok_j or obj != seller_vals["search_terms"]:
+            if not ok_j or not _strict_json_equal(obj, seller_vals["search_terms"]):
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"search_terms {prop!r} mismatch")
         elif exp_path == "hashtags":
             ok_j, obj = _try_parse_json_str(prop)
-            if not ok_j or obj != seller_vals["hashtags"]:
+            if not ok_j or not _strict_json_equal(obj, seller_vals["hashtags"]):
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"hashtags {prop!r} mismatch")
         elif exp_path == "brand_status" and prop != seller_vals["brand_status"]:
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"brand_status {prop!r} mismatch")
         elif exp_path == "category_id" and prop != seller_vals["category_id"]:
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"category_id {prop!r} mismatch")
+        elif exp_path == "required_attributes":
+            ok_j, obj = _try_parse_json_str(prop)
+            if not ok_j or not _strict_json_equal(obj, seller_vals["required_attributes"]):
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"required_attributes {prop!r} mismatch")
         elif exp_path == "dimensions_cm":
             ok_j, obj = _try_parse_json_str(prop)
-            if not ok_j or obj != expected_dims:
+            if not ok_j or not _strict_json_equal(obj, expected_dims):
                 _add_fault(faults, "COMPETITOR_DIMENSIONS", f"pass_1.{base}.proposed", f"dimensions_cm {prop!r} != {expected_dims!r}")
         elif exp_path == "packaged_dimensions_cm" and prop != "null":
             _add_fault(faults, "COMPETITOR_DIMENSIONS", f"pass_1.{base}.proposed", f"packaged_dimensions_cm must be null, got {prop!r}")
@@ -1190,7 +1332,7 @@ def _audit_pass1_sections(
             _add_fault(faults, "UNIT_DRIFT", f"pass_1.{base}.proposed", f"package_weight_g {prop!r} != {expected_weight}")
         elif exp_path == "policy_facts":
             ok_j, obj = _try_parse_json_str(prop)
-            if not ok_j or obj != {"certification": None, "cod": None, "delivery": None, "returns": None}:
+            if not ok_j or not _strict_json_equal(obj, {"certification": None, "cod": None, "delivery": None, "returns": None}):
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.proposed", f"2.1 policy_facts must remain null map, got {prop!r}")
 
     # --- Section 2.2 Visual spec, creation proof, governance, slots, 13 modules, claims ---
@@ -1225,7 +1367,7 @@ def _audit_pass1_sections(
         if fields.get(f"section_readback.2.2.{null_digest}") != "null":
             _add_fault(faults, "FALSE_CREATION_CLEARANCE", f"pass_1.section_readback.2.2.{null_digest}", "must be 'null'")
     ok_gbd, gbd = _try_parse_json_str(fields.get("section_readback.2.2.generated_bundle_digests"))
-    if not ok_gbd or gbd != {"main_images_zip_sha256": None, "long_detail_zip_sha256": None}:
+    if not ok_gbd or not _strict_json_equal(gbd, {"main_images_zip_sha256": None, "long_detail_zip_sha256": None}):
         _add_fault(faults, "FALSE_CREATION_CLEARANCE", "pass_1.section_readback.2.2.generated_bundle_digests", "bundle digests must be null")
 
     for pub_flag in ("listing_publish_allowed", "execution_authorized"):
@@ -1241,7 +1383,7 @@ def _audit_pass1_sections(
                 f"must be 'false', got {fields.get(f'section_readback.2.2.{gov_flag}')!r}",
             )
     ok_hs, hs_obj = _try_parse_json_str(fields.get("section_readback.2.2.hs_clearances"))
-    if not ok_hs or hs_obj != {"HS-01": False, "HS-02": False, "HS-06": False, "HS-08": False}:
+    if not ok_hs or not _strict_json_equal(hs_obj, {"HS-01": False, "HS-02": False, "HS-06": False, "HS-08": False}):
         _add_fault(
             faults,
             "FALSE_NATIVE_OR_COMMERCIAL_CLEARANCE",
@@ -1259,12 +1401,12 @@ def _audit_pass1_sections(
         _add_fault(faults, "FALSE_CREATION_CLEARANCE", "pass_1.section_readback.2.2.cover", "cover spec mismatch")
 
     ok_sp, sp_obj = _try_parse_json_str(fields.get("section_readback.2.2.selected_sku_price"))
-    if (
-        not ok_sp
-        or not isinstance(sp_obj, dict)
-        or sp_obj.get("currency") != "PHP"
-        or sp_obj.get("amount_minor") != expected_price_cents
-    ):
+    expected_selected_sku_price = {
+        "currency": "PHP",
+        "amount_minor": expected_price_cents,
+        "source_ref": "SYN-SELLER-M2-PRICE-PH-DESK-001",
+    }
+    if not ok_sp or not _strict_json_equal(sp_obj, expected_selected_sku_price):
         _add_fault(faults, "PRICE_DRIFT", "pass_1.section_readback.2.2.selected_sku_price", f"unexpected {fields.get('section_readback.2.2.selected_sku_price')!r}")
 
     # 5 main image slots in exact order.
@@ -1276,7 +1418,7 @@ def _audit_pass1_sections(
             continue
         ok_cp, cp_obj = _try_parse_json_str(fields.get(f"{base}.copy"))
         exp_copy = manifest_slots[idx]["copy"]
-        if not ok_cp or cp_obj != exp_copy:
+        if not ok_cp or not _strict_json_equal(cp_obj, exp_copy):
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.copy", f"slot {exp_slot} copy drift")
 
     # 13 long-detail modules in exact order, including unknown boundaries.
@@ -1293,28 +1435,13 @@ def _audit_pass1_sections(
         if act_title != exp_mod_obj["title"]:
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.title", f"module {exp_mod} title drift")
         if act_body != exp_mod_obj["body"]:
-            if exp_mod == "support":
-                _add_fault(faults, "UNSUPPORTED_WARRANTY", f"pass_1.{base}.body", f"support module body drift: {act_body!r}")
-            elif exp_mod in ("delivery", "dispatch"):
-                _add_fault(faults, "UNSUPPORTED_DELIVERY", f"pass_1.{base}.body", f"{exp_mod} module body drift: {act_body!r}")
-            elif exp_mod == "local_returns":
-                _add_fault(faults, "UNSUPPORTED_RETURNS", f"pass_1.{base}.body", f"local_returns module body drift: {act_body!r}")
-            elif exp_mod == "certification":
-                _add_fault(faults, "UNSUPPORTED_CERTIFICATION", f"pass_1.{base}.body", f"certification module body drift: {act_body!r}")
-            elif exp_mod == "payment":
-                _add_fault(faults, "COD_CONFLATION", f"pass_1.{base}.body", f"payment module body drift: {act_body!r}")
-            elif exp_mod == "value":
-                _add_fault(faults, "PRICE_DRIFT", f"pass_1.{base}.body", f"value module body drift: {act_body!r}")
-            elif exp_mod == "spec":
-                _add_fault(faults, "COMPETITOR_DIMENSIONS", f"pass_1.{base}.body", f"spec module body drift: {act_body!r}")
-            else:
-                _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.body", f"module {exp_mod} body drift: {act_body!r}")
+            _add_fault(faults, _module_body_fault_code(exp_mod), f"pass_1.{base}.body", f"{exp_mod} module body drift: {act_body!r}")
         if exp_mod in unknown_boundaries:
             if fields.get(f"{base}.status") != "unknown":
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.status", f"unknown module {exp_mod} status changed")
 
     ok_clm, clm_obj = _try_parse_json_str(fields.get("section_readback.2.2.claims"))
-    if not ok_clm or clm_obj != claims_doc["claims"]:
+    if not ok_clm or not _strict_json_equal(clm_obj, claims_doc["claims"]):
         _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.section_readback.2.2.claims", "2.2 claims list diverged from ph-claims.json")
 
     # --- Section 2.3 Variants, Prices, Floors, Stock ---
@@ -1340,11 +1467,60 @@ def _audit_pass1_sections(
         if fields.get(f"{base}.package_weight_g") != str(exp_wt):
             _add_fault(faults, "UNIT_DRIFT", f"pass_1.{base}.package_weight_g", f"weight {fields.get(f'{base}.package_weight_g')!r} != {exp_wt}")
         ok_rd, rd_obj = _try_parse_json_str(fields.get(f"{base}.dimensions_cm"))
-        if not ok_rd or rd_obj != expected_dims:
+        if not ok_rd or not _strict_json_equal(rd_obj, expected_dims):
             _add_fault(faults, "COMPETITOR_DIMENSIONS", f"pass_1.{base}.dimensions_cm", f"row dimensions {fields.get(f'{base}.dimensions_cm')!r} != {expected_dims!r}")
 
     if "PHP 199.00 · 底价 ≥ PHP 12.00" not in labels or "PHP 12.50 · 底价 ≥ PHP 12.00" not in labels:
         _add_fault(faults, "PRICE_DRIFT", "pass_1.2.3.labels", "expected PHP 199.00 and PHP 12.50 price/floor labels missing")
+
+    # --- Pass 1 visible rendered text presence checks ---
+    has_text_foreign_lang_fault = any(
+        f["code"] == "FOREIGN_MARKET_LANGUAGE" and f["surface"].startswith("pass_1.text")
+        for f in faults
+    )
+    has_text_unit_drift = any(
+        f["code"] == "UNIT_DRIFT" and f["surface"].startswith("pass_1.text") for f in faults
+    )
+    if expected_title not in text and not has_text_foreign_lang_fault:
+        _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.text.title", "expected seller title missing from visible text")
+    if expected_desc not in text and not has_text_foreign_lang_fault:
+        _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.text.description", "expected en-PH description missing from visible text")
+    if "24 × 16 × 9 cm" not in text and not has_text_unit_drift:
+        _add_fault(faults, "COMPETITOR_DIMENSIONS", "pass_1.text.dimensions_cm", "expected '24 × 16 × 9 cm' missing from visible text")
+    if str(expected_weight) not in text:
+        _add_fault(faults, "UNIT_DRIFT", "pass_1.text.package_weight_g", f"expected weight {expected_weight} missing from visible text")
+    if "PHP 199.00 · 底价 ≥ PHP 12.00" not in text:
+        _add_fault(faults, "PRICE_DRIFT", "pass_1.text.price_label.primary", "expected primary price/floor label missing from visible text")
+    if "PHP 12.50 · 底价 ≥ PHP 12.00" not in text:
+        _add_fault(faults, "PRICE_DRIFT", "pass_1.text.price_label.sibling", "expected sibling price/floor label missing from visible text")
+    for idx, exp_slot in enumerate(EXPECTED_MAIN_SLOTS):
+        slot_copy = manifest_slots[idx]["copy"]
+        if slot_copy["title"] not in text:
+            _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.text.slots.{exp_slot}.title", f"slot {exp_slot} title missing from visible text")
+        if slot_copy["subtitle"] not in text:
+            _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.text.slots.{exp_slot}.subtitle", f"slot {exp_slot} subtitle missing from visible text")
+    for idx, exp_mod in enumerate(EXPECTED_DETAIL_MODULES):
+        mod_obj = manifest_modules[idx]
+        if mod_obj["title"] not in text:
+            _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.text.modules.{exp_mod}.title", f"module {exp_mod} title missing from visible text")
+        if mod_obj["body"] not in text:
+            _add_fault(faults, _module_body_fault_code(exp_mod), f"pass_1.text.modules.{exp_mod}.body", f"module {exp_mod} body missing from visible text")
+    expected_policy_text_tokens = (
+        ("cod_fulfilment", "cod-available"),
+        ("returns_policy", "returns-standard"),
+        ("warranty_policy", "warranty-limited"),
+        ("delivery_sla", "delivery-standard"),
+        ("category_certification", policy_set["slots"]["category_certification"]["inapplicability"]["id"]),
+        ("category_certification", policy_set["slots"]["category_certification"]["inapplicability"]["reason"]),
+    )
+    for slot_name, token in expected_policy_text_tokens:
+        if token not in text:
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot_name),
+                f"pass_1.text.policy.{slot_name}",
+                f"expected policy token {token!r} missing from visible text",
+            )
 
     # --- Section 2.4 Service Terms & Choices ---
     if fields.get("section_readback.2.4.execution_authorized") != "false":
@@ -1352,20 +1528,76 @@ def _audit_pass1_sections(
     if fields.get("section_readback.2.4.platform_policy_verified") != "false":
         _add_fault(faults, "FALSE_NATIVE_OR_COMMERCIAL_CLEARANCE", "pass_1.section_readback.2.4.platform_policy_verified", "must be 'false'")
 
+    # Verify ALL entries in pass_1.choices (including title_choice_id and row price selector).
+    for cidx, ch in enumerate(choices):
+        cname = ch["name"]
+        if ch["enabled"] is not False:
+            _add_fault(
+                faults,
+                "FALSE_PUBLICATION_CLEARANCE",
+                f"pass_1.choices[{cidx}:{cname}]",
+                f"settled Pass 1 choice {cname!r} must be disabled",
+            )
+        for opt in ch["options"]:
+            cleaned_opt = _strip_allowed_choice_chrome(opt)
+            if cleaned_opt:
+                _scan_text_wording_faults(
+                    faults,
+                    f"pass_1.choices[{cidx}:{cname}].option",
+                    cleaned_opt,
+                    allow_ui_chrome=False,
+                )
+        sel_txt = ch.get("selected")
+        if isinstance(sel_txt, str):
+            cleaned_sel = _strip_allowed_choice_chrome(sel_txt)
+            if cleaned_sel:
+                _scan_text_wording_faults(
+                    faults,
+                    f"pass_1.choices[{cidx}:{cname}].selected",
+                    cleaned_sel,
+                    allow_ui_chrome=False,
+                )
+
     choices_by_name = {c["name"]: c for c in choices}
     for slot in EXPECTED_POLICY_SLOTS:
         if f"section_readback.2.4.slots.{slot}.status" not in fields:
             _add_fault(faults, "COD_CONFLATION", f"pass_1.section_readback.2.4.slots.{slot}", f"missing separated policy slot {slot}")
-        ch = choices_by_name.get(slot)
-        if not ch:
+        if slot not in choices_by_name:
             _add_fault(faults, "COD_CONFLATION", f"pass_1.choices.{slot}", f"missing separated UI select for policy slot {slot}")
-            continue
-        if ch["enabled"]:
-            _add_fault(faults, "FALSE_PUBLICATION_CLEARANCE", f"pass_1.choices.{slot}", "settled Pass 1 policy choice must be disabled")
-        for opt in ch["options"]:
-            cleaned_opt = _strip_allowed_choice_chrome(opt)
-            if cleaned_opt:
-                _scan_text_wording_faults(faults, f"pass_1.choices.{slot}.option", cleaned_opt, allow_ui_chrome=False)
+
+        slot_def = policy_set["slots"][slot]
+        expected_slot_choices = [{**c, "status": "ELIGIBLE"} for c in slot_def.get("choices", [])]
+        ok_sc, sc_obj = _try_parse_json_str(fields.get(f"section_readback.2.4.slots.{slot}.choices"))
+        if not ok_sc or not isinstance(sc_obj, list):
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"pass_1.section_readback.2.4.slots.{slot}.choices",
+                "invalid JSON list in 2.4 slot choices",
+            )
+        elif not _strict_json_equal(sc_obj, expected_slot_choices):
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot),
+                f"pass_1.section_readback.2.4.slots.{slot}.choices",
+                f"2.4 slot {slot} choices diverged from ph-policies.json",
+            )
+
+        ok_inapp, inapp_obj = _try_parse_json_str(fields.get(f"section_readback.2.4.slots.{slot}.inapplicability"))
+        if not ok_inapp:
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"pass_1.section_readback.2.4.slots.{slot}.inapplicability",
+                "invalid JSON in 2.4 slot inapplicability",
+            )
+        elif not _strict_json_equal(inapp_obj, slot_def.get("inapplicability")):
+            _add_fault(
+                faults,
+                _policy_slot_fault_code(slot),
+                f"pass_1.section_readback.2.4.slots.{slot}.inapplicability",
+                f"2.4 slot {slot} inapplicability diverged from ph-policies.json",
+            )
 
 
 def _audit_attempt_fields(
@@ -1412,6 +1644,10 @@ def _audit_attempt_fields(
 
     seen_policy_slots: dict[str, Any] = {}
     row_price_map: dict[str, int] = {}
+    row_lower_bound_map: dict[str, int] = {}
+    row_floor_inclusive_map: dict[str, str] = {}
+    row_stock_map: dict[str, int] = {}
+    row_weight_map: dict[str, int] = {}
     row_sku_map: dict[str, str] = {}
 
     for i, prow in enumerate(payload_fields):
@@ -1453,7 +1689,7 @@ def _audit_attempt_fields(
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "attempt description mismatch")
             elif sub == "dimensions_cm":
                 ok_d, d_obj = _try_parse_json_str(proposed)
-                if not ok_d or d_obj != expected_dims:
+                if not ok_d or not _strict_json_equal(d_obj, expected_dims):
                     _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}.proposed", f"attempt dimensions {proposed!r} != {expected_dims!r}")
             elif sub == "packaged_dimensions_cm" and proposed != "null":
                 _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}.proposed", "packaged_dimensions_cm must be null")
@@ -1469,52 +1705,81 @@ def _audit_attempt_fields(
             if path == "2.2.claims" and proposed != claims_doc["canonical_payload_sha256"]:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "2.2.claims digest mismatch")
 
-        # 2.3 row fields inside attempt
+        # 2.3 row fields inside attempt (5 segments: 2.3.rows.<row_ref>.<attr>)
         elif path.startswith("2.3.rows."):
             parts = path.split(".")
-            if len(parts) == 4:
-                row_ref, attr = parts[2], parts[3]
-                if attr == "seller_identity":
-                    ok_ri, ri_obj = _try_parse_json_str(proposed)
-                    if ok_ri and isinstance(ri_obj, dict):
-                        sku_id = ri_obj.get("sku_id")
-                        if sku_id in (expected_seller["sku_id"], "SYN-SIBLING-1"):
-                            row_sku_map[row_ref] = sku_id
-                            _check_seller_identity_obj(faults, f"{pass_name}.{base}", ri_obj, expected_seller, allow_sku_id=sku_id)
-                        else:
-                            _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}", f"unexpected row sku_id {sku_id!r}")
-                elif attr == "dimensions_cm":
-                    if unit != "cm":
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'cm', got {unit!r}")
-                    ok_d, d_obj = _try_parse_json_str(proposed)
-                    if not ok_d or d_obj != expected_dims:
-                        _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", f"row dimensions {proposed!r} != {expected_dims!r}")
-                elif attr == "packaged_dimensions_cm":
-                    if unit != "cm":
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'cm', got {unit!r}")
-                    if proposed != "null":
-                        _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", "packaged_dimensions_cm must be null")
-                elif attr == "package_weight_g":
-                    if unit != "g":
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'g', got {unit!r}")
-                    if proposed not in (str(expected_weight), str(expected_weight + 1)):
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}", f"unexpected row weight {proposed!r}")
-                elif attr == "currency":
-                    if proposed != "PHP":
-                        _add_fault(faults, "FOREIGN_MARKET_LANGUAGE", f"{pass_name}.{base}", f"non-PHP currency {proposed!r}")
-                elif attr in ("price_cents", "floor_cents", "lower_bound_cents"):
-                    if unit != "PHP_centavos":
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'PHP_centavos', got {unit!r}")
-                    if attr == "price_cents":
-                        try:
-                            row_price_map[row_ref] = int(proposed or "")
-                        except ValueError:
-                            _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"non-integer price_cents {proposed!r}")
-                    elif attr == "floor_cents" and proposed != str(expected_floor_cents):
-                        _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"floor_cents {proposed!r} != {expected_floor_cents}")
-                elif attr == "stock":
-                    if unit != "units":
-                        _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'units', got {unit!r}")
+            if len(parts) != 5:
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    f"{pass_name}.{base}.path",
+                    f"expected 5-segment path 2.3.rows.<row_ref>.<attr>, got {path!r}",
+                )
+                continue
+            row_ref, attr = parts[3], parts[4]
+            if attr == "seller_identity":
+                ok_ri, ri_obj = _try_parse_json_str(proposed)
+                if ok_ri and isinstance(ri_obj, dict):
+                    sku_id = ri_obj.get("sku_id")
+                    if isinstance(sku_id, str) and sku_id in (expected_seller["sku_id"], "SYN-SIBLING-1"):
+                        row_sku_map[row_ref] = sku_id
+                        _check_seller_identity_obj(faults, f"{pass_name}.{base}", ri_obj, expected_seller, allow_sku_id=sku_id)
+                    else:
+                        _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}", f"unexpected row sku_id {sku_id!r}")
+                else:
+                    _add_fault(
+                        faults,
+                        "INVALID_SNAPSHOT_STRUCTURE",
+                        f"{pass_name}.{base}",
+                        f"2.3 row seller_identity must be JSON object, got {proposed!r}",
+                    )
+            elif attr == "dimensions_cm":
+                if unit != "cm":
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'cm', got {unit!r}")
+                ok_d, d_obj = _try_parse_json_str(proposed)
+                if not ok_d or not _strict_json_equal(d_obj, expected_dims):
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", f"row dimensions {proposed!r} != {expected_dims!r}")
+            elif attr == "packaged_dimensions_cm":
+                if unit != "cm":
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'cm', got {unit!r}")
+                if proposed != "null":
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", "packaged_dimensions_cm must be null")
+            elif attr == "package_weight_g":
+                if unit != "g":
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'g', got {unit!r}")
+                try:
+                    row_weight_map[row_ref] = int(proposed or "")
+                except ValueError:
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}", f"non-integer row weight {proposed!r}")
+            elif attr == "currency":
+                if proposed != "PHP":
+                    _add_fault(faults, "FOREIGN_MARKET_LANGUAGE", f"{pass_name}.{base}", f"non-PHP currency {proposed!r}")
+            elif attr in ("price_cents", "floor_cents", "lower_bound_cents"):
+                if unit != "PHP_centavos":
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'PHP_centavos', got {unit!r}")
+                if attr == "price_cents":
+                    try:
+                        row_price_map[row_ref] = int(proposed or "")
+                    except ValueError:
+                        _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"non-integer price_cents {proposed!r}")
+                elif attr == "floor_cents" and proposed != str(expected_floor_cents):
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"floor_cents {proposed!r} != {expected_floor_cents}")
+                elif attr == "lower_bound_cents":
+                    try:
+                        row_lower_bound_map[row_ref] = int(proposed or "")
+                    except ValueError:
+                        _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"non-integer lower_bound_cents {proposed!r}")
+            elif attr == "floor_inclusive":
+                row_floor_inclusive_map[row_ref] = proposed or ""
+                if proposed != "true":
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"floor_inclusive {proposed!r} != 'true'")
+            elif attr == "stock":
+                if unit != "units":
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected 'units', got {unit!r}")
+                try:
+                    row_stock_map[row_ref] = int(proposed or "")
+                except ValueError:
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}", f"non-integer stock {proposed!r}")
 
         # 2.4 policy slots inside attempt
         elif path.startswith("2.4."):
@@ -1529,16 +1794,67 @@ def _audit_attempt_fields(
                 seen_policy_slots[slot_name] = pol_obj
                 _check_policy_slot_entry(faults, f"{pass_name}.{base}", slot_name, pol_obj, policy_set)
 
-    # Check row prices against expected primary & sibling SKU prices.
+    # Assert exact 2-SKU row coverage and per-SKU price, lower_bound, floor_inclusive, stock, weight.
+    expected_skus = {expected_seller["sku_id"], "SYN-SIBLING-1"}
+    if len(row_sku_map) != 2 or set(row_sku_map.values()) != expected_skus:
+        _add_fault(
+            faults,
+            "SOURCE_SUBSTITUTION",
+            f"{pass_name}.attempt.0.rows.coverage",
+            f"expected exact 2 SKU rows {sorted(expected_skus)!r}, got {sorted(row_sku_map.values())!r}",
+        )
+        _add_fault(
+            faults,
+            "PRICE_DRIFT",
+            f"{pass_name}.attempt.0.rows.price_coverage",
+            f"incomplete 2.3 row price coverage for expected SKUs {sorted(expected_skus)!r}",
+        )
+
     for row_ref, sku_id in row_sku_map.items():
+        is_primary = sku_id == expected_seller["sku_id"]
+        exp_price = expected_price_cents if is_primary else expected_sibling_price_cents
+        exp_lb = expected_price_cents if is_primary else expected_floor_cents
+        exp_stock = 25 if is_primary else 0
+        exp_wt = expected_weight if is_primary else expected_weight + 1
+
         actual_price = row_price_map.get(row_ref)
-        exp_price = expected_price_cents if sku_id == expected_seller["sku_id"] else expected_sibling_price_cents
         if actual_price != exp_price:
             _add_fault(
                 faults,
                 "PRICE_DRIFT",
                 f"{pass_name}.attempt.0.rows.{sku_id}.price_cents",
                 f"price_cents={actual_price!r} != expected {exp_price}",
+            )
+        actual_lb = row_lower_bound_map.get(row_ref)
+        if actual_lb != exp_lb:
+            _add_fault(
+                faults,
+                "PRICE_DRIFT",
+                f"{pass_name}.attempt.0.rows.{sku_id}.lower_bound_cents",
+                f"lower_bound_cents={actual_lb!r} != expected {exp_lb}",
+            )
+        if row_floor_inclusive_map.get(row_ref) != "true":
+            _add_fault(
+                faults,
+                "PRICE_DRIFT",
+                f"{pass_name}.attempt.0.rows.{sku_id}.floor_inclusive",
+                f"floor_inclusive={row_floor_inclusive_map.get(row_ref)!r} != 'true'",
+            )
+        actual_stock = row_stock_map.get(row_ref)
+        if actual_stock != exp_stock:
+            _add_fault(
+                faults,
+                "UNIT_DRIFT",
+                f"{pass_name}.attempt.0.rows.{sku_id}.stock",
+                f"stock={actual_stock!r} != expected {exp_stock}",
+            )
+        actual_wt = row_weight_map.get(row_ref)
+        if actual_wt != exp_wt:
+            _add_fault(
+                faults,
+                "UNIT_DRIFT",
+                f"{pass_name}.attempt.0.rows.{sku_id}.package_weight_g",
+                f"package_weight_g={actual_wt!r} != expected {exp_wt}",
             )
 
     # Ensure all 5 policy slots are present separately and respect exclusions.
@@ -1721,7 +2037,7 @@ def run_text_only_fault_tests(
     pass_1_txt: str,
     pass_2_json: dict[str, Any],
     pass_2_txt: str,
-) -> tuple[int, list[str]]:
+) -> tuple[int, int, list[str]]:
     """Verify visible-text-only leaks (with synced .txt and untouched JSON fields) are caught."""
     cases = [
         ("TXT-01", "pass_1", "SOURCE_SUBSTITUTION", lambda t: t + "\nSource: SYN-COMP-NEAR-PH-002"),
@@ -1739,16 +2055,30 @@ def run_text_only_fault_tests(
         ("TXT-13", "pass_1", "FALSE_NATIVE_OR_COMMERCIAL_CLEARANCE", lambda t: t + "\nHS-08 approved and commercial sign-off granted."),
         ("TXT-14", "pass_1", "MISSING_SIMULATION_LABEL", lambda t: t.replace(EXPECTED_SIMULATION_BANNER, "Receipt")),
         ("TXT-15", "pass_2", "HIDDEN_HISTORICAL_LABEL", lambda t: t.replace("HISTORICAL", "ACTIVE")),
+        (
+            "TXT-16",
+            "pass_1",
+            "PRICE_DRIFT",
+            lambda t: t.replace("PHP 199.00 · 底价 ≥ PHP 12.00", "PHP 200.00 · 底价 ≥ PHP 12.00", 1),
+        ),
     ]
     failures: list[str] = []
     passed = 0
     for cid, target, exp_code, mutator in cases:
         p1, p1t, p2, p2t = deepcopy(pass_1_json), pass_1_txt, deepcopy(pass_2_json), pass_2_txt
         if target == "pass_1":
-            p1["text"] = mutator(p1["text"])
+            before = p1["text"]
+            p1["text"] = mutator(before)
+            if p1["text"] == before:
+                failures.append(f"{cid}: mutator produced no change on pass_1.text")
+                continue
             p1t = p1["text"] + "\n"
         else:
-            p2["text"] = mutator(p2["text"])
+            before = p2["text"]
+            p2["text"] = mutator(before)
+            if p2["text"] == before:
+                failures.append(f"{cid}: mutator produced no change on pass_2.text")
+                continue
             p2t = p2["text"] + "\n"
         detected = audit_two_pass_snapshots(refs, p1, p1t, p2, p2t)
         codes = {f["code"] for f in detected}
@@ -1756,7 +2086,22 @@ def run_text_only_fault_tests(
             passed += 1
         else:
             failures.append(f"{cid}: expected {exp_code}, got {sorted(codes)}")
-    return passed, failures
+    return passed, len(cases), failures
+
+
+def _with_fields(snap: dict[str, Any], updates: dict[str, str]) -> dict[str, Any]:
+    out = deepcopy(snap)
+    for k, v in updates.items():
+        out["fields"][k] = v
+    return out
+
+
+def _with_selected_terms_slot(snap: dict[str, Any], slot: str, value: Any) -> dict[str, Any]:
+    out = deepcopy(snap)
+    st = json.loads(out["fields"]["attempt.0.payload.selected_terms"])
+    st[slot] = value
+    out["fields"]["attempt.0.payload.selected_terms"] = json.dumps(st, ensure_ascii=False, separators=(",", ":"))
+    return out
 
 
 def run_malformed_input_tests(
@@ -1765,32 +2110,124 @@ def run_malformed_input_tests(
     pass_1_txt: str,
     pass_2_json: dict[str, Any],
     pass_2_txt: str,
-) -> tuple[int, list[str]]:
-    """Verify malformed / unhashable snapshot payloads fail closed without unhandled exceptions."""
-    malformed_cases: list[tuple[str, Any, Any, Any, Any]] = [
-        ("MAL-01-root-list", [], pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-02-fields-list", {**deepcopy(pass_1_json), "fields": ["bad"]}, pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-03-unhashable-label", {**deepcopy(pass_1_json), "labels": [{"bad": 1}]}, pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-04-non-str-text", {**deepcopy(pass_1_json), "text": 12345}, pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-05-bad-history-json", _with_field(pass_1_json, "history", "{not-json"), pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-06-bad-actions-type", {**deepcopy(pass_1_json), "actions": ["not-a-dict"]}, pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-07-bad-choices-type", {**deepcopy(pass_1_json), "choices": [{"name": "x", "enabled": "yes"}]}, pass_1_txt, pass_2_json, pass_2_txt),
-        ("MAL-08-non-str-txt", pass_1_json, None, pass_2_json, pass_2_txt),
+) -> tuple[int, int, list[str]]:
+    """Verify malformed, unhashable, bool/int-confused, Pass-2 row-tampered, and blank-pin payloads fail closed."""
+    unhashable_cod_json = json.dumps(
+        {"selection": {"id": ["cod-available"], "version": "v1"}, "terms": {"available": True}},
+        separators=(",", ":"),
+    )
+    extra_key_cod_json = json.dumps(
+        {"selection": {"id": "cod-available", "version": "v1", "extra": "bad"}, "terms": {"available": True}},
+        separators=(",", ":"),
+    )
+    int_bool_cod_json = json.dumps(
+        {"selection": {"id": "cod-available", "version": "v1"}, "terms": {"available": 1}},
+        separators=(",", ":"),
+    )
+    int_bool_hs_json = json.dumps(
+        {"HS-01": 0, "HS-02": 0, "HS-06": 0, "HS-08": 0},
+        separators=(",", ":"),
+    )
+    malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
+        ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-02-fields-list", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "fields": ["bad"]}, pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-03-unhashable-label", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "labels": [{"bad": 1}]}, pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-04-non-str-text", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "text": 12345}, pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-05-bad-history-json", "INVALID_SNAPSHOT_STRUCTURE", _with_field(pass_1_json, "history", "{not-json"), pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-06-bad-actions-type", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "actions": ["not-a-dict"]}, pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-07-bad-choices-type", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "choices": [{"name": "x", "enabled": "yes"}]}, pass_1_txt, pass_2_json, pass_2_txt),
+        ("MAL-08-non-str-txt", "INVALID_SNAPSHOT_STRUCTURE", pass_1_json, None, pass_2_json, pass_2_txt),
+        (
+            "MAL-09-unhashable-policy-attempt-id",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_fields(pass_1_json, {"attempt.0.fields.54.proposed": unhashable_cod_json, "attempt.0.fields.54.returned": unhashable_cod_json}),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-10-unhashable-policy-selected-terms",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_selected_terms_slot(
+                pass_1_json,
+                "cod_fulfilment",
+                {"selection": {"id": ["cod-available"], "version": "v1"}, "terms": {"available": True}},
+            ),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-11-policy-selection-extra-key",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_fields(pass_1_json, {"attempt.0.fields.54.proposed": extra_key_cod_json, "attempt.0.fields.54.returned": extra_key_cod_json}),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-12-bool-int-cod-fulfilment",
+            "COD_CONFLATION",
+            _with_fields(pass_1_json, {"attempt.0.fields.54.proposed": int_bool_cod_json, "attempt.0.fields.54.returned": int_bool_cod_json}),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-13-bool-int-hs-clearances",
+            "FALSE_NATIVE_OR_COMMERCIAL_CLEARANCE",
+            _with_field(pass_1_json, "section_readback.2.2.hs_clearances", int_bool_hs_json),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-14-pass2-row-seller-identity-null",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            _with_fields(pass_2_json, {"attempt.0.fields.32.proposed": "null", "attempt.0.fields.32.returned": "null"}),
+            pass_2_txt,
+        ),
+        (
+            "MAL-15-pass2-row-seller-identity-bad-json",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            _with_fields(pass_2_json, {"attempt.0.fields.32.proposed": "{bad", "attempt.0.fields.32.returned": "{bad"}),
+            pass_2_txt,
+        ),
+        (
+            "MAL-16-pass2-row-price-drift",
+            "PRICE_DRIFT",
+            pass_1_json,
+            pass_1_txt,
+            _with_fields(pass_2_json, {"attempt.0.fields.38.proposed": "99999", "attempt.0.fields.38.returned": "99999"}),
+            pass_2_txt,
+        ),
+        (
+            "MAL-17-cross-pass-blank-receipt-pin",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_field(pass_1_json, "attempt.0.receipt.receipt_sha256", ""),
+            pass_1_txt,
+            _with_field(pass_2_json, "attempt.0.receipt.receipt_sha256", ""),
+            pass_2_txt,
+        ),
     ]
     failures: list[str] = []
     passed = 0
-    for cid, p1, p1t, p2, p2t in malformed_cases:
+    for cid, exp_code, p1, p1t, p2, p2t in malformed_cases:
         try:
             detected = audit_two_pass_snapshots(refs, p1, p1t, p2, p2t)
         except Exception as exc:  # pragma: no cover - defensive guard
             failures.append(f"{cid}: raised unhandled {type(exc).__name__}: {exc}")
             continue
         codes = {f["code"] for f in detected}
-        if "INVALID_SNAPSHOT_STRUCTURE" in codes:
+        if exp_code in codes:
             passed += 1
         else:
-            failures.append(f"{cid}: expected INVALID_SNAPSHOT_STRUCTURE, got {sorted(codes)}")
-    return passed, failures
+            failures.append(f"{cid}: expected {exp_code}, got {sorted(codes)}")
+    return passed, len(malformed_cases), failures
 
 
 def _with_field(snap: dict[str, Any], key: str, value: str) -> dict[str, Any]:
@@ -1823,6 +2260,16 @@ def _pick_short_temp_base() -> Path:
     return Path(tempfile.gettempdir())
 
 
+def _remove_dir_with_retries(path: Path, *, raise_on_failure: bool = True) -> None:
+    for _attempt in range(5):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.25)
+    if raise_on_failure and path.exists():
+        raise RuntimeError(f"failed to remove disposable temp dir {path}")
+
+
 def _export_fresh_snapshots_via_recovery() -> tuple[Path, Path, dict[str, Any]]:
     """Mode B: export fresh Pass 1 & Pass 2 snapshots via node tests/workbench/verify-m2-recovery.cjs."""
     node_bin = shutil.which("node")
@@ -1833,48 +2280,50 @@ def _export_fresh_snapshots_via_recovery() -> tuple[Path, Path, dict[str, Any]]:
 
     short_base = _pick_short_temp_base()
     work_dir = Path(tempfile.mkdtemp(prefix="m2q-", dir=str(short_base)))
-    snap_dir = work_dir / "s"
-    child_tmp = work_dir / "t"
-    snap_dir.mkdir(parents=True, exist_ok=True)
-    child_tmp.mkdir(parents=True, exist_ok=True)
+    try:
+        snap_dir = work_dir / "s"
+        child_tmp = work_dir / "t"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        child_tmp.mkdir(parents=True, exist_ok=True)
 
-    if os.name == "nt" and (len(str(snap_dir)) > MAX_WIN_TEMP_LEN or len(str(child_tmp)) > MAX_WIN_TEMP_LEN):
-        shutil.rmtree(work_dir, ignore_errors=True)
-        raise RuntimeError(
-            f"disposable temp path exceeded {MAX_WIN_TEMP_LEN} chars: {snap_dir} ({len(str(snap_dir))})"
+        if os.name == "nt" and (len(str(snap_dir)) > MAX_WIN_TEMP_LEN or len(str(child_tmp)) > MAX_WIN_TEMP_LEN):
+            raise RuntimeError(
+                f"disposable temp path exceeded {MAX_WIN_TEMP_LEN} chars: {snap_dir} ({len(str(snap_dir))})"
+            )
+
+        env = dict(os.environ)
+        env["DT_M2C_SNAPSHOTS"] = str(snap_dir)
+        env["TEMP"] = str(child_tmp)
+        env["TMP"] = str(child_tmp)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env.setdefault("DT_POSTER_PYTHON", sys.executable)
+
+        proc = subprocess.run(
+            [node_bin, str(RECOVERY_SCRIPT)],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=420,
         )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"verify-m2-recovery.cjs exited {proc.returncode}:\nSTDOUT:\n{proc.stdout[-2000:]}\nSTDERR:\n{proc.stderr[-2000:]}"
+            )
 
-    env = dict(os.environ)
-    env["DT_M2C_SNAPSHOTS"] = str(snap_dir)
-    env["TEMP"] = str(child_tmp)
-    env["TMP"] = str(child_tmp)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env.setdefault("DT_POSTER_PYTHON", sys.executable)
-
-    proc = subprocess.run(
-        [node_bin, str(RECOVERY_SCRIPT)],
-        cwd=str(REPO_ROOT),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=420,
-    )
-    if proc.returncode != 0:
-        shutil.rmtree(work_dir, ignore_errors=True)
-        raise RuntimeError(
-            f"verify-m2-recovery.cjs exited {proc.returncode}:\nSTDOUT:\n{proc.stdout[-2000:]}\nSTDERR:\n{proc.stderr[-2000:]}"
-        )
-
-    export_meta = {
-        "node_bin": node_bin,
-        "recovery_script": str(RECOVERY_SCRIPT.relative_to(REPO_ROOT).as_posix()),
-        "temp_dir_len": len(str(child_tmp)),
-        "snap_dir_len": len(str(snap_dir)),
-        "returncode": proc.returncode,
-    }
-    return work_dir, snap_dir, export_meta
+        export_meta = {
+            "node_bin": node_bin,
+            "recovery_script": str(RECOVERY_SCRIPT.relative_to(REPO_ROOT).as_posix()),
+            "temp_dir_len": len(str(child_tmp)),
+            "snap_dir_len": len(str(snap_dir)),
+            "returncode": proc.returncode,
+        }
+        return work_dir, snap_dir, export_meta
+    except BaseException:
+        _remove_dir_with_retries(work_dir, raise_on_failure=False)
+        raise
 
 
 def _load_snapshot_pair(snap_dir: Path) -> tuple[dict[str, Any], str, dict[str, Any], str, dict[str, str]]:
@@ -1914,8 +2363,12 @@ def run_verification(*, snapshots_dir: Path | None = None) -> dict[str, Any]:
 
         intact_faults = audit_two_pass_snapshots(refs, p1_json, p1_txt, p2_json, p2_txt)
         seeded_matrix, seeded_failures = run_seeded_fault_suite(refs, p1_json, p1_txt, p2_json, p2_txt)
-        text_only_passed, text_only_failures = run_text_only_fault_tests(refs, p1_json, p1_txt, p2_json, p2_txt)
-        malformed_passed, malformed_failures = run_malformed_input_tests(refs, p1_json, p1_txt, p2_json, p2_txt)
+        text_only_passed, text_only_total, text_only_failures = run_text_only_fault_tests(
+            refs, p1_json, p1_txt, p2_json, p2_txt
+        )
+        malformed_passed, malformed_total, malformed_failures = run_malformed_input_tests(
+            refs, p1_json, p1_txt, p2_json, p2_txt
+        )
 
         all_ok = (
             not intact_faults
@@ -1952,12 +2405,12 @@ def run_verification(*, snapshots_dir: Path | None = None) -> dict[str, Any]:
                 "matrix": seeded_matrix,
             },
             "text_only_fault_tests": {
-                "total": 15,
+                "total": text_only_total,
                 "passed": text_only_passed,
                 "failures": text_only_failures,
             },
             "malformed_input_tests": {
-                "total": 8,
+                "total": malformed_total,
                 "passed": malformed_passed,
                 "failures": malformed_failures,
             },
@@ -1974,13 +2427,7 @@ def run_verification(*, snapshots_dir: Path | None = None) -> dict[str, Any]:
         return summary
     finally:
         if disposable_work_dir is not None:
-            for _attempt in range(5):
-                shutil.rmtree(disposable_work_dir, ignore_errors=True)
-                if not disposable_work_dir.exists():
-                    break
-                time.sleep(0.25)
-            if disposable_work_dir.exists():
-                raise RuntimeError(f"failed to remove disposable temp dir {disposable_work_dir}")
+            _remove_dir_with_retries(disposable_work_dir, raise_on_failure=True)
 
 
 _EGRESS_HOOK_INSTALLED = False
