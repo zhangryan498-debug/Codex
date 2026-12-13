@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const os = require("node:os");
 const {spawn} = require("node:child_process");
-const {once} = require("node:events");
 const readline = require("node:readline");
 const qa = require("./qa-isolation.cjs");
 const modules = process.env.DT_QA_NODE_MODULES || path.join(os.homedir(),
@@ -33,14 +32,19 @@ import verify_m2_route as r
 sys.addaudithook(vm.guard)
 port = int(sys.argv[1])
 assert port != 8788
+def cleanup(case):
+    if not case.doCleanups():
+        raise RuntimeError("fixture cleanup failed")
+
 t = r.RouteTest()
-t.setUp()
 try:
+    t.setUp()
     t.ready()
     with patch("socket.getfqdn", return_value="127.0.0.1"):
         server = ThreadingHTTPServer(("127.0.0.1", port), vm.Handler)
     server.workbench = t.app
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
     def report(screen):
         # M2Case writes the real screening after Workbench startup. Supply the
         # queue metadata normally loaded by the task list on startup.
@@ -75,24 +79,32 @@ try:
                 screen = t.case.successor(stop=True)
                 t.app.record_m1_system_stop(screen, parent_decision_id=t.decision_id,
                     idempotency_key="stop", reason="Unstable supply.")
-            elif command in ("profile", "blocked"):
+            elif command in ("profile", "blocked", "unknown"):
                 previous = t
                 t = r.RouteTest()
-                t.setUp()
-                if command == "blocked":
-                    t.configure(category=None)
-                else:
-                    t.ready()
-                screen = t.screening
-                server.workbench = t.app
-                previous.doCleanups()
+                try:
+                    t.setUp()
+                    if command == "blocked":
+                        t.configure(category=None)
+                    elif command == "unknown":
+                        t.intake(t.configure())  # Valid visual and SKU evidence, no policy source.
+                    else:
+                        t.ready()
+                    screen = t.screening
+                    server.workbench = t.app
+                finally:
+                    cleanup(previous)
             else:
                 raise AssertionError(command)
         report(screen)
-    server.shutdown()
-    server.server_close()
 finally:
-    t.doCleanups()
+    try:
+        if "server" in globals():
+            if worker.is_alive():
+                server.shutdown()
+            server.server_close()
+    finally:
+        cleanup(t)
 assert not vm.EGRESS_ATTEMPTS
 `;
 
@@ -129,12 +141,39 @@ async function exercise(page, origin, command, mobile) {
   const cod = panel.locator("[name=cod_fulfilment]");
   const validate = panel.locator(".m2-validate");
   const summary = panel.locator(".m2-summary");
+  async function capture(name, locator) {
+    if (process.env.DT_M2F_EVIDENCE_DIR) {
+      const file = name + (mobile ? "-390" : "-1366") + ".png";
+      await locator.screenshot({path: path.join(process.env.DT_M2F_EVIDENCE_DIR, file)});
+    }
+  }
   const state = () => choices.evaluateAll(nodes => nodes.map(n => n.value));
   const clean = values => values.length > 0 && values.every(v => v === "");
-  const linked = () => panel.locator("[aria-invalid=true]").evaluateAll(nodes => nodes.length > 0 && nodes.every(node => {
-    const message = document.getElementById(node.getAttribute("aria-describedby"));
-    return message?.textContent && message.getClientRects().length;
-  }));
+  const linked = () => panel.evaluate(root => {
+    const invalid = [...root.querySelectorAll("[aria-invalid=true]")];
+    const messages = [...root.querySelectorAll(".m2-error")];
+    const ids = invalid.flatMap(node => (node.getAttribute("aria-describedby") || "").split(/\s+/));
+    return invalid.length > 0 && ids.length === messages.length && new Set(ids).size === messages.length
+      && ids.every(id => {
+        const error = document.getElementById(id);
+        return messages.includes(error) && error.closest("label") === null && error.textContent.trim()
+          && error.getClientRects().length && getComputedStyle(error).visibility === "visible";
+      })
+      && [...root.querySelectorAll("select")].every(select => {
+        const label = select.previousElementSibling;
+        return select.id && label?.matches("label") && label.htmlFor === select.id && label.control === select
+          && select.labels.length === 1 && label.textContent.trim()
+          && messages.every(error => !label.textContent.includes(error.textContent));
+      });
+  });
+  const success = panel.getByText("本地核对通过，未提交、未发布。");
+  async function failure(values, reason) {
+    await summary.filter({hasText: reason}).waitFor();
+    assert.deepEqual(await state(), values);
+    check(await summary.evaluate(n => document.activeElement === n) && await validate.isEnabled()
+      && !await success.count() && !await panel.locator(".m2-result").count(),
+      reason + " retains edits, focuses summary and allows retry without success feedback");
+  }
   async function open(info, restore = false) {
     if (restore) await page.reload();
     else await page.goto(origin);
@@ -153,9 +192,13 @@ async function exercise(page, origin, command, mobile) {
     check(count > 10, info.profile + " GET parity " + count + " paths");
     assert.throws(() => parity(view, {...actual, history: "wrong"}));
     check(true, "seeded readback mismatch detected");
+    const buttons = await panel.locator("button, [role=button]").evaluateAll(nodes =>
+      nodes.map(n => [...n.classList].find(c => c.startsWith("m2-"))));
+    assert.deepEqual(buttons, view.can_reuse && view.eligible ? ["m2-entry", "m2-validate", "m2-undo"] : ["m2-entry"]);
+    check(true, "only listing entry and permitted local actions");
     return view;
   }
-  async function submit() {
+  async function submit(expected = 422) {
     const posted = page.waitForResponse(r => r.url() === origin + route + "/validate");
     posted.catch(() => {});
     if (mobile) await validate.tap();
@@ -167,8 +210,11 @@ async function exercise(page, origin, command, mobile) {
     check(request.headers()["content-type"] === "application/json" && request.headers()["x-dt-local"] === "1",
       "exact five-key JSON request and local headers");
     const result = await response.json();
-    if (result.status === "VALID") {
-      await panel.getByText("本地核对通过，未提交、未发布。").waitFor();
+    assert.equal(response.status(), expected, JSON.stringify(result));
+    if (expected === 200) {
+      await success.waitFor();
+    } else if (expected === 409) {
+      assert.equal(result.error.code, "STALE_PREVIEW");
     } else {
       await summary.waitFor();
       check(response.status() === 422 && await linked() && await summary.evaluate(n => n === document.activeElement),
@@ -197,7 +243,8 @@ async function exercise(page, origin, command, mobile) {
       return {focused: root.contains(el) && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0,
         alpha: canvas.getImageData(0, 0, 1, 1).data[3], motion: style.transitionDuration, width: document.documentElement.clientWidth,
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        targets: Array.from(root.querySelectorAll("button, select, summary")).every(n => n.offsetHeight >= 44)};
+        targets: Array.from(root.querySelectorAll("button, select, summary")).filter(n => n.getClientRects().length)
+          .every(n => n.offsetHeight >= 44 && n.offsetWidth >= 44)};
     });
     check(metrics.focused && metrics.alpha > 0 && metrics.motion === "0s" && metrics.targets && metrics.overflow <= 0
       && metrics.width === (mobile ? 390 : 1366), scheme + " " + JSON.stringify(metrics));
@@ -232,19 +279,51 @@ async function exercise(page, origin, command, mobile) {
     assert.equal(await input.locator("option").count(), 1 + slot.choices.filter(c => c.status === "ELIGIBLE").length + Number(!!slot.inapplicability));
     await input.selectOption({index: 1});
   }
-  const valid = await submit();
+  const valid = await submit(200);
   check(valid.result.status === "VALID" && valid.payload.policy_selections.category_certification.inapplicability_ref.id,
     "explicit verified exemption and valid field outcomes");
+  await price.selectOption({index: 1});
+  const mismatch = await submit();
+  assert.deepEqual(mismatch.payload.edits, {price_edits: {[rows[0].row_ref]: 20000}});
+  check(mismatch.result.field_errors.some(e => e.path === "2.3.rows" && e.reason === "VISUAL_PRICE_MISMATCH")
+    && await price.evaluate(n => n.getAttribute("aria-invalid") === "true"
+      && document.getElementById(n.getAttribute("aria-describedby")).textContent === "VISUAL_PRICE_MISMATCH"),
+    "price-only mismatch linked to price select with default title");
+  await capture("price-error", price.locator(".."));
+  await title.selectOption({index: 1});
+  const pending = await state();
+  await cod.focus();
+  await page.evaluate(screen => {
+    const {panel, revalidate} = m1cPanels.get(screen);
+    window.choiceFocus = [];
+    panel.addEventListener("focusin", event => {
+      if (!event.target.closest(".m2-listing")) window.choiceFocus.push(event.target.tagName);
+    });
+    revalidate();
+  }, info.screen);
+  await cod.waitFor();
+  assert.deepEqual(await state(), pending);
+  check(await cod.evaluate(n => n === document.activeElement && window.choiceFocus.length === 0),
+    "M1-C revalidation restores scoped M2-F focus without moving it to M1-C");
+  await page.route(origin + route + "/validate", interception => interception.abort("failed"), {times: 1});
+  await validate.click();
+  await failure(pending, "核对失败，修改已保留");
   if (mobile) return;
   let prior = first;
-  for (const change of ["preview", "decision", "profile", "blocked", "stop"]) {
-    if (change !== "stop") {
+  for (const change of ["preview", "decision", "profile", "blocked", "unknown", "stop"]) {
+    if (change !== "stop" && change !== "unknown") {
       await cod.selectOption({index: 1});
       await cod.focus();
       check(!clean(await state()), "seeded cross-scope carryover detectable");
     }
     if (change === "stop") await command("profile");
     const next = await command(change);
+    if (change === "preview") {
+      const stale = await submit(409);
+      assert.equal(stale.payload.preview_sha256, first.preview_sha256);
+      await failure(pending, "STALE_PREVIEW");
+      await capture("stale", summary);
+    }
     const view = await open(next);
     if (change === "stop") {
       check(view.reason === "ELIMINATE_RED_LINE" && view.history.length === 1 && !view.drafts[0].reuse_allowed
@@ -255,6 +334,25 @@ async function exercise(page, origin, command, mobile) {
       if (change === "preview") assert.ok(prior.current_decision_id === view.current_decision_id && prior.preview_sha256 !== view.preview_sha256);
       if (change === "decision") assert.notEqual(prior.current_decision_id, view.current_decision_id);
       if (change === "profile") assert.notEqual(info.profile, next.profile);
+      if (change === "unknown") {
+        const cards = panel.locator(".m2-card").filter({hasText: "未知 · 无可选条款"});
+        assert.equal(await cards.count(), 5);
+        assert.equal(view.section_readback["2.1"].status, "VALID");
+        assert.equal(view.section_readback["2.2"].manifest_status, "MANIFEST_SPEC_ONLY");
+        assert.equal(view.section_readback["2.3"].status, "VALID");
+        assert.equal(await cards.locator("select").count(), 0);
+        const {result} = await submit();
+        assert.deepEqual(result.field_errors.map(e => e.path).sort(),
+          Object.keys(sections["2.4"].slots).map(slot => "2.4." + slot).sort());
+        await capture("unknown", cards.first());
+        for (const {path, reason} of result.field_errors) {
+          assert.equal(reason, "UNKNOWN_TERMS");
+          const card = cards.filter({has: page.locator('[data-path="section_readback.2.4.slots.' + path.slice(4) + '.status"]')});
+          check(await card.getByText("未知 · 无可选条款").isVisible() && await card.evaluate(n =>
+            n.tabIndex === -1 && n.getAttribute("aria-invalid") === "true"
+            && n.querySelector(".m2-error")?.id === n.getAttribute("aria-describedby")), path + " blocked card linked");
+        }
+      }
       if (change === "blocked") {
         check(view.blockers.some(b => b.reason === "VISUAL_FIELDS_BLOCKED"), "blocked fields prevent visual readback");
         await submit();
@@ -266,27 +364,28 @@ async function exercise(page, origin, command, mobile) {
 }
 
 async function run(mobile) {
-  const profile = qa.createProfile(plan, "m2-f");
-  const port = await qa.freePort(plan.registry);
-  qa.checkPort(port, plan.registry);
-  const origin = "http://127.0.0.1:" + port;
-  const child = spawn(python, ["-B", "-X", "utf8", "-c", harness, String(port)], {
-    cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: {...process.env, PYTHONDONTWRITEBYTECODE: "1",
-      PYTHONPATH: [__dirname, path.join(root, "tools/dt-client-poster-mvp")].join(path.delimiter)}});
-  const done = once(child, "exit");
-  child.stdin.on("error", error => errors.push(error.code));
-  const lines = readline.createInterface({input: child.stdout})[Symbol.asyncIterator]();
-  async function command(name) {
-    if (name) console.log("Fixture",name);
-    if (name) child.stdin.write(name + "\n");
-    const {value} = await lines.next();
-    assert.ok(value, "fixture did not respond");
-    const info = JSON.parse(value);
-    assert.deepEqual(info.attempts, []);
-    return info;
-  }
-  let browser;
+  let profile, browser, child, done;
   try {
+    profile = qa.createProfile(plan, "m2-f");
+    const port = await qa.freePort(plan.registry);
+    qa.checkPort(port, plan.registry);
+    const origin = "http://127.0.0.1:" + port;
+    child = spawn(python, ["-B", "-X", "utf8", "-c", harness, String(port)], {
+      cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "inherit"], env: {...process.env, PYTHONDONTWRITEBYTECODE: "1",
+        PYTHONPATH: [__dirname, path.join(root, "tools/dt-client-poster-mvp")].join(path.delimiter)}});
+    child.on("error", error => errors.push(error.message));
+    done = new Promise(resolve => child.once("close", resolve));
+    child.stdin.on("error", error => errors.push(error.code));
+    const lines = readline.createInterface({input: child.stdout})[Symbol.asyncIterator]();
+    async function command(name) {
+      if (name) console.log("Fixture",name);
+      if (name) child.stdin.write(name + "\n");
+      const {value} = await lines.next();
+      assert.ok(value, "fixture did not respond");
+      const info = JSON.parse(value);
+      assert.deepEqual(info.attempts, []);
+      return info;
+    }
     check(!allowed("https://invalid.example/", "GET", origin) && !allowed(origin + route + "/dry-run", "POST", origin),
       "guard rejects seeded foreign URL and simulation");
     browser = await chromium.launchPersistentContext(profile.dir, {executablePath, headless: true, serviceWorkers: "block",
@@ -304,10 +403,29 @@ async function run(mobile) {
     await exercise(page, origin, command, mobile);
     assert.deepEqual(errors, []);
   } finally {
-    if (child.exitCode === null) child.stdin.end("end\n");
-    await browser?.close();
-    check(qa.removeProfile(profile), "removed disposable browser profile");
-    assert.equal((await done)[0], 0);
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        if (child) {
+          if (child.exitCode === null) child.stdin.end("end\n");
+          let timer;
+          try {
+            const timeout = new Promise((_, reject) => {
+              timer = setTimeout(() => {
+                child.kill();
+                reject(new Error("fixture shutdown timed out"));
+              }, 5000);
+            });
+            assert.equal(await Promise.race([done, timeout]), 0);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      } finally {
+        if (profile) check(qa.removeProfile(profile), "removed disposable browser profile");
+      }
+    }
   }
 }
 (async () => {

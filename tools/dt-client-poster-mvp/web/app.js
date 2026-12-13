@@ -572,9 +572,10 @@ function m1ChoicePanel(screening) {
   // notice: failure feedback that must survive this read (a failed save whose reopen is being honoured).
   const load = async ({focus = false, notice = ""} = {}) => {
     const seq = ++loadSeq;
-    // Locking disables the focused control; remember an M1-C (not M1-P) focus so a re-read does not drop it to <body>.
+    // Locking disables the focused control; remember only M1-C focus so a re-read does not drop it to <body>.
     const held = !focus && panel.contains(document.activeElement)
-      && !draftPreview.section.contains(document.activeElement) ? document.activeElement : null;
+      && !draftPreview.section.contains(document.activeElement)
+      && !draftPreview.listing.contains(document.activeElement) ? document.activeElement : null;
     if (focus) title.focus();
     // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
     verified = false;
@@ -3288,6 +3289,7 @@ function m2Listing(screening, live) {
     const saved = editable ? read(key) : null;
     const controls = [];
     const targets = new Map();
+    const descriptions = new Map();
     const summary = n("div", {class: "m2-summary", tabIndex: -1, role: "alert", hidden: true, "data-focus": "summary"});
     const undo = button("撤销本地修改", "undo");
     const validate = button("核对修改", "validate");
@@ -3308,17 +3310,20 @@ function m2Listing(screening, live) {
       validate.disabled = false;
       summary.hidden = true;
       summary.replaceChildren();
-      for (const target of targets.values()) {
+      for (const [target, original] of descriptions) {
         target.removeAttribute("aria-invalid");
-        target.removeAttribute("aria-describedby");
+        if (original) target.setAttribute("aria-describedby", original);
+        else target.removeAttribute("aria-describedby");
       }
+      descriptions.clear();
       body.querySelectorAll(".m2-error, .m2-result").forEach(node => node.remove());
       undo.disabled = controls.every(c => !c.select.value);
       status.textContent = undo.disabled ? "当前为本地原值。" : "修改仅保存在本机当前窗口，尚未核对。";
     }
     function choice(parent, path, name, label, baseline, options) {
       if (!editable || !options.length) return;
-      const select = n("select", {name, "data-focus": name}, n("option", {value: ""}, baseline));
+      const select = n("select", {id: id + "-field-" + name, name, "data-focus": name},
+        n("option", {value: ""}, baseline));
       const values = new Map();
       for (const [value, text] of options) {
         const code = JSON.stringify(value);
@@ -3327,9 +3332,8 @@ function m2Listing(screening, live) {
       }
       if (values.has(saved?.values?.[name])) select.value = saved.values[name];
       controls.push({name, select, path, values});
-      targets.set(name, select);
       select.onchange = () => { resetFeedback(); persist(); };
-      parent.append(n("label", {}, label, select));
+      parent.append(n("label", {htmlFor: select.id}, label), select);
     }
     // Keep exact units, nulls and source metadata alongside the readable summaries.
     function facts(parent, object, prefix) {
@@ -3358,6 +3362,11 @@ function m2Listing(screening, live) {
     for (const [section, label] of Object.entries(labels)) {
       const box = n("section", {}, n("h5", {}, section + " · " + label));
       body.append(box);
+      box.tabIndex = -1;
+      targets.set(section, box);
+      if (section === "2.1") targets.set("edits", box);
+      if (section === "2.3") targets.set("2.3.rows", box);
+      if (section === "2.4") targets.set("policy_selections", box);
       const data = sections[section];
       const prefix = "section_readback." + section + ".";
       if (!data) {
@@ -3404,16 +3413,17 @@ function m2Listing(screening, live) {
         for (const [slot, label] of Object.entries(names)) {
           const row = slots[slot];
           const item = card(box, label + " · " + (row?.status || "未知"));
-          if (!row) continue;
-          const options = row.choices.filter(c => c.status === "ELIGIBLE")
+          item.tabIndex = -1;
+          targets.set("2.4." + slot, item);
+          const options = (row?.choices || []).filter(c => c.status === "ELIGIBLE")
             .map(({id, version, terms}) => [{id, version}, id + " · " + JSON.stringify(terms)]);
-          if (row.inapplicability) {
+          if (row?.inapplicability) {
             const {id, version, reason} = row.inapplicability;
             options.push([{inapplicability_ref: {id, version}}, "有依据不适用 · " + reason]);
           }
           if (!options.length) item.append(n("p", {}, "未知 · 无可选条款"));
           choice(item, "2.4." + slot, slot, label, "请选择", options);
-          facts(item, row, prefix + "slots." + slot + ".");
+          if (row) facts(item, row, prefix + "slots." + slot + ".");
         }
         details(box, "条款来源与适用范围", meta, prefix);
       }
@@ -3427,16 +3437,21 @@ function m2Listing(screening, live) {
     function showError(message, errors = []) {
       summary.hidden = false;
       summary.textContent = message;
-      for (const {path, reason} of errors) {
+      const list = Array.isArray(errors) ? errors : [];
+      for (const {path, reason} of list) {
         const matches = controls.filter(c => c.path === path || path === "edits" && !c.path.startsWith("2.4")
           || ["policy_selections", "2.4"].includes(path) && c.path.startsWith("2.4")).map(c => c.select);
-        if (!matches.length && targets.has(path)) matches.push(targets.get(path));
+        const fallback = targets.get(path) || targets.get(path?.split(".").slice(0, 2).join("."));
+        if (!matches.length && fallback) matches.push(fallback);
         summary.append(n("p", {}, path + " · " + reason));
         for (const target of matches) {
           const error = n("p", {id: id + "-error-" + body.querySelectorAll(".m2-error").length, class: "m2-error"}, reason);
-          target.after(error);
+          if (target.matches("select")) target.after(error);
+          else target.append(error);
+          const described = target.getAttribute("aria-describedby");
+          if (!descriptions.has(target)) descriptions.set(target, described);
           target.setAttribute("aria-invalid", "true");
-          target.setAttribute("aria-describedby", error.id);
+          target.setAttribute("aria-describedby", described ? described + " " + error.id : error.id);
         }
       }
       if (body.contains(document.activeElement) || document.activeElement === document.body) summary.focus();
