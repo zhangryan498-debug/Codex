@@ -36,7 +36,14 @@ import visual_market  # noqa: E402
 import workflow_ph_listing_library as ph_listing  # noqa: E402
 
 PLAN_SHA256 = "826EC17EA0C67AD0411C12ECCC561E3EAD581CA937F57F579192F2ED7EA58F55"
-EXPECTED_M2_FIXTURE_FILES = {"ph-manifest.json", "ph-claims.json"}
+REQUIRED_M2A_FIXTURE_FILES = {"ph-manifest.json", "ph-claims.json"}
+ALLOWED_M2_FIXTURE_FILES = {
+    "ph-manifest.json",
+    "ph-claims.json",
+    "seller.json",
+    "ph-policies.json",
+    "ph-preview-faults.json",
+}
 DESCRIPTION_WORDS_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 EXTERNAL_URL_RE = re.compile(
     r"(?:https?://|ftp://|wss?://|file://|data:[a-z0-9.+-]+/|//[^\s/]+\.[^\s/]+)",
@@ -402,12 +409,28 @@ def _validate_asset_entry(
         if not _is_non_empty_str(manifest_rel) or not _is_non_empty_str(manifest_key):
             errs.append(f"[UNLICENSED_SAMPLE] {label} missing fixture_manifest_path or fixture_manifest_key")
             return errs
+        if isinstance(ev_meta, dict):
+            if manifest_rel != ev_meta.get("local_fixture_manifest"):
+                errs.append(
+                    f"[UNLICENSED_SAMPLE] {label}.fixture_manifest_path {manifest_rel!r} "
+                    f"!= evidence local_fixture_manifest {ev_meta.get('local_fixture_manifest')!r}"
+                )
+            if manifest_key != ev_meta.get("fixture_manifest_key"):
+                errs.append(
+                    f"[UNLICENSED_SAMPLE] {label}.fixture_manifest_key {manifest_key!r} "
+                    f"!= evidence fixture_manifest_key {ev_meta.get('fixture_manifest_key')!r}"
+                )
         try:
             resolved_manifest = _resolve_repo_regular_file(manifest_rel, repo_root)
             fixture_manifest = load_strict_json(resolved_manifest)
         except (ValueError, OSError) as exc:
             errs.append(f"[UNLICENSED_SAMPLE] {label} fixture manifest unreadable: {exc}")
             return errs
+        if resolved_sample.parent != resolved_manifest.parent:
+            errs.append(
+                f"[UNLICENSED_SAMPLE] {label} sample parent {resolved_sample.parent} "
+                f"!= fixture manifest parent {resolved_manifest.parent}"
+            )
 
         scope_text = fixture_manifest.get("scope", "")
         if not isinstance(scope_text, str) or "synthetic offline" not in scope_text.casefold():
@@ -438,6 +461,14 @@ def _validate_asset_entry(
         if entry.get("sample_pixel_dimensions") is not None:
             errs.append(
                 f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have sample_pixel_dimensions=None"
+            )
+        if entry.get("fixture_manifest_path") is not None:
+            errs.append(
+                f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have fixture_manifest_path=None"
+            )
+        if entry.get("fixture_manifest_key") is not None:
+            errs.append(
+                f"[UNPROVIDED_ASSET_CLAIM] {label} specification_only must have fixture_manifest_key=None"
             )
     else:
         errs.append(f"[ASSET_MODE_INVALID] {label}.asset_mode unrecognized: {mode!r}")
@@ -545,10 +576,22 @@ def validate_m2_bundle(
         errors.append("[STALE_SKU] claims seller_identity drifted from M1-A")
 
     # 4. Typed source references & units
-    allowed_units = set(manifest.get("allowed_units", []))
+    raw_units = manifest.get("allowed_units")
     required_units = {"cm", "piece", "compartments", "en-PH_label", "en-PH_text", "PHP", "inapplicability_rule"}
-    if not required_units.issubset(allowed_units):
-        errors.append(f"[UNIT_DRIFT] manifest.allowed_units missing required units: {sorted(required_units - allowed_units)}")
+    if not isinstance(raw_units, list) or not all(isinstance(u, str) for u in raw_units):
+        errors.append("[UNIT_DRIFT] manifest.allowed_units must be a list of strings")
+        allowed_units: set[str] = set()
+    else:
+        allowed_units = set(raw_units)
+        if len(raw_units) != len(allowed_units):
+            errors.append(f"[UNIT_DRIFT] manifest.allowed_units contains duplicate entries: {raw_units!r}")
+        if allowed_units != required_units:
+            missing_units = sorted(required_units - allowed_units)
+            extra_units = sorted(allowed_units - required_units)
+            errors.append(
+                f"[UNIT_DRIFT] manifest.allowed_units must equal required_units "
+                f"(missing={missing_units}, extra={extra_units})"
+            )
 
     typed_sources = manifest.get("typed_source_references", {})
     if not isinstance(typed_sources, dict) or not typed_sources:
@@ -594,6 +637,31 @@ def validate_m2_bundle(
         gov = {}
     if gov.get("source_rights_status") != "SYNTHETIC_FIXTURE_ONLY":
         errors.append("[RIGHTS_FLAG] governance_and_rights.source_rights_status must be 'SYNTHETIC_FIXTURE_ONLY'")
+    gov_ev_ref = gov.get("fixture_use_evidence_ref")
+    gov_ev_meta = typed_sources.get(gov_ev_ref) if isinstance(gov_ev_ref, str) else None
+    if (
+        not _is_non_empty_str(gov_ev_ref)
+        or not isinstance(gov_ev_meta, dict)
+        or gov_ev_meta.get("rights_scope") != "SYNTHETIC_FIXTURE_ONLY"
+    ):
+        errors.append(
+            f"[UNLICENSED_SAMPLE] governance_and_rights.fixture_use_evidence_ref invalid or unlicensed: {gov_ev_ref!r}"
+        )
+    else:
+        gov_ev_path = gov.get("fixture_use_evidence_path")
+        expected_ev_path = gov_ev_meta.get("local_fixture_manifest")
+        if not _is_non_empty_str(gov_ev_path) or gov_ev_path != expected_ev_path:
+            errors.append(
+                f"[RIGHTS_FLAG] governance_and_rights.fixture_use_evidence_path {gov_ev_path!r} "
+                f"!= typed_sources[{gov_ev_ref!r}].local_fixture_manifest {expected_ev_path!r}"
+            )
+        else:
+            try:
+                _resolve_repo_regular_file(gov_ev_path, repo_root)
+            except ValueError as exc:
+                errors.append(
+                    f"[UNLICENSED_SAMPLE] governance_and_rights.fixture_use_evidence_path unreadable: {exc}"
+                )
     for false_key in (
         "rights_cleared",
         "upload_authorized",
@@ -713,7 +781,11 @@ def validate_m2_bundle(
             sname = slot_entry.get("slot")
             if isinstance(sname, str):
                 slots_by_name[sname] = slot_entry
-            if slot_entry.get("order") != idx or slot_entry.get("piece") != f"P{idx:02d}":
+            if (
+                not _is_exact_int(slot_entry.get("order"))
+                or slot_entry.get("order") != idx
+                or slot_entry.get("piece") != f"P{idx:02d}"
+            ):
                 errors.append(f"[MAIN_SLOT_ORDER] slot {sname!r} has wrong order/piece")
             if slot_entry.get("design_dimensions_px") != [EXPECTED_MAIN_SIZE, EXPECTED_MAIN_SIZE]:
                 errors.append(f"[MAIN_SLOT_SPEC] slot {sname!r} design_dimensions_px must be [1600, 1600]")
@@ -798,6 +870,8 @@ def validate_m2_bundle(
     if not isinstance(dim_fact, dict):
         errors.append("[TYPED_DIMENSIONS] long_detail.typed_facts.dimensions missing")
     else:
+        if dim_fact.get("status") != "provided":
+            errors.append("[TYPED_DIMENSIONS] dimensions.status must be 'provided'")
         if dim_fact.get("unit") != "cm":
             errors.append("[UNIT_DRIFT] typed dimensions unit must be 'cm'")
         if dim_fact.get("values_cm") != m1a_dim.get("value"):
@@ -862,7 +936,11 @@ def validate_m2_bundle(
                 errors.append(f"[MODULE_ORDER] unrecognized module {mname!r}")
                 continue
             exp_label, exp_placeholder, exp_needs_image, _ = EXPECTED_PH_MODULES[mname]
-            if mod.get("order") != idx or mod.get("group") != f"S{idx:02d}":
+            if (
+                not _is_exact_int(mod.get("order"))
+                or mod.get("order") != idx
+                or mod.get("group") != f"S{idx:02d}"
+            ):
                 errors.append(f"[MODULE_ORDER] module {mname!r} has wrong order/group")
             if mod.get("buyer_question") != exp_label:
                 errors.append(f"[MODULE_SPEC] module {mname!r} buyer_question {mod.get('buyer_question')!r} != {exp_label!r}")
@@ -871,10 +949,23 @@ def validate_m2_bundle(
             errors.extend(_validate_asset_entry(mod, f"long_detail.modules[{mname}]", typed_sources, repo_root))
 
             status = mod.get("status")
+            typed_info = EXPECTED_PH_TYPED_MODULES.get(mname)
+            if typed_info is not None:
+                fact_key, _ = typed_info
+                typed_fact_obj = typed_facts.get(fact_key)
+                if (
+                    isinstance(typed_fact_obj, dict)
+                    and typed_fact_obj.get("status") == "provided"
+                    and status != "provided"
+                ):
+                    tag = "[TYPED_PHP_PRICE]" if fact_key == "price" else "[MODULE_SPEC]"
+                    errors.append(
+                        f"{tag} typed module {mname!r} must have status='provided' when "
+                        f"typed_facts.{fact_key}.status == 'provided', got {status!r}"
+                    )
             if status == "provided":
                 if mod.get("fact_ref") not in typed_sources:
                     errors.append(f"[SOURCE_DRIFT] module {mname!r} invalid fact_ref: {mod.get('fact_ref')!r}")
-                typed_info = EXPECTED_PH_TYPED_MODULES.get(mname)
                 if typed_info is not None:
                     fact_key, expected_title = typed_info
                     if mod.get("typed_module") != fact_key or mod.get("title") != expected_title:
@@ -1000,8 +1091,11 @@ def validate_m2_bundle(
                     errors.append(f"[SOURCE_DRIFT] claim {cid} source_refs {srefs!r} != M1-A {expected_claim_srefs!r}")
 
         is_typed_price_claim = row.get("surface") == "long_detail_module" and row.get("target_key") == "value"
-        if bool(row.get("inline_currency_allowed")) != is_typed_price_claim:
-            errors.append(f"[INLINE_CURRENCY_OR_COPY] claim {cid} inline_currency_allowed flag mismatch")
+        inline_currency_flag = row.get("inline_currency_allowed")
+        if type(inline_currency_flag) is not bool or inline_currency_flag is not is_typed_price_claim:
+            errors.append(
+                f"[INLINE_CURRENCY_OR_COPY] claim {cid} inline_currency_allowed must be exact bool {is_typed_price_claim}"
+            )
 
         errors.extend(_check_en_ph_copy(row.get("title", ""), f"claim.{cid}.title", m1a_matrix))
         errors.extend(
@@ -1088,15 +1182,22 @@ def _prepare_temp_repo(tmp_dir: Path, m1a_path: Path) -> Path:
     return tmp_dir
 
 
-def run_hygiene_checks() -> list[str]:
+def run_hygiene_checks(fixtures_dir: Path = M2_FIXTURES_DIR) -> list[str]:
     errs = []
-    # 1. Fixture directory contains ONLY the two allowed JSON files (0 media/fonts).
-    actual_files = {p.name for p in M2_FIXTURES_DIR.iterdir() if p.is_file()}
-    if actual_files != EXPECTED_M2_FIXTURE_FILES:
-        errs.append(f"[HYGIENE] fixtures/m2 contains unexpected files: {sorted(actual_files)}")
-    for p in M2_FIXTURES_DIR.rglob("*"):
-        if p.is_file() and p.suffix.lower() in FORBIDDEN_MEDIA_AND_FONT_SUFFIXES:
-            errs.append(f"[HYGIENE] forbidden media/font file in fixtures/m2: {p.name}")
+    # 1. Fixture directory contains required M2-A JSON files and only §4-planned JSON files (0 media/fonts).
+    if not fixtures_dir.is_dir():
+        errs.append(f"[HYGIENE] fixtures directory missing: {fixtures_dir}")
+    else:
+        actual_files = {p.name for p in fixtures_dir.iterdir() if p.is_file()}
+        missing_required = sorted(REQUIRED_M2A_FIXTURE_FILES - actual_files)
+        if missing_required:
+            errs.append(f"[HYGIENE] fixtures/m2 missing required M2-A files: {missing_required}")
+        unexpected_files = sorted(actual_files - ALLOWED_M2_FIXTURE_FILES)
+        if unexpected_files:
+            errs.append(f"[HYGIENE] fixtures/m2 contains unexpected files: {unexpected_files}")
+        for p in fixtures_dir.rglob("*"):
+            if p.is_file() and p.suffix.lower() in FORBIDDEN_MEDIA_AND_FONT_SUFFIXES:
+                errs.append(f"[HYGIENE] forbidden media/font file in fixtures/m2: {p.name}")
 
     # 2. Zero __pycache__ directories under tests/workbench and tools/dt-client-poster-mvp.
     pycaches = [
@@ -1353,7 +1454,164 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
     _restamp_digests(m, c)
     _record("F19_cod_conflated_in_returns", "[COD_SEPARATION]", m, c)
 
+    # F20a-c: Isolated temp-dir cross-wave hygiene negative regressions (unlisted JSON, unlisted PNG, missing required)
+    with tempfile.TemporaryDirectory(prefix="m2a-hygiene-faults-") as tmp_str:
+        tmp_base = Path(tmp_str)
+
+        d_unlisted_json = tmp_base / "unlisted_json"
+        d_unlisted_json.mkdir()
+        for fname in sorted(ALLOWED_M2_FIXTURE_FILES):
+            (d_unlisted_json / fname).write_text("{}\n", encoding="utf-8")
+        (d_unlisted_json / "rogue.json").write_text("{}\n", encoding="utf-8")
+        h_errs = run_hygiene_checks(fixtures_dir=d_unlisted_json)
+        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        results.append({
+            "fault_id": "F20a_hygiene_unlisted_json",
+            "expected_code": "[HYGIENE]",
+            "detected": h_match is not None,
+            "error_count": len(h_errs),
+            "matched_error": h_match,
+        })
+
+        d_unlisted_media = tmp_base / "unlisted_media"
+        d_unlisted_media.mkdir()
+        for fname in sorted(REQUIRED_M2A_FIXTURE_FILES):
+            (d_unlisted_media / fname).write_text("{}\n", encoding="utf-8")
+        (d_unlisted_media / "rogue.png").write_bytes(_make_minimal_png(2, 2))
+        h_errs = run_hygiene_checks(fixtures_dir=d_unlisted_media)
+        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        results.append({
+            "fault_id": "F20b_hygiene_unlisted_media",
+            "expected_code": "[HYGIENE]",
+            "detected": h_match is not None,
+            "error_count": len(h_errs),
+            "matched_error": h_match,
+        })
+
+        d_missing_req = tmp_base / "missing_required"
+        d_missing_req.mkdir()
+        (d_missing_req / "ph-manifest.json").write_text("{}\n", encoding="utf-8")
+        h_errs = run_hygiene_checks(fixtures_dir=d_missing_req)
+        h_match = next((e for e in h_errs if "[HYGIENE]" in e), None)
+        results.append({
+            "fault_id": "F20c_hygiene_missing_required",
+            "expected_code": "[HYGIENE]",
+            "detected": h_match is not None,
+            "error_count": len(h_errs),
+            "matched_error": h_match,
+        })
+
+    # F21a: Extra unapproved unit injected into manifest.allowed_units
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["allowed_units"].append("USD")
+    _restamp_digests(m, c)
+    _record("F21a_extra_unapproved_unit", "[UNIT_DRIFT]", m, c)
+
+    # F21b: Duplicate unit injected into manifest.allowed_units
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["allowed_units"].append("cm")
+    _restamp_digests(m, c)
+    _record("F21b_duplicate_allowed_unit", "[UNIT_DRIFT]", m, c)
+
+    # F22a: governance_and_rights.fixture_use_evidence_ref cleared
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["governance_and_rights"]["fixture_use_evidence_ref"] = None
+    _restamp_digests(m, c)
+    _record("F22a_gov_fixture_use_evidence_ref_cleared", "[UNLICENSED_SAMPLE]", m, c)
+
+    # F22b: governance_and_rights.fixture_use_evidence_path mismatched from typed_sources
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["governance_and_rights"]["fixture_use_evidence_path"] = "tests/workbench/m1a_seller_facts_copy_matrix.json"
+    _restamp_digests(m, c)
+    _record("F22b_gov_fixture_use_evidence_path_mismatch", "[RIGHTS_FLAG]", m, c)
+
+    # F22c: Supplied sample fixture_manifest_path mismatched from ev_meta / sample parent directory
+    with tempfile.TemporaryDirectory(prefix="m2a-fman-fault-") as tmp_str:
+        tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
+        alt_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures" / "alt"
+        alt_dir.mkdir(parents=True, exist_ok=True)
+        (alt_dir / "manifest.json").write_bytes(
+            (tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures" / "manifest.json").read_bytes()
+        )
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        m["main_images"]["cover"]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/alt/manifest.json"
+        _restamp_digests(m, c)
+        _record("F22c_asset_fixture_manifest_path_mismatch", "[UNLICENSED_SAMPLE]", m, c, repo_root=tmp_repo)
+
+    # F22d: specification_only asset carries non-null fixture_manifest_path / fixture_manifest_key
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][1]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/manifest.json"
+    m["main_images"]["slots"][1]["fixture_manifest_key"] = "PH"
+    _restamp_digests(m, c)
+    _record("F22d_spec_only_non_null_fixture_manifest_binding", "[UNPROVIDED_ASSET_CLAIM]", m, c)
+
+    # F23a: Typed module 'value' switched to status='unknown' while typed_facts.price.status == 'provided'
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    val_label, val_placeholder, _, _ = EXPECTED_PH_MODULES["value"]
+    val_mod = m["long_detail"]["modules"][4]
+    val_mod["status"] = "unknown"
+    val_mod["title"] = val_label
+    val_mod["body"] = val_placeholder
+    val_mod["fact_ref"] = None
+    val_mod["claim_ids"] = []
+    val_mod["unknown_boundary_ref"] = "value"
+    c["claims"] = [row for row in c["claims"] if row.get("claim_id") != "CLM-MOD-VALUE"]
+    c["unknown_module_boundaries"]["value"] = {
+        "status": "unknown",
+        "expected_body": val_placeholder,
+        "affirmative_promise_allowed": False,
+    }
+    _restamp_digests(m, c)
+    _record("F23a_typed_value_module_switched_to_unknown", "[TYPED_PHP_PRICE]", m, c)
+
+    # F23b: Typed module 'spec' switched to status='unknown' while typed_facts.dimensions.status == 'provided'
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    spec_label, spec_placeholder, _, _ = EXPECTED_PH_MODULES["spec"]
+    spec_mod = m["long_detail"]["modules"][2]
+    spec_mod["status"] = "unknown"
+    spec_mod["title"] = spec_label
+    spec_mod["body"] = spec_placeholder
+    spec_mod["fact_ref"] = None
+    spec_mod["claim_ids"] = []
+    spec_mod["unknown_boundary_ref"] = "spec"
+    c["claims"] = [row for row in c["claims"] if row.get("claim_id") != "CLM-MOD-SPEC"]
+    c["unknown_module_boundaries"]["spec"] = {
+        "status": "unknown",
+        "expected_body": spec_placeholder,
+        "affirmative_promise_allowed": False,
+    }
+    _restamp_digests(m, c)
+    _record("F23b_typed_spec_module_switched_to_unknown", "[MODULE_SPEC]", m, c)
+
+    # F23c: Boolean True supplied for main_images slot order == 1
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["main_images"]["slots"][0]["order"] = True
+    _restamp_digests(m, c)
+    _record("F23c_bool_slot_order_rejected", "[MAIN_SLOT_ORDER]", m, c)
+
+    # F23d: Boolean True supplied for long_detail module order == 1
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][0]["order"] = True
+    _restamp_digests(m, c)
+    _record("F23d_bool_module_order_rejected", "[MODULE_ORDER]", m, c)
+
+    # F23e: Missing/None inline_currency_allowed on non-price claim rejected
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["claims"][0]["inline_currency_allowed"] = None
+    _restamp_digests(m, c)
+    _record("F23e_non_bool_inline_currency_rejected", "[INLINE_CURRENCY_OR_COPY]", m, c)
+
     return results
+
+
+def run_hygiene_five_file_tempdir_check() -> list[str]:
+    """Verify all 5 §4-planned JSON fixtures pass run_hygiene_checks in an isolated temp dir."""
+    with tempfile.TemporaryDirectory(prefix="m2a-hygiene-5file-") as tmp_str:
+        five_dir = Path(tmp_str) / "m2"
+        five_dir.mkdir()
+        for fname in sorted(ALLOWED_M2_FIXTURE_FILES):
+            (five_dir / fname).write_text("{}\n", encoding="utf-8")
+        return run_hygiene_checks(fixtures_dir=five_dir)
 
 
 def main() -> int:
@@ -1363,6 +1621,7 @@ def main() -> int:
     m1a_sha = file_sha256(M1A_MATRIX_PATH)
 
     hygiene_errors = run_hygiene_checks()
+    hygiene_five_file_errors = run_hygiene_five_file_tempdir_check()
     intact_errors = validate_m2_bundle(
         manifest,
         claims,
@@ -1385,13 +1644,20 @@ def main() -> int:
         "m1a_matrix_sha256": m1a_sha,
         "hygiene_pass": not hygiene_errors,
         "hygiene_errors": hygiene_errors,
+        "hygiene_five_file_tempdir_pass": not hygiene_five_file_errors,
+        "hygiene_five_file_tempdir_errors": hygiene_five_file_errors,
         "intact_pass": not intact_errors,
         "intact_errors": intact_errors,
         "seeded_faults_total": len(fault_results),
         "seeded_faults_detected": detected_count,
         "seeded_faults_pass": all_faults_detected,
         "seeded_faults": fault_results,
-        "overall_pass": (not hygiene_errors) and (not intact_errors) and all_faults_detected,
+        "overall_pass": (
+            (not hygiene_errors)
+            and (not hygiene_five_file_errors)
+            and (not intact_errors)
+            and all_faults_detected
+        ),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["overall_pass"] else 1
