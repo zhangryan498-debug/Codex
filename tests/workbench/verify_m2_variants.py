@@ -79,23 +79,58 @@ class VariantsTest(unittest.TestCase):
         self.store = SourceStore(self.case.app)
         self.revision = 0
 
-    def publish(self, variant_matrix, *, primary=None, supplemental=None, expires=EXPIRES):
+    def publish_seller(self, variant_matrix, expires):
         self.revision += 1
         seller = json.loads(SELLER_BYTES)
         seller.update(revision=self.revision, valid_until=expires)
         seller["values"]["variant_matrix"] = variant_matrix
-        seller_pin = self.store.intake(self.case.first, encode(seller), origin=ORIGIN)["source"]
+        return self.store.intake(self.case.first, encode(seller), origin=ORIGIN)["source"]
+
+    def floor_bytes(self, seller_pin, *, primary=None, supplemental, expires=EXPIRES, revision=None):
+        floor = deepcopy(make_offer(expires=expires) if primary is None else primary)
+        floor["variant_offers"] = supplemental
+        source = {**json.loads(SELLER_BYTES), "kind": "floor", "source_kind": "synthetic_offline",
+                  "revision": self.revision if revision is None else revision, "valid_until": expires,
+                  "source_ref": "SYN-M2-K-FLOOR", "values": floor, "references": [seller_pin]}
+        return encode(source)
+
+    def floor_fixture(self, variant_matrix, *, primary=None, supplemental=None, expires=EXPIRES):
+        seller_pin = self.publish_seller(variant_matrix, expires)
         if supplemental is None:
             supplemental = [make_offer(row["seller_identity"], supplemental=True)
                             for row in variant_matrix["rows"]
                             if isinstance(row.get("seller_identity"), dict)
                             and row["seller_identity"] != SELLER]
-        floor = deepcopy(make_offer(expires=expires) if primary is None else primary)
-        floor["variant_offers"] = supplemental
-        source = {**seller, "kind": "floor", "source_kind": "synthetic_offline",
-                  "source_ref": "SYN-M2-K-FLOOR", "values": floor, "references": [seller_pin]}
-        floor_pin = self.store.intake(self.case.first, encode(source), origin=ORIGIN)["source"]
-        return seller_pin, floor_pin
+        return seller_pin, self.floor_bytes(seller_pin, primary=primary, supplemental=supplemental,
+                                            expires=expires)
+
+    def checked_intake(self, raw, **kwargs):
+        return variants.intake_variant_floor(self.case.app, self.case.first, raw, origin=ORIGIN, **kwargs)
+
+    def publish(self, variant_matrix, **kwargs):
+        seller_pin, raw = self.floor_fixture(variant_matrix, **kwargs)
+        return seller_pin, self.checked_intake(raw)["source"]
+
+    def publish_malformed(self, variant_matrix, **kwargs):
+        # Model legacy custody bytes to exercise read-only rejection independently of checked intake.
+        seller_pin, raw = self.floor_fixture(variant_matrix, **kwargs)
+        return seller_pin, self.store.intake(self.case.first, raw, origin=ORIGIN)["source"]
+
+    def floor_state(self):
+        return (self.store.active(self.case.first),
+                {path.relative_to(self.store.root): path.read_bytes()
+                 for path in self.store.root.glob("*.floor.*/*.receipt")})
+
+    def assert_intake_rejected(self, code, raw):
+        before = self.floor_state()
+        writes = []
+        with patch.dict(ACTIVE_WRITES, {self.case.profile: writes}), patch.object(SourceStore, "intake") as publish:
+            with self.assertRaises(BindingError) as caught:
+                self.checked_intake(raw)
+            publish.assert_not_called()
+        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(writes, [])
+        self.assertEqual(self.floor_state(), before)
 
     def evaluate(self, screening=None, **kwargs):
         before = snapshot(self.case.profile)
@@ -155,19 +190,21 @@ class VariantsTest(unittest.TestCase):
     def test_axis_counts(self):
         for count in (0, 1, 2, 3):
             with self.subTest(count=count):
-                self.publish(matrix(axes=count))
                 if count in (1, 2):
+                    self.publish(matrix(axes=count))
                     self.assertEqual(len(self.evaluate()["axes"]), count)
                 else:
+                    self.publish_malformed(matrix(axes=count))
                     self.blocked("VARIANT_AXIS_COUNT")
 
     def test_row_counts(self):
         for count in (0, 1, 2, 50, 51):
             with self.subTest(count=count):
-                self.publish(matrix(count))
                 if 1 <= count <= 50:
+                    self.publish(matrix(count))
                     self.assertEqual(len(self.evaluate()["rows"]), count)
                 else:
+                    self.publish_malformed(matrix(count))
                     self.blocked("VARIANT_ROW_COUNT")
 
     def test_complete_50_row_edit(self):
@@ -194,11 +231,11 @@ class VariantsTest(unittest.TestCase):
                     del model["rows"][0]["stock"]
                 else:
                     model["rows"][0]["stock"] = value
-                self.publish(model)
+                self.publish_malformed(model)
                 self.blocked("VARIANT_INVALID_STOCK")
         model = matrix()
         model["rows"][0]["stock"] = 0
-        self.publish(model)
+        self.publish_malformed(model)
         self.blocked("VARIANT_NO_SELLABLE_STOCK")
 
     def test_packaged_grams_are_required_and_not_derived(self):
@@ -209,7 +246,7 @@ class VariantsTest(unittest.TestCase):
                     del model["rows"][0]["package_weight_g"]
                 else:
                     model["rows"][0]["package_weight_g"] = value
-                self.publish(model)
+                self.publish_malformed(model)
                 self.blocked("VARIANT_INVALID_PACKAGE_WEIGHT")
 
     def test_dimensions_are_positive_cm_or_null(self):
@@ -223,7 +260,7 @@ class VariantsTest(unittest.TestCase):
         for value in ([True, 4, 7], [0, 4, 7], [4, 7], "21x4x7"):
             with self.subTest(dimensions=value):
                 model["rows"][1]["packaged_dimensions_cm"] = value
-                self.publish(model)
+                self.publish_malformed(model)
                 self.blocked("VARIANT_INVALID_DIMENSIONS")
 
     def test_duplicate_axes_values_skus_and_tuples(self):
@@ -244,13 +281,13 @@ class VariantsTest(unittest.TestCase):
                 else:
                     expected = "VARIANT_DUPLICATE_TUPLE"
                     model["allowed_tuples"][1] = [" color  0 ", " SMALL "]
-                self.publish(model, supplemental=[])
+                self.publish_malformed(model, supplemental=[])
                 self.blocked(expected)
 
     def test_missing_or_unknown_combination(self):
         model = matrix()
         model["rows"].pop()
-        self.publish(model)
+        self.publish_malformed(model)
         self.blocked("VARIANT_TUPLE_COVERAGE")
         for combination, error in (
             (["Color 1"], "VARIANT_INVALID_TUPLE"),
@@ -260,7 +297,7 @@ class VariantsTest(unittest.TestCase):
             with self.subTest(combination=combination):
                 model = matrix()
                 model["rows"][1]["axis_values"] = combination
-                self.publish(model)
+                self.publish_malformed(model)
                 self.blocked(error)
 
     def test_selected_identity_and_sibling_scope(self):
@@ -276,7 +313,7 @@ class VariantsTest(unittest.TestCase):
                 model = matrix()
                 row = model["rows"][0 if key.startswith("sku") else 1]
                 row["seller_identity"][key] = value
-                self.publish(model, supplemental=[])
+                self.publish_malformed(model, supplemental=[])
                 self.blocked(error)
 
     def test_missing_sources_and_missing_sibling_evidence(self):
@@ -306,7 +343,7 @@ class VariantsTest(unittest.TestCase):
             with self.subTest(price=value):
                 model = matrix()
                 model["rows"][0]["price_cents"] = value
-                self.publish(model)
+                self.publish_malformed(model)
                 code = "VARIANT_MISSING_PRICE_EVIDENCE" if value == 1300 else "VARIANT_INVALID_PRICE"
                 self.blocked(code)
 
@@ -319,11 +356,13 @@ class VariantsTest(unittest.TestCase):
                 sibling["price_cents"] = price
                 offer = make_offer(sibling["seller_identity"], price=price, discount=0,
                                    inclusive=inclusive, supplemental=True)
-                self.publish(model, supplemental=[offer])
                 checked = oracle(offer, FIRST)
                 self.assertEqual(checked["system_receipt"], "accepted" if accepted else "rejected")
                 if accepted:
-                    row = self.evaluate()["rows"][1]
+                    _, floor = self.publish(model, supplemental=[offer])
+                    result = self.evaluate()
+                    self.assertEqual(result["floor_source"], floor)
+                    row = result["rows"][1]
                     self.assertEqual(row["price_cents"], price)
                     self.assertIs(row["floor_inclusive"], inclusive)
                     self.assert_parity(row, offer)
@@ -332,14 +371,77 @@ class VariantsTest(unittest.TestCase):
                                   checked["errors"])
                     # A claimed success still cannot override the arithmetic or floor comparison.
                     offer["receipt"].update(field_gate="pass", system_receipt="accepted", errors=[])
-                    self.publish(model, supplemental=[offer])
+                    self.publish_malformed(model, supplemental=[offer])
                     self.blocked("INVALID_SOURCE")
+
+    def test_intake_rejects_invalid_offers_before_floor_publication(self):
+        model = matrix()
+        seller_pin, valid_floor = self.publish(model)
+        sibling = model["rows"][1]["seller_identity"]
+        good = make_offer(sibling, supplemental=True)
+        bad_hash = deepcopy(good)
+        bad_hash["receipt"]["packet_sha256"] = "0" * 64
+        foreign = make_offer({**sibling, "seller_shop": "OTHER"}, supplemental=True)
+        unknown_sku = make_offer({**sibling, "sku_id": "UNKNOWN"}, supplemental=True)
+        false_bound = make_offer(sibling, price=1300, discount=125, lower=1200, supplemental=True)
+        exclusive = make_offer(sibling, price=1300, discount=100, inclusive=False, supplemental=True)
+        oracle_result = oracle(exclusive, FIRST)
+        self.assertEqual(oracle_result["system_receipt"], "rejected")
+        self.assertIn({"field": "authority.lower_bound_cents", "kind": "floor_not_satisfied"},
+                      oracle_result["errors"])
+        exclusive["receipt"].update(field_gate="pass", system_receipt="accepted", errors=[])
+        for code, invalid in (
+            ("VARIANT_INVALID_FLOOR", {"lower_bound_verified": True}),
+            ("INVALID_SOURCE", bad_hash),
+            ("VARIANT_FOREIGN_FLOOR", foreign),
+            ("VARIANT_INVALID_FLOOR", unknown_sku),
+            ("VARIANT_INVALID_FLOOR_CALCULATION", false_bound),
+            ("INVALID_SOURCE", exclusive),
+        ):
+            with self.subTest(code=code, offer=invalid.get("authority")):
+                raw = self.floor_bytes(seller_pin, supplemental=[good, invalid], revision=2)
+                self.assert_intake_rejected(code, raw)
+                self.assertEqual(self.evaluate()["floor_source"], valid_floor)
+        bad_primary = make_offer(discount=75, lower=1200)
+        raw = self.floor_bytes(seller_pin, primary=bad_primary, supplemental=[good], revision=2)
+        self.assert_intake_rejected("VARIANT_INVALID_FLOOR_CALCULATION", raw)
+
+    def test_intake_rejects_stale_seller_pin(self):
+        model = matrix()
+        old_seller, _ = self.publish(model)
+        self.publish(model)
+        sibling = make_offer(model["rows"][1]["seller_identity"], supplemental=True)
+        raw = self.floor_bytes(old_seller, supplemental=[sibling], revision=3)
+        self.assert_intake_rejected("VARIANT_FLOOR_SELLER_MISMATCH", raw)
+
+    def test_intake_checks_trusted_time_and_can_replace_expired_floor(self):
+        model = matrix()
+        sibling = model["rows"][1]["seller_identity"]
+        expires = (stamp(FIRST) + timedelta(seconds=2)).isoformat()
+        seller_pin, _ = self.publish(model)
+        self.case.now = expires
+        expired_sibling = make_offer(sibling, expires=expires, supplemental=True)
+        raw = self.floor_bytes(seller_pin, supplemental=[expired_sibling], revision=2)
+        self.assert_intake_rejected("VARIANT_FLOOR_EXPIRED", raw)
+
+        expired_primary = make_offer(expires=expires)
+        sibling_offer = make_offer(sibling, supplemental=True)
+        self.case.now = FIRST
+        raw = self.floor_bytes(seller_pin, primary=expired_primary, supplemental=[sibling_offer], revision=2)
+        self.checked_intake(raw)
+        self.case.now = expires
+        raw = self.floor_bytes(seller_pin, supplemental=[sibling_offer], revision=3)
+        app = self.case.app
+        with patch.object(app, "m1_clock", wraps=app.m1_clock) as clock:
+            replacement = self.checked_intake(raw)["source"]
+            clock.assert_called_once_with()
+        self.assertEqual(self.evaluate()["floor_source"], replacement)
 
     def test_independent_arithmetic_catches_a_hash_consistent_false_bound(self):
         sibling = matrix()["rows"][1]["seller_identity"]
         offer = make_offer(sibling, discount=75, lower=1200, supplemental=True)
         self.assertEqual(oracle(offer, FIRST)["system_receipt"], "accepted")
-        self.publish(matrix(), supplemental=[offer])
+        self.publish_malformed(matrix(), supplemental=[offer])
         self.blocked("VARIANT_INVALID_FLOOR_CALCULATION")
 
     def test_hashes_and_accepted_receipt_are_checked_per_offer(self):
@@ -354,9 +456,9 @@ class VariantsTest(unittest.TestCase):
             with self.subTest(record=record, field=field):
                 offer = make_offer(sibling, supplemental=True)
                 offer[record][field] = value
-                self.publish(matrix(), supplemental=[offer])
+                self.publish_malformed(matrix(), supplemental=[offer])
                 self.blocked("INVALID_SOURCE")
-        self.publish(matrix(), supplemental=[{"lower_bound_verified": True}])
+        self.publish_malformed(matrix(), supplemental=[{"lower_bound_verified": True}])
         self.blocked("VARIANT_INVALID_FLOOR")
 
     def test_resealed_foreign_subjects_and_basis_are_rejected(self):
@@ -367,17 +469,17 @@ class VariantsTest(unittest.TestCase):
                 offer = make_offer(sibling, supplemental=True)
                 for key in ("authority", "calculation", "source_input"):
                     offer[key].update(changed)
-                self.publish(matrix(), supplemental=[seal_offer(offer)])
+                self.publish_malformed(matrix(), supplemental=[seal_offer(offer)])
                 self.blocked("INVALID_SOURCE")
         offer = make_offer(sibling, supplemental=True)
         offer["source_input"]["seller_identity"]["seller_shop"] = "OTHER"
-        self.publish(matrix(), supplemental=[seal_offer(offer)])
+        self.publish_malformed(matrix(), supplemental=[seal_offer(offer)])
         self.blocked("VARIANT_FOREIGN_FLOOR")
 
     def test_primary_optional_identity_cannot_contradict_custody(self):
         offer = make_offer()
         offer["source_input"]["seller_identity"] = {**SELLER, "product_id": "OTHER"}
-        self.publish(matrix(1), primary=seal_offer(offer))
+        self.publish_malformed(matrix(1), primary=seal_offer(offer))
         self.blocked("VARIANT_FOREIGN_FLOOR")
 
     def test_floor_input_amounts_are_exact_centavos(self):
@@ -387,11 +489,11 @@ class VariantsTest(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 offer = make_offer()
                 offer["source_input"][field] = value
-                self.publish(matrix(1), primary=seal_offer(offer))
+                self.publish_malformed(matrix(1), primary=seal_offer(offer))
                 self.blocked("VARIANT_INVALID_FLOOR_INPUT")
 
     def test_duplicate_offer_for_same_price_is_ambiguous(self):
-        self.publish(matrix(1), supplemental=[make_offer(supplemental=True)])
+        self.publish_malformed(matrix(1), supplemental=[make_offer(supplemental=True)])
         self.blocked("VARIANT_DUPLICATE_PRICE_EVIDENCE")
 
     def test_supplemental_floor_expires_at_exclusive_bound(self):

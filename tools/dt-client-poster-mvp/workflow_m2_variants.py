@@ -1,4 +1,4 @@
-"""Read-only 2.3 assessment of explicit synthetic PH seller variants."""
+"""Trusted floor intake and read-only assessment of synthetic PH variants."""
 
 import json
 from zoneinfo import ZoneInfo
@@ -8,7 +8,7 @@ from workflow_live_rehearsal import stamp
 from workflow_m1_seller_mapping import digest
 from workflow_m2_context import BindingError, require_active_binding
 from workflow_m2_fields import _dimensions_error
-from workflow_m2_sources import SourceStore, _validate_floor
+from workflow_m2_sources import SourceError, SourceStore, _record, _source_pin, _validate_floor
 
 
 def _normalized(value):
@@ -171,6 +171,48 @@ def _offers(source, identities, clock):
     return by_sku
 
 
+def _require_floor_seller(floor, seller_pin):
+    seller_refs = [ref for ref in floor["references"] if ref["kind"] == "seller"]
+    if seller_refs != [seller_pin]:
+        raise BindingError("VARIANT_FLOOR_SELLER_MISMATCH")
+
+
+def _matrix_offers(floor, rows, now):
+    identities = {row["seller_identity"]["sku_id"]: row["seller_identity"] for row in rows}
+    return _offers(floor, identities, stamp(now))
+
+
+def intake_variant_floor(workbench, screening, raw, *, origin, decision_id=None, now=None):
+    """Publish a K floor for the current seller matrix from trusted Python.
+
+    Accept the SourceStore floor bytes with exactly one seller reference, pinned
+    to the current seller revision. Return the SourceStore intake receipt.
+    Custody or variant failures raise BindingError before the floor is written.
+    """
+    with workbench.gate:
+        if origin != "trusted_local_python" or type(raw) is not bytes:
+            raise SourceError("UNTRUSTED_SOURCE")
+        sampled = workbench.m1_clock() if now is None else now
+        store = SourceStore(workbench)
+        binding, binding_sha = store._binding(screening, decision_id, sampled)
+        values = store._m1_values(binding)
+        floor = _record(raw, binding, values)
+        if floor["kind"] != "floor":
+            raise BindingError("VARIANT_INVALID_FLOOR")
+
+        # An expired floor must not prevent intake of its replacement.
+        records = store._records(binding, binding_sha, values)
+        seller_key = max((key for key in records if key[0] == "seller"), default=None)
+        if seller_key is None:
+            raise BindingError("VARIANT_MISSING_SOURCE")
+        seller, seller_sha, _ = records[seller_key]
+        _require_floor_seller(floor, _source_pin(seller, seller_sha))
+        _, rows = _matrix(seller, binding["seller_identity"])
+        _matrix_offers(floor, rows, sampled)
+        return store.intake(screening, raw, origin=origin, decision_id=binding["decision_id"],
+                            now=sampled)
+
+
 def evaluate_variants(workbench, screening, *, decision_id=None, price_edits=None, now=None):
     """Return ordered 2.3 rows and exact active PHP price choices.
 
@@ -203,8 +245,8 @@ def evaluate_variants(workbench, screening, *, decision_id=None, price_edits=Non
             seller = json.loads(store.read_receipt(screening, decision_id, seller_pin, now=sampled))
             floor = json.loads(store.read_receipt(screening, decision_id, floor_pin, now=sampled))
             axes, rows = _matrix(seller, binding["seller_identity"])
-            offers = _offers(floor, {row["seller_identity"]["sku_id"]: row["seller_identity"]
-                                    for row in rows}, stamp(sampled))
+            _require_floor_seller(floor, seller_pin)
+            offers = _matrix_offers(floor, rows, sampled)
         except BindingError:
             raise
         except (OSError, ValueError) as error:
