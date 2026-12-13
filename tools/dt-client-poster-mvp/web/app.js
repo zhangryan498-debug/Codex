@@ -133,6 +133,273 @@ function m1cKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/* M1-P local draft preview & revision history. Spec: work/2026-12-12/m1-wave5/m1-p-evidence/00-interaction-spec-and-gap.md
+   (contract m1p-draft-route-decision-agreed.md AA4B967D as amended by m1l2-line263-amendment-agreed.md 6F871492).
+   Talks only to /api/m1/draft; the decision re-read goes through the owning M1-C panel. Every response is fenced by
+   {epoch, loop_product_id, screening, decision_id, decision_revision} plus a per-case revision high-water mark; a stale
+   response (200 or error) is dropped silently. Seller title and dimensions come only from the server DraftEntry. */
+const M1P_NAME = {loading: "读取中", idle: "待准备", preparing: "准备中", shown: "当前", historical: "historical",
+  blocked: "已阻止", error: "出错"};
+const M1P_BLOCKED = {
+  NO_DECISION: "还没有客户决定，不能准备草稿。",
+  RENEWAL_PENDING: "筛选已更新，等待新的客户决定。",
+  ELIMINATE_RED_LINE: "系统停止（不是客户拒绝）：命中红线，不能准备草稿。",
+  DRAFT_BLOCKED_INELIGIBLE_DECISION: "当前决定不是「准备」，不能准备草稿。",
+  DRAFT_BLOCKED_MISSING_TERM_EVIDENCE: "卖家资料缺少必需的词条证据，不能准备草稿。",
+};
+const m1pHighWater = new Map();
+
+function m1pDraftSection(screening, reloadDecision) {
+  const ids = "m1p-" + screening.slice(0, 12);
+  const section = m1cNode("section", {class: "m1p-draft", "aria-label": "本地草稿：读取中：商品 unknown",
+    "data-m1p-state": "loading", "data-m1p-verified": "pending", "data-m1p-dropped": "0", hidden: true});
+  const heading = m1cNode("h4", {id: ids + "-title", tabIndex: -1, textContent: "本地草稿"});
+  const status = m1cNode("p", {class: "m1p-status", role: "status", "aria-live": "polite"});
+  const alert = m1cNode("p", {class: "m1p-alert", role: "alert", tabIndex: -1, hidden: true});
+  const prepare = m1cNode("button", {type: "button", class: "m1p-button primary m1p-prepare", textContent: "准备本地草稿",
+    disabled: true, "aria-disabled": "true"});
+  const reload = m1cNode("button", {type: "button", class: "m1p-button m1p-reload", textContent: "重新读取", hidden: true});
+  const hint = m1cNode("p", {class: "m1p-hint"});
+  const cardsTitle = m1cNode("h5", {textContent: "草稿（新的在前）"});
+  const cards = m1cNode("ol", {class: "m1p-cards", "aria-labelledby": ids + "-cards"});
+  cardsTitle.id = ids + "-cards";
+  const revTitle = m1cNode("h5", {id: ids + "-revs", textContent: "决定版本与草稿"});
+  const revisions = m1cNode("ol", {class: "m1p-revisions", "aria-labelledby": ids + "-revs"});
+  section.append(heading, status, alert, m1cNode("div", {class: "m1p-actions"}, prepare, reload), hint,
+    cardsTitle, cards, revTitle, revisions);
+
+  let decision = null;   // last verified M1-C view (authoritative for the fence)
+  let draftView = null;  // last verified GET /api/m1/draft view
+  let epoch = 0;
+  let state = "loading";
+  let verified = false;
+  let busy = false;
+  let reconciling = false;
+  let notice = "";       // failure feedback kept across the single automatic reconciliation
+  let dropped = 0;
+
+  const token = () => ({epoch, loop_product_id: decision?.loop_product_id ?? null, screening,
+    decision_id: decision?.current?.decision_id ?? null, decision_revision: decision?.current?.decision_revision ?? null});
+  // A detached panel (user switched screening) or a revision below the case high-water never acts on a response.
+  const live = t => section.isConnected && t.epoch === epoch && decision !== null
+    && t.loop_product_id === (decision.loop_product_id ?? null)
+    && t.decision_id === (decision.current?.decision_id ?? null)
+    && t.decision_revision === (decision.current?.decision_revision ?? null)
+    && (t.decision_revision ?? 0) >= (m1pHighWater.get(t.loop_product_id) ?? 0);
+  const drop = () => { dropped += 1; section.dataset.m1pDropped = String(dropped); };
+  const matches = (t, body) => body && body.screening === screening && body.loop_product_id === t.loop_product_id
+    && (body.current_decision_id ?? null) === t.decision_id
+    && (body.current_decision_revision ?? null) === t.decision_revision;
+  // Defence in depth: never show a draft of an older decision revision as current.
+  const consistent = body => {
+    const rev = body.current_decision_revision ?? 0;
+    if (body.current_draft && body.current_draft.decision_revision !== rev) return false;
+    return !(body.drafts || []).some(d => d.draft_state === "CURRENT" && d.decision_revision !== rev);
+  };
+  const belowHighWater = body => (body.current_decision_revision ?? 0) < (m1pHighWater.get(body.loop_product_id) ?? 0);
+  const focusIsOurs = () => {
+    const active = document.activeElement;
+    return !active || active === document.body || section.contains(active);
+  };
+  const setVerified = value => { verified = value === "true"; section.dataset.m1pVerified = value; };
+  // A shown alert keeps its section visible (e.g. a 500 followed by a verified blocked readback with no drafts);
+  // once the alert clears, the normal conditions alone decide.
+  const applyVisibility = () => {
+    const drafts = draftView?.drafts?.length ?? 0;
+    section.hidden = !(decision?.current?.actor_choice === "prepare" || drafts > 0 || state === "error" || busy
+      || !alert.hidden);
+  };
+  const applyLocks = () => {
+    const can = verified && !busy && state === "idle" && draftView?.can_prepare === true;
+    prepare.disabled = !can;
+    prepare.setAttribute("aria-disabled", String(!can));
+    if (busy) section.setAttribute("aria-busy", "true");
+    else section.removeAttribute("aria-busy");
+  };
+  const setState = next => {
+    state = next;
+    section.dataset.m1pState = next;
+    section.setAttribute("aria-label", "本地草稿：" + M1P_NAME[next] + "：商品 " + m1cText(decision?.loop_product_id));
+    applyVisibility();
+    applyLocks();
+  };
+  const card = (entry, locked) => {
+    const historical = entry.draft_state === "HISTORICAL";
+    const title = m1cNode("h5", {class: "m1p-card-title", tabIndex: -1,
+      textContent: "第 " + m1cText(entry.decision_revision) + " 版决定的草稿"});
+    const badge = m1cNode("span", {class: "m1p-badge" + (historical ? " historical" : ""),
+      textContent: (locked ? "未核实 · " : "") + (historical ? "historical · 已失效" : "当前")});
+    const dims = Array.isArray(entry.dimensions_cm) && entry.dimensions_cm.length === 3 ? entry.dimensions_cm : null;
+    const unit = entry.dimensions_unit || "cm";
+    const dl = m1cNode("dl", {class: "m1p-dims"});
+    if (dims) {
+      for (const [label, value] of [["长", dims[0]], ["宽", dims[1]], ["高", dims[2]]])
+        dl.append(m1cNode("dt", {textContent: label}), m1cNode("dd", {textContent: m1cText(value) + " " + unit}));
+    } else dl.append(m1cNode("dt", {textContent: "尺寸"}), m1cNode("dd", {textContent: "unknown"}));
+    const hashes = Object.values(entry.seller_source_sha256 || {}).map(h => String(h).slice(0, 12)).join(" / ");
+    const source = m1cNode("p", {class: "m1p-source", textContent: "来源：卖家资料 " + m1cText(hashes)
+      + " · 第 " + m1cText(entry.decision_revision) + " 版决定 · 草稿 " + m1cText(entry.draft_task_id)
+      + " · SKU " + m1cText(entry.seller_identity?.sku_id) + " 第 " + m1cText(entry.seller_identity?.sku_revision) + " 版"});
+    const item = m1cNode("li", {class: "m1p-card" + (historical ? " historical" : ""),
+      "data-draft-state": m1cText(entry.draft_state), "data-revision": m1cText(entry.decision_revision),
+      "data-reuse-allowed": String(entry.reuse_allowed === true && !historical && !locked)},
+      title, badge, m1cNode("p", {class: "m1p-title", textContent: "标题：" + m1cText(entry.title)}), dl, source);
+    if (historical) {
+      const currentRev = draftView?.current_decision_revision;
+      const superseded = currentRev != null && currentRev !== entry.decision_revision;
+      item.append(m1cNode("p", {class: "m1p-note", textContent: "第 " + m1cText(entry.decision_revision) + " 版决定的草稿，"
+        + (superseded ? "已被第 " + m1cText(currentRev) + " 版取代" : "因筛选或状态更新已失效") + "，不能复用。"}));
+    }
+    if (locked) item.dataset.m1pLocked = "true";
+    return item;
+  };
+  // locked: the view is not verified; current cards are withheld and historical cards stay visibly locked.
+  // Until a verified read, nothing about the affected revision is stated as a fact: no idle hint, no "none".
+  const render = ({locked = false} = {}) => {
+    if (locked) hint.textContent = "";
+    // The cached history describes draftView's own current revision; the decision may have advanced past it
+    // (another writer during recovery). Both stay unresolved until a matching draft read replaces the cache.
+    const affected = new Set([draftView?.current_decision_revision, decision?.current?.decision_revision].filter(r => r != null));
+    const list = (draftView?.drafts || []).filter(d => !(locked && d.draft_state !== "HISTORICAL"));
+    cards.replaceChildren(...list.map(d => card(d, locked)));
+    if (!list.length) cards.append(m1cNode("li", {class: "m1p-empty", textContent: locked ? "草稿状态未核实" : "还没有本地草稿。"}));
+    const history = draftView?.revision_history || [];
+    const draftText = r => r.has_draft && r.draft_state === "HISTORICAL" ? "historical · 已失效"
+      : locked && (r.has_draft || affected.has(r.decision_revision)) ? "未核实" : r.has_draft ? "当前" : "无";
+    revisions.replaceChildren(...history.map(r => m1cNode("li", {"data-revision": m1cText(r.decision_revision),
+      textContent: "第 " + m1cText(r.decision_revision) + " 版 · " + (M1C_LABEL[r.actor_choice] ?? "unknown") + " · 草稿："
+        + draftText(r)})));
+    if (!history.length) revisions.append(m1cNode("li", {textContent: "还没有决定版本。"}));
+  };
+  const stateOf = body => body.current_draft ? "shown" : body.state === "READY_TO_PREPARE" ? "idle"
+    : (body.drafts || []).some(d => d.draft_state === "HISTORICAL") ? "historical" : "blocked";
+  const applyView = (body, {announce = false} = {}) => {
+    draftView = body;
+    busy = false;
+    reconciling = false;
+    m1pHighWater.set(body.loop_product_id, body.current_decision_revision ?? 0);
+    setVerified("true");
+    const next = stateOf(body);
+    const reason = body.blocked_reason ? (M1P_BLOCKED[body.blocked_reason] ?? "") + "（" + body.blocked_reason + "）" : "";
+    hint.textContent = next === "idle" ? "当前决定还没有本地草稿。" : next === "shown" ? "" : reason;
+    reload.hidden = true;
+    render();
+    if (notice) {
+      alert.textContent = notice + " 已重新读取最新记录，以下为核实后的状态。";
+      alert.hidden = false;
+      notice = "";
+    } else alert.hidden = true;
+    setState(next);
+    status.textContent = announce && next === "shown" ? "已准备本地草稿。" : "";
+    if (announce) {
+      if (!prepare.disabled) prepare.focus();
+      else (cards.querySelector('[data-draft-state="CURRENT"] .m1p-card-title') ?? heading).focus();
+    }
+  };
+  // Failure while still current: lock, withhold unverified current cards, keep the alert, never claim nothing was saved.
+  const lockUnverified = text => {
+    busy = false;
+    setVerified("false");
+    render({locked: true});
+    status.textContent = "";
+    alert.textContent = text;
+    alert.hidden = false;
+    setState("error");
+    if (focusIsOurs()) alert.focus();
+  };
+  const failed = text => {
+    const full = reconciling && notice ? notice + " 重新读取最新记录也失败：" + text + " 请重新读取。" : text;
+    reconciling = false;
+    notice = "";
+    lockUnverified(full);
+    reload.hidden = false;
+  };
+  // Exactly one automatic, read-only reconciliation: GET /api/m1/decision (via M1-C) then GET /api/m1/draft. No POST.
+  const reconcile = text => {
+    if (reconciling) return failed(text);
+    reconciling = true;
+    notice = text;
+    lockUnverified(text);
+    reloadDecision();
+  };
+  const errorText = error => error.message + (error.status ? "（" + error.status + "）" : "");
+  const readDrafts = async (t, {announce = false} = {}) => {
+    let body;
+    try { body = await request("/api/m1/draft?screening=" + encodeURIComponent(screening)); }
+    catch (error) {
+      if (!live(t)) return drop();
+      if (error.status === 409 && !reconciling) return reconcile("草稿记录已变化（409）。");
+      return failed("读取本地草稿失败：" + errorText(error));
+    }
+    if (!live(t)) return drop();
+    if (belowHighWater(body)) return drop();
+    if (!matches(t, body) || !consistent(body)) {
+      if (!reconciling) return reconcile("草稿与当前决定版本不一致。");
+      return failed("草稿与当前决定版本不一致。");
+    }
+    applyView(body, {announce});
+  };
+  prepare.addEventListener("click", async () => {
+    if (prepare.disabled || busy || !verified || draftView?.can_prepare !== true) return;
+    const t = token();
+    if (!t.decision_id) return;
+    // The button is about to be disabled; keep focus inside the section instead of dropping to <body>.
+    if (document.activeElement === prepare) heading.focus();
+    busy = true;
+    setState("preparing");
+    status.textContent = "正在准备本地草稿…";
+    let result;
+    try { result = await request("/api/m1/draft", {screening, decision_id: t.decision_id}); }
+    catch (error) {
+      if (!live(t)) return drop();
+      return reconcile("准备本地草稿未完成：" + errorText(error) + " 正在重新读取最新记录核实结果。");
+    }
+    if (!live(t)) return drop();
+    if (!result || result.screening !== screening || result.decision_id !== t.decision_id || !result.draft) {
+      return reconcile("准备本地草稿的结果与当前决定不一致。");
+    }
+    // The POST result is never shown directly; one fenced read-only GET rebuilds the verified history.
+    await readDrafts(t, {announce: true});
+  });
+  reload.addEventListener("click", () => {
+    if (busy) return;
+    notice = "";
+    reconciling = false;
+    heading.focus();
+    alert.hidden = true;
+    reload.hidden = true;
+    applyVisibility();
+    reloadDecision();
+  });
+  return {
+    section,
+    // M1-C started a decision re-read (reopen / reload / save readback): every pending M1-P request is now stale.
+    invalidate() {
+      epoch += 1;
+      busy = false;
+      setVerified(state === "error" ? "false" : "pending");
+      applyLocks();
+    },
+    // M1-C holds a fresh verified view: read the drafts for exactly that decision.
+    sync(view) {
+      decision = view;
+      epoch += 1;
+      busy = false;
+      setVerified(state === "error" ? "false" : "pending");
+      applyVisibility();
+      applyLocks();
+      readDrafts(token());
+    },
+    decisionFailed(text) {
+      epoch += 1;
+      if (reconciling) return failed("读取客户决定失败：" + text);
+      setVerified("false");
+      render({locked: true});
+      applyLocks();
+    },
+  };
+}
+
 function m1ChoicePanel(screening) {
   if (m1cPanels.has(screening)) return m1cPanels.get(screening).panel;
   const ids = "m1c-" + screening.slice(0, 12);
@@ -160,6 +427,9 @@ function m1ChoicePanel(screening) {
   const historyTitle = m1cNode("h4", {textContent: "决定记录"});
   const history = m1cNode("ol", {class: "m1c-history"});
   panel.append(title, status, alert, retry, evidence, current, form, historyTitle, history);
+  // M1-P: draft preview below 决定记录; its reconciliation re-reads the decision through this panel's load().
+  const draftPreview = m1pDraftSection(screening, () => load());
+  panel.append(draftPreview.section);
 
   let view = null;
   let saving = false;
@@ -203,12 +473,12 @@ function m1ChoicePanel(screening) {
     panel.dataset.m1cState = state;
     status.textContent = text;
   };
-  const fail = (text, state = "failed") => {
+  const fail = (text, state = "failed", {focus = true} = {}) => {
     panel.dataset.m1cState = state;
     status.textContent = "";
     alert.textContent = text;
     alert.hidden = false;
-    alert.focus();
+    if (focus) alert.focus();
   };
   const renderHistory = () => {
     history.replaceChildren(...view.history.map(record => m1cNode("li", {
@@ -299,6 +569,9 @@ function m1ChoicePanel(screening) {
   // notice: failure feedback that must survive this read (a failed save whose reopen is being honoured).
   const load = async ({focus = false, notice = ""} = {}) => {
     const seq = ++loadSeq;
+    // Locking disables the focused control; remember an M1-C (not M1-P) focus so a re-read does not drop it to <body>.
+    const held = !focus && panel.contains(document.activeElement)
+      && !draftPreview.section.contains(document.activeElement) ? document.activeElement : null;
     if (focus) title.focus();
     // Lock while re-reading; values stay in the (disabled) controls and the stored draft.
     verified = false;
@@ -306,6 +579,7 @@ function m1ChoicePanel(screening) {
     applyLocks();
     setState("loading", "正在读取已保存的决定…");
     retry.hidden = true;
+    draftPreview.invalidate();
     try {
       const next = await request("/api/m1/decision?screening=" + encodeURIComponent(screening));
       if (seq !== loadSeq) return null;
@@ -314,18 +588,28 @@ function m1ChoicePanel(screening) {
       panel.dataset.m1cVerified = "true";
       alert.hidden = true;
       renderView();
+      draftPreview.sync(view);
       if (notice) {
         alert.textContent = notice + " 已重新读取最新记录，请核对后再保存。";
         alert.hidden = false;
       }
       if (focus) focusInside();
+      else if (held && (document.activeElement === document.body || !document.activeElement)) {
+        // A radio inside a disabled <fieldset> or a hidden button keeps .disabled === false; check what really took focus.
+        if (held.isConnected && !held.hidden && !held.matches(":disabled")) held.focus();
+        if (document.activeElement !== held) focusInside();
+      }
       return true;
     } catch (error) {
       if (seq !== loadSeq) return null;
       retry.hidden = false;
       if (view) markUnverified();
       const readText = error.message + (error.status ? "（" + error.status + "）" : "");
-      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed");
+      // M1-P spec §6: a failure that started in the draft section keeps focus on the draft alert.
+      const draftOwnsFocus = draftPreview.section.contains(document.activeElement);
+      draftPreview.decisionFailed(readText);
+      fail(notice ? notice + " 重新读取最新记录也失败：" + readText + " 请重新读取。" : readText, "load-failed",
+        {focus: !draftOwnsFocus});
       return false;
     }
   };
