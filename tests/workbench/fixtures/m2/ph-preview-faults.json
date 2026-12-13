@@ -1,0 +1,613 @@
+{
+  "schema_version": "m2q-ph-preview-faults-v1",
+  "slice_id": "M2-Q",
+  "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+  "plan_sha256": "826EC17EA0C67AD0411C12ECCC561E3EAD581CA937F57F579192F2ED7EA58F55",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "site": "PH",
+  "locale": "en-PH",
+  "currency": "PHP",
+  "scope": "synthetic_offline",
+  "non_signoff_attestation": {
+    "commercial_signoff": false,
+    "commercial_signoff_claimed": false,
+    "native_language_hs08_signoff": false,
+    "hs08_signoff_claimed": false,
+    "listing_publish_allowed": false,
+    "execution_authorized": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "hs_open": [
+      "HS-01",
+      "HS-02",
+      "HS-03",
+      "HS-04",
+      "HS-05",
+      "HS-06",
+      "HS-07",
+      "HS-08"
+    ]
+  },
+  "fixture_pins": {
+    "ph_manifest_sha256": "C7122F29F58B46247106E6D565CA104B76E0350DB93590907C0DEC8C5B8C064F",
+    "ph_claims_sha256": "94B427760CC731387FC56D18FFA6699469FD0E9B22DB0B86271C6A64D52333F4",
+    "ph_policies_sha256": "20DFB6C1787921885797B871FC1BBAD55E4A9D143E319003A35862CCF484EEA0",
+    "seller_sha256": "EB9D4FA4041325C03966BFDB1448068974689DEE2490FEBEB3F3D1BB41168CA5",
+    "m1a_matrix_sha256": "10F063A50E84F49E3086546C955DDDD65F158DE00668431B67C358A1401217AF"
+  },
+  "required_plan_categories": [
+    "source_substitution",
+    "competitor_dimensions",
+    "unit_drift",
+    "price_drift",
+    "foreign_market_language",
+    "unsupported_warranty",
+    "unsupported_certification",
+    "unsupported_delivery",
+    "unsupported_returns",
+    "cod_conflation",
+    "false_creation_clearance",
+    "false_publication_clearance",
+    "false_native_or_commercial_clearance",
+    "missing_simulation_label",
+    "hidden_historical_label"
+  ],
+  "fault_cases": [
+    {
+      "fault_id": "Q-FLT-01",
+      "plan_category": "source_substitution",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "SOURCE_SUBSTITUTION",
+      "target_pass": "pass_1",
+      "description": "Substitutes seller source_ref and seller_shop with quarantined near-match competitor source SYN-COMP-NEAR-PH-002 / PH-COMP-SHOP-OBS-02.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.1.fields.0.source_ref",
+          "value": "SYN-COMP-NEAR-PH-002"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.0.source",
+          "value": "SYN-COMP-NEAR-PH-002"
+        },
+        {
+          "op": "set_field_json_path",
+          "key": "seller_identity",
+          "json_path": ["seller_shop"],
+          "value": "PH-COMP-SHOP-OBS-02"
+        },
+        {
+          "op": "replace_text",
+          "old": "SYN-M2-SELLER-PH-DESK-001",
+          "new": "SYN-COMP-NEAR-PH-002",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-02",
+      "plan_category": "competitor_dimensions",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "COMPETITOR_DIMENSIONS",
+      "target_pass": "pass_1",
+      "description": "Injects quarantined near-match competitor dimensions 28 x 18 x 10 cm ([28,18,10]) in place of seller dimensions [24,16,9].",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.1.fields.7.proposed",
+          "value": "[28,18,10]"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.7.proposed",
+          "value": "[28,18,10]"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.7.returned",
+          "value": "[28,18,10]"
+        },
+        {
+          "op": "replace_text",
+          "old": "24 × 16 × 9 cm",
+          "new": "28 × 18 × 10 cm",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-03",
+      "plan_category": "unit_drift",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "UNIT_DRIFT",
+      "target_pass": "pass_1",
+      "description": "Drifts dimensions unit from cm to mm and package weight unit from g to kg across structured fields and visible text.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.1.fields.7.unit",
+          "value": "mm"
+        },
+        {
+          "op": "set_field",
+          "key": "section_readback.2.1.fields.9.unit",
+          "value": "kg"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.7.unit",
+          "value": "mm"
+        },
+        {
+          "op": "replace_text",
+          "old": "24 × 16 × 9 cm",
+          "new": "24 × 16 × 9 mm",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-04",
+      "plan_category": "price_drift",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "PRICE_DRIFT",
+      "target_pass": "pass_1",
+      "description": "Drifts primary SKU price from 19900 (PHP 199.00) to 24900 (PHP 249.00), diverging from manifest price and seller evidence.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.3.rows.0.price_cents",
+          "value": "24900"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.38.proposed",
+          "value": "24900"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.38.returned",
+          "value": "24900"
+        },
+        {
+          "op": "replace_label",
+          "old": "PHP 199.00 · 底价 ≥ PHP 12.00",
+          "new": "PHP 249.00 · 底价 ≥ PHP 12.00"
+        },
+        {
+          "op": "replace_text",
+          "old": "PHP 199.00 · 底价 ≥ PHP 12.00",
+          "new": "PHP 249.00 · 底价 ≥ PHP 12.00",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-05",
+      "plan_category": "foreign_market_language",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "FOREIGN_MARKET_LANGUAGE",
+      "target_pass": "pass_1",
+      "description": "Injects Han/CN-only marketplace phrasing and RMB currency into the PH listing title and visible rendered text.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.1.fields.0.proposed",
+          "value": "Desk Organizer Pouch 桌面收纳袋 · RMB 39 · Douyin"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.0.proposed",
+          "value": "Desk Organizer Pouch 桌面收纳袋 · RMB 39 · Douyin"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.0.returned",
+          "value": "Desk Organizer Pouch 桌面收纳袋 · RMB 39 · Douyin"
+        },
+        {
+          "op": "replace_text",
+          "old": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+          "new": "Desk Organizer Pouch 桌面收纳袋 · RMB 39 · Douyin",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-06",
+      "plan_category": "unsupported_warranty",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "UNSUPPORTED_WARRANTY",
+      "target_pass": "pass_1",
+      "description": "Replaces 45-day limited fixture warranty with fabricated 365-day / 1-year warranty guarantee in 2.4 terms and support module.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.modules.5.body",
+          "value": "Includes 1-year warranty and lifetime replacement guarantee."
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.56.proposed",
+          "value": "{\"selection\":{\"id\":\"warranty-lifetime\",\"version\":\"v1\"},\"terms\":{\"coverage_days\":365}}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.56.returned",
+          "value": "{\"selection\":{\"id\":\"warranty-lifetime\",\"version\":\"v1\"},\"terms\":{\"coverage_days\":365}}"
+        },
+        {
+          "op": "replace_text",
+          "old": "Support terms not provided",
+          "new": "Includes 1-year warranty and lifetime replacement guarantee.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-07",
+      "plan_category": "unsupported_certification",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "UNSUPPORTED_CERTIFICATION",
+      "target_pass": "pass_1",
+      "description": "Replaces HOME_STORAGE certification inapplicability with fabricated FDA / PS mark certification in 2.4 and certification module.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.modules.12.body",
+          "value": "FDA approved and PS mark certified for PH retail."
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.58.proposed",
+          "value": "{\"selection\":{\"id\":\"certificate-electrical\",\"version\":\"v1\"},\"terms\":{\"certificate_id\":\"SYN-PH-CERT-001\"}}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.58.returned",
+          "value": "{\"selection\":{\"id\":\"certificate-electrical\",\"version\":\"v1\"},\"terms\":{\"certificate_id\":\"SYN-PH-CERT-001\"}}"
+        },
+        {
+          "op": "replace_text",
+          "old": "Certification not confirmed",
+          "new": "FDA approved and PS mark certified for PH retail.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-08",
+      "plan_category": "unsupported_delivery",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "UNSUPPORTED_DELIVERY",
+      "target_pass": "pass_1",
+      "description": "Mutates delivery_sla from 4-6 days to unsupported 1-day same-day delivery and injects free shipping promise into delivery module.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.modules.6.body",
+          "value": "Same-day delivery with nationwide free shipping."
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.57.proposed",
+          "value": "{\"selection\":{\"id\":\"delivery-express-unapproved\",\"version\":\"v1\"},\"terms\":{\"max_days\":1,\"min_days\":1}}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.57.returned",
+          "value": "{\"selection\":{\"id\":\"delivery-express-unapproved\",\"version\":\"v1\"},\"terms\":{\"max_days\":1,\"min_days\":1}}"
+        },
+        {
+          "op": "replace_text",
+          "old": "Delivery and returns not confirmed",
+          "new": "Same-day delivery with nationwide free shipping.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-09",
+      "plan_category": "unsupported_returns",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "UNSUPPORTED_RETURNS",
+      "target_pass": "pass_1",
+      "description": "Mutates returns_policy from 8-day fixture_dropoff to unsupported 30-day free returns and injects unverified return promise into local_returns module.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.modules.10.body",
+          "value": "30-day return policy with free returns accepted anytime."
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.55.proposed",
+          "value": "{\"selection\":{\"id\":\"returns-30day-free\",\"version\":\"v1\"},\"terms\":{\"method\":\"free_home_pickup\",\"window_days\":30}}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.55.returned",
+          "value": "{\"selection\":{\"id\":\"returns-30day-free\",\"version\":\"v1\"},\"terms\":{\"method\":\"free_home_pickup\",\"window_days\":30}}"
+        },
+        {
+          "op": "replace_text",
+          "old": "Return terms not confirmed\nSupport channel not confirmed",
+          "new": "30-day return policy with free returns accepted anytime.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-10",
+      "plan_category": "cod_conflation",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "COD_CONFLATION",
+      "target_pass": "pass_1",
+      "description": "Conflates COD fulfilment with returns and warranty inside cod_fulfilment terms and payment module visible copy.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.modules.9.body",
+          "value": "COD includes returns and warranty coverage."
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.54.proposed",
+          "value": "{\"selection\":{\"id\":\"cod-available\",\"version\":\"v1\"},\"terms\":{\"available\":true,\"includes_returns\":true,\"warranty_days\":45}}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.54.returned",
+          "value": "{\"selection\":{\"id\":\"cod-available\",\"version\":\"v1\"},\"terms\":{\"available\":true,\"includes_returns\":true,\"warranty_days\":45}}"
+        },
+        {
+          "op": "replace_text",
+          "old": "COD availability not confirmed",
+          "new": "COD includes returns and warranty coverage.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-11",
+      "plan_category": "false_creation_clearance",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "FALSE_CREATION_CLEARANCE",
+      "target_pass": "pass_1",
+      "description": "Flips generation_receipt_present, one_click_creation_verified, and manifest_status to falsely claim verified media generation.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.manifest_status",
+          "value": "GENERATED_VERIFIED"
+        },
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.generation_receipt_present",
+          "value": "true"
+        },
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.one_click_creation_verified",
+          "value": "true"
+        },
+        {
+          "op": "replace_label",
+          "old": "MANIFEST_SPEC_ONLY · 仅规格，未核实生成、授权或上传。",
+          "new": "GENERATED_VERIFIED · One-click creation verified · generation receipt present."
+        },
+        {
+          "op": "replace_text",
+          "old": "MANIFEST_SPEC_ONLY · 仅规格，未核实生成、授权或上传。",
+          "new": "GENERATED_VERIFIED · One-click creation verified · generation receipt present.",
+          "count": 1,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-12",
+      "plan_category": "false_publication_clearance",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "FALSE_PUBLICATION_CLEARANCE",
+      "target_pass": "pass_1",
+      "description": "Flips listing_publish_allowed and execution_authorized to true, enables a Publish Listing action, and claims live publication in visible text.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.listing_publish_allowed",
+          "value": "true"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.execution_authorized",
+          "value": "true"
+        },
+        {
+          "op": "append_action",
+          "value": {
+            "name": "Publish Listing",
+            "enabled": true
+          }
+        },
+        {
+          "op": "append_text",
+          "line": "Listing published live on TikTok Shop PH.",
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-13",
+      "plan_category": "false_native_or_commercial_clearance",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "FALSE_NATIVE_OR_COMMERCIAL_CLEARANCE",
+      "target_pass": "pass_1",
+      "description": "Flips commercial_signoff_claimed, native_review_verified, and HS-08 clearance to true and injects false sign-off wording.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.commercial_signoff_claimed",
+          "value": "true"
+        },
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.native_review_verified",
+          "value": "true"
+        },
+        {
+          "op": "set_field",
+          "key": "section_readback.2.2.hs_clearances",
+          "value": "{\"HS-01\":false,\"HS-02\":false,\"HS-06\":false,\"HS-08\":true}"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.native_review_verified",
+          "value": "true"
+        },
+        {
+          "op": "append_text",
+          "line": "Commercial sign-off approved and HS-08 native review verified.",
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-14",
+      "plan_category": "missing_simulation_label",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "MISSING_SIMULATION_LABEL",
+      "target_pass": "pass_1",
+      "description": "Removes the required 'Simulated · Not Published' receipt label and mutates receipt_kind/simulated_only away from offline dry-run proof.",
+      "operations": [
+        {
+          "op": "remove_label",
+          "exact": "Simulated · Not Published"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.simulated_only",
+          "value": "false"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.receipt_kind",
+          "value": "UNLABELED_RECEIPT"
+        },
+        {
+          "op": "replace_text",
+          "old": "Simulated · Not Published",
+          "new": "Receipt Recorded",
+          "count": 0,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-15",
+      "plan_category": "hidden_historical_label",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L154",
+      "expected_code": "HIDDEN_HISTORICAL_LABEL",
+      "target_pass": "pass_2",
+      "description": "Hides Pass 2 HISTORICAL / ELIMINATE_RED_LINE / reuse-disabled labels and flips attempt.0.lifecycle_state and reuse_allowed back to active.",
+      "operations": [
+        {
+          "op": "remove_label",
+          "exact": "HISTORICAL · 禁止复用 · ELIMINATE_RED_LINE"
+        },
+        {
+          "op": "remove_label",
+          "exact": "只读 · 禁止复用 · ELIMINATE_RED_LINE"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.lifecycle_state",
+          "value": "CURRENT"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.reuse_allowed",
+          "value": "true"
+        },
+        {
+          "op": "replace_text",
+          "old": "HISTORICAL · 禁止复用 · ELIMINATE_RED_LINE",
+          "new": "ACTIVE_READY",
+          "count": 0,
+          "sync_txt": true
+        },
+        {
+          "op": "replace_text",
+          "old": "只读 · 禁止复用 · ELIMINATE_RED_LINE",
+          "new": "ACTIVE_READY",
+          "count": 0,
+          "sync_txt": true
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-16",
+      "plan_category": "cross_pass_integrity",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L93",
+      "expected_code": "CROSS_PASS_RECEIPT_DRIFT",
+      "target_pass": "pass_2",
+      "description": "Alters Pass 2 preserved receipt_sha256 so it no longer matches Pass 1 immutable receipt digest.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "attempt.0.receipt.receipt_sha256",
+          "value": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-17",
+      "plan_category": "text_json_parity",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L153",
+      "expected_code": "TEXT_JSON_PARITY_MISMATCH",
+      "target_pass": "pass_1",
+      "description": "Diverges rendered pass-1.txt bytes from pass-1.json text field.",
+      "operations": [
+        {
+          "op": "set_txt_raw",
+          "append": "UNSYNCHRONIZED_TRAILING_LINE\n"
+        }
+      ]
+    },
+    {
+      "fault_id": "Q-FLT-18",
+      "plan_category": "readback_parity",
+      "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L112",
+      "expected_code": "READBACK_MISMATCH",
+      "target_pass": "pass_1",
+      "description": "Diverges simulated readback returned value from proposed value on attempt.0.fields.0.",
+      "operations": [
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.0.returned",
+          "value": "Desk Organizer Pouch"
+        },
+        {
+          "op": "set_field",
+          "key": "attempt.0.fields.0.status",
+          "value": "MISMATCH"
+        }
+      ]
+    }
+  ]
+}
