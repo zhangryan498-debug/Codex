@@ -15,29 +15,45 @@ from workflow_ph_listing_library import POLICY_FACTS, UNVERIFIED_CLAIMS, _term_k
 CHOICE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 HASHTAG = re.compile(r"#[a-zA-Z0-9_]+")
 UNKNOWN = {"unknown", "unspecified", "not available", "not provided", "n/a", "null", "none"}
+CLAIM_PHRASES = (
+    r"clinically[\s_-]*(?:proven|tested|validated)|medical[\s_-]*grade|"
+    r"(?:doctor|physician)[\s_-]*(?:recommended|approved)|"
+    r"(?:miracle|zero[\s_-]*risk|risk[\s_-]*free)|"
+    r"(?:always[\s_-]*works|works[\s_-]*every[\s_-]*time|best[\s_-]*ever|most[\s_-]*effective)|"
+    r"100[\s_-]*(?:%|percent)[\s_-]*(?:effective|guaranteed|safe|risk[\s_-]*free)"
+)
+UNVERIFIED_FIELD_CLAIMS = re.compile(
+    rf"\b(?:{CLAIM_PHRASES})\b|"
+    r"\b(?:cures?|heals?|treats)[\s_-]+(?!and\b|or\b|for\b)\w|"
+    rf"#(?:{CLAIM_PHRASES}|(?:cures|heals|treats)[a-z]|1[\s_-]*best)|"
+    r"\b(?:number|no\.?)[\s_-]*1[\s_-]*best\b",
+    re.IGNORECASE,
+)
 
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def _copy_error(value):
+def _copy_error(value, *, unknown_reason=None):
     if not _text(value):
         return "INVALID_TEXT"
+    if unknown_reason and " ".join(value.split()).casefold() in UNKNOWN:
+        return unknown_reason
     try:
         check_ph_copy(value)
     except ValueError:
         return "INVALID_PH_COPY"
-    if UNVERIFIED_CLAIMS.search(_term_key(value)):
+    if UNVERIFIED_CLAIMS.search(_term_key(value)) or UNVERIFIED_FIELD_CLAIMS.search(value):
         return "UNVERIFIED_CLAIM"
     return None
 
 
-def _terms_error(value, *, hashtags=False):
+def _terms_error(value, *, hashtags=False, unknown_reason=None):
     if not isinstance(value, list) or not value:
         return "INVALID_TERMS"
     for word in value:
-        reason = _copy_error(word)
+        reason = _copy_error(word, unknown_reason=unknown_reason)
         if reason:
             return reason
         if hashtags and not HASHTAG.fullmatch(word):
@@ -70,9 +86,9 @@ def _attributes_error(value):
             return reason
         if _number(fact):
             continue
-        if not _text(fact) or fact.strip().casefold() in UNKNOWN:
+        reason = _copy_error(fact, unknown_reason="UNKNOWN_REQUIRED_ATTRIBUTE")
+        if reason == "INVALID_TEXT":
             return "UNKNOWN_REQUIRED_ATTRIBUTE"
-        reason = _copy_error(fact)
         if reason:
             return reason
     return None
@@ -84,7 +100,7 @@ def _title_choices(value):
     for ident, title in value.items():
         if not CHOICE_ID.fullmatch(ident):
             return {}, "INVALID_TITLE_CHOICES"
-        reason = _copy_error(title)
+        reason = _copy_error(title, unknown_reason="UNKNOWN_TITLE")
         if reason:
             return {}, reason
     return value, None
@@ -145,9 +161,11 @@ def _evaluate(seller, draft, active, pin, edits):
     values = seller["values"]
     source = seller["source_ref"]
     terms = values.get("title_terms")
-    title_reason = _terms_error(terms)
-    title = " | ".join(terms) if title_reason is None else None
-    title_reason = title_reason or _copy_error(title)
+    title_reason = _terms_error(terms, unknown_reason="UNKNOWN_TITLE")
+    title = None
+    if title_reason is None:
+        title_reason = _copy_error(" ".join(terms), unknown_reason="UNKNOWN_TITLE")
+        title = " | ".join(terms)
     choices, choice_reason = _title_choices(values.get("title_choices", {}))
     selected = edits.get("title_choice_id")
     if "title_choice_id" in edits:
@@ -181,9 +199,7 @@ def _evaluate(seller, draft, active, pin, edits):
         _row("description", source, description, _copy_error(description) if description is not None else None),
         _row("search_terms", source, search, _terms_error(search)),
         _row("hashtags", source, hashtags, _terms_error(hashtags, hashtags=True)),
-        _row("brand_status", source, brand, _copy_error(brand) or (
-            "UNKNOWN_BRAND_STATUS" if brand.strip().casefold() in UNKNOWN else None
-        )),
+        _row("brand_status", source, brand, _copy_error(brand, unknown_reason="UNKNOWN_BRAND_STATUS")),
         _row("category_id", source, category, category_reason),
         _row("required_attributes", source, attributes, _attributes_error(attributes)),
         _row("dimensions_cm", source, dimensions, _dimensions_error(dimensions), unit="cm"),

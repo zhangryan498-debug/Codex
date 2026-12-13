@@ -128,11 +128,11 @@ class FieldsTest(unittest.TestCase):
         self.assertEqual(self.evaluate(), result)
 
     def test_valid_sourced_title_and_separate_packaging(self):
-        alternate = "Desk Organizer Pouch with 3 Compartments"
+        alternate = "Desk Organizer Pouch with 3  Compartments"
         choices = {"desk-pouch": alternate, "three_compartment": TITLE}
-        self.intake(description="A pouch with three compartments.",
+        self.intake(description="A pouch with three compartments. 100% cotton.",
                     packaged_dimensions_cm=[27, 19.5, 10], package_weight_g=1,
-                    required_attributes={"material": "Woven fabric", "compartments": 3},
+                    required_attributes={"material": "Woven  cotton", "compartments": 3},
                     title_choices=choices)
         baseline = self.evaluate()
         result = self.evaluate(edits={"title_choice_id": "desk-pouch"})
@@ -143,8 +143,8 @@ class FieldsTest(unittest.TestCase):
         self.assertEqual(result["title_choices"], choices)
         self.assertEqual(result["title_choice_id"], "desk-pouch")
         self.assertEqual(by_path["title"], alternate)
-        self.assertEqual(by_path["description"], "A pouch with three compartments.")
-        self.assertEqual(by_path["required_attributes"], {"material": "Woven fabric", "compartments": 3})
+        self.assertEqual(by_path["description"], "A pouch with three compartments. 100% cotton.")
+        self.assertEqual(by_path["required_attributes"], {"material": "Woven  cotton", "compartments": 3})
         self.assertEqual(by_path["dimensions_cm"], [24, 16, 9])
         self.assertEqual(by_path["packaged_dimensions_cm"], [27, 19.5, 10])
         self.assertEqual(by_path["package_weight_g"], 1)
@@ -219,11 +219,50 @@ class FieldsTest(unittest.TestCase):
                               ({"material": None}, "UNKNOWN_REQUIRED_ATTRIBUTE"),
                               ({"material": True}, "UNKNOWN_REQUIRED_ATTRIBUTE"),
                               ({"material": "Unknown"}, "UNKNOWN_REQUIRED_ATTRIBUTE"),
+                              ({"material": "Not  provided"}, "UNKNOWN_REQUIRED_ATTRIBUTE"),
                               ({"material": "  "}, "UNKNOWN_REQUIRED_ATTRIBUTE"),
                               ({" ": "Cloth"}, "INVALID_TEXT")):
             with self.subTest(value=value):
                 self.intake(required_attributes=value)
                 self.blocked("required_attributes", reason)
+                self.clear_seller()
+
+    def test_placeholder_title_is_never_selectable(self):
+        for placeholder in ("Unknown", "Not  provided"):
+            with self.subTest(placeholder=placeholder):
+                self.intake(title_choices={"alt": placeholder})
+                self.blocked("title", "UNKNOWN_TITLE")
+                self.assertEqual(self.evaluate()["title_choices"], {})
+                self.error("INVALID_TITLE_CHOICE", edits={"title_choice_id": "alt"})
+                self.clear_seller()
+
+    def test_unsupported_medical_claims_block(self):
+        for path, payload in (
+            ("description", "Cures arthritis"),
+            ("description", "Treats joint pain"),
+            ("description", "Heals skin irritation"),
+            ("description", "Clinically  proven"),
+            ("title_choices", {"alt": "Medical-grade desk pouch"}),
+            ("brand_status", "Doctor recommended"),
+            ("required_attributes", {"material": "Cures arthritis"}),
+        ):
+            with self.subTest(path=path, payload=payload):
+                self.intake(**{path: payload})
+                self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
+                self.clear_seller()
+
+    def test_unsupported_absolute_claims_block(self):
+        for path, payload in (
+            ("description", "100% effective"),
+            ("description", "100% guaranteed"),
+            ("description", "#1 best desk pouch"),
+            ("description", "Zero risk"),
+            ("title_choices", {"alt": "Miracle pouch"}),
+            ("required_attributes", {"100% effective": "Woven fabric"}),
+        ):
+            with self.subTest(path=path, payload=payload):
+                self.intake(**{path: payload})
+                self.blocked("title" if path == "title_choices" else path, "UNVERIFIED_CLAIM")
                 self.clear_seller()
 
     def test_ph_copy_rejections(self):
@@ -235,6 +274,7 @@ class FieldsTest(unittest.TestCase):
             ("brand_status", "   ", "INVALID_TEXT"),
             ("brand_status", True, "INVALID_TEXT"),
             ("brand_status", "unknown", "UNKNOWN_BRAND_STATUS"),
+            ("brand_status", "NOT  AVAILABLE", "UNKNOWN_BRAND_STATUS"),
             ("brand_status", "FDA approved", "UNVERIFIED_CLAIM"),
             ("brand_status", "\u6536\u7eb3", "INVALID_PH_COPY"),
             ("required_attributes", {"material": "Free returns"}, "UNVERIFIED_CLAIM"),
@@ -267,9 +307,16 @@ class FieldsTest(unittest.TestCase):
         for key, path, value, reason in (
             ("title_terms", "title", ["Pouch", "Free shipping"], "UNVERIFIED_CLAIM"),
             ("title_terms", "title", ["Pouch", " "], "INVALID_TEXT"),
+            ("title_terms", "title", ["Not  provided"], "UNKNOWN_TITLE"),
+            ("title_terms", "title", ["Pouch", "Unknown"], "UNKNOWN_TITLE"),
+            ("title_terms", "title", ["Not", "provided"], "UNKNOWN_TITLE"),
+            ("title_terms", "title", ["Clinically", "proven"], "UNVERIFIED_CLAIM"),
             ("search_terms", "search_terms", ["Pouch IDR 100"], "INVALID_PH_COPY"),
             ("search_terms", "search_terms", [True], "INVALID_TEXT"),
+            ("search_terms", "search_terms", ["Cures arthritis"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#MoneyBack"], "UNVERIFIED_CLAIM"),
+            ("hashtags", "hashtags", ["#curesarthritis"], "UNVERIFIED_CLAIM"),
+            ("hashtags", "hashtags", ["#100PercentEffective"], "UNVERIFIED_CLAIM"),
             ("hashtags", "hashtags", ["#Pouch \u6536\u7eb3"], "INVALID_PH_COPY"),
         ):
             with self.subTest(path=path, value=value):
@@ -283,6 +330,7 @@ class FieldsTest(unittest.TestCase):
                 self.assertEqual(result["status"], "BLOCKED")
                 match, = [field for field in result["fields"] if field["path"] == path]
                 self.assertEqual(match["reason"], reason)
+                self.assertIsNone(match["proposed"])
 
     def test_readonly_fields_and_browser_facts_rejected(self):
         self.intake(title_choices={"allowed": TITLE})
