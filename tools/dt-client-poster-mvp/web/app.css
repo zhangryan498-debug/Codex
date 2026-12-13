@@ -463,3 +463,9 @@ strong, b { font-weight: 700; }
   .m2-listing dl { grid-template-columns: minmax(0, 1fr); }
   .m2-listing dd { margin-bottom: 6px; }
 }
+
+.m2-listing [data-path="history"] { max-height: 10rem; overflow: auto; }
+.m2-stage { margin-top: 16px; border-top: 1px solid var(--color-border); }
+.m2-notice { padding: 8px 12px; border-left: 4px solid var(--color-focus); }
+.m2-listing .m2-simulate { color: var(--color-on-accent); background: var(--color-accent-solid); }
+.m2-listing :disabled { cursor: not-allowed; }

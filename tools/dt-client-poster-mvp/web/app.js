@@ -3213,6 +3213,39 @@ el("planned-render").addEventListener("click", () => plannedAction(true));
 initialize();
 
 
+function m2Failure(status, code) {
+  const reason = {401: "授权已过期", 429: "请求受限", 409: "资料已变更", 422: "资料未通过核对"};
+  return [reason[status] || "请求未通过", status, code].filter(Boolean).join(" · ");
+}
+
+function m2AttemptMatches(item, view, key, expectedId) {
+  if (!item || item.idempotency_key !== key || !/^[a-f0-9]{32}$/.test(item.envelope_id)
+      || (expectedId && item.envelope_id !== expectedId) || item.lifecycle_state !== "CURRENT"
+      || item.reuse_allowed !== true) return false;
+  const receipt = item.receipt;
+  if (receipt === null) return item.outcome === "SIMULATED_SUBMIT_UNCERTAIN";
+  const envelope = receipt?.envelope;
+  const payload = envelope?.payload;
+  const offline = row => row?.mode === "offline" && row.simulated_only === true
+    && row.receipt_kind === "SIMULATED_OFFLINE_DRY_RUN_RECEIPT"
+    && ["listing_publish_allowed", "execution_authorized", "provider_called", "model_called",
+      "native_review_verified", "platform_policy_verified"].every(k => row[k] === false)
+    && row.provider_api_mapping === null && row.provider_dom_mapping === null;
+  if (!offline(receipt) || !offline(envelope) || envelope.envelope_id !== item.envelope_id
+      || receipt.outcome !== item.outcome || payload?.idempotency_key !== key
+      || payload.preview_sha256 !== view.preview_sha256
+      || !["workspace_id", "screening", "loop_product_id", "decision_id", "decision_revision"]
+        .every(k => payload.binding?.[k] === view.binding[k])
+      || !Array.isArray(receipt.fields) || !receipt.fields.length || receipt.fields.length !== payload.fields?.length) return false;
+  if (item.outcome === "SIMULATED_SUBMIT_UNCERTAIN") return receipt.completion === "uncertain";
+  if (item.outcome === "SIMULATED_DRY_RUN_FAILED_TERMINAL") return receipt.completion === "terminal"
+    || (receipt.completion === "complete" && receipt.fields.some(row => ["MISSING", "MISMATCH"].includes(row.status)));
+  return item.outcome === "SIMULATED_DRY_RUN_ACCEPTED" && receipt.completion === "complete"
+    && receipt.fields.every((row, i) => row.status === "MATCH" && row.reason === null && "returned" in row
+      && ["path", "source", "unit", "proposed"].every(k => JSON.stringify(row[k]) === JSON.stringify(payload.fields[i][k]))
+      && JSON.stringify(row.proposed) === JSON.stringify(row.returned));
+}
+
 // M2-F. The M1 preview owns the lifetime of this panel. All references are
 // reconstructed from the latest GET. Storage holds only bounded selections.
 function m2Listing(screening, live) {
@@ -3256,7 +3289,9 @@ function m2Listing(screening, live) {
 
   async function open(explicit) {
     const turn = ++epoch;
-    const current = () => epoch === turn && live(token) && context.session?.profile === profile;
+    const fence = token;
+    const scope = profile;
+    const current = () => epoch === turn && token === fence && live(fence) && context.session?.profile === scope;
     const status = n("p", {role: "status", tabIndex: -1}, "正在读取本地资料…");
     body.hidden = false;
     body.replaceChildren(status);
@@ -3269,6 +3304,8 @@ function m2Listing(screening, live) {
       if (!current()) return;
       if (!response.ok || view.error || view.screening !== screening || view.loop_product_id !== draft.loop_product_id
           || view.current_decision_id !== draft.current_decision_id || !view.workspace_id
+          || (view.current_decision_id && !view.revision_history?.some(row =>
+            row.decision_id === fence.decision_id && row.decision_revision === fence.decision_revision))
           || !view.section_readback || !Array.isArray(view.history)) {
         status.textContent = "无法核实资料，请重新打开任务。" + (view.error?.code || "");
         return;
@@ -3284,6 +3321,7 @@ function m2Listing(screening, live) {
   function render(view, key, current, status) {
     const sections = view.section_readback;
     const editable = view.eligible === true && view.can_reuse === true && view.binding?.decision_id === token.decision_id
+      && view.binding.screening === screening && view.binding.loop_product_id === token.loop_product_id
       && view.binding.decision_revision === token.decision_revision && view.binding.workspace_id === view.workspace_id
       && /^[a-f0-9]{64}$/i.test(view.preview_sha256) && Boolean(profile);
     const saved = editable ? read(key) : null;
@@ -3306,7 +3344,11 @@ function m2Listing(screening, live) {
       } catch { status.textContent = "当前修改仅保留在此页，无法在刷新后恢复。"; }
     }
     function resetFeedback() {
+      if (locked) return;
       revision++;
+      validated = null;
+      actions.replaceChildren();
+      message.textContent = "请先核对当前修改。";
       validate.disabled = false;
       summary.hidden = true;
       summary.replaceChildren();
@@ -3431,8 +3473,171 @@ function m2Listing(screening, live) {
     const {section_readback, history, revision_history, drafts, ...scope} = view;
     body.append(n("h5", {}, "历史记录 · 只读，不可复用"));
     facts(body, {revision_history, drafts, history}, "");
+    const rawHistory = body.querySelector('[data-path="history"]');
+    if (history.length) {
+      rawHistory.tabIndex = 0;
+      rawHistory.setAttribute("aria-label", "历史原始记录");
+    }
     details(body, "当前范围与来源", scope, "");
-    if (!editable) return;
+    const stage = n("section", {class: "m2-stage", "aria-label": "离线模拟"});
+    const message = n("p", {role: "status", tabIndex: -1, class: "m2-notice"});
+    const actions = n("div", {class: "m1p-actions"});
+    const receipts = n("div", {class: "m2-receipts"});
+    stage.append(n("h5", {}, "2.5 · 离线模拟"), n("p", {},
+      "offline · simulated_only · 未发布 · 未核实生成、平台政策或原生审核。撤销仅恢复本地修改，不能撤销模拟。"),
+      message, actions, receipts);
+    body.append(stage);
+
+    const accepted = "SIMULATED_DRY_RUN_ACCEPTED";
+    const uncertain = "SIMULATED_SUBMIT_UNCERTAIN";
+    const terminal = "SIMULATED_DRY_RUN_FAILED_TERMINAL";
+    const pendingKey = JSON.stringify(["m2-attempt", profile, view.workspace_id, view.loop_product_id]);
+    const pending = read(pendingKey);
+    let locked = false;
+    let validated;
+    let busy = false;
+    let attempt;
+    const records = [...history];
+
+    function displayHistory() {
+      receipts.replaceChildren();
+      records.forEach((item, i) => {
+        const {receipt, ...identity} = item;
+        const prefix = "attempt." + i + ".";
+        const historical = !editable || !item.reuse_allowed || item.lifecycle_state !== "CURRENT";
+        const block = card(receipts, "Simulated · Not Published");
+        block.append(n("p", {}, historical ? "HISTORICAL · 禁止复用 · " + (view.reason || "HISTORICAL") : item.outcome));
+        facts(block, identity, prefix);
+        if (!receipt) {
+          block.append(n("p", {}, "尚无回执，不能据此判定失败。"));
+          return;
+        }
+        const {envelope, fields, ...flags} = receipt;
+        const {payload} = envelope;
+        facts(block, {...flags, canonical_payload_sha256: envelope.payload_sha256,
+          preview_sha256: payload.preview_sha256, binding_sha256: payload.source_pins.binding_sha256,
+          source_fingerprint_sha256: payload.source_pins.fingerprint_sha256, section_sha256: payload.section_sha256},
+        prefix + "receipt.");
+        details(block, "提交内容与来源", payload, prefix + "payload.");
+        fields.forEach((row, j) => details(block, row.path + " · " + row.status, row, prefix + "fields." + j + "."));
+      });
+    }
+    displayHistory();
+    if (!editable) {
+      message.textContent = "仅可查看历史 · " + (view.reason || "HISTORICAL");
+      return;
+    }
+
+    function lock(value) {
+      locked = value;
+      for (const {select} of controls) select.disabled = value;
+      validate.disabled = value;
+      undo.disabled = value || controls.every(c => !c.select.value);
+      validated = null;
+      actions.replaceChildren();
+      body.querySelector(".m2-result")?.remove();
+      status.textContent = "";
+    }
+    function action(label, name, handler) {
+      const control = button(label, name);
+      control.dataset.focus = name;
+      control.onclick = () => {
+        if (current() && !busy && actions.contains(control)) handler();
+      };
+      actions.replaceChildren(control);
+    }
+    function announce(text) {
+      message.textContent = text;
+      if (document.activeElement === document.body && root.getClientRects().length) message.focus();
+    }
+    function settle(item) {
+      attempt = item;
+      lock(true);
+      if (item.outcome === uncertain) {
+        announce("结果未确定 · " + item.envelope_id + " · 仅可核对状态。");
+        action("核对模拟状态", "reconcile", () => send(true));
+      } else if (item.outcome === terminal) {
+        announce("模拟已终止，未发布。如需再次模拟，请重新核对。");
+        action("开始新的模拟意向", "new-intent", () => {
+          lock(false);
+          resetFeedback();
+          validate.focus();
+        });
+      } else {
+        announce("模拟已完成，未发布。仅可查看回执。");
+      }
+    }
+    function unresolved(key, reason) {
+      lock(true);
+      announce(reason + " · 未确认提交结果，请查询本地记录，勿重复提交。");
+      action("查询本地记录", "lookup", () => lookup(key));
+    }
+    function admit(item, key, expectedId) {
+      if (!m2AttemptMatches(item, view, key, expectedId)) return false;
+      const position = records.findIndex(row => row.envelope_id === item.envelope_id);
+      if (position < 0) records.unshift(item);
+      else records[position] = item;
+      displayHistory();
+      sessionStorage.removeItem(pendingKey);
+      settle(item);
+      return true;
+    }
+    async function lookup(key) {
+      busy = true;
+      actions.replaceChildren();
+      message.textContent = "正在按本次提交标识查询历史…";
+      try {
+        const response = await fetch("/api/m2/listing?" + new URLSearchParams({screening, idempotency_key: key}),
+          {cache: "no-store", mode: "same-origin", redirect: "error", headers: {"X-DT-Local": "1"}});
+        const result = await response.json();
+        if (!current()) return;
+        if (response.ok && !result.error && result.can_reuse && result.eligible
+            && result.screening === screening && result.workspace_id === view.workspace_id
+            && result.loop_product_id === view.loop_product_id && result.current_decision_id === token.decision_id
+            && result.binding?.decision_revision === token.decision_revision && result.preview_sha256 === view.preview_sha256
+            && admit(result.lookup, key, attempt?.envelope_id)) return;
+      } catch { /* A lost lookup proves nothing about the reservation. */ }
+      finally { busy = false; }
+      if (current()) unresolved(key, "未查到可核实的回执");
+    }
+    async function send(reconcile) {
+      if (!reconcile && (locked || !validated || JSON.stringify(validated) !== JSON.stringify(selection()))) return;
+      const pendingAttempt = read(pendingKey);
+      if (!reconcile && pendingAttempt) {
+        lock(true);
+        await lookup(pendingAttempt);
+        return;
+      }
+      const key = reconcile ? attempt.idempotency_key : crypto.randomUUID();
+      const payload = reconcile ? {screening, envelope_id: attempt.envelope_id} : {...validated, idempotency_key: key};
+      if (!reconcile) {
+        try { sessionStorage.setItem(pendingKey, JSON.stringify(key)); }
+        catch { announce("无法保留查询标识，本次未提交。"); return; }
+      }
+      busy = true;
+      lock(true);
+      announce(reconcile ? "正在核对状态…" : "正在提交离线模拟…");
+      try {
+        const response = await fetch("/api/m2/listing/" + (reconcile ? "reconcile" : "dry-run"),
+          {method: "POST", mode: "same-origin", redirect: "error",
+            headers: {"Content-Type": "application/json", "X-DT-Local": "1"}, body: JSON.stringify(payload)});
+        const result = await response.json();
+        if (!current()) return;
+        if (response.ok && !result.error && admit(result, key, payload.envelope_id)) return;
+        if (response.status >= 400 && response.status < 500) {
+          const reason = m2Failure(response.status, result.error?.code);
+          if (reconcile) {
+            settle(attempt);
+            announce(reason + " · 状态仍未确定，仅可核对状态。");
+          } else {
+            unresolved(key, reason);
+          }
+          return;
+        }
+      } catch { /* A transport failure can occur after the reservation. */ }
+      finally { busy = false; }
+      if (current()) await lookup(key);
+    }
 
     function showError(message, errors = []) {
       summary.hidden = false;
@@ -3463,9 +3668,7 @@ function m2Listing(screening, live) {
       validate.focus();
       persist();
     };
-    validate.onclick = async () => {
-      resetFeedback();
-      const request = revision;
+    function selection() {
       const edits = {};
       const policy_selections = {};
       for (const {name, path, values, select} of controls) {
@@ -3475,7 +3678,13 @@ function m2Listing(screening, live) {
         else if (path === "2.1.title") edits.title_choice_id = value;
         else policy_selections[name] = value;
       }
-      const payload = {screening, decision_id: token.decision_id, preview_sha256: view.preview_sha256, edits, policy_selections};
+      return {screening, decision_id: token.decision_id, preview_sha256: view.preview_sha256, edits, policy_selections};
+    }
+    validate.onclick = async () => {
+      if (!current() || locked || busy || validate.disabled) return;
+      resetFeedback();
+      const request = revision;
+      const payload = selection();
       validate.disabled = true;
       status.textContent = "正在核对…";
       const active = () => current() && revision === request;
@@ -3488,10 +3697,13 @@ function m2Listing(screening, live) {
         if (!response.ok || result.error || result.status !== "VALID" || result.field_errors?.length
             || !Array.isArray(result.fields) || !result.fields.length || result.fields.some(row => row.status !== "VALID")
             || !["screening", "decision_id", "preview_sha256"].every(k => result[k] === payload[k])) {
-          showError("核对未通过 · " + (result.error?.code || "请重新读取资料"), result.field_errors);
+          showError("核对未通过 · " + m2Failure(response.status, result.error?.code), result.field_errors);
           return;
         }
         status.textContent = "本地核对通过，未提交、未发布。";
+        validated = payload;
+        message.textContent = "核对通过，允许一次离线模拟。";
+        action("提交离线模拟", "simulate", () => send(false));
         const results = n("div", {class: "m2-result"});
         details(results, "核对结果", result, "validation.");
         body.append(results);
@@ -3503,7 +3715,18 @@ function m2Listing(screening, live) {
       }
     };
     undo.disabled = controls.every(c => !c.select.value);
-    body.append(n("div", {class: "m1p-actions"}, validate, undo));
+    stage.before(n("div", {class: "m1p-actions"}, validate, undo));
+    const latest = records.find(row => row.lifecycle_state === "CURRENT");
+    if (pending) {
+      lock(true);
+      lookup(pending);
+    } else if (records.some(row => row.outcome === uncertain && !row.reuse_allowed)) {
+      lock(true);
+      message.textContent = "历史模拟结果未确定，禁止再次提交。";
+    } else if (latest) {
+      if (m2AttemptMatches(latest, view, latest.idempotency_key)) settle(latest);
+      else unresolved(latest.idempotency_key, "回执未核实");
+    } else message.textContent = "请先核对当前修改。";
     body.addEventListener("focusin", event => {
       if (event.target.dataset.focus && event.target !== summary) {
         focus = event.target.dataset.focus;
