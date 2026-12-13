@@ -224,7 +224,9 @@ def _preview_sections(workbench, screening, scope, result):
         try:
             packets[section] = reader(workbench, screening, **scope)
         except BindingError as error:
-            if error.code not in MISSING_SOURCES:
+            blocked_by_fields = (section == "2.2" and error.code == "VISUAL_FIELDS_BLOCKED"
+                                 and packets.get("2.1", {}).get("status") == "BLOCKED")
+            if error.code not in MISSING_SOURCES and not blocked_by_fields:
                 raise
             result["blockers"].append({"path": section, "reason": error.code})
     for row in packets.get("2.1", {}).get("fields", ()):
@@ -271,17 +273,19 @@ def _operation(workbench, store, operation, payload, now):
         ident = payload["envelope_id"]
         if ident not in attempts:
             raise _invalid()
-        decision_id = attempts[ident]["envelope"]["payload"]["binding"]["decision_id"]
+        pinned = attempts[ident]["envelope"]["payload"]
+        decision_id = pinned["binding"]["decision_id"]
     else:
         decision_id = payload["decision_id"]
     # J/B apply membership, supersession, stop, renewal and customer choice.
     store._require(screening, decision_id, now)
     scope["decision_id"] = decision_id
+    preview = simulation.preview_sha256(workbench, screening, **scope)
     if operation == "reconcile":
-        simulation.preview_sha256(workbench, screening, **scope)
+        if preview != pinned["preview_sha256"]:
+            raise BindingError("STALE_PREVIEW")
         return store.reconcile(screening, ident)
 
-    preview = simulation.preview_sha256(workbench, screening, **scope)
     if preview != payload["preview_sha256"]:
         raise BindingError("STALE_PREVIEW")
     if operation == "dry-run":

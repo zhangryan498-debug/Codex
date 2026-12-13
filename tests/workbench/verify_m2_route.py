@@ -53,8 +53,8 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(writes, [])
         self.assertEqual(snapshot(root), original)
 
-    def denied(self, call, method, path, status, code, payload=None, **wire):
-        with self.read_only():
+    def denied(self, call, method, path, status, code, payload=None, *, profile=None, **wire):
+        with self.read_only(profile):
             actual, response = call(method, path, payload, **wire)
         self.assertEqual(actual, status, response)
         self.assertLessEqual(response.keys(), {"error", "field_errors"})
@@ -62,7 +62,7 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(error.keys(), {"code", "message"})
         self.assertEqual(error["code"], code)
         self.assertTrue(error["message"])
-        self.assertNotIn(str(self.case.profile), repr(response))
+        self.assertNotIn(str(profile or self.case.profile), json.dumps(response, ensure_ascii=False).replace("\\\\", "\\"))
         self.assertNotIn("do-not-echo", repr(response))
         for field in response.get("field_errors", ()):
             self.assertEqual(field.keys(), {"path", "reason"})
@@ -100,11 +100,11 @@ class RouteTest(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory(prefix="dt-m2l-legacy-"))).resolve()
         legacy = Workbench(root, self.app.project, None, None, m1_clock=lambda: FIRST)
         self.addCleanup(legacy.executor.shutdown)
-        with self.http(legacy) as call, self.read_only(root):
-            status, result = call("GET", f"{LISTING}?screening={self.screening}")
-            self.assertEqual((status, result["error"]["code"]), (409, "m1_workspace_required"))
-            status, result = call("POST", VALIDATE, self.validation(self.request()))
-            self.assertEqual((status, result["error"]["code"]), (409, "m1_workspace_required"))
+        with self.http(legacy) as call:
+            self.denied(call, "GET", f"{LISTING}?screening={self.screening}", 409,
+                        "m1_workspace_required", profile=root)
+            self.denied(call, "POST", VALIDATE, 409, "m1_workspace_required",
+                        self.validation(self.request()), profile=root)
         target = root / "decoy"
         target.mkdir()
         for name in ("m2-sources", "m2-journal"):
@@ -162,6 +162,7 @@ class RouteTest(unittest.TestCase):
                                headers={"Origin": ["http://{host}"], "Content-Length": ["0"]}))
 
     def test_framing_and_decoded_parameters(self):
+        self.ready()
         query = f"{LISTING}?screening={self.screening}"
         valid = self.validation(self.request())
         with self.http(self.app) as call:
@@ -170,6 +171,10 @@ class RouteTest(unittest.TestCase):
                 self.denied(call, "GET", query, 400, "invalid_payload", headers=headers)
             for headers in ({}, {"Content-Length": ["0"]}):
                 self.denied(call, "GET", query, 400, "invalid_payload", body=b"{}", headers=headers)
+            with self.read_only():
+                self.okay(call("POST", VALIDATE, valid))
+            self.denied(call, "POST", VALIDATE, 400, "invalid_payload", valid,
+                        headers={"Transfer-Encoding": ["chunked"]})
             for values in ([], ["2", "2"], ["+2"], ["1"], ["not-decimal"], ["12289"], ["1" * 32]):
                 self.denied(call, "POST", VALIDATE, 400, "invalid_payload",
                             body=b"{}", headers={"Content-Length": values})
@@ -199,6 +204,38 @@ class RouteTest(unittest.TestCase):
             self.denied(call, "GET", f"{LISTING}?screening={'a' * 32}", 409, "m1_conflict")
             self.denied(call, "POST", VALIDATE, 409, "m1_conflict", {**valid, "screening": "a" * 32})
             self.denied(call, "POST", LISTING + "/intake", 404, "not_found", valid)
+
+    def test_blocked_fields_preserve_independent_readback(self):
+        self.configure(category=None)
+        request = self.request()
+        blocker = {"path": "2.1.category_id", "reason": "MISSING_CATEGORY_ID"}
+        with self.http(self.app) as call:
+            view = self.view(call)
+            fields = view["section_readback"]["2.1"]
+            self.assertEqual(fields["status"], "BLOCKED")
+            category = next(row for row in fields["fields"] if row["path"] == "category_id")
+            self.assertEqual((category["status"], category["reason"]), ("BLOCKED", blocker["reason"]))
+            self.assertIn(blocker, view["blockers"])
+            self.assertIn({"path": "2.2", "reason": "VISUAL_FIELDS_BLOCKED"}, view["blockers"])
+            variants = view["section_readback"]["2.3"]
+            self.assertEqual(variants["status"], "VALID")
+            self.assertEqual([row["stock"] for row in variants["rows"]], [25, 0])
+            for path, payload in ((VALIDATE, self.validation(request)), (DRY_RUN, request)):
+                result = self.denied(call, "POST", path, 422, INVALID, payload)
+                self.assertEqual(result["field_errors"], [blocker])
+        self.assertFalse(self.app.m2_journal.root.exists())
+
+    def test_current_prepare_requires_saved_draft(self):
+        request = self.request()
+        prepare = self.case.decide(self.screening, parent=self.decision_id, key="new-prepare")
+        request.update(decision_id=prepare["decision_id"])
+        with self.http(self.app) as call:
+            view = self.view(call)
+            self.assertEqual(view["current_decision_id"], prepare["decision_id"])
+            self.assertEqual(view["reason"], "MISSING_DRAFT")
+            for path, payload in ((VALIDATE, self.validation(request)), (DRY_RUN, request)):
+                self.denied(call, "POST", path, 422, INVALID, payload)
+        self.assertFalse(self.app.m2_journal.root.exists())
 
     def test_preview_validation_replay_conflict_and_isolation(self):
         self.ready()
@@ -258,11 +295,13 @@ class RouteTest(unittest.TestCase):
             self.assertIsNone(self.view(call, key="unknown")["lookup"])
         other = M2Case(self.enterContext(TemporaryDirectory(prefix="dt-m2l-other-")))
         self.addCleanup(other.close)
-        with self.http(other.app) as call, self.read_only(other.profile):
-            self.assertIsNone(self.okay(call("GET", f"{LISTING}?screening={other.first}"
-                                                    f'&idempotency_key={request["idempotency_key"]}'))["lookup"])
-            status, body = call("POST", RECONCILE, {"screening": other.first, "envelope_id": accepted["envelope_id"]})
-            self.assertEqual((status, body["error"]["code"]), (422, INVALID))
+        with self.http(other.app) as call:
+            with self.read_only(other.profile):
+                self.assertIsNone(self.okay(call("GET", f"{LISTING}?screening={other.first}"
+                                                        f'&idempotency_key={request["idempotency_key"]}'))["lookup"])
+            self.denied(call, "POST", RECONCILE, 422, INVALID,
+                        {"screening": other.first, "envelope_id": accepted["envelope_id"]},
+                        profile=other.profile)
 
     def test_crash_reservation_and_proven_reconciliation(self):
         self.ready()
@@ -271,8 +310,9 @@ class RouteTest(unittest.TestCase):
         with self.http(self.app) as call, patch.object(simulation, "simulate",
                                                        side_effect=RuntimeError("do-not-echo")) as simulate:
             status, body = call("POST", DRY_RUN, request)
-            self.assertEqual((status, body["error"]["code"]), (500, "internal_error"))
-            self.assertEqual(body.keys(), {"error"})
+            self.assertEqual((status, body), (500, {
+                "error": {"code": "internal_error", "message": "本机程序未完成请求。"},
+            }))
             self.assertNotIn("do-not-echo", repr(body))
         simulate.assert_called_once()
         reservation, = root.rglob("*.json")
@@ -303,6 +343,65 @@ class RouteTest(unittest.TestCase):
             self.assertEqual(len(list(root.rglob("*.json"))), 2)
             with self.read_only():
                 self.assertEqual(self.okay(call("POST", RECONCILE, recover)), {**result, "created": False})
+        simulate.assert_not_called()
+
+    def test_policy_revision_makes_settled_and_uncertain_attempts_historical(self):
+        visual = self.configure()
+        self.intake(visual)
+        self.policy(visual)
+        settled_request = self.request(idempotency_key="settled")
+        uncertain_request = self.request(idempotency_key="uncertain")
+        with self.http(self.app) as call:
+            with patch.object(simulation, "simulate", side_effect=lambda envelope:
+                              simulation.finish_simulation(envelope, {}, completion="terminal")):
+                settled = self.okay(call("POST", DRY_RUN, settled_request))
+            self.assertEqual(settled["outcome"], simulation.TERMINAL)
+            with patch.object(simulation, "simulate", side_effect=RuntimeError("do-not-echo")):
+                self.assertEqual(call("POST", DRY_RUN, uncertain_request)[0], 500)
+            uncertain = self.view(call, key="uncertain")["lookup"]
+            self.assertEqual(uncertain["outcome"], simulation.UNCERTAIN)
+            self.assertEqual(uncertain["lifecycle_state"], "CURRENT")
+
+        root = self.app.m2_journal.root
+        attempts, _, _ = self.app.m2_journal._preflight(
+            self.screening, simulation.stamp(FIRST),
+        )[2]
+        envelope = attempts[uncertain["envelope_id"]]["envelope"]
+        actual = {row["path"]: row["proposed"] for row in envelope["payload"]["fields"]}
+        proofs = {
+            settled["envelope_id"]: encode(settled["receipt"]),
+            uncertain["envelope_id"]: encode(simulation.finish_simulation(
+                envelope, actual, completion="complete",
+            )),
+        }
+        revised = policy.seal({**policy.STORAGE, "version": "v2"})
+        fixture = policy.PoliciesTest()
+        fixture.case = self.case
+        fixture.seller_pin, fixture.floor_pin = visual["references"]
+        fixture.intake(revised, revision=2)
+        current_request = self.request(idempotency_key="fresh", policy_selections=policy.choose(revised))
+        self.assertNotEqual(current_request["preview_sha256"], settled_request["preview_sha256"])
+
+        self.reopen()
+        with (
+            self.http(self.app) as call,
+            patch.object(self.app.m2_journal, "_read_local_proof", side_effect=proofs.__getitem__) as read_proof,
+            patch.object(simulation, "simulate", side_effect=AssertionError("unexpected simulation")) as simulate,
+            self.read_only(root),
+        ):
+            for attempt in (settled, uncertain):
+                key = attempt["idempotency_key"]
+                with self.subTest(key=key):
+                    view = self.view(call, key=key)
+                    self.assertEqual(view["current_decision_id"], self.decision_id)
+                    self.assertEqual(view["preview_sha256"], current_request["preview_sha256"])
+                    self.assertEqual(view["lookup"], {
+                        **attempt, "created": False, "lifecycle_state": "HISTORICAL", "reuse_allowed": False,
+                    })
+                    self.denied(call, "POST", RECONCILE, 409, "STALE_PREVIEW",
+                                {"screening": self.screening, "envelope_id": attempt["envelope_id"]})
+            self.denied(call, "POST", DRY_RUN, 409, journal.LOCKED, current_request)
+        read_proof.assert_not_called()
         simulate.assert_not_called()
 
     def test_red_line_before_and_after_stop(self):

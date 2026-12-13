@@ -3909,7 +3909,7 @@ class Handler(BaseHTTPRequestHandler):
         except (APIError, workflow_m2_route.RouteError):
             raise
         except Exception:
-            raise APIError(500, "internal_error", "??????????") from None
+            raise APIError(500, "internal_error", "本机程序未完成请求。") from None
         self.as_json(result)
 
     def do_POST(self):
