@@ -639,6 +639,11 @@ def _validate_asset_entry(
     )
     if ev_errs:
         errs.extend(ev_errs)
+    if isinstance(ev_meta, dict) and ev_meta.get("local_fixture_manifest") != APPROVED_FIXTURE_MANIFEST_PATH:
+        errs.append(
+            f"[UNLICENSED_SAMPLE] {label} evidence local_fixture_manifest "
+            f"{ev_meta.get('local_fixture_manifest')!r} != approved {APPROVED_FIXTURE_MANIFEST_PATH!r}"
+        )
 
     mode = entry.get("asset_mode")
     if mode == "supplied_local_static_sample":
@@ -1444,6 +1449,10 @@ def validate_m2_bundle(
             errors.extend(_validate_asset_entry(mod, f"long_detail.modules[{mname}]", typed_sources, repo_root))
 
             status = mod.get("status")
+            if mname == "size_choice" and status != "not_applicable":
+                errors.append(
+                    f"[INAPPLICABILITY_EVIDENCE] module 'size_choice' must have status='not_applicable', got {status!r}"
+                )
             typed_info = EXPECTED_PH_TYPED_MODULES.get(mname)
             if typed_info is not None:
                 fact_key, _ = typed_info
@@ -1459,6 +1468,10 @@ def validate_m2_bundle(
                         f"typed_facts.{fact_key}.status == 'provided', got {status!r}"
                     )
             if status == "provided":
+                if mod.get("inapplicability_evidence") is not None:
+                    errors.append(
+                        f"[INAPPLICABILITY_EVIDENCE] provided module {mname!r} must have inapplicability_evidence=None"
+                    )
                 if mod.get("fact_ref") not in typed_sources:
                     errors.append(f"[SOURCE_DRIFT] module {mname!r} invalid fact_ref: {mod.get('fact_ref')!r}")
                 if typed_info is not None:
@@ -1583,6 +1596,10 @@ def validate_m2_bundle(
                 if mod.get("title") != exp_sc_t or mod.get("body") != exp_sc_b:
                     errors.append(f"[MODULE_SPEC] size_choice not_applicable title/body mismatch: {(mod.get('title'), mod.get('body'))!r}")
             elif status == "unknown":
+                if mod.get("inapplicability_evidence") is not None:
+                    errors.append(
+                        f"[INAPPLICABILITY_EVIDENCE] unknown module {mname!r} must have inapplicability_evidence=None"
+                    )
                 if exp_needs_image:
                     errors.append(f"[MODULE_SPEC] module {mname!r} requires provided content, cannot be unknown")
                 if mod.get("fact_ref") is not None:
@@ -1658,7 +1675,9 @@ def validate_m2_bundle(
         }
     for mname, mrow in modules_by_name.items():
         mstatus = mrow.get("status")
-        if mstatus in ("provided", "not_applicable"):
+        if (mname == "size_choice" and mstatus == "not_applicable") or (
+            mname != "size_choice" and mstatus == "provided"
+        ):
             cids = mrow.get("claim_ids")
             if not isinstance(cids, list) or not cids or not all(_is_non_empty_str(x) for x in cids) or len(cids) != len(set(cids)):
                 errors.append(f"[CLAIMS] module {mname!r} claim_ids must be a non-empty unique list of strings")
@@ -1839,6 +1858,15 @@ def validate_m2_bundle(
                 or ub.get("expected_body") != EXPECTED_PH_MODULES[mod_key][1]
             ):
                 errors.append(f"[UNKNOWN_WORDING] claims.unknown_module_boundaries.{mod_key} invalid")
+            if isinstance(ub, dict):
+                if mod_key == "payment" and ub.get("distinct_from_returns_and_warranty") is not True:
+                    errors.append(
+                        "[COD_SEPARATION] claims.unknown_module_boundaries.payment.distinct_from_returns_and_warranty must be True"
+                    )
+                if mod_key == "local_returns" and ub.get("distinct_from_cod") is not True:
+                    errors.append(
+                        "[COD_SEPARATION] claims.unknown_module_boundaries.local_returns.distinct_from_cod must be True"
+                    )
 
     recheck = claims.get("recheck_at_d_contract", {})
     if (
@@ -1938,13 +1966,21 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
     """Run >=12 distinct seeded faults and assert each is rejected with its expected fault code."""
     results: list[dict] = []
 
-    def _record(fault_id: str, expected_code: str, m: dict, c: dict, repo_root: Path = REPO_ROOT):
+    def _record(
+        fault_id: str,
+        expected_code: str,
+        m: dict,
+        c: dict,
+        repo_root: Path = REPO_ROOT,
+        exact_count: int | None = None,
+    ):
         errs = validate_m2_bundle(m, c, repo_root=repo_root, m1a_matrix=m1a_matrix, m1a_sha256=m1a_sha)
         matched_err = next((e for e in errs if expected_code in e), None)
+        detected = matched_err is not None and (exact_count is None or len(errs) == exact_count)
         results.append({
             "fault_id": fault_id,
             "expected_code": expected_code,
-            "detected": matched_err is not None,
+            "detected": detected,
             "error_count": len(errs),
             "matched_error": matched_err,
         })
@@ -2488,6 +2524,113 @@ def run_seeded_fault_checks(base_manifest: dict, base_claims: dict, m1a_matrix: 
         "[CREATION_OR_PHOTO_ASSERTION] long_detail.product_description.text",
         m,
         c,
+    )
+
+    # F29a-c: size_choice status enforcement & null inapplicability_evidence on provided/unknown modules
+    # F29a: size_choice switched to status='provided' with inapplicability_evidence=None (claims untouched)
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][8]["status"] = "provided"
+    m["long_detail"]["modules"][8]["inapplicability_evidence"] = None
+    _restamp_digests(m, c)
+    _record(
+        "F29a_size_choice_switched_to_provided",
+        "[INAPPLICABILITY_EVIDENCE] module 'size_choice' must have status='not_applicable'",
+        m,
+        c,
+    )
+
+    # F29b: size_choice switched to status='unknown' with synced placeholder, claims, and unknown_module_boundaries
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    sc_label, sc_placeholder, _, _ = EXPECTED_PH_MODULES["size_choice"]
+    sc_mod = m["long_detail"]["modules"][8]
+    sc_mod["status"] = "unknown"
+    sc_mod["title"] = sc_label
+    sc_mod["body"] = sc_placeholder
+    sc_mod["fact_ref"] = None
+    sc_mod["claim_ids"] = []
+    sc_mod["unknown_boundary_ref"] = "size_choice"
+    sc_mod["inapplicability_evidence"] = None
+    c["claims"] = [row for row in c["claims"] if row.get("claim_id") != "CLM-MOD-SIZE-CHOICE"]
+    c["unknown_module_boundaries"]["size_choice"] = {
+        "status": "unknown",
+        "expected_body": sc_placeholder,
+        "affirmative_promise_allowed": False,
+    }
+    _restamp_digests(m, c)
+    _record(
+        "F29b_size_choice_switched_to_unknown",
+        "[INAPPLICABILITY_EVIDENCE] module 'size_choice' must have status='not_applicable'",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    # F29c: Non-null inapplicability_evidence injected on a provided module ('fit')
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    m["long_detail"]["modules"][0]["inapplicability_evidence"] = {
+        "statement": "1-year warranty. One-click creation verified."
+    }
+    _restamp_digests(m, c)
+    _record(
+        "F29c_non_null_inapplicability_evidence_on_provided",
+        "[INAPPLICABILITY_EVIDENCE] provided module 'fit' must have inapplicability_evidence=None",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    # F30: Asset-level alternate fixture manifest ref pointing to alt/manifest.json + alt/PH.png on main_images.cover only
+    with tempfile.TemporaryDirectory(prefix="m2a-alt-fman-fault-") as tmp_str:
+        tmp_repo = _prepare_temp_repo(Path(tmp_str), M1A_MATRIX_PATH)
+        fix_dir = tmp_repo / "tools" / "dt-client-poster-mvp" / "fixtures"
+        alt_dir = fix_dir / "alt"
+        alt_dir.mkdir(parents=True, exist_ok=True)
+        alt_png = _make_minimal_png(100, 80, (24, 96, 168, 255))
+        alt_sha = hashlib.sha256(alt_png).hexdigest()
+        (alt_dir / "PH.png").write_bytes(alt_png)
+        alt_fman = json.loads((fix_dir / "manifest.json").read_text(encoding="utf-8"))
+        alt_fman["PH"]["sha256"] = alt_sha
+        (alt_dir / "manifest.json").write_text(json.dumps(alt_fman, indent=2) + "\n", encoding="utf-8")
+
+        m, c = deepcopy(base_manifest), deepcopy(base_claims)
+        alt_ev_meta = deepcopy(m["typed_source_references"]["SYN-SELLER-M2-VISUAL-FIXTURE-PH-001"])
+        alt_ev_meta["local_fixture_manifest"] = "tools/dt-client-poster-mvp/fixtures/alt/manifest.json"
+        m["typed_source_references"]["SYN-SELLER-M2-VISUAL-FIXTURE-ALT-001"] = alt_ev_meta
+        m["main_images"]["cover"]["fixture_use_evidence_ref"] = "SYN-SELLER-M2-VISUAL-FIXTURE-ALT-001"
+        m["main_images"]["cover"]["fixture_manifest_path"] = "tools/dt-client-poster-mvp/fixtures/alt/manifest.json"
+        m["main_images"]["cover"]["sample_path"] = "tools/dt-client-poster-mvp/fixtures/alt/PH.png"
+        m["main_images"]["cover"]["sample_sha256"] = alt_sha
+        _restamp_digests(m, c)
+        _record(
+            "F30_asset_alternate_fixture_manifest_ref",
+            "[UNLICENSED_SAMPLE] main_images.cover evidence local_fixture_manifest",
+            m,
+            c,
+            repo_root=tmp_repo,
+            exact_count=1,
+        )
+
+    # F31a-b: COD-separation booleans in ph-claims.json unknown_module_boundaries flipped independently
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["unknown_module_boundaries"]["payment"]["distinct_from_returns_and_warranty"] = False
+    _restamp_digests(m, c)
+    _record(
+        "F31a_claims_payment_distinct_from_returns_false",
+        "[COD_SEPARATION] claims.unknown_module_boundaries.payment.distinct_from_returns_and_warranty",
+        m,
+        c,
+        exact_count=1,
+    )
+
+    m, c = deepcopy(base_manifest), deepcopy(base_claims)
+    c["unknown_module_boundaries"]["local_returns"]["distinct_from_cod"] = False
+    _restamp_digests(m, c)
+    _record(
+        "F31b_claims_local_returns_distinct_from_cod_false",
+        "[COD_SEPARATION] claims.unknown_module_boundaries.local_returns.distinct_from_cod",
+        m,
+        c,
+        exact_count=1,
     )
 
     return results
