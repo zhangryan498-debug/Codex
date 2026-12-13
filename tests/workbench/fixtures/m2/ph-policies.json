@@ -1,0 +1,276 @@
+{
+  "policy_sets": [
+    {
+      "policy_source_kind": "synthetic_offline_shop_ops_fixture",
+      "policy_authority_role": "tiktok-shop-ops",
+      "id": "ph-home_storage",
+      "version": "v1",
+      "site": "PH",
+      "shop": "PH-SELLER-SHOP-SYN-01",
+      "category": "HOME_STORAGE",
+      "sku_revisions": [
+        {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+        {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+      ],
+      "observed_at": "2026-12-12T08:00:00+08:00",
+      "valid_until": "2026-12-14T08:00:00+08:00",
+      "execution_authorized": false,
+      "platform_policy_verified": false,
+      "regulated": false,
+      "slots": {
+        "cod_fulfilment": {
+          "choices": [
+            {
+              "id": "cod-available",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "available": true
+              }
+            },
+            {
+              "id": "cod-unavailable",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "available": false
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "returns_policy": {
+          "choices": [
+            {
+              "id": "returns-standard",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "window_days": 8,
+                "method": "fixture_dropoff"
+              }
+            },
+            {
+              "id": "returns-cod",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "window_days": 8,
+                "method": "fixture_cod_dropoff"
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "warranty_policy": {
+          "choices": [
+            {
+              "id": "warranty-limited",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "coverage_days": 45
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "delivery_sla": {
+          "choices": [
+            {
+              "id": "delivery-standard",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "min_days": 4,
+                "max_days": 6
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "category_certification": {
+          "choices": [],
+          "inapplicability": {
+            "id": "cert-not-required-storage",
+            "version": "v1",
+            "reason": "Certification is inapplicable under the synthetic HOME_STORAGE category rule."
+          }
+        }
+      },
+      "exclusions": [
+        [
+          {
+            "slot": "cod_fulfilment",
+            "id": "cod-unavailable",
+            "version": "v1"
+          },
+          {
+            "slot": "returns_policy",
+            "id": "returns-cod",
+            "version": "v1"
+          }
+        ]
+      ],
+      "source_sha256": "ea880b301e19e3a7f3aa41dff30b0757950f65e588f752f07086c59fd3195d6d"
+    },
+    {
+      "policy_source_kind": "synthetic_offline_shop_ops_fixture",
+      "policy_authority_role": "tiktok-shop-ops",
+      "id": "ph-syn_electrical",
+      "version": "v1",
+      "site": "PH",
+      "shop": "PH-SELLER-SHOP-SYN-01",
+      "category": "SYN_ELECTRICAL",
+      "sku_revisions": [
+        {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+        {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+      ],
+      "observed_at": "2026-12-12T08:00:00+08:00",
+      "valid_until": "2026-12-14T08:00:00+08:00",
+      "execution_authorized": false,
+      "platform_policy_verified": false,
+      "regulated": true,
+      "slots": {
+        "cod_fulfilment": {
+          "choices": [
+            {
+              "id": "cod-available",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "available": true
+              }
+            },
+            {
+              "id": "cod-unavailable",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "available": false
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "returns_policy": {
+          "choices": [
+            {
+              "id": "returns-standard",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "window_days": 8,
+                "method": "fixture_dropoff"
+              }
+            },
+            {
+              "id": "returns-cod",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "window_days": 8,
+                "method": "fixture_cod_dropoff"
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "warranty_policy": {
+          "choices": [
+            {
+              "id": "warranty-limited",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "coverage_days": 45
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "delivery_sla": {
+          "choices": [
+            {
+              "id": "delivery-standard",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "min_days": 4,
+                "max_days": 6
+              }
+            }
+          ],
+          "inapplicability": null
+        },
+        "category_certification": {
+          "choices": [
+            {
+              "id": "certificate-electrical",
+              "version": "v1",
+              "sku_revisions": [
+                {"sku_id": "PH-SYN-SKU", "sku_revision": 1},
+                {"sku_id": "SYN-SIBLING-1", "sku_revision": 1}
+              ],
+              "terms": {
+                "certificate_id": "SYN-PH-CERT-001"
+              }
+            }
+          ],
+          "inapplicability": null
+        }
+      },
+      "exclusions": [
+        [
+          {
+            "slot": "cod_fulfilment",
+            "id": "cod-unavailable",
+            "version": "v1"
+          },
+          {
+            "slot": "returns_policy",
+            "id": "returns-cod",
+            "version": "v1"
+          }
+        ]
+      ],
+      "source_sha256": "7dbc94136afbf1b64b360cbec10cb9ccecf09d3eb56480986aaf50e4c4ed1eec"
+    }
+  ]
+}
