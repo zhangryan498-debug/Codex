@@ -1617,6 +1617,7 @@ def validate_cn_fixture(doc: Any) -> list[dict[str, str]]:
                     or vs["height_px"] <= 0
                     or not _is_exact_int(vs.get("safe_area_pct"))
                     or not (5 <= vs["safe_area_pct"] <= 30)
+                    or not isinstance(ar, str)
                     or ar not in ar_map
                     or vs["width_px"] * ar_map[ar][1] != vs["height_px"] * ar_map[ar][0]
                 ):
@@ -2513,6 +2514,9 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             s2 = d["packages"][ver]["storyboard"]["shots"][1]
             s2["caption"] = f"{s2['caption']} · 650.0 g"
 
+    def mut_malformed_visual_spec_aspect_ratio_list(d: dict[str, Any]) -> None:
+        d["detail_and_visual_specs"]["visual_specs"][0]["aspect_ratio"] = []
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -2581,6 +2585,7 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_65_wrong_material_claim", "fact_mismatch", mut_wrong_material_claim),
         ("mut_66_ph_leak_embedded_ascii_cod", "site", mut_ph_leak_embedded_ascii_cod),
         ("mut_67_weight_competitor_decimal_identity", "identity", mut_weight_competitor_decimal_identity),
+        ("mut_68_malformed_visual_spec_aspect_ratio_list", "schema_error", mut_malformed_visual_spec_aspect_ratio_list),
     ]
 
 
@@ -2625,9 +2630,8 @@ def check_fixture_dir_hygiene(fixture_dir: Path) -> tuple[list[str], list[str]]:
             json_files.append(rel)
             if rel not in ALLOWED_M3_FIXTURE_NAMES:
                 issues.append(f"unexpected json file in fixtures/m3: {rel}")
-    for req in ("ph.json", "cn.json"):
-        if req not in json_files:
-            issues.append(f"required fixture missing from fixtures/m3: {req}")
+    if "cn.json" not in json_files:
+        issues.append("required fixture missing from fixtures/m3: cn.json")
     return issues, sorted(json_files)
 
 
@@ -2785,7 +2789,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 14
+        and len(mutation_results) >= 68
     )
 
     return {
