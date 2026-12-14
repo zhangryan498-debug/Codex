@@ -546,28 +546,20 @@ _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART = (
     r"|视频|短视频|成片|短片|片段|实拍视频|前导视频|宣传片|直播片段|对比图|链接|商品链接"
     r")"
 )
-_ZH_PUB_RELATIVE_DIRECTIVE_BLOCKED_POST_DE_RE = re.compile(
-    r"^(?:"
-    + _ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART
-    + r"[ \t]*[^\s，,。！？；;!?]{1,12}$"
-    + r"|(?:[^\s，,。！？；;!?]{0,6})?"
-    + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
-    + r"$)"
-)
 _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE = re.compile(
     r"^" + _ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART
 )
 _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE = re.compile(
     r"(?:"
     + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
-    + r"|主图|详情页|商详页|商详|商品卡|展示页|落地页|活动页|页面|封面图|封面|图片|配图|海报|图文|素材|橱窗|卡片)$"
+    + r"|主图|详情页|商详页|商详|商品卡|展示页|落地页|活动页|页面|封面图|封面|图片|配图|海报|图文|素材|橱窗|卡片|文案|脚本|话术|标题|标签|字幕|稿件)$"
 )
 _ZH_PUB_POST_DE_MAIN_PREDICATE_RE = re.compile(
     r"(?:"
     r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*(?:处于|保持|维持|属于|停留(?:在)?|均为|仍为|暂为|为离线|是离线|为草稿|是草稿)"
-    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接))|并没有|没有|还没|没能|并非|绝非|不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|暂不|绝不|严禁|禁止|拒绝|暂缓|停止|取消)"
-    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:仅(?:用于|供|作|限|停留在|处于)|只(?:用于|供|作|限|停留在|处于)|待(?:人工|专人|母语|运营|法务|内部|合规|审核|核对|复核|确认|审批|定稿)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接)))"
-    r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*(?:必须|需|须|应|应当|应该|需要|务必|切勿|勿|别|请(?:先|人工|专人|运营|法务|母语|团队|务必))"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接|文案|脚本|稿件))|并没有|没有|还没|没能|并非|绝非|不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|暂不|绝不|严禁|禁止|拒绝|暂缓|停止|取消)"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:仅(?:用于|供|作|限|停留在|处于)|只(?:用于|供|作|限|停留在|处于)|待(?:人工|专人|母语|运营|法务|内部|合规|审核|核对|复核|确认|审批|定稿)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接|文案|脚本|稿件)))"
+    r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*(?:必须|应当|应该|需要|务必|切勿|不要|请(?:先|人工|专人|运营|法务|母语|团队|务必))"
     r")"
 )
 _ZH_PUB_PREPUB_AGENT_RE_PART = (
@@ -579,12 +571,12 @@ _ZH_PUB_PREPUB_AGENT_RE_PART = (
 _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART = (
     r"(?:"
     r"核对|审核|审校|复核|复审|初审|终审|检查|校验|自查|自检|排查|核验|核查|查验|确认|预览|预热|预演|演练|测试|验证|规划|策划|排期|评审|验收|准备|筹备|校对|比对|对照|梳理|整理|修订|修改|完善|补齐|定稿|锁定|留存|保留|保持|等待|报审|送审|审批|沟通|对齐|交底"
-    r")(?![ \t]*(?:好|完|过|通过|完毕|完成|无误|合格|后)?[ \t]*的)"
+    r")"
 )
 _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART = (
     r"(?:"
     + _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART
-    + r"|(?:落实|执行|进行|开展|推进|完成|通过|提交)(?![ \t]*(?:好|完|过|通过|完毕|完成|无误|合格|后)?[ \t]*的)"
+    + r"|落实|执行|进行|开展|推进|完成|通过|提交"
     r"|勿|别|不(?:要|得|可|能|予|再|对外|宣称|展示|修改|公开|发布|上架|上线|开售|投放)|严禁|禁止|暂缓|停止|暂停|取消|避免|防止"
     r")"
 )
@@ -598,13 +590,26 @@ _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART = (
     + r"|(?:在|对|把|将|按|依|据|就|给|为|与|和)[ \t]*[^\s，,。！？；;!?的]{1,10}"
     r")"
 )
-_ZH_PUB_STRICT_DIRECTIVE_AFTER_RE = re.compile(
-    r"^(?:请|烦请|敬请|务必|切勿|勿|别|不要|记得|记住|建议|推荐|注意|先|首先|优先|尽快|及时|提前|必须|需|须|应|应当|应该|需要|要)[ \t]*"
+_ZH_PUB_POST_ACTION_PARTICIPIAL_PREFIX_RE = re.compile(
+    r"^(?:过|了|好|完毕|完成|完|通过|无误|合格|后)"
+)
+_ZH_PUB_IMPERATIVE_DIRECTIVE_AFTER_RE = re.compile(
+    r"^(?:请|烦请|敬请|务必|切勿|勿|别|不要|记得|记住|建议|推荐|注意)[ \t]*"
     r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
     + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
 )
-_ZH_PUB_NON_STRICT_ACTION_AFTER_RE = re.compile(
-    r"^(?:可|可以|会|将|均|都|由|经(?:过)?|按|依|据|仅|只|暂|暂时|仍|仍然|已|已经|均已|都已)[ \t]*"
+_ZH_PUB_PROSPECTIVE_MODAL_AFTER_RE = re.compile(
+    r"^(?:必须|需|须|应|应当|应该|需要|要|先|首先|优先|尽快|及时|提前|可|可以|会|将)[ \t]*"
+    r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
+    + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
+)
+_ZH_PUB_PROSPECTIVE_AGENT_AFTER_RE = re.compile(
+    r"^(?:均(?![ \t]*已)|都(?![ \t]*已)|由|经(?:过)?|按|依|据)[ \t]*"
+    r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
+    + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
+)
+_ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE = re.compile(
+    r"^(?:已|已经|均已|都已|仅|只|暂|暂时|仍|仍然)[ \t]*"
     r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
     + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
 )
@@ -628,7 +633,7 @@ _ZH_PUB_SUBJECT_NOUN_RE_PART = (
 )
 _ZH_PUB_SUBJECT_NP_RE_PART = (
     r"(?:"
-    r"(?:本(?:品|页|卡片|页面|文案|素材|稿|方案|商品|产品|内容))(?:[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r")?"
+    r"(?:本(?:品|页|卡片|页面|文案|素材|稿|方案|商品|产品|内容))(?:(?:[ \t]*的)?[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r")?"
     r"|(?:(?:所有|全部|全量|各(?:项|个|版|页|条)?|每(?:项|个|版|页|条)?|当前|目前|上述|该|此|相关|对应|其余|剩余|这些|以上)(?:[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r")?(?:[ \t]*的)?[ \t]*)?"
     + _ZH_PUB_SUBJECT_NOUN_RE_PART
     + r")"
@@ -637,7 +642,10 @@ _ZH_PUB_SUBJECT_LED_STATE_AFTER_RE = re.compile(
     r"^"
     + _ZH_PUB_SUBJECT_NP_RE_PART
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
+    r"(?:"
     + _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.pattern
+    + r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*(?:需|须|应)(?:先|由|经(?:过)?|按|依|据|通过|完成|核对|审核|审校|复核|检查|确认|验收|保持|留存|等待)"
+    r")"
 )
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
@@ -1213,7 +1221,7 @@ def _strip_zh_pub_trailing_wrapper(text: str) -> str:
     return _ZH_PUB_TRAILING_WRAPPER_RE.sub("", text).strip()
 
 
-def _has_relative_clause_direct_object_tail(body: str, *, allow_directive_possessive: bool = False) -> bool:
+def _has_relative_clause_direct_object_tail(body: str) -> bool:
     """Return True if the full clause remainder after 前/之前 ends in a relative-clause non-task NP."""
     core = _strip_zh_pub_trailing_wrapper(body)
     if "的" not in core:
@@ -1222,17 +1230,42 @@ def _has_relative_clause_direct_object_tail(body: str, *, allow_directive_posses
     post_de = post_de.strip()
     if not post_de:
         return True
-    if (
-        _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE.match(post_de)
-        and _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de)
-    ):
+    if _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de):
         return True
     if _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.search(post_de):
         return False
     if _ZH_PUB_PREPUB_TASK_CHAIN_FULL_RE.fullmatch(post_de):
         return False
-    if allow_directive_possessive:
-        return bool(_ZH_PUB_RELATIVE_DIRECTIVE_BLOCKED_POST_DE_RE.match(post_de))
+    return True
+
+
+def _is_allowed_prospective_action_tail(
+    after_action: str,
+    *,
+    is_imperative: bool,
+    has_time_offset: bool,
+) -> bool:
+    """Validate the post-verb slice of a prospective pre-publication directive/review clause."""
+    if "的" not in after_action:
+        return True
+    _, post_de = after_action.rsplit("的", 1)
+    post_de = post_de.strip()
+    if not post_de:
+        return False
+    has_trailing_predicate = (
+        not _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de)
+        and bool(_ZH_PUB_POST_DE_MAIN_PREDICATE_RE.search(post_de))
+    )
+    if after_action.startswith("的"):
+        return has_trailing_predicate
+    if _ZH_PUB_POST_ACTION_PARTICIPIAL_PREFIX_RE.match(after_action):
+        return has_trailing_predicate
+    if (not is_imperative) or has_time_offset:
+        if (
+            _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE.match(post_de)
+            and _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de)
+        ):
+            return False
     return True
 
 
@@ -1245,7 +1278,7 @@ def _is_zh_pub_prepub_task_after(after: str) -> bool:
     core = _strip_zh_pub_trailing_wrapper(body)
     if not core:
         return False
-    if _has_relative_clause_direct_object_tail(core, allow_directive_possessive=False):
+    if _has_relative_clause_direct_object_tail(core):
         return False
     task_m = _ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE.match(core)
     if not task_m:
@@ -1253,7 +1286,7 @@ def _is_zh_pub_prepub_task_after(after: str) -> bool:
     tail = core[task_m.end() :].strip()
     if not tail:
         return True
-    if tail.startswith("的") or _has_relative_clause_direct_object_tail(tail, allow_directive_possessive=False):
+    if tail.startswith("的") or _has_relative_clause_direct_object_tail(tail):
         return False
     return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
 
@@ -1271,11 +1304,52 @@ def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
     rest = core[offset_m.end() :].strip() if offset_m else core
     if not rest:
         return True
-    if _ZH_PUB_STRICT_DIRECTIVE_AFTER_RE.match(rest) or _ZH_PUB_DIRECT_ACTION_AFTER_RE.match(rest):
-        return not _has_relative_clause_direct_object_tail(core, allow_directive_possessive=True)
-    if _has_relative_clause_direct_object_tail(core, allow_directive_possessive=False):
+    has_time_offset = offset_m is not None
+    imp_m = _ZH_PUB_IMPERATIVE_DIRECTIVE_AFTER_RE.match(rest)
+    if imp_m:
+        after_action = rest[imp_m.end() :].strip()
+        return _is_allowed_prospective_action_tail(
+            after_action,
+            is_imperative=True,
+            has_time_offset=has_time_offset,
+        )
+    modal_m = _ZH_PUB_PROSPECTIVE_MODAL_AFTER_RE.match(rest)
+    if modal_m:
+        after_action = rest[modal_m.end() :].strip()
+        if (
+            has_time_offset
+            and modal_m.group(0).endswith(("通过", "完成"))
+            and _has_relative_clause_direct_object_tail(after_action)
+        ):
+            return False
+        return _is_allowed_prospective_action_tail(
+            after_action,
+            is_imperative=False,
+            has_time_offset=has_time_offset,
+        )
+    agent_m = _ZH_PUB_PROSPECTIVE_AGENT_AFTER_RE.match(rest)
+    if agent_m:
+        after_action = rest[agent_m.end() :].strip()
+        if has_time_offset and _has_relative_clause_direct_object_tail(core):
+            return False
+        return _is_allowed_prospective_action_tail(
+            after_action,
+            is_imperative=False,
+            has_time_offset=has_time_offset,
+        )
+    direct_m = _ZH_PUB_DIRECT_ACTION_AFTER_RE.match(rest)
+    if direct_m:
+        after_action = rest[direct_m.end() :].strip()
+        if has_time_offset and _has_relative_clause_direct_object_tail(core):
+            return False
+        return _is_allowed_prospective_action_tail(
+            after_action,
+            is_imperative=False,
+            has_time_offset=has_time_offset,
+        )
+    if _has_relative_clause_direct_object_tail(core):
         return False
-    if _ZH_PUB_NON_STRICT_ACTION_AFTER_RE.match(rest):
+    if _ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE.match(rest):
         return True
     if _ZH_PUB_NEGATOR_STATE_AFTER_RE.match(rest):
         return True
@@ -3439,6 +3513,61 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}仅完成了发布前的人工审核，随后已在抖音上完成了发布。"
 
+    def mut_formal_listing_relative_clause_qc_passed_corresp_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天已通过质检的对应商品。"
+
+    def mut_formal_pub_relative_clause_unfinalized_corresp_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天未定稿的对应视频。"
+
+    def mut_formal_pub_relative_clause_edited_special_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天已完成剪辑的特别版视频。"
+
+    def mut_completed_listing_relative_clause_stocked_corresp_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已完成上架前两天验收后均入库的对应商品。"
+
+    def mut_formal_pub_relative_clause_edited_copy_detail_page_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天修改过文案的详情页。"
+
+    def mut_formal_listing_relative_clause_checked_params_product_card_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天核对过参数的商品卡。"
+
+    def mut_formal_pub_relative_clause_revised_final_pdp_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天修订后定稿的商详页。"
+
+    def mut_formal_listing_relative_clause_qc_stocked_long_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天验收合格入库的最新入库批次现货商品。"
+
+    def mut_formal_listing_relative_clause_supplier_sample_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天已通过质检的供应商样品。"
+
+    def mut_formal_listing_relative_clause_modal_params_demo_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天需由专人核对参数的这批商品。"
+
+    def mut_formal_pub_relative_clause_modal_passed_demo_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天须经人工审核通过的这条视频。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -3684,6 +3813,61 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_human_prepub_review_then_completed_publication_text,
         ),
+        (
+            "mut_109_formal_listing_relative_clause_qc_passed_corresp_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_qc_passed_corresp_goods_text,
+        ),
+        (
+            "mut_110_formal_pub_relative_clause_unfinalized_corresp_video_text",
+            "publication",
+            mut_formal_pub_relative_clause_unfinalized_corresp_video_text,
+        ),
+        (
+            "mut_111_formal_pub_relative_clause_edited_special_video_text",
+            "publication",
+            mut_formal_pub_relative_clause_edited_special_video_text,
+        ),
+        (
+            "mut_112_completed_listing_relative_clause_stocked_corresp_goods_text",
+            "publication",
+            mut_completed_listing_relative_clause_stocked_corresp_goods_text,
+        ),
+        (
+            "mut_113_formal_pub_relative_clause_edited_copy_detail_page_text",
+            "publication",
+            mut_formal_pub_relative_clause_edited_copy_detail_page_text,
+        ),
+        (
+            "mut_114_formal_listing_relative_clause_checked_params_product_card_text",
+            "publication",
+            mut_formal_listing_relative_clause_checked_params_product_card_text,
+        ),
+        (
+            "mut_115_formal_pub_relative_clause_revised_final_pdp_text",
+            "publication",
+            mut_formal_pub_relative_clause_revised_final_pdp_text,
+        ),
+        (
+            "mut_116_formal_listing_relative_clause_qc_stocked_long_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_qc_stocked_long_goods_text,
+        ),
+        (
+            "mut_117_formal_listing_relative_clause_supplier_sample_text",
+            "publication",
+            mut_formal_listing_relative_clause_supplier_sample_text,
+        ),
+        (
+            "mut_118_formal_listing_relative_clause_modal_params_demo_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_modal_params_demo_goods_text,
+        ),
+        (
+            "mut_119_formal_pub_relative_clause_modal_passed_demo_video_text",
+            "publication",
+            mut_formal_pub_relative_clause_modal_passed_demo_video_text,
+        ),
     ]
 
 
@@ -3922,7 +4106,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 108
+        and len(mutation_results) >= 119
     )
 
     return {
