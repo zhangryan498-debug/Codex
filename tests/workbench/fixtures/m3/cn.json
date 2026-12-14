@@ -355,7 +355,7 @@
         "height_px": 1000,
         "safe_area_pct": 10,
         "visual_brief": "规划侧面与标尺参考构图，清晰标注26 × 18 × 12 cm外径尺寸与420 g包装重量，仅保留参数线框说明。",
-        "overlay_text": "尺寸 26 × 18 × 12 cm · 重 420 g",
+        "overlay_text": "尺寸 26 × 18 × 12 cm · 包装重量420 g",
         "fact_ids": [
           "SF-CN-04",
           "SF-CN-05"
@@ -400,7 +400,7 @@
         "generation_verified": false
       }
     ],
-    "spec_sha256": "8553799151328dbf5d6a34b0513461f9a4a9c360b5c5d6b7c5c3d24310c61a85"
+    "spec_sha256": "5766a44a9a83b49e1dfad7aa2a0d5070c4f557d46f40ab3062cb682940dfef06"
   },
   "unknown_boundaries": {
     "support": {
@@ -669,9 +669,9 @@
           "category": "hook",
           "locale": "zh-CN",
           "match_class": "EXACT_SKU",
-          "spoken_line": "这款420 g聚丙烯塑料桌面双层抽屉收纳盒，单份1件，适合轻量桌面整理。",
-          "caption": "420 g · 聚丙烯塑料 · 1件",
-          "visual_direction": "规划桌面单手托举视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与420 g克重标注。",
+          "spoken_line": "这款聚丙烯塑料桌面双层抽屉收纳盒，单份1件，商家规格表标注包装重量420 g，适合日常桌面整理。",
+          "caption": "包装重量420 g · 聚丙烯塑料 · 1件",
+          "visual_direction": "规划桌面静态展示与规格标签视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与包装重量420 g标注。",
           "fact_ids": [
             "SF-CN-01",
             "SF-CN-02",
@@ -731,8 +731,8 @@
             "to_ms": 12000,
             "binds_selected_hook": false,
             "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
-            "caption": "26 × 18 × 12 cm · 420 g · 1件",
-            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、包装重量420 g与1件规格。",
             "fact_ids": [
               "SF-CN-04",
               "SF-CN-05",
@@ -874,8 +874,8 @@
             "from_ms": 7500,
             "to_ms": 12000,
             "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
-            "caption": "26 × 18 × 12 cm · 420 g · 1件",
-            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、包装重量420 g与1件规格。",
             "fact_ids": [
               "SF-CN-04",
               "SF-CN-05",
@@ -932,7 +932,7 @@
             "shot_id": "S3",
             "from_ms": 7500,
             "to_ms": 12000,
-            "caption": "26 × 18 × 12 cm · 420 g · 1件"
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件"
           },
           {
             "shot_id": "S4",
@@ -944,7 +944,7 @@
         "srt_exported": false,
         "playable_video_produced": false
       },
-      "package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e"
+      "package_sha256": "e063c10d06e7c317108d95b8f0bda21357766a471db104d63847d743c9a05b09"
     },
     "V2": {
       "package_id": "PKG-CN-DRAWER-V2",
@@ -952,14 +952,14 @@
       "version_number": 2,
       "parent_version_id": "V1",
       "parent_package_id": "PKG-CN-DRAWER-V1",
-      "parent_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "parent_package_sha256": "e063c10d06e7c317108d95b8f0bda21357766a471db104d63847d743c9a05b09",
       "revision_lineage": {
         "change_id": "CHG-CN-V1-TO-V2-HOOK-01",
         "parent_version_id": "V1",
         "parent_package_id": "PKG-CN-DRAWER-V1",
-        "parent_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+        "parent_package_sha256": "e063c10d06e7c317108d95b8f0bda21357766a471db104d63847d743c9a05b09",
         "factor_id": "FAC-CN-HOOK-01",
-        "factor_sha256": "3e5fd3799edde15ebbba25ff66565e6bbd2a190872cca194a86c46af89cd3f3e",
+        "factor_sha256": "68020b7b6ab268db4cdc0a6b744a986b7d83d9e9e4c6478a5882c1a7841d5f88",
         "shot_id": "S1",
         "field_path": "selected_hook_id",
         "before": "H-CN-01",
@@ -1037,9 +1037,9 @@
           "category": "hook",
           "locale": "zh-CN",
           "match_class": "EXACT_SKU",
-          "spoken_line": "这款420 g聚丙烯塑料桌面双层抽屉收纳盒，单份1件，适合轻量桌面整理。",
-          "caption": "420 g · 聚丙烯塑料 · 1件",
-          "visual_direction": "规划桌面单手托举视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与420 g克重标注。",
+          "spoken_line": "这款聚丙烯塑料桌面双层抽屉收纳盒，单份1件，商家规格表标注包装重量420 g，适合日常桌面整理。",
+          "caption": "包装重量420 g · 聚丙烯塑料 · 1件",
+          "visual_direction": "规划桌面静态展示与规格标签视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与包装重量420 g标注。",
           "fact_ids": [
             "SF-CN-01",
             "SF-CN-02",
@@ -1099,8 +1099,8 @@
             "to_ms": 12000,
             "binds_selected_hook": false,
             "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
-            "caption": "26 × 18 × 12 cm · 420 g · 1件",
-            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、包装重量420 g与1件规格。",
             "fact_ids": [
               "SF-CN-04",
               "SF-CN-05",
@@ -1246,8 +1246,8 @@
             "from_ms": 7500,
             "to_ms": 12000,
             "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
-            "caption": "26 × 18 × 12 cm · 420 g · 1件",
-            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、包装重量420 g与1件规格。",
             "fact_ids": [
               "SF-CN-04",
               "SF-CN-05",
@@ -1304,7 +1304,7 @@
             "shot_id": "S3",
             "from_ms": 7500,
             "to_ms": 12000,
-            "caption": "26 × 18 × 12 cm · 420 g · 1件"
+            "caption": "26 × 18 × 12 cm · 包装重量420 g · 1件"
           },
           {
             "shot_id": "S4",
@@ -1316,7 +1316,7 @@
         "srt_exported": false,
         "playable_video_produced": false
       },
-      "package_sha256": "6ec310119cfc0e83258d13e81f9cbd592e5cb76c3b6eeaef3af6c2c18d0d344f"
+      "package_sha256": "5760eb0ce7304f2b48904d32a39f0cd5a99d4c77688ece4e9173c70f0280525d"
     }
   },
   "viral_factors": [
@@ -1325,12 +1325,12 @@
       "category": "hook",
       "source_version_id": "V1",
       "source_package_id": "PKG-CN-DRAWER-V1",
-      "source_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "source_package_sha256": "e063c10d06e7c317108d95b8f0bda21357766a471db104d63847d743c9a05b09",
       "shot_id": "S1",
       "from_ms": 0,
       "to_ms": 2500,
       "observation_id": "OBS-CN-V1-01",
-      "evidence_sha256": "13895820a1489646cd2ae58368a99c6b05fbf8b44167847f9a6a730552c5b003",
+      "evidence_sha256": "461e585ce3dc1862b45f5fbd5cc1426ba47834ab39f52f11c938395d537be00b",
       "observation_note": "V1离线仿真留存曲线在开场镜头S1区间内，从0 ms的1200观看人数降至3000 ms的720留存人数。",
       "signal": "开场0至2500 ms先展示桌面双层抽屉收纳盒与2层抽屉，但未在前置镜头交代26 × 18 × 12 cm尺寸信息。",
       "limitation": "仅限离线仿真规划样本信号，非线上真实观看数据，不构成逐帧视觉验证，也不证明因果转化提升。",
@@ -1338,7 +1338,7 @@
       "synthetic_material": true,
       "frame_claim_made": false,
       "causal_claim_made": false,
-      "factor_sha256": "3e5fd3799edde15ebbba25ff66565e6bbd2a190872cca194a86c46af89cd3f3e"
+      "factor_sha256": "68020b7b6ab268db4cdc0a6b744a986b7d83d9e9e4c6478a5882c1a7841d5f88"
     }
   ],
   "observation_sets": {
@@ -1346,7 +1346,7 @@
       "observation_id": "OBS-CN-V1-01",
       "version_id": "V1",
       "package_id": "PKG-CN-DRAWER-V1",
-      "package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "package_sha256": "e063c10d06e7c317108d95b8f0bda21357766a471db104d63847d743c9a05b09",
       "sampling_basis": {
         "basis_id": "SYN-OBS-BASIS-CN-7D-01",
         "scope": "synthetic_offline",
@@ -1392,13 +1392,13 @@
       "frame_observation_claimed": false,
       "srt_exported": false,
       "playable_output_claimed": false,
-      "observation_sha256": "13895820a1489646cd2ae58368a99c6b05fbf8b44167847f9a6a730552c5b003"
+      "observation_sha256": "461e585ce3dc1862b45f5fbd5cc1426ba47834ab39f52f11c938395d537be00b"
     },
     "OBS-CN-V2-01": {
       "observation_id": "OBS-CN-V2-01",
       "version_id": "V2",
       "package_id": "PKG-CN-DRAWER-V2",
-      "package_sha256": "6ec310119cfc0e83258d13e81f9cbd592e5cb76c3b6eeaef3af6c2c18d0d344f",
+      "package_sha256": "5760eb0ce7304f2b48904d32a39f0cd5a99d4c77688ece4e9173c70f0280525d",
       "sampling_basis": {
         "basis_id": "SYN-OBS-BASIS-CN-7D-01",
         "scope": "synthetic_offline",
@@ -1444,8 +1444,8 @@
       "frame_observation_claimed": false,
       "srt_exported": false,
       "playable_output_claimed": false,
-      "observation_sha256": "fb9a6bb8ba7018aabcd4b0798d4fcf6f3f7b64b49fe7a701994bf523859170ac"
+      "observation_sha256": "aa32329a88f6fbe26c9d4cf658f22141f6ac0369620c45cfa0ad3a3a471c6696"
     }
   },
-  "canonical_payload_sha256": "2e2718232c698edc8c37b66adbfa3e896800b312e2eae253dc53704b5ff569d6"
+  "canonical_payload_sha256": "4e4a298107378d26dbfe56e3387aa18c8ee57f8f22cce8e770ee3cf63d5c2eed"
 }

@@ -357,9 +357,9 @@ PH_LEAK_SITE_RE = re.compile(
 )
 PH_LEAK_LOCALE_RE = re.compile(
     r"(?:"
+    r"(?<![A-Za-z0-9])(?:en[-_]PH|fil[-_]PH|id[-_]ID|th[-_]TH|vi[-_]VN|ms[-_]MY|en[-_]US)(?![A-Za-z0-9])|"
     + _aw(
-        r"en-PH|fil-PH|Tagalog|Filipino|Bahasa\s+Indonesia|"
-        r"id-ID|th-TH|vi-VN|ms-MY|en-US|"
+        r"Tagalog|Filipino|Bahasa\s+Indonesia|"
         r"Indonesia|Thailand|Vietnam|Malaysia|Singapore|"
         r"IDR|THB|VND|MYR|SGD|USD"
     )
@@ -425,9 +425,14 @@ COMPETITOR_RANKING_REVIEW_RE = re.compile(
 )
 PUBLICATION_OR_PLAYABLE_TEXT_RE = re.compile(
     r"(?:"
+    r"(?<!非)(?<!并非)(?<!未)已(?:正式|公开|经|对外)?(?:发布|上架|上线|开售|投放)|"
+    r"(?<!未)(?<!非)(?<!并非)(?<!不)(?<!尚未)(?<!禁止)正式(?:发布|上架|上线)|"
     r"已正式上架|已上架抖音|已发布上线|可播放成片|成品MP4|已渲染成片|已导出SRT|"
     r"实测ROI提升|实测投放转化|真实投放收益|已开通千川投放|立即下单抢购|点击小黄车下单|"
-    + _aw(r"published\s+live|playable\s+mp4|srt\s+exported|causal\s+(?:roi|lift)\s+proven")
+    + _aw(
+        r"published\s+live|(?:is|already|now)\s+published|playable\s+mp4|srt\s+exported|"
+        r"causal\s+(?:roi|lift)\s+proven"
+    )
     + r")",
     re.IGNORECASE,
 )
@@ -464,6 +469,20 @@ ZH_NUMBER_WORDS: dict[str, int] = {
 }
 WEIGHT_CLAIM_RE = re.compile(
     r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*(g|grams?|kg|kilograms?|mg|lb|lbs|oz|克|千克|公斤|斤|两)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+PACKAGED_WEIGHT_BEFORE_RE = re.compile(
+    r"(?:包装(?:总)?重量|包装重|含包装(?:重量|重)|带包装(?:重量|重))(?:为|约|:|：)?[ \t]*$"
+)
+PACKAGED_WEIGHT_AFTER_RE = re.compile(
+    r"^[ \t]*(?:的)?(?:包装(?:总)?重量|包装重)"
+)
+PRODUCT_ONLY_WEIGHT_BEFORE_RE = re.compile(
+    r"(?:净重|产品净重|商品净重|本体(?:重量|重)|单品(?:净重|重量|重)|裸重|盒身(?:重量|重)|克重|净含量|net[ \t]*weight|product[ \t]*weight)(?:为|约|:|：)?[ \t]*$",
+    re.IGNORECASE,
+)
+PRODUCT_ONLY_WEIGHT_AFTER_RE = re.compile(
+    r"^[ \t]*(?:的)?(?:净重|裸重|克重|净含量|本体(?:重量|重)|net[ \t]*weight|product[ \t]*weight)",
     re.IGNORECASE,
 )
 DIM3D_CLAIM_RE = re.compile(
@@ -869,6 +888,14 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
         raw_num = m.group(1)
         raw_unit = m.group(2).casefold()
         parsed_val = _parse_claim_number(raw_num)
+        prefix = norm_text[max(0, m.start() - 16) : m.start()]
+        suffix = norm_text[m.end() : min(len(norm_text), m.end() + 16)]
+        has_packaged_qualifier = bool(
+            PACKAGED_WEIGHT_BEFORE_RE.search(prefix) or PACKAGED_WEIGHT_AFTER_RE.search(suffix)
+        )
+        has_product_only_qualifier = bool(
+            PRODUCT_ONLY_WEIGHT_BEFORE_RE.search(prefix) or PRODUCT_ONLY_WEIGHT_AFTER_RE.search(suffix)
+        )
         claims.append(
             {
                 "raw": m.group(0),
@@ -877,6 +904,9 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
                 "unit": raw_unit,
                 "is_gram_unit": raw_unit in {"g", "gram", "grams", "克"},
                 "is_quarantined_competitor": parsed_val == QUARANTINED_CN_COMPETITOR_WEIGHT_G,
+                "has_packaged_qualifier": has_packaged_qualifier,
+                "has_product_only_qualifier": has_product_only_qualifier,
+                "is_valid_packaged_weight": has_packaged_qualifier and not has_product_only_qualifier,
             }
         )
     return claims
@@ -978,6 +1008,13 @@ def _check_fact_value_fidelity(
                 "fact_mismatch",
                 path,
                 f"weight claim {wclaim['raw']!r} does not match approved SF-CN-05 value {exp_weight} g",
+            )
+        elif _is_exact_int(exp_weight) and not wclaim["is_valid_packaged_weight"]:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"weight claim {wclaim['raw']!r} must be explicitly qualified as packaged weight (包装重量{exp_weight} g) per SF-CN-05, not product-only or unqualified box weight",
             )
 
     exp_dims = approved_fact_values.get("SF-CN-04")
@@ -2201,6 +2238,239 @@ def validate_cn_fixture(doc: Any) -> list[dict[str, str]]:
     return diags
 
 
+def _non_hook_shots(pkg: dict[str, Any]) -> list[dict[str, Any]]:
+    shots = pkg.get("storyboard", {}).get("shots", [])
+    return [s for s in shots if isinstance(s, dict) and s.get("binds_selected_hook") is not True]
+
+
+def _find_shot_with_text(pkg: dict[str, Any], field: str, needle: str) -> dict[str, Any] | None:
+    for shot in _non_hook_shots(pkg):
+        val = shot.get(field)
+        if isinstance(val, str) and needle in val:
+            return shot
+    return None
+
+
+def _find_shot_without_fact_and_unit(
+    pkg: dict[str, Any], fact_id: str, unit: str
+) -> dict[str, Any] | None:
+    for shot in _non_hook_shots(pkg):
+        fids = shot.get("fact_ids")
+        units = shot.get("units")
+        if isinstance(fids, list) and isinstance(units, list) and fact_id not in fids and unit not in units:
+            return shot
+    return None
+
+
+def _find_detail_card(
+    doc: dict[str, Any],
+    *,
+    with_fact: str | None = None,
+    text_field: str | None = None,
+    needle: str | None = None,
+    prefer_id: str | None = None,
+) -> dict[str, Any] | None:
+    cards = doc.get("detail_and_visual_specs", {}).get("detail_cards", [])
+    if not isinstance(cards, list) or not cards:
+        return None
+    if prefer_id is not None:
+        for card in cards:
+            if isinstance(card, dict) and card.get("card_id") == prefer_id:
+                return card
+        return cards[-1] if isinstance(cards[-1], dict) else None
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        if with_fact is not None:
+            fids = card.get("fact_ids")
+            if not isinstance(fids, list) or with_fact not in fids:
+                continue
+        if text_field is not None and needle is not None:
+            val = card.get(text_field)
+            if not isinstance(val, str) or needle not in val:
+                continue
+        return card
+    return None
+
+
+def _find_visual_spec_with_text(doc: dict[str, Any], field: str, needle: str) -> dict[str, Any] | None:
+    vspecs = doc.get("detail_and_visual_specs", {}).get("visual_specs", [])
+    for vs in vspecs:
+        if isinstance(vs, dict) and isinstance(vs.get(field), str) and needle in vs[field]:
+            return vs
+    return None
+
+
+def _find_hook_with_text(pkg: dict[str, Any], field: str, needle: str) -> dict[str, Any] | None:
+    for hook in pkg.get("hook_candidates", []):
+        if isinstance(hook, dict) and isinstance(hook.get(field), str) and needle in hook[field]:
+            return hook
+    return None
+
+
+def _find_obs_point_by_offset(obs: dict[str, Any], offset_ms: int) -> dict[str, Any] | None:
+    for pt in obs.get("points", []):
+        if isinstance(pt, dict) and pt.get("offset_ms") == offset_ms:
+            return pt
+    return None
+
+
+def _pick_observation_bounds_point(doc: dict[str, Any]) -> dict[str, Any] | None:
+    v1_shots = doc.get("packages", {}).get("V1", {}).get("storyboard", {}).get("shots", [])
+    s1_from = v1_shots[0].get("from_ms") if v1_shots and isinstance(v1_shots[0], dict) else None
+    s1_to = v1_shots[0].get("to_ms") if v1_shots and isinstance(v1_shots[0], dict) else None
+    pts = doc.get("observation_sets", {}).get("OBS-CN-V1-01", {}).get("points", [])
+    if not isinstance(pts, list) or len(pts) < 2:
+        return None
+    for pt in pts:
+        if isinstance(pt, dict) and pt.get("offset_ms") not in {s1_from, s1_to}:
+            return pt
+    return pts[0] if isinstance(pts[0], dict) else None
+
+
+def _check_mutation_prerequisites(doc: dict[str, Any]) -> list[dict[str, str]]:
+    """Validate fixture-specific prerequisites required by the seeded mutation suite."""
+    diags: list[dict[str, str]] = []
+    pkgs = doc.get("packages", {})
+    for ver in ("V1", "V2"):
+        pkg = pkgs.get(ver)
+        ppath = f"$.packages.{ver}"
+        if not isinstance(pkg, dict):
+            _add_diag(diags, "mutation_prerequisite_unmet", ppath, f"{ver} package missing for seeded mutations")
+            continue
+        nh = _non_hook_shots(pkg)
+        if not nh:
+            _add_diag(
+                diags,
+                "mutation_prerequisite_unmet",
+                f"{ppath}.storyboard.shots",
+                "seeded mutations require at least 1 non-hook storyboard shot",
+            )
+        else:
+            s_first = nh[0]
+            if not (
+                _is_exact_int(s_first.get("from_ms"))
+                and _is_exact_int(s_first.get("to_ms"))
+                and s_first["to_ms"] - s_first["from_ms"] >= 2
+            ):
+                _add_diag(
+                    diags,
+                    "mutation_prerequisite_unmet",
+                    f"{ppath}.storyboard.shots",
+                    "first non-hook shot must have duration >= 2 ms for timing/contiguity mutations",
+                )
+            if _find_shot_with_text(pkg, "caption", "420 g") is None:
+                _add_diag(
+                    diags,
+                    "mutation_prerequisite_unmet",
+                    f"{ppath}.storyboard.shots",
+                    "seeded weight-mismatch mutations require a non-hook shot caption containing '420 g'",
+                )
+            if _find_shot_with_text(pkg, "caption", "26 × 18 × 12 cm") is None:
+                _add_diag(
+                    diags,
+                    "mutation_prerequisite_unmet",
+                    f"{ppath}.storyboard.shots",
+                    "seeded dimension-mismatch mutations require a non-hook shot caption containing '26 × 18 × 12 cm'",
+                )
+            for req_fid, req_unit in (
+                ("SF-CN-05", "g"),
+                ("SF-CN-04", "cm"),
+                ("SF-CN-03", "层"),
+                ("SF-CN-02", "件"),
+            ):
+                if _find_shot_without_fact_and_unit(pkg, req_fid, req_unit) is None:
+                    _add_diag(
+                        diags,
+                        "mutation_prerequisite_unmet",
+                        f"{ppath}.storyboard.shots",
+                        f"seeded uncited-claim mutations require a non-hook shot not citing {req_fid} / {req_unit!r}",
+                    )
+        hooks = pkg.get("hook_candidates", [])
+        if not hooks or not isinstance(hooks[0], dict) or "SF-CN-07" not in hooks[0].get("fact_ids", []):
+            _add_diag(
+                diags,
+                "mutation_prerequisite_unmet",
+                f"{ppath}.hook_candidates[0]",
+                "seeded hook citation mutation requires hook_candidates[0] to cite SF-CN-07",
+            )
+        if _find_hook_with_text(pkg, "spoken_line", "包装重量420 g") is None:
+            _add_diag(
+                diags,
+                "mutation_prerequisite_unmet",
+                f"{ppath}.hook_candidates",
+                "seeded net-weight mutation requires a hook candidate spoken_line containing '包装重量420 g'",
+            )
+
+    if _find_detail_card(doc, with_fact="SF-CN-05") is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.detail_and_visual_specs.detail_cards",
+            "seeded detail-card citation mutation requires a card citing SF-CN-05",
+        )
+    if _find_detail_card(doc, text_field="body", needle="420 g") is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.detail_and_visual_specs.detail_cards",
+            "seeded detail-card weight mutation requires a card body containing '420 g'",
+        )
+    if _find_detail_card(doc, prefer_id="CN-DET-04") is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.detail_and_visual_specs.detail_cards",
+            "seeded detail-card locale/publication mutations require at least 1 detail card",
+        )
+    if _find_visual_spec_with_text(doc, "overlay_text", "包装重量420 g") is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.detail_and_visual_specs.visual_specs",
+            "seeded unqualified-weight mutation requires a visual spec overlay_text containing '包装重量420 g'",
+        )
+
+    v1_pkg = pkgs.get("V1")
+    v1_shots = v1_pkg.get("storyboard", {}).get("shots", []) if isinstance(v1_pkg, dict) else []
+    s1_to = v1_shots[0].get("to_ms") if v1_shots and isinstance(v1_shots[0], dict) else None
+    v1_dur = v1_pkg.get("duration_ms") if isinstance(v1_pkg, dict) else None
+    obs_sets = doc.get("observation_sets", {})
+    if _pick_observation_bounds_point(doc) is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.observation_sets.OBS-CN-V1-01.points",
+            "seeded observation-bounds mutation requires >= 2 valid observation points in OBS-CN-V1-01",
+        )
+    if _is_exact_int(s1_to) and _is_exact_int(v1_dur):
+        for oid in ("OBS-CN-V1-01", "OBS-CN-V2-01"):
+            obs = obs_sets.get(oid) if isinstance(obs_sets, dict) else None
+            pts = obs.get("points", []) if isinstance(obs, dict) else []
+            idx_match = next(
+                (i for i, pt in enumerate(pts) if isinstance(pt, dict) and pt.get("offset_ms") == s1_to),
+                None,
+            )
+            if idx_match is None:
+                _add_diag(
+                    diags,
+                    "mutation_prerequisite_unmet",
+                    f"$.observation_sets.{oid}.points",
+                    f"seeded observation-endpoint mutation requires a sample at S1.to_ms={s1_to}",
+                )
+            else:
+                shifted = s1_to + 100
+                next_off = pts[idx_match + 1]["offset_ms"] if idx_match + 1 < len(pts) else None
+                if shifted > v1_dur or (next_off is not None and shifted >= next_off):
+                    _add_diag(
+                        diags,
+                        "mutation_prerequisite_unmet",
+                        f"$.observation_sets.{oid}.points[{idx_match}]",
+                        f"seeded observation-endpoint shift ({s1_to} -> {shifted}) has insufficient headroom before next offset/duration",
+                    )
+    return diags
+
+
 def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
     """Return distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
 
@@ -2227,25 +2497,22 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_locale(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][1]["caption"] = "Two drawer sorting box"
+            _non_hook_shots(d["packages"][ver])[0]["caption"] = "Two drawer sorting box"
 
     def mut_medical(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][1]["spoken_line"] = (
-                "把常用笔放进2层聚丙烯塑料抽屉里，医疗级抗菌材质预防疾病。"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            shot["spoken_line"] = f"{shot['spoken_line']}医疗级抗菌材质预防疾病。"
 
     def mut_warranty(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["spoken_line"] = (
-                "本无品牌桌面双层抽屉收纳盒1件装支持一年质保与7天无理由退货。"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["spoken_line"] = f"{shot['spoken_line']}支持一年质保与7天无理由退货。"
 
     def mut_certification(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][2]["caption"] = (
-                "26 × 18 × 12 cm · 420 g · 1件 · 已通过3C认证"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · 已通过3C认证"
 
     def mut_unknown(d: dict[str, Any]) -> None:
         d["unknown_boundaries"]["support"]["structured_value"] = 0
@@ -2279,24 +2546,29 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         fac["source_package_sha256"] = v2_sha
 
     def mut_timing(d: dict[str, Any]) -> None:
-        d["viral_factors"][0]["to_ms"] = 4500
+        s1_to = d["packages"]["V1"]["storyboard"]["shots"][0]["to_ms"]
+        d["viral_factors"][0]["to_ms"] = s1_to + 1500
 
     def mut_shot_contiguity(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][1]["to_ms"] = 7400
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            span = shot["to_ms"] - shot["from_ms"]
+            shot["to_ms"] = shot["to_ms"] - (100 if span > 100 else 1)
 
     def mut_extra_v2_edit(d: dict[str, Any]) -> None:
-        d["packages"]["V2"]["storyboard"]["shots"][1]["caption"] = "2层聚丙烯塑料抽屉日常收纳"
+        shot = _non_hook_shots(d["packages"]["V2"])[0]
+        shot["caption"] = f"{shot['caption']} · 规划备注"
 
     def mut_observation_bounds(d: dict[str, Any]) -> None:
-        d["observation_sets"]["OBS-CN-V1-01"]["points"][2]["retained"] = 1201
+        pt = _pick_observation_bounds_point(d)
+        assert pt is not None
+        pt["retained"] = pt["viewers"] + 1
 
     # Explicit PH-leakage rejections (site / locale / identity / unit)
     def mut_ph_leak_site_cod(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
-                "桌面双层抽屉收纳盒 · 1件 · 支持COD货到付款"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · 支持COD货到付款"
 
     def mut_ph_leak_site_manila(d: dict[str, Any]) -> None:
         d["timezone"] = "Asia/Manila"
@@ -2304,15 +2576,13 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_ph_leak_locale_en_ph(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
-                "桌面双层抽屉收纳盒 · 1件 · en-PH"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · en-PH"
 
     def mut_ph_leak_identity_pouch(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
-                "桌面双层抽屉收纳盒 · 1件 · Desk Organizer Pouch"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · Desk Organizer Pouch"
 
     def mut_ph_leak_unit_php(d: dict[str, Any]) -> None:
         d["seller_sources"]["SYN-CN-SELLER-PRICE-001"]["unit"] = "PHP_centavos"
@@ -2322,11 +2592,13 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     # CN 2.2 detail & visual specifications sourcing & non-publication guards
     def mut_detail_card_uncited_fact(d: dict[str, Any]) -> None:
-        card = d["detail_and_visual_specs"]["detail_cards"][1]
+        card = _find_detail_card(d, with_fact="SF-CN-05")
+        assert card is not None
         card["fact_ids"] = [fid for fid in card["fact_ids"] if fid != "SF-CN-05"]
 
     def mut_detail_card_weight_mismatch(d: dict[str, Any]) -> None:
-        card = d["detail_and_visual_specs"]["detail_cards"][1]
+        card = _find_detail_card(d, text_field="body", needle="420 g")
+        assert card is not None
         card["body"] = card["body"].replace("420 g", "999 g")
 
     def mut_visual_spec_generation_verified_true(d: dict[str, Any]) -> None:
@@ -2359,9 +2631,8 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_competitor_ranking_review(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["spoken_line"] = (
-                "本无品牌桌面双层抽屉收纳盒1件装全网第一，好评率99%。"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["spoken_line"] = f"{shot['spoken_line']}全网第一，好评率99%。"
 
     def mut_hook_bound_zero(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
@@ -2377,22 +2648,26 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_hook_bound_two(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["binds_selected_hook"] = True
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            shot["binds_selected_hook"] = True
             for key in ("spoken_line", "caption", "visual_direction", "fact_ids", "seller_source_refs", "units"):
-                s2.pop(key, None)
-            d["packages"][ver]["script"]["sections"][1]["line_source"] = "selected_hook_id"
+                shot.pop(key, None)
+            for sec in d["packages"][ver]["script"]["sections"]:
+                if sec.get("shot_id") == shot["shot_id"]:
+                    sec["line_source"] = "selected_hook_id"
+                    break
 
     def mut_hook_shot_inline_keys(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
             d["packages"][ver]["storyboard"]["shots"][0]["spoken_line"] = "已通过3C认证的医疗级收纳盒"
 
     def mut_factor_lineage_wrong_shot(d: dict[str, Any]) -> None:
+        shot = _non_hook_shots(d["packages"]["V1"])[0]
         fac = d["viral_factors"][0]
-        fac["shot_id"] = "S2"
-        fac["from_ms"] = 3000
-        fac["to_ms"] = 4000
-        d["packages"]["V2"]["revision_lineage"]["shot_id"] = "S2"
+        fac["shot_id"] = shot["shot_id"]
+        fac["from_ms"] = shot["from_ms"]
+        fac["to_ms"] = min(shot["to_ms"], shot["from_ms"] + 1000)
+        d["packages"]["V2"]["revision_lineage"]["shot_id"] = shot["shot_id"]
 
     def mut_bool_as_int_version_number(d: dict[str, Any]) -> None:
         d["packages"]["V1"]["version_number"] = True
@@ -2407,7 +2682,7 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_malformed_missing_shot_spoken_line(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            del d["packages"][ver]["storyboard"]["shots"][1]["spoken_line"]
+            del _non_hook_shots(d["packages"][ver])[0]["spoken_line"]
 
     def mut_malformed_package_v1_list(d: dict[str, Any]) -> None:
         d["packages"]["V1"] = []
@@ -2435,9 +2710,8 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_chrome_leak_into_copy(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
-                "桌面双层抽屉收纳盒 · 1件 · M3A · 国内抖音离线视频与商详规划对照"
-            )
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · M3A · 国内抖音离线视频与商详规划对照"
 
     def mut_delegation_int_one(d: dict[str, Any]) -> None:
         d["delegation"]["direct_owner_only"] = 1
@@ -2447,75 +2721,109 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             del d["observation_sets"][oid]["sampling_basis"]["metric"]
 
     def mut_obs_note_retained_drift(d: dict[str, Any]) -> None:
-        d["observation_sets"]["OBS-CN-V1-01"]["points"][1]["retained"] = 719
+        s1_to = d["packages"]["V1"]["storyboard"]["shots"][0]["to_ms"]
+        pt = _find_obs_point_by_offset(d["observation_sets"]["OBS-CN-V1-01"], s1_to)
+        assert pt is not None
+        pt["retained"] = pt["retained"] - 1 if pt["retained"] > 0 else 1
 
     def mut_obs_opening_shot_endpoint_missing_and_note_drift(d: dict[str, Any]) -> None:
+        s1_to = d["packages"]["V1"]["storyboard"]["shots"][0]["to_ms"]
         for oid in ("OBS-CN-V1-01", "OBS-CN-V2-01"):
-            d["observation_sets"][oid]["points"][1]["offset_ms"] = 3100
+            pt = _find_obs_point_by_offset(d["observation_sets"][oid], s1_to)
+            assert pt is not None
+            pt["offset_ms"] = s1_to + 100
         d["viral_factors"][0]["observation_note"] = "开场镜头在3秒留存999观看人数。"
 
     def mut_weight_comma_token_mismatch(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s3 = d["packages"][ver]["storyboard"]["shots"][2]
-            s3["caption"] = s3["caption"].replace("420 g", "1,420 g")
+            shot = _find_shot_with_text(d["packages"][ver], "caption", "420 g")
+            assert shot is not None
+            shot["caption"] = shot["caption"].replace("420 g", "1,420 g")
 
     def mut_weight_malformed_comma_mismatch(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s3 = d["packages"][ver]["storyboard"]["shots"][2]
-            s3["caption"] = s3["caption"].replace("420 g", "4,20 g")
+            shot = _find_shot_with_text(d["packages"][ver], "caption", "420 g")
+            assert shot is not None
+            shot["caption"] = shot["caption"].replace("420 g", "4,20 g")
 
     def mut_weight_decimal_uncited(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 420.0 g"
+            shot = _find_shot_without_fact_and_unit(d["packages"][ver], "SF-CN-05", "g")
+            assert shot is not None
+            shot["caption"] = f"{shot['caption']} · 包装重量420.0 g"
 
     def mut_dim3d_decimal_uncited(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 26.0 × 18.0 × 12.0 cm"
+            shot = _find_shot_without_fact_and_unit(d["packages"][ver], "SF-CN-04", "cm")
+            assert shot is not None
+            shot["caption"] = f"{shot['caption']} · 26.0 × 18.0 × 12.0 cm"
 
     def mut_dim3d_malformed_comma_mismatch(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s3 = d["packages"][ver]["storyboard"]["shots"][2]
-            s3["caption"] = s3["caption"].replace("26 × 18 × 12 cm", "2,6 × 1,8 × 12 cm")
+            shot = _find_shot_with_text(d["packages"][ver], "caption", "26 × 18 × 12 cm")
+            assert shot is not None
+            shot["caption"] = shot["caption"].replace("26 × 18 × 12 cm", "2,6 × 1,8 × 12 cm")
 
     def mut_dim3d_competitor_decimal_identity(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 32.0 × 22.0 × 14.0 cm"
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            shot["caption"] = f"{shot['caption']} · 32.0 × 22.0 × 14.0 cm"
 
     def mut_drawer_decimal_uncited(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s3 = d["packages"][ver]["storyboard"]["shots"][2]
-            s3["caption"] = f"{s3['caption']} · 2.0层"
+            shot = _find_shot_without_fact_and_unit(d["packages"][ver], "SF-CN-03", "层")
+            assert shot is not None
+            shot["caption"] = f"{shot['caption']} · 2.0层"
 
     def mut_pack_count_decimal_uncited(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 1.0件"
+            shot = _find_shot_without_fact_and_unit(d["packages"][ver], "SF-CN-02", "件")
+            assert shot is not None
+            shot["caption"] = f"{shot['caption']} · 1.0件"
 
     def mut_inline_cny_price_forbidden(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s4 = d["packages"][ver]["storyboard"]["shots"][3]
-            s4["caption"] = f"{s4['caption']} · ¥29.9"
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · ¥29.9"
 
     def mut_wrong_material_claim(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 实木框架"
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            shot["caption"] = f"{shot['caption']} · 实木框架"
 
     def mut_ph_leak_embedded_ascii_cod(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s4 = d["packages"][ver]["storyboard"]["shots"][3]
-            s4["caption"] = "桌面双层抽屉收纳盒 · 1件 · 支持COD配送"
+            shot = _non_hook_shots(d["packages"][ver])[-1]
+            shot["caption"] = f"{shot['caption']} · 支持COD配送"
 
     def mut_weight_competitor_decimal_identity(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            s2 = d["packages"][ver]["storyboard"]["shots"][1]
-            s2["caption"] = f"{s2['caption']} · 650.0 g"
+            shot = _non_hook_shots(d["packages"][ver])[0]
+            shot["caption"] = f"{shot['caption']} · 650.0 g"
 
     def mut_malformed_visual_spec_aspect_ratio_list(d: dict[str, Any]) -> None:
         d["detail_and_visual_specs"]["visual_specs"][0]["aspect_ratio"] = []
+
+    def mut_net_weight_attribution_sf_cn_05(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            hook = _find_hook_with_text(d["packages"][ver], "spoken_line", "包装重量420 g")
+            assert hook is not None
+            hook["spoken_line"] = hook["spoken_line"].replace("包装重量420 g", "净重420 g")
+
+    def mut_unqualified_box_weight_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "overlay_text", "包装重量420 g")
+        assert vs is not None
+        vs["overlay_text"] = vs["overlay_text"].replace("包装重量420 g", "重 420 g")
+
+    def mut_ph_leak_locale_en_ph_label(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["title"] = f"{card['title']} · en-PH_label"
+
+    def mut_affirmative_publication_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已发布。"
 
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
@@ -2586,6 +2894,10 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_66_ph_leak_embedded_ascii_cod", "site", mut_ph_leak_embedded_ascii_cod),
         ("mut_67_weight_competitor_decimal_identity", "identity", mut_weight_competitor_decimal_identity),
         ("mut_68_malformed_visual_spec_aspect_ratio_list", "schema_error", mut_malformed_visual_spec_aspect_ratio_list),
+        ("mut_69_net_weight_attribution_sf_cn_05", "fact_mismatch", mut_net_weight_attribution_sf_cn_05),
+        ("mut_70_unqualified_box_weight_sf_cn_05", "fact_mismatch", mut_unqualified_box_weight_sf_cn_05),
+        ("mut_71_ph_leak_locale_en_ph_label", "locale", mut_ph_leak_locale_en_ph_label),
+        ("mut_72_affirmative_publication_text", "publication", mut_affirmative_publication_text),
     ]
 
 
@@ -2692,6 +3004,9 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
             "clean_diagnostics": load_diags,
             "v1_to_v2_creative_diff": [],
             "mutations_skipped_due_to_invalid_original": True,
+            "mutations_skipped_due_to_unmet_prerequisites": False,
+            "mutation_prerequisite_diagnostic_count": 0,
+            "mutation_prerequisite_diagnostics": [],
             "mutation_total": 0,
             "mutation_missed": 0,
             "mutation_leaked": 0,
@@ -2717,6 +3032,9 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
             "clean_diagnostics": load_diags,
             "v1_to_v2_creative_diff": [],
             "mutations_skipped_due_to_invalid_original": True,
+            "mutations_skipped_due_to_unmet_prerequisites": False,
+            "mutation_prerequisite_diagnostic_count": 0,
+            "mutation_prerequisite_diagnostics": [],
             "mutation_total": 0,
             "mutation_missed": 0,
             "mutation_leaked": 0,
@@ -2740,6 +3058,38 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
             "clean_diagnostics": clean_diags,
             "v1_to_v2_creative_diff": [],
             "mutations_skipped_due_to_invalid_original": True,
+            "mutations_skipped_due_to_unmet_prerequisites": False,
+            "mutation_prerequisite_diagnostic_count": 0,
+            "mutation_prerequisite_diagnostics": [],
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(clean_doc),
+        }
+
+    prereq_diags = _check_mutation_prerequisites(clean_doc)
+    v1 = clean_doc["packages"]["V1"]
+    v2 = clean_doc["packages"]["V2"]
+    v1_v2_diffs = _diff_json(_creative_core(v1), _creative_core(v2))
+    if prereq_diags:
+        after_sha = file_sha256(fixture_path)
+        return {
+            "slice_id": "M3A-copy-cn",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": after_sha,
+            "fixture_unchanged_after_mutations": before_sha == after_sha,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "fixture_dir_json_files": fixture_dir_json_files,
+            "clean_diagnostic_count": 0,
+            "clean_diagnostics": [],
+            "v1_to_v2_creative_diff": v1_v2_diffs,
+            "mutations_skipped_due_to_invalid_original": False,
+            "mutations_skipped_due_to_unmet_prerequisites": True,
+            "mutation_prerequisite_diagnostic_count": len(prereq_diags),
+            "mutation_prerequisite_diagnostics": prereq_diags,
             "mutation_total": 0,
             "mutation_missed": 0,
             "mutation_leaked": 0,
@@ -2777,19 +3127,16 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
     after_sha = file_sha256(fixture_path)
     fixture_unchanged = before_sha == after_sha
 
-    v1 = clean_doc["packages"]["V1"]
-    v2 = clean_doc["packages"]["V2"]
-    v1_v2_diffs = _diff_json(_creative_core(v1), _creative_core(v2))
-
     passed = (
         not import_hits
         and not hygiene_issues
         and not clean_diags
+        and not prereq_diags
         and missed == 0
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 68
+        and len(mutation_results) >= 72
     )
 
     return {
@@ -2805,6 +3152,9 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         "clean_diagnostics": clean_diags,
         "v1_to_v2_creative_diff": v1_v2_diffs,
         "mutations_skipped_due_to_invalid_original": False,
+        "mutations_skipped_due_to_unmet_prerequisites": False,
+        "mutation_prerequisite_diagnostic_count": 0,
+        "mutation_prerequisite_diagnostics": [],
         "mutation_total": len(mutation_results),
         "mutation_missed": missed,
         "mutation_leaked": leaked,
@@ -2839,6 +3189,9 @@ def main(argv: list[str] | None = None) -> int:
     if report["clean_diagnostics"]:
         for item in report["clean_diagnostics"]:
             print(f"  CLEAN_ERROR [{item['code']}] {item['path']}: {item['detail']}")
+    if report.get("mutation_prerequisite_diagnostics"):
+        for item in report["mutation_prerequisite_diagnostics"]:
+            print(f"  PREREQ_ERROR [{item['code']}] {item['path']}: {item['detail']}")
     for m in report["mutations"]:
         status = "OK" if m["exact_isolated_match"] else "FAIL"
         print(
