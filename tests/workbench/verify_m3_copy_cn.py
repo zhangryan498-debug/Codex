@@ -456,7 +456,7 @@ _ZH_PUB_DATED_TIME_RE_PART = (
 _ZH_PUB_NON_COMPLETE_ADV_RE_PART = r"(?:成功|顺利|正式|公开|对外|全面|如期|按期|按时|准时)"
 _ZH_PUB_ADV_RE_PART = r"(?:" + _ZH_PUB_NON_COMPLETE_ADV_RE_PART + r"|完成(?:[ \t]*了)?)"
 _ZH_PUB_MANNER_BRIDGE_RE_PART = (
-    r"(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|"
+    r"(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|再次|再度|重新|首次|首度|"
     r"面向(?:全网|公众|用户|消费者)|向(?:全网|公众|用户|消费者)|同步|统一|批量|直接|全渠道|多渠道)"
 )
 _ZH_PUB_MID_RE_PART = (
@@ -484,7 +484,7 @@ _ZH_PUB_NEGATOR_RE_PART = (
     r"禁止|严禁|拒绝|无|暂缓|停止|取消)"
 )
 _ZH_PUB_NEG_BRIDGE_RE_PART = (
-    r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再|真正|实际|完全|彻底|直接|"
+    r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再次|再度|重新|首次|首度|再|真正|实际|完全|彻底|直接|"
     + _ZH_PUB_ADV_RE_PART
     + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
@@ -3983,6 +3983,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本店正式发布前两天已通过审核的图片禁止擅自使用声明。"
 
+    def mut_dated_repeat_formal_pub_limited_review_notice_poster_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已于昨日再次正式发布前两天仅完成内部审核的文案不得直接用于提示海报。"
+
+    def mut_dated_repeat_formal_pub_reviewed_commercial_poster_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已于昨日再次正式发布前两天已通过审核的文案不得直接用于商业宣传海报。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4383,6 +4393,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_formal_pub_offset_review_prohibited_use_statement_text,
         ),
+        (
+            "mut_140_dated_repeat_formal_pub_limited_review_notice_poster_text",
+            "publication",
+            mut_dated_repeat_formal_pub_limited_review_notice_poster_text,
+        ),
+        (
+            "mut_141_dated_repeat_formal_pub_reviewed_commercial_poster_text",
+            "publication",
+            mut_dated_repeat_formal_pub_reviewed_commercial_poster_text,
+        ),
     ]
 
 
@@ -4621,7 +4641,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 139
+        and len(mutation_results) >= 141
     )
 
     return {
