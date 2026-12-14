@@ -439,6 +439,9 @@ _ZH_PUB_PLATFORM_RE_PART = (
     r"微信小店|视频号|直播间|货架|电商平台|多平台|全网|线上|平台|商城|小店|店铺|商店|橱窗|首页|站内|境内|国内)"
     r"(?:[ \t]*(?:上|中|内|里))?"
 )
+_ZH_PUB_CLOCK_TIME_RE_PART = (
+    r"(?:[01]?\d|2[0-3])(?:[:：][0-5]\d|[ \t]*[点时](?:半|[0-5]?\d分?)?)"
+)
 _ZH_PUB_DATED_TIME_RE_PART = (
     r"(?:(?:在|于)[ \t]*)?"
     r"(?:"
@@ -448,9 +451,14 @@ _ZH_PUB_DATED_TIME_RE_PART = (
     r"|(?:凌晨|早上|早间|上午|中午|午间|下午|傍晚|晚上|晚间)"
     r")"
     r"(?:[ \t]*(?:凌晨|早上|早间|上午|中午|午间|下午|傍晚|晚上|晚间))?"
-    r"(?:[ \t]*(?:[01]?\d|2[0-3])(?:[:：][0-5]\d|[ \t]*[点时](?:半|[0-5]?\d分?)?))?"
+    r"(?:[ \t]*" + _ZH_PUB_CLOCK_TIME_RE_PART + r")?"
 )
-_ZH_PUB_ADV_RE_PART = r"(?:成功|顺利|正式|公开|对外|全面|如期|按期|按时|准时|完成(?:[ \t]*了)?)"
+_ZH_PUB_NON_COMPLETE_ADV_RE_PART = r"(?:成功|顺利|正式|公开|对外|全面|如期|按期|按时|准时)"
+_ZH_PUB_ADV_RE_PART = r"(?:" + _ZH_PUB_NON_COMPLETE_ADV_RE_PART + r"|完成(?:[ \t]*了)?)"
+_ZH_PUB_MANNER_BRIDGE_RE_PART = (
+    r"(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|"
+    r"面向(?:全网|公众|用户|消费者)|向(?:全网|公众|用户|消费者)|同步|统一|批量|直接|全渠道|多渠道)"
+)
 _ZH_PUB_MID_RE_PART = (
     r"(?:[ \t]*(?:"
     + _ZH_PUB_ADV_RE_PART
@@ -497,11 +505,21 @@ _ZH_PUB_BEFORE_DIRECT_AFFIRM_LEAD_RE = re.compile(
     + _ZH_PUB_DATED_TIME_RE_PART
     + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
-    + r"|(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|面向(?:全网|公众|用户|消费者)|向(?:全网|公众|用户|消费者)|同步|统一|批量|直接|全渠道|多渠道)"
+    + r"|"
+    + _ZH_PUB_MANNER_BRIDGE_RE_PART
+    + r"|"
+    + _ZH_PUB_NON_COMPLETE_ADV_RE_PART
     + r")){0,4}"
-    r"|(?:(?:在|于)[ \t]*)?(?:昨日|昨天|前日|前天|昨晚|刚才|刚刚)(?:[ \t]*(?:凌晨|早上|早间|上午|中午|午间|下午|傍晚|晚上|晚间))?(?:[ \t]*"
+    r"|(?:(?:在|于)[ \t]*)?(?:昨日|昨天|前日|前天|昨晚|刚才|刚刚)"
+    r"(?:[ \t]*(?:凌晨|早上|早间|上午|中午|午间|下午|傍晚|晚上|晚间))?"
+    r"(?:[ \t]*" + _ZH_PUB_CLOCK_TIME_RE_PART + r")?"
+    r"(?:[ \t]*(?:"
     + _ZH_PUB_PLATFORM_RE_PART
-    + r")?"
+    + r"|"
+    + _ZH_PUB_MANNER_BRIDGE_RE_PART
+    + r"|"
+    + _ZH_PUB_NON_COMPLETE_ADV_RE_PART
+    + r")){0,4}"
     r")[ \t]*$"
 )
 _ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE = re.compile(
@@ -581,12 +599,15 @@ _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART = (
 _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE = re.compile(
     r"^" + _ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART
 )
+_ZH_PUB_STANDALONE_NOTICE_HEAD_RE_PART = r"(?:公告|声明|通知|告示|通告|启事|弹窗)"
 _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE = re.compile(
     r"(?:"
     + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
     + r"|主图|详情页|商详页|商详|商品卡|展示页|落地页|活动页|页面|封面图|封面|图片|配图|海报|图文|素材|橱窗|卡片|文案|脚本|话术|标题|标签|字幕|稿件"
-    r"|(?:提示|提醒|告知|声明|公告|警示|警告|说明|通知|告示|防伪|合规|免责|宣传)[ \t]*(?:图|页|卡|牌)"
-    r"|海报图|长图|单页|折页|展板|横幅|标语|贴纸|立牌|传单|易拉宝)$"
+    r"|(?:提示|提醒|告知|声明|公告|警示|警告|说明|通知|告示|通告|启事|防伪|合规|免责|宣传)[ \t]*(?:图|页|卡|牌)"
+    r"|海报图|长图|单页|折页|展板|横幅|标语|贴纸|立牌|传单|易拉宝|"
+    + _ZH_PUB_STANDALONE_NOTICE_HEAD_RE_PART
+    + r")$"
 )
 _ZH_PUB_POST_DE_MAIN_PREDICATE_RE = re.compile(
     r"(?:"
@@ -700,19 +721,24 @@ _ZH_PUB_SUBJECT_LED_STATE_AFTER_RE = re.compile(
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
     + _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.pattern
 )
-_ZH_PUB_NOTICE_TITLE_HEAD_RE_PART = (
-    r"(?:(?:提示|提醒|告知|声明|公告|警示|警告|说明|通知|告示|防伪|合规|免责)[ \t]*"
-    r"(?:海报|图片|配图|封面图|封面|页面|展示页|落地页|活动页|商详页|详情页|主图|商品卡|卡片|文案|标题|标签|图文|素材|图|页|卡|牌)"
-    r"|展板|横幅|标语|贴纸|立牌|传单|易拉宝)"
+_ZH_PUB_NOTICE_TITLE_PREFIX_RE_PART = (
+    r"(?:提示|提醒|告知|声明|公告|警示|警告|说明|通知|告示|通告|启事|防伪|合规|免责)"
 )
-_ZH_PUB_NOTICE_TITLE_SUFFIX_RE = re.compile(_ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$")
-_ZH_PUB_STACKED_ENTITY_NOTICE_TAIL_RE = re.compile(
+_ZH_PUB_NOTICE_TITLE_HEAD_RE_PART = (
     r"(?:"
-    + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
-    + r"|主图|详情页|商详页|商详|商品卡|展示页|落地页|活动页|页面|封面图|封面|图片|配图|海报|图文|素材|橱窗|卡片|文案|脚本|话术|标题|标签|字幕|稿件)"
-    + r"[ \t]*(?:"
-    + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART
-    + r"|(?:宣传|展示)?[ \t]*(?:海报|图|页|卡|牌)|长图|单页|折页)$"
+    + _ZH_PUB_NOTICE_TITLE_PREFIX_RE_PART
+    + r"[ \t]*(?:海报|图片|配图|封面图|封面|页面|展示页|落地页|活动页|商详页|详情页|主图|商品卡|卡片|文案|标题|标签|图文|素材|图|页|卡|牌|"
+    r"公告|声明|通知|告示|通告|启事|弹窗)"
+    r"|展板|横幅|标语|贴纸|立牌|传单|易拉宝|"
+    + _ZH_PUB_STANDALONE_NOTICE_HEAD_RE_PART
+    + r")"
+)
+_ZH_PUB_NOTICE_TITLE_FULL_RE = re.compile(r"^" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$")
+_ZH_PUB_NOTICE_OR_POSTER_SUFFIX_RE = re.compile(
+    r"(?:" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"|海报(?:图)?)$"
+)
+_ZH_PUB_STACKED_ENTITY_NOTICE_TAIL_RE = re.compile(
+    r"\S+[ \t]*" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$"
 )
 _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART = (
     r"(?:(?:直接|擅自|自行|提前|先行|正式|公开|对外|实际|外部|线上|商业|商用|同步|批量|自动|随意|轻易|继续|再次)[ \t]*){0,2}"
@@ -724,8 +750,8 @@ _ZH_PUB_POST_DE_ENTITY_ROLE_ACTION_RE_PART = (
 _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART = (
     r"(?:制作|拍摄|实拍|剪辑|渲染|导出|生成)"
 )
-_ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE_PART = (
-    r"(?:制作|拍摄|实拍|剪辑|渲染|导出|生成|定稿|"
+_ZH_PUB_POST_DE_ENTITY_TASK_NON_CREATE_ACTION_RE_PART = (
+    r"(?:定稿|"
     r"对外(?:发布|公开|展示)|发布|上架|上线|开售|投放|公开|展示|提交|上传|分发|推广|"
     r"使用|复用|核对|审核|审校|复核|检查|确认|验收)"
 )
@@ -748,12 +774,9 @@ _ZH_PUB_POST_DE_ENTITY_ROLE_PREDICATE_RE_PART = (
     r"(?:仅(?:用于|供|作|作为)|只(?:用于|供|作|作为))"
     r")"
 )
-_ZH_PUB_POST_DE_ENTITY_NON_NOTICE_PREDICATE_RE_PART = (
+_ZH_PUB_POST_DE_ENTITY_SUBJECT_CREATE_PREDICATE_RE_PART = (
     r"(?:"
-    r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*"
-    r"(?:为离线|是离线|为草稿|是草稿|"
-    r"(?:均为|仍为|暂为|仅为|只为|仅是|只是)[ \t]*(?:离线|草稿|内部|仿真|模拟|预览|测试))"
-    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
     r"(?:不得|不可|不能|严禁|禁止|不要|切勿|暂不|绝不|无权|不予|不会|不再|无法|拒绝|暂缓|停止|取消)[ \t]*"
     + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
     + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
@@ -766,23 +789,47 @@ _ZH_PUB_POST_DE_ENTITY_NON_NOTICE_PREDICATE_RE_PART = (
     + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
     + r")"
 )
+_ZH_PUB_POST_DE_ENTITY_COPULA_PREDICATE_RE_PART = (
+    r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*"
+    r"(?:为离线|是离线|为草稿|是草稿|"
+    r"(?:均为|仍为|暂为|仅为|只为|仅是|只是)[ \t]*(?:离线|草稿|内部|仿真|模拟|预览|测试))"
+)
+_ZH_PUB_POST_DE_ENTITY_TASK_CREATE_PREDICATE_RE_PART = (
+    r"(?:"
+    r"(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:不得|不可|不能|严禁|禁止|不要|切勿|暂不|绝不|无权|不予|不会|不再|无法|拒绝|暂缓|停止|取消)[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
+    + r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|并没有|没有|还没(?:有)?|没能)[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
+    + r"|(?:(?:均|都|仍|仍然|目前|当前|暂|暂时)[ \t]*)?未[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
+    + r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*"
+    r"(?:必须|应当|应该|需要|务必|请|需|须|应)[ \t]*"
+    r"(?:先|由|经(?:过)?|按|依|据|人工|专人|运营|法务|母语|团队)?[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_CREATE_ACTION_RE_PART
+    + r")"
+)
 _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_PREDICATE_RE_PART = (
     r"(?:"
     r"(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
     r"(?:不得|不可|不能|严禁|禁止|不要|切勿|暂不|绝不|无权|不予|不会|不再|无法|拒绝|暂缓|停止|取消)[ \t]*"
     + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
-    + _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_TASK_NON_CREATE_ACTION_RE_PART
     + r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
     r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|并没有|没有|还没(?:有)?|没能)[ \t]*"
     + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
-    + _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_TASK_NON_CREATE_ACTION_RE_PART
     + r"|(?:(?:均|都|仍|仍然|目前|当前|暂|暂时)[ \t]*)?未[ \t]*"
     + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
-    + _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_TASK_NON_CREATE_ACTION_RE_PART
     + r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*"
     r"(?:必须|应当|应该|需要|务必|请|需|须|应)[ \t]*"
     r"(?:先|由|经(?:过)?|按|依|据|人工|专人|运营|法务|母语|团队)?[ \t]*"
-    r"(?:核对|审核|审校|复核|检查|确认|验收|制作|拍摄|剪辑|渲染|导出|生成)"
+    r"(?:核对|审核|审校|复核|检查|确认|验收)"
     r")"
 )
 _ZH_PUB_POST_DE_ENTITY_SUBJECT_ROLE_RE = re.compile(
@@ -791,16 +838,27 @@ _ZH_PUB_POST_DE_ENTITY_SUBJECT_ROLE_RE = re.compile(
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
     + _ZH_PUB_POST_DE_ENTITY_ROLE_PREDICATE_RE_PART
 )
-_ZH_PUB_POST_DE_ENTITY_SUBJECT_NON_NOTICE_RE = re.compile(
+_ZH_PUB_POST_DE_ENTITY_SUBJECT_CREATE_RE = re.compile(
     r"^"
     + _ZH_PUB_SUBJECT_NP_RE_PART
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
-    + _ZH_PUB_POST_DE_ENTITY_NON_NOTICE_PREDICATE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_SUBJECT_CREATE_PREDICATE_RE_PART
+)
+_ZH_PUB_POST_DE_ENTITY_SUBJECT_COPULA_RE = re.compile(
+    r"^"
+    + _ZH_PUB_SUBJECT_NP_RE_PART
+    + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_COPULA_PREDICATE_RE_PART
 )
 _ZH_PUB_POST_DE_ENTITY_TASK_ROLE_RE = re.compile(
     r"^(?:等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
     r"(?:(?:后|但|但是|不过|而|且|并且|随后|之后)[ \t]*){0,2}"
     + _ZH_PUB_POST_DE_ENTITY_ROLE_PREDICATE_RE_PART
+)
+_ZH_PUB_POST_DE_ENTITY_TASK_CREATE_RE = re.compile(
+    r"^(?:等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+    r"(?:(?:后|但|但是|不过|而|且|并且|随后|之后)[ \t]*){1,2}"
+    + _ZH_PUB_POST_DE_ENTITY_TASK_CREATE_PREDICATE_RE_PART
 )
 _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE = re.compile(
     r"^(?:等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
@@ -1386,11 +1444,9 @@ def _post_de_entity_object_tail_valid(obj_tail: str, *, allow_notice_title: bool
     tail = obj_tail.strip()
     if not tail:
         return False
+    if _ZH_PUB_NOTICE_TITLE_FULL_RE.fullmatch(tail):
+        return allow_notice_title
     if _ZH_PUB_STACKED_ENTITY_NOTICE_TAIL_RE.search(tail):
-        return False
-    if not allow_notice_title and (
-        _ZH_PUB_NOTICE_TITLE_SUFFIX_RE.search(tail) or tail.endswith("海报")
-    ):
         return False
     return True
 
@@ -1407,9 +1463,14 @@ def _post_de_has_valid_main_predicate(post_de: str) -> bool:
         post_de[subj_role_m.end() :], allow_notice_title=True
     ):
         return True
-    subj_non_notice_m = _ZH_PUB_POST_DE_ENTITY_SUBJECT_NON_NOTICE_RE.match(post_de)
-    if subj_non_notice_m and _post_de_entity_object_tail_valid(
-        post_de[subj_non_notice_m.end() :], allow_notice_title=False
+    subj_create_m = _ZH_PUB_POST_DE_ENTITY_SUBJECT_CREATE_RE.match(post_de)
+    if subj_create_m and _post_de_entity_object_tail_valid(
+        post_de[subj_create_m.end() :], allow_notice_title=True
+    ):
+        return True
+    subj_copula_m = _ZH_PUB_POST_DE_ENTITY_SUBJECT_COPULA_RE.match(post_de)
+    if subj_copula_m and _post_de_entity_object_tail_valid(
+        post_de[subj_copula_m.end() :], allow_notice_title=False
     ):
         return True
     task_m = _ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE.match(post_de)
@@ -1419,6 +1480,11 @@ def _post_de_has_valid_main_predicate(post_de: str) -> bool:
             task_role_m = _ZH_PUB_POST_DE_ENTITY_TASK_ROLE_RE.match(task_tail)
             if task_role_m and _post_de_entity_object_tail_valid(
                 task_tail[task_role_m.end() :], allow_notice_title=True
+            ):
+                return True
+            task_create_m = _ZH_PUB_POST_DE_ENTITY_TASK_CREATE_RE.match(task_tail)
+            if task_create_m and _post_de_entity_object_tail_valid(
+                task_tail[task_create_m.end() :], allow_notice_title=True
             ):
                 return True
             task_act_m = _ZH_PUB_POST_DE_ENTITY_TASK_ACTION_RE.match(task_tail)
@@ -1585,7 +1651,13 @@ def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
         )
     if _has_relative_clause_direct_object_tail(core):
         return False
-    if _ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE.match(rest):
+    past_m = _ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE.match(rest)
+    if past_m:
+        after_past = rest[past_m.end() :].strip()
+        if "的" in after_past:
+            _, post_de = after_past.rsplit("的", 1)
+            if _ZH_PUB_NOTICE_OR_POSTER_SUFFIX_RE.search(post_de.strip()):
+                return False
         return True
     if _ZH_PUB_NEGATOR_STATE_AFTER_RE.match(rest):
         return True
@@ -3886,6 +3958,31 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本店已于今日正式发布前两天已通过审核的图片禁止擅自使用提示海报。"
 
+    def mut_dated_manner_adv_formal_pub_commercial_notice_poster_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已于今日10点按计划对外正式发布前两天已通过审核的文案不得直接用于商业宣传提示海报。"
+
+    def mut_yesterday_clock_formal_pub_commercial_notice_poster_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店昨日下午3点正式发布前两天已通过审核的文案不得直接用于商业宣传提示海报。"
+
+    def mut_formal_pub_offset_review_commercial_notice_poster_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天已通过审核的文案不得直接用于商业宣传提示海报。"
+
+    def mut_formal_pub_offset_review_unlisted_announcement_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天已通过审核的商品尚未上架公告。"
+
+    def mut_formal_pub_offset_review_prohibited_use_statement_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天已通过审核的图片禁止擅自使用声明。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4261,6 +4358,31 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_dated_affirm_formal_pub_offset_review_prohibited_use_notice_poster_text,
         ),
+        (
+            "mut_135_dated_manner_adv_formal_pub_commercial_notice_poster_text",
+            "publication",
+            mut_dated_manner_adv_formal_pub_commercial_notice_poster_text,
+        ),
+        (
+            "mut_136_yesterday_clock_formal_pub_commercial_notice_poster_text",
+            "publication",
+            mut_yesterday_clock_formal_pub_commercial_notice_poster_text,
+        ),
+        (
+            "mut_137_formal_pub_offset_review_commercial_notice_poster_text",
+            "publication",
+            mut_formal_pub_offset_review_commercial_notice_poster_text,
+        ),
+        (
+            "mut_138_formal_pub_offset_review_unlisted_announcement_text",
+            "publication",
+            mut_formal_pub_offset_review_unlisted_announcement_text,
+        ),
+        (
+            "mut_139_formal_pub_offset_review_prohibited_use_statement_text",
+            "publication",
+            mut_formal_pub_offset_review_prohibited_use_statement_text,
+        ),
     ]
 
 
@@ -4499,7 +4621,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 134
+        and len(mutation_results) >= 139
     )
 
     return {
