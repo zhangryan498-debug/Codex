@@ -110,6 +110,10 @@ def _payload(kind, record, identity):
     return fields
 
 
+def _decision_key(pins):
+    return pins["rule_version"], pins["decision_id"]
+
+
 def _inventory(store, identity, now, cutoff):
     # Read the complete checkpoint-verified chain so a caller cannot omit a
     # competing match or select a retired revision using a hand-picked pin.
@@ -130,14 +134,16 @@ def _inventory(store, identity, now, cutoff):
         )
         if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
             late.append(record["source_byte_sha256"])
+        # Custody defines a source stream by type and ID. A linked revision
+        # supersedes that stream even when its decision or rule pins change.
         key = kind, pins["source_id"]
+        decision = _decision_key(pins)
         # Preflight verifies each revision was in custody by now, with its
         # observation, receipt and source cutoff no later than custody.
         cutoff_pinned = received <= source_cutoff
         current[key] = (fields, pins, record, cutoff_pinned)
         # A later source revision does not erase a recorded parent binding.
         if cutoff_pinned:
-            decision = pins["rule_version"], pins["decision_id"]
             current_parents.setdefault(decision, set()).add(pins["parent_decision_id"])
         if _time(record["recorded_at"]) > cutoff:
             superseded |= key in selected
@@ -146,7 +152,7 @@ def _inventory(store, identity, now, cutoff):
             continue
         cutoff_valid = cutoff_pinned and source_cutoff <= cutoff
         if cutoff_valid:
-            parents.setdefault(pins["decision_id"], set()).add(pins["parent_decision_id"])
+            parents.setdefault(decision, set()).add(pins["parent_decision_id"])
         # Once visible, a successor supersedes its predecessor even while its
         # own cutoff is unusable. An earlier screening can still see the predecessor.
         selected[key] = (fields, pins, record, cutoff_valid)
@@ -171,30 +177,29 @@ def _active(pins, now):
 
 def _decision_lineage(rubric, parents):
     lineage = {}
-    decision = rubric[1]["decision_id"]
+    rule, decision = _decision_key(rubric[1])
     while decision is not None:
-        candidates = parents.get(decision, ())
-        if len(candidates) != 1 or decision in lineage:
+        key = rule, decision
+        candidates = parents.get(key, ())
+        if len(candidates) != 1 or key in lineage:
             return None
         (parent,) = candidates
-        lineage[decision] = parent
+        lineage[key] = parent
         decision = parent
     return lineage
 
 
 def _in_lineage(pins, lineage):
-    decision = pins["decision_id"]
-    return decision in lineage and lineage[decision] == pins["parent_decision_id"]
+    key = _decision_key(pins)
+    return key in lineage and lineage[key] == pins["parent_decision_id"]
 
 
-def _current_stop(current, current_parents, rubric, lineage, now, clock):
-    rule = rubric[1]["rule_version"]
-    if any(current_parents.get((rule, decision), set()) - {parent}
-           for decision, parent in lineage.items()):
+def _current_stop(current, current_parents, lineage, now, clock):
+    if any(current_parents.get(key) != {parent} for key, parent in lineage.items()):
         return True
     rows = {kind: [] for kind in FIELDS}
     for (kind, _), (fields, pins, record, cutoff_valid) in current.items():
-        if pins["rule_version"] != rule or pins["decision_id"] not in lineage:
+        if _decision_key(pins) not in lineage:
             continue
         if not _in_lineage(pins, lineage) or not cutoff_valid:
             return True
@@ -363,6 +368,7 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
             if repin_required:
                 reasons.append("evidence_cutoff_repin_required")
             rubric = _single(rows["cn_rubric"], "rubric", reasons)
+            lineage = None
             if rubric is not None:
                 lineage = _decision_lineage(rubric, parents)
                 if lineage is None or any(
@@ -371,19 +377,27 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                 ):
                     reasons.append("decision_lineage_mismatch")
                 if not superseded and lineage is not None and at < clock and _current_stop(
-                    current, current_parents, rubric, lineage, now, clock
+                    current, current_parents, lineage, now, clock
                 ):
                     reasons.append("historical_evidence_superseded")
             market_reasons = []
             deltas, ambiguous, weeks = _market(rows["cn_market"], rubric, at, market_reasons)
             reasons.extend(market_reasons)
             quote, mapping = _supplier(rows, reasons)
-            if rubric is not None and any(
-                row[1]["rule_version"] != rubric[1]["rule_version"]
-                for group in rows.values() for row in group
-            ):
-                reasons.append("rule_version_mismatch")
-            score, floor, hits, ratings, gates, _ = _screen(rows, rubric, reasons)
+            screen_rows = rows
+            if rubric is not None:
+                rule = rubric[1]["rule_version"]
+                rule_rows = {kind: [row for row in group if row[1]["rule_version"] == rule]
+                             for kind, group in rows.items()}
+                if rule_rows != rows:
+                    reasons.append("rule_version_mismatch")
+                # Same-rule hits remain visible when conflicting parent pins
+                # prevent a valid lineage. That conflict already blocks preparation.
+                screen_rows = rule_rows if lineage is None else {
+                    kind: [row for row in group if _in_lineage(row[1], lineage)]
+                    for kind, group in rule_rows.items()
+                }
+            score, floor, hits, ratings, gates, _ = _screen(screen_rows, rubric, reasons)
             ready = not (hits or reasons)
             graph = {
                 "identity": identity.copy(), "cutoff": cutoff,

@@ -526,6 +526,37 @@ class VerifyCN(unittest.TestCase):
         self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
         self.assertTrue(self.read()["preparation_eligible"])
 
+    def test_superseded_foreign_rule_cannot_supply_missing_ancestor(self):
+        self.fixture(quote=False, rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "d" * 32})
+        prior = self.quote(rule_version="cn-r2", decision_id="d" * 32, parent_decision_id="b" * 32)
+        self.quote(revision=2, previous=prior, linked=(CUTOFF,))
+        for window in ({}, {"now": NEXT, "cutoff": LATE}):
+            with self.subTest(window=window):
+                result = self.blocked("decision_lineage_mismatch", **window)
+                self.assertEqual(result["state"], "BLOCKED")
+
+    def test_superseded_same_rule_establishes_ancestor(self):
+        self.fixture(quote=False, rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "d" * 32})
+        prior = self.quote(decision_id="d" * 32, parent_decision_id="b" * 32)
+        self.quote(revision=2, previous=prior, linked=(CUTOFF,))
+        for window in ({}, {"now": NEXT, "cutoff": LATE}):
+            with self.subTest(window=window):
+                result = self.read(**window)
+                self.assertEqual(result["state"], "READY_FOR_OFFLINE_TRIAL_REVIEW")
+                self.assertTrue(result["preparation_eligible"])
+
+    def test_superseded_foreign_rule_cannot_contradict_ancestor(self):
+        self.fixture(quote=False, rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "d" * 32})
+        foreign = self.quote(rule_version="cn-r2", decision_id="d" * 32, parent_decision_id="c" * 32)
+        prior = self.quote(revision=2, previous=foreign, linked=(CUTOFF,),
+                           decision_id="d" * 32, parent_decision_id="b" * 32)
+        self.quote(revision=3, previous=prior, linked=(CUTOFF,))
+        for window in ({}, {"now": NEXT, "cutoff": LATE}):
+            with self.subTest(window=window):
+                result = self.read(**window)
+                self.assertEqual(result["state"], "READY_FOR_OFFLINE_TRIAL_REVIEW")
+                self.assertTrue(result["preparation_eligible"])
+
     def assert_superseded_history(self, original, *evidence_fields):
         history = self.blocked("historical_evidence_superseded", now=NEXT, cutoff=LATE)
         self.assertEqual(history["state"], "BLOCKED")
@@ -799,6 +830,23 @@ class VerifyCN(unittest.TestCase):
         self.fixture(skip_rating="hook")
         self.add("rating", "hook", {"dimension": "hook", "rating": 4}, rule_version="cn-r2")
         self.blocked("rule_version_mismatch")
+
+    def test_out_of_scope_gate_hits_and_clearance_cannot_affect_screening(self):
+        gate = "ad_eligibility"
+        assessments = self.fixture()
+        counter = self.add("counter", "counter", {"against": gate})
+        hit = {"gate": gate, "hit": True}
+        self.add("gate", "other-rule", hit, rule_version="cn-r2")
+        self.add("gate", "other-decision", hit, decision_id="d" * 32)
+        self.add("resolution", "other-rule-clearance", {
+            "against": gate, "counter_byte_sha256": counter,
+            "assessment_byte_sha256": assessments[gate], "cleared": True,
+        }, rule_version="cn-r2")
+        result = self.blocked("counterevidence_unresolved")
+        self.assertIn("rule_version_mismatch", result["reason_codes"])
+        self.assertIn("decision_lineage_mismatch", result["reason_codes"])
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
 
     def test_ph_dimension_rejected(self):
         self.add("rating", "bad", {"dimension": "logistics", "rating": 4})
