@@ -886,7 +886,7 @@ def _scan_en_ph_text(
     for literal in near_literals:
         if _normalize_claim_text(literal).casefold() in folded:
             _add_diag(diags, "identity", path, f"competitor/near-match literal leaked: {literal!r}")
-    if re.search(r"(?<!\d)28\s*[×xX*]\s*18\s*[×xX*]\s*10(?:\s*cm)?\b", norm, re.IGNORECASE):
+    if any(dclaim["is_quarantined_competitor"] for dclaim in _extract_dim3d_claims(norm)) or re.search(r"(?<!\d)28\s*[×xX*]\s*18\s*[×xX*]\s*10(?:\s*cm)?\b", norm, re.IGNORECASE):
         _add_diag(diags, "identity", path, "near-match dimensions 28x18x10 leaked")
 
 
@@ -2373,6 +2373,12 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             s3 = d["packages"][ver]["storyboard"]["shots"][2]
             s3["caption"] = s3["caption"].replace("24 × 16 × 9 cm", "2,4 × 1,6 × 9 cm")
 
+    # Round 6 remediation mutation (Role 2 R5 P1 finding 1)
+    def mut_dim3d_competitor_decimal_identity(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 28.0 × 18.0 × 10.0 cm"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -2431,6 +2437,7 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_55_pack_count_decimal_uncited", ("missing_ref", "unit"), mut_pack_count_decimal_uncited),
         ("mut_56_pack_count_word_hyphen_uncited", ("missing_ref", "unit"), mut_pack_count_word_hyphen_uncited),
         ("mut_57_dim3d_malformed_comma_mismatch", "fact_mismatch", mut_dim3d_malformed_comma_mismatch),
+        ("mut_58_dim3d_competitor_decimal_identity", "identity", mut_dim3d_competitor_decimal_identity),
     ]
 
 
@@ -2612,7 +2619,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and missed == 0
         and leaked == 0
         and fixture_unchanged
-        and len(mutation_results) >= 57
+        and len(mutation_results) >= 58
     )
 
     return {
