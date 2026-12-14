@@ -14,7 +14,7 @@ from workflow_m3_identity import (
     site_timestamp, validate_active_evidence, validate_offline_flags, validate_preview_sha256,
     validate_recorded_evidence,
 )
-from workflow_m3_sources import _decode, _file_bytes, _path_info, open_sources
+from workflow_m3_sources import _QA_PREFIXES, _decode, _file_bytes, _path_info, open_sources
 
 
 SITE = "TK/PH"
@@ -347,13 +347,21 @@ def read_ph(workbench, screening, *, workspace_root=None, identity=None, now=Non
         if scoped["site_profile"] != SITE:
             raise PHError(SWAPPED)
         with workbench.gate:
-            profile = Path(workspace_root) / scoped["profile"]
+            root = Path(workspace_root)
+            if (not root.is_absolute() or root.drive.startswith("\\\\")
+                    or any(part in (".", "..") or part.endswith((" ", ".")) or ":" in part
+                           for part in root.parts[1:])):
+                raise PHError(INVALID)
+            name = scoped["profile"]
+            if not any(name.startswith(prefix) and len(name) > len(prefix) for prefix in _QA_PREFIXES):
+                raise PHError("PH_WORKSPACE_REQUIRED")
+            profile = root / name
             if workbench.tasks_dir != profile / "tasks" or workbench.m1 is None:
                 raise PHError("PH_WORKSPACE_REQUIRED")
             now = workbench.m1_clock() if now is None else now
             _clock(now)
-            _path_info(profile, stat.S_ISDIR)
-            _path_info(workbench.tasks_dir, stat.S_ISDIR)
+            for path in (*reversed(root.parents), root, profile, workbench.tasks_dir):
+                _path_info(path, stat.S_ISDIR)
             mapping = workbench.m1
             if (mapping.tasks != workbench.tasks_dir
                     or (mapping.decisions.workspace_id, mapping.decisions.seller_shop)

@@ -197,8 +197,8 @@ class VerifyPH(unittest.TestCase):
     reservation = JournalTest.reservation
     records = JournalTest.records
 
-    def setup_case(self, *, prepare=True, draft=True):
-        profile = ROOT / (QA + sha256(self._testMethodName.encode()).hexdigest()[:8])
+    def setup_case(self, *, prepare=True, draft=True, profile_prefix=QA):
+        profile = ROOT / (profile_prefix + sha256(self._testMethodName.encode()).hexdigest()[:8])
         profile.mkdir()
         self.case = M2Case(profile)
         self.addCleanup(self.case.close)
@@ -226,6 +226,7 @@ class VerifyPH(unittest.TestCase):
 
     def successor(self, **options):
         screening = self.case.successor(**options)
+        self.identity = {**self.identity, "case_id": "b" * 32}
         self.case_bindings = {screening: self.identity.copy()}
         return screening
 
@@ -300,6 +301,21 @@ class VerifyPH(unittest.TestCase):
         self.assertFalse((self.case.profile / "m3-journal").exists())
         self.assertFalse((self.case.profile / "m3-sources").exists())
         self.deny("PH_WORKSPACE_REQUIRED", workspace_root=ROOT / "ordinary")
+
+    def test_matching_non_qa_profile_denied_before_link_or_claim_reads(self):
+        self.setup_case(prepare=False, profile_prefix="disposable-non-qa-")
+        mapping = self.app.m1
+        self.assertEqual(mapping.tasks, ROOT / self.identity["profile"] / "tasks")
+        self.assertEqual((mapping.decisions.workspace_id, mapping.decisions.seller_shop),
+                         (self.identity["workspace_id"], self.identity["seller_shop"]))
+        self.assertTrue((mapping.tasks / self.screening / ph.LINK).is_file())
+        with (patch.object(ph, "_file_bytes", wraps=ph._file_bytes) as read_file,
+              patch.object(mapping, "_read_link", wraps=mapping._read_link) as read_link,
+              patch.object(mapping, "_claim", wraps=mapping._claim) as locate_claim):
+            self.deny("PH_WORKSPACE_REQUIRED")
+        read_file.assert_not_called()
+        read_link.assert_not_called()
+        locate_claim.assert_not_called()
 
     def test_uncertain_then_proven_resolution(self):
         self.setup_case()
@@ -386,19 +402,33 @@ class VerifyPH(unittest.TestCase):
 
     def test_independent_case_id_binding(self):
         accepted = self.accept()
+        retired = self.identity.copy()
+        request_pin = self.request_pin
         self.assertFalse((self.case.profile / "m3-sources").exists())
         self.assertTrue(self.read(operation=4, phase="commit")["ads_evaluation_eligible"])
         self.deny(ph.SWAPPED, case_bindings={})
-        swapped = {**self.identity, "case_id": "b" * 32}
+        swapped = {**retired, "case_id": "c" * 32}
         self.deny(ph.SWAPPED, identity=swapped)
         self.deny(ph.SWAPPED, identity=swapped, operation=4, phase="commit")
         newer = self.successor()
-        historic = self.read(screening=newer)
-        self.assertEqual(historic["history"][0]["receipt"], accepted["receipt"])
-        self.assertEqual(historic["identity"]["case_id"], self.identity["case_id"])
-        self.assertFalse(historic["ads_evaluation_eligible"])
-        self.deny(ph.SWAPPED, screening=newer, identity=swapped)
-        self.deny(ph.SWAPPED, screening=newer, identity=swapped, operation=4, phase="commit")
+        self.assertNotEqual(self.identity["case_id"], retired["case_id"])
+        self.assertEqual({**self.identity, "case_id": retired["case_id"]}, retired)
+        self.assertEqual(self.request_pin, request_pin)
+        for anchor in (self.screening, newer):
+            with self.subTest(anchor=anchor):
+                historic = self.read(screening=anchor)
+                self.assertEqual(historic["identity"], self.identity)
+                self.assertEqual(historic["reason"], ph.HISTORICAL)
+                self.assertFalse(historic["reuse_allowed"])
+                self.assertFalse(historic["ads_evaluation_eligible"])
+                history, = historic["history"]
+                self.assertEqual(history["envelope_id"], accepted["envelope_id"])
+                self.assertEqual(history["receipt"], accepted["receipt"])
+                self.assertFalse(history["reuse_allowed"])
+                missing_current = {self.screening: retired}
+                for inputs in ({"identity": retired}, {"case_bindings": missing_current}):
+                    self.deny(ph.SWAPPED, screening=anchor, **inputs)
+                    self.deny(ph.SWAPPED, screening=anchor, operation=4, phase="commit", **inputs)
 
     def deny_hard_link(self, path):
         original = path.read_bytes()
