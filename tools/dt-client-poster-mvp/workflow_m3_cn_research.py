@@ -114,7 +114,8 @@ def _inventory(store, identity, now, cutoff):
     # Read the complete checkpoint-verified chain so a caller cannot omit a
     # competing match or select a retired revision using a hand-picked pin.
     chain = store._preflight(now)
-    eligible = {}
+    selected = {}
+    parents = {}
     late = []
     for pins, record in chain.records.values():
         kind = pins["source_type"]
@@ -124,17 +125,23 @@ def _inventory(store, identity, now, cutoff):
         observed, received, source_cutoff = (
             _time(pins[key]) for key in ("observed_at", "received_at", "cutoff")
         )
-        key = (kind, pins["source_id"])
-        if max(observed, received, source_cutoff) > cutoff or received > source_cutoff:
-            if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
-                late.append(record["source_byte_sha256"])
+        if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
+            late.append(record["source_byte_sha256"])
+        if max(observed, received) > cutoff:
             continue
-        eligible[key] = (fields, pins, record)
+        cutoff_valid = received <= source_cutoff <= cutoff
+        if cutoff_valid:
+            parents.setdefault(pins["decision_id"], set()).add(pins["parent_decision_id"])
+        # Once visible, a successor supersedes its predecessor even while its
+        # own cutoff is unusable. An earlier screening can still see the predecessor.
+        selected[kind, pins["source_id"]] = (fields, pins, record, cutoff_valid)
 
     result = {kind: [] for kind in FIELDS}
-    for (kind, _), (fields, pins, record) in eligible.items():
+    repin_required = False
+    for (kind, _), (fields, pins, record, cutoff_valid) in selected.items():
+        repin_required |= not cutoff_valid
         # Original record-time verification ran in source preflight.
-        active = True
+        active = cutoff_valid
         try:
             validate_active_evidence(**_window(pins), now=now)
         except IdentityError as error:
@@ -142,7 +149,24 @@ def _inventory(store, identity, now, cutoff):
                 raise
             active = False
         result[kind].append((fields, pins, record, active))
-    return result, late
+    return result, late, parents, repin_required
+
+
+def _matches_lineage(rows, rubric, parents):
+    lineage = {}
+    decision = rubric[1]["decision_id"]
+    while decision is not None:
+        candidates = parents.get(decision, ())
+        if len(candidates) != 1 or decision in lineage:
+            return False
+        (parent,) = candidates
+        lineage[decision] = parent
+        decision = parent
+    return all(
+        pins["decision_id"] in lineage
+        and lineage[pins["decision_id"]] == pins["parent_decision_id"]
+        for group in rows.values() for _, pins, _, _ in group
+    )
 
 
 def _single(rows, label, reasons):
@@ -287,9 +311,13 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                                    gate=workbench.gate, clock=lambda: now)
             with journal._operation() as (history, _, _):
                 pending = history.pending is not None
-            rows, late = _inventory(store, identity, now, at)
+            rows, late, parents, repin_required = _inventory(store, identity, now, at)
             reasons = ["journal_unresolved"] if pending else []
+            if repin_required:
+                reasons.append("evidence_cutoff_repin_required")
             rubric = _single(rows["cn_rubric"], "rubric", reasons)
+            if rubric is not None and not _matches_lineage(rows, rubric, parents):
+                reasons.append("decision_lineage_mismatch")
             market_reasons = []
             deltas, ambiguous, weeks = _market(rows["cn_market"], rubric, at, market_reasons)
             reasons.extend(market_reasons)

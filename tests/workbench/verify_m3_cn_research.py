@@ -218,14 +218,15 @@ class VerifyCN(unittest.TestCase):
 
     def add(self, kind, identifier, fields, *, observed=CUTOFF, received=CUTOFF,
             cutoff=CUTOFF, expiry=EXPIRY, recorded=CUTOFF, revision=1,
-            previous=None, flags=None, scope=None, linked=(), rule_version="cn-r1"):
+            previous=None, flags=None, scope=None, linked=(), rule_version="cn-r1",
+            decision_id="b" * 32, parent_decision_id=None):
         self.count += 1
         body = dict(
             identity=self.scope if scope is None else scope,
             flags=identity_helpers.offline_flags() if flags is None else flags,
             event_id=f"{self.count:032x}", source_type="cn_" + kind, source_id=identifier,
-            revision=revision, rule_version=rule_version, decision_id="b" * 32,
-            parent_decision_id=None, previous_source_byte_sha256=previous,
+            revision=revision, rule_version=rule_version, decision_id=decision_id,
+            parent_decision_id=parent_decision_id, previous_source_byte_sha256=previous,
             receipt_id=identifier, receipt_sha256=f"{self.count:064x}",
             linked_cutoffs=list(linked), observed_at=observed, received_at=received,
             cutoff=cutoff, valid_until=expiry,
@@ -253,16 +254,17 @@ class VerifyCN(unittest.TestCase):
             "ordered_quantity": 5, "order_unit": "box", **(fields or {}),
         }, **window)
 
-    def mapping(self, fields=None, identifier="map"):
+    def mapping(self, fields=None, identifier="map", **pins):
         return self.add("mapping", identifier, {
             **{key: self.identity[key] for key in cn.MAPPING[:-1]},
             "mapped_sku_revision": self.identity["sku_revision"],
             "unit": "box", "pieces_per_unit": 2, **(fields or {}),
-        })
+        }, **pins)
 
     def fixture(self, *, weeks=(0, 1, 2), quote=True, mapping=True, skip_rating=None,
-                hit=None, skip_gate=None, score_floor=20):
-        self.add("rubric", "rubric", {"score_floor": score_floor, "window_end": END.isoformat()})
+                hit=None, skip_gate=None, score_floor=20, rubric_pins=None):
+        self.add("rubric", "rubric", {"score_floor": score_floor, "window_end": END.isoformat()},
+                 **(rubric_pins or {}))
         for index in weeks:
             self.market(index)
         if quote:
@@ -503,6 +505,63 @@ class VerifyCN(unittest.TestCase):
         self.mapping({"mapped_sku_revision": "02"})
         self.invalid("cn_mapping_mismatch")
 
+    def assert_supplier_lineage_mismatch(self, kind, **pins):
+        self.fixture(**{kind: False})
+        getattr(self, kind)(**pins)
+        self.assertEqual(self.blocked("decision_lineage_mismatch")["state"], "BLOCKED")
+
+    def test_quote_with_unrelated_decision(self):
+        self.assert_supplier_lineage_mismatch("quote", decision_id="c" * 32)
+
+    def test_quote_with_conflicting_parent(self):
+        self.assert_supplier_lineage_mismatch("quote", parent_decision_id="c" * 32)
+
+    def test_mapping_with_unrelated_decision(self):
+        self.assert_supplier_lineage_mismatch("mapping", decision_id="c" * 32)
+
+    def test_mapping_with_conflicting_parent(self):
+        self.assert_supplier_lineage_mismatch("mapping", parent_decision_id="c" * 32)
+
+    def test_rubric_child_can_reuse_ancestor_evidence(self):
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        self.assertTrue(self.read()["preparation_eligible"])
+
+    def test_late_quote_successor_requires_repin(self):
+        self.fixture(quote=False)
+        original = self.quote()
+        near = {"grade": "B_NEAR"}
+        late = self.quote(near, revision=2, previous=original, linked=(CUTOFF,),
+                          observed=LATE, cutoff=LATE, received=NEXT, recorded=NEXT)
+        prior = self.read(now=NEXT, cutoff=LATE)
+        self.assertTrue(prior["preparation_eligible"])
+        self.assertEqual(prior["supplier_quote"]["grade"], "A_SYNTHETIC_EXACT_SKU")
+        pending = self.blocked("evidence_cutoff_repin_required", now=NEXT, cutoff=NEXT)
+        self.assertIsNone(pending["supplier_quote"])
+        self.assertIn(late, {row["source_byte_sha256"] for row in pending["source_graph"]["sources"]})
+        self.quote(near, revision=3, previous=late, linked=(LATE,),
+                   observed=LATE, cutoff=NEXT, received=NEXT, recorded=NEXT)
+        screened = self.blocked("quote_near", now=NEXT, cutoff=NEXT)
+        self.assertNotIn("evidence_cutoff_repin_required", screened["reason_codes"])
+
+    def test_late_gate_successor_requires_repin_then_eliminates(self):
+        gate = "ad_eligibility"
+        original = self.fixture()[gate]
+        hit = {"gate": gate, "hit": True}
+        late = self.add("gate", gate, hit, revision=2, previous=original, linked=(CUTOFF,),
+                        observed=LATE, cutoff=LATE, received=NEXT, recorded=NEXT)
+        pending = self.blocked("evidence_cutoff_repin_required", now=NEXT, cutoff=NEXT)
+        self.assertEqual(pending["state"], "BLOCKED")
+        self.assertEqual(pending["hit_gates"], [])
+        self.add("gate", gate, hit, revision=3, previous=late, linked=(LATE,),
+                 observed=LATE, cutoff=NEXT, received=NEXT, recorded=NEXT)
+        current = self.read(now=NEXT, cutoff=NEXT)
+        self.assertFalse(current["preparation_eligible"])
+        self.assertEqual(current["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(current["hit_gates"], [gate])
+        prior = self.read(now=NEXT, cutoff=LATE)
+        self.assertTrue(prior["preparation_eligible"])
+        self.assertFalse(prior["red_line_gates"][gate]["hit"])
+
     def test_mixed_currency_and_seller_alias_rejected_at_intake(self):
         for kind, data in (("quote", {"currency": "PHP"}),
                            ("mapping", {"seller_product_id": "invented"}),
@@ -534,12 +593,31 @@ class VerifyCN(unittest.TestCase):
         self.add("rating", "first", {"dimension": "hook", "rating": 6}, revision=3, previous=second)
         self.invalid("cn_invalid_evidence")
 
-    def test_invalid_boolean_and_string_ratings(self):
-        prior = None
-        for revision, rating in enumerate((True, "4", 0), 1):
-            prior = self.add("rating", "bad", {"dimension": "hook", "rating": rating},
-                             revision=revision, previous=prior)
-            self.invalid("cn_invalid_evidence")
+    def assert_invalid_hook_rating(self, rating):
+        self.fixture(skip_rating="hook")
+        self.add("rating", "hook", {"dimension": "hook", "rating": rating})
+        self.invalid("cn_invalid_evidence")
+
+    def test_invalid_boolean_rating(self):
+        self.assert_invalid_hook_rating(True)
+
+    def test_invalid_string_rating(self):
+        self.assert_invalid_hook_rating("4")
+
+    def test_invalid_zero_rating(self):
+        self.assert_invalid_hook_rating(0)
+
+    def test_minimum_integer_rating_reaches_scoring(self):
+        self.fixture(skip_rating="hook")
+        self.add("rating", "hook", {"dimension": "hook", "rating": 1})
+        self.assertEqual(self.blocked("score_below_floor")["score"], 17)
+
+    def test_maximum_integer_rating_reaches_scoring(self):
+        self.fixture(skip_rating="hook")
+        self.add("rating", "hook", {"dimension": "hook", "rating": 5})
+        result = self.read()
+        self.assertEqual(result["score"], 21)
+        self.assertTrue(result["preparation_eligible"])
 
     def test_missing_or_invalid_floor_and_rule_version(self):
         self.blocked("rubric_missing")
