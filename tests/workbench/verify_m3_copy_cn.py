@@ -666,6 +666,20 @@ _ZH_PUB_SUBJECT_LED_STATE_AFTER_RE = re.compile(
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
     + _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.pattern
 )
+_ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART = (
+    r"(?:(?:直接|擅自|自行|提前|先行|正式|公开|对外|实际|外部|线上|商业|商用|同步|批量|自动|随意|轻易|继续|再次)[ \t]*){0,2}"
+)
+_ZH_PUB_POST_DE_ENTITY_PROHIBITED_ACTION_RE_PART = (
+    r"(?:作为|视作|视为|用作|用于|替代|代替|等同于|构成|充当|"
+    r"对外(?:发布|公开|展示)|发布|上架|上线|开售|投放|公开|展示|提交|使用|复用|"
+    r"制作|拍摄|实拍|剪辑|渲染|导出|生成|上传|分发|推广)"
+)
+_ZH_PUB_POST_DE_ENTITY_UNFINISHED_ACTION_RE_PART = (
+    r"(?:制作|拍摄|实拍|剪辑|渲染|导出|生成|定稿|"
+    r"对外(?:发布|公开|展示)|发布|上架|上线|开售|投放|公开|展示|提交|上传|分发|推广|"
+    r"作为|视作|视为|用作|用于|替代|代替|等同于|构成|充当|使用|复用|"
+    r"完成|通过|启动|生效|启用|开放|开通|核对|审核|审校|复核|检查|确认|验收)"
+)
 _ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART = (
     r"(?:"
     r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*"
@@ -675,8 +689,16 @@ _ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART = (
     r"(?:不构成|(?:并非|绝非|不是|不算)[ \t]*(?:正式|上架|发布|上线|开售|实拍|线上|对外|商用|在售|真实|现货))"
     r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
     r"(?:不得|不可|不能|严禁|禁止|不要|切勿|暂不|绝不|无权|不予|不会|不再|无法|拒绝|暂缓|停止|取消)[ \t]*"
-    r"(?:作为|视作|视为|用作|用于|替代|代替|等同于|构成|充当|对外(?:发布|公开|展示)|发布|上架|上线|开售|投放|公开|展示|提交|使用|复用)"
-    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_PROHIBITED_ACTION_RE_PART
+    + r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|并没有|没有|还没(?:有)?|没能)[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_UNFINISHED_ACTION_RE_PART
+    + r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)[ \t]*未[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_UNFINISHED_ACTION_RE_PART
+    + r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
     r"(?:仅(?:用于|供|作|作为|限|停留在|处于)|只(?:用于|供|作|作为|限|停留在|处于))"
     r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*"
     r"(?:必须|应当|应该|需要|务必|请)[ \t]*"
@@ -693,8 +715,13 @@ _ZH_PUB_POST_DE_ENTITY_SUBJECT_LED_RE = re.compile(
 )
 _ZH_PUB_POST_DE_ENTITY_TASK_CONTINUATION_RE = re.compile(
     r"^(?:等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+    r"(?:"
     r"(?:(?:后|但|但是|不过|而|且|并且|随后|之后)[ \t]*){0,2}"
     + _ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART
+    + r"|(?:后[ \t]*)?(?:但|但是|不过|而|且|并且)[ \t]*未[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_ADVERB_BRIDGE_RE_PART
+    + _ZH_PUB_POST_DE_ENTITY_UNFINISHED_ACTION_RE_PART
+    + r")"
 )
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
