@@ -108,6 +108,25 @@ def _key(pins):
     return pins["source_type"], pins["source_id"], pins["revision"]
 
 
+def _require_payload_identity(payload, identity):
+    # Canonical identity field names retain their roles inside payload objects.
+    roles = {field: field for field in identity}
+    roles.update({
+        "seller_product_id": "product_id", "seller_sku_id": "sku_id",
+        "seller_shop_id": "seller_shop", "observed_shop_id": "observed_shop",
+    })
+    pending = [payload]
+    while pending:
+        value = pending.pop()
+        if type(value) is dict:
+            for field, fact in value.items():
+                if field in roles and fact != identity[roles[field]]:
+                    raise SourceError("source_payload_identity_mismatch")
+            pending.extend(value.values())
+        elif type(value) is list:
+            pending.extend(value)
+
+
 def _source(data, identity):
     byte_sha = raw_sha256(data)
     value = _decode(data)
@@ -115,6 +134,7 @@ def _source(data, identity):
         raise SourceError("invalid_source_fields")
     semantic_sha = semantic_sha256(value)
     bind_identity(value["identity"], expected=identity)
+    _require_payload_identity(value["data"], identity)
     validate_offline_flags(value["flags"])
     for field in ("source_type", "source_id", "rule_version", "receipt_id"):
         validate_key(value[field])
@@ -358,8 +378,9 @@ def open_sources(workspace_root=None, *, identity=None, checkpoint=None, now=Non
     """Return None for an ordinary profile or open an explicitly configured QA store.
 
     Pins are the source fields other than data, plus both external source
-    digests. Put/get return read-only mappings with original bytes, both
-    source digests, recorded_at, and the event byte SHA-256. Keep the latest
+    digests. Explicit identity facts in payload objects must match the scope
+    bound by those pins. Put/get return read-only mappings with original bytes,
+    both source digests, recorded_at, and the event byte SHA-256. Keep the latest
     store.checkpoint separately for subsequent opens. Rejections carry a
     stable IdentityError.code and have no HTTP or profile migration contract.
     """

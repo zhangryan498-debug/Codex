@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from contextlib import contextmanager
 from hashlib import sha256
 from importlib.util import find_spec
 import json
@@ -180,7 +181,8 @@ class VerifySources(unittest.TestCase):
     def workspace(self, site, suffix=""):
         temp = self.enterContext(TemporaryDirectory(prefix="ws-", dir=TEST_ROOT))
         pins = mapping(site, ("ph" if site == "TK/PH" else "cn") + suffix)
-        root = Path(temp)
+        root = Path(temp).resolve()
+        print(f"DISPOSABLE_ROOT {root}", flush=True)
         profile_path = root / pins["profile"]
         profile_path.mkdir()
         (profile_path / "tasks").mkdir()
@@ -198,6 +200,12 @@ class VerifySources(unittest.TestCase):
                 store = m3.open_sources(root, identity=pins, checkpoint=None, now=stamp(11))
                 self.assertFalse(directory.exists())
                 first = row(pins)
+                first["data"].update(currency=pins["currency"], product_id=pins["product_id"],
+                                     seller_sku_id=pins["sku_id"], seller_shop=pins["seller_shop"],
+                                     site=pins["site"], platform=pins["platform"],
+                                     observed_shop=pins["observed_shop"],
+                                     competitor_product_id=pins["competitor_product_id"],
+                                     competitor_sku_id=pins["competitor_sku_id"])
                 encoding = "utf-16" if site == "CN/Douyin" else "utf-8"
                 raw, expected = packet(first, encoding)
                 receipt = store.put(raw, expected=expected, now=stamp(11))
@@ -244,14 +252,27 @@ class VerifySources(unittest.TestCase):
                 opened = m3.open_sources(root, identity=pins, checkpoint=store.checkpoint, now=stamp(12))
                 self.assertEqual(opened.get(expected=expected, now=stamp(12)), receipt)
                 self.assertEqual(opened.get(expected=pins2, now=stamp(12)), second)
-                restart = subprocess.run(
-                    [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()),
-                     "--reload", str(root), opened.checkpoint,
-                     json.dumps([expected, pins2], ensure_ascii=True)],
-                    capture_output=True, text=True, encoding="utf-8", check=True,
-                )
-                self.assertEqual(restart.stdout.strip(),
-                                 f"{receipt['source_byte_sha256']} {second['source_byte_sha256']}")
+                reload_command = [
+                    sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()),
+                    "--reload", str(root), opened.checkpoint,
+                    json.dumps([expected, pins2], ensure_ascii=True),
+                ]
+                restart = subprocess.run(reload_command, capture_output=True, text=True, encoding="utf-8")
+                if restart.returncode:
+                    self.fail(restart.stderr)
+                coverage = (f"OPTION_A restart site={site} startup=2 reopen=1 reads=2 hits=0")
+                self.assertEqual(restart.stdout.splitlines(), [
+                    coverage, f"{receipt['source_byte_sha256']} {second['source_byte_sha256']}",
+                ])
+                print(coverage, flush=True)
+
+                seeded = subprocess.run(reload_command + ["--seed-indirect-open"],
+                                        capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(seeded.returncode, 0, seeded.stderr)
+                detection = (f"OPTION_A restart site={site} seeded_indirect_open_blocked=1 "
+                             "after_reopen=1 after_first_read=1 hits=1")
+                self.assertEqual(seeded.stdout.splitlines(), [detection])
+                print(detection, flush=True)
                 self.assertEqual(opened.put(raw2, expected=pins2, now=stamp(15)), second)
                 self.assertEqual(opened.get(expected=expected, now=stamp(15), historical=True), receipt)
                 self.reject("invalid_evidence_window", opened.get, expected=expected, now=stamp(15))
@@ -276,10 +297,15 @@ class VerifySources(unittest.TestCase):
                 self.assertIsNone(m3.open_sources(identity={"profile": "ordinary"}))
                 self.reject("source_configuration_missing", m3.open_sources, checkpoint="a"*64)
                 ordinary = pins | {"profile": "bava-tokenplan-new-customer-test"}
-                (root / ordinary["profile"]).mkdir()
+                reserved = root / ordinary["profile"]
+                root_entries = sorted(root.iterdir())
+                self.assertFalse(os.path.lexists(reserved))
                 self.reject("source_profile_not_disposable", m3.open_sources, root,
                             identity=ordinary, checkpoint=None, now=stamp(11))
-                self.assertEqual(list((root / ordinary["profile"]).iterdir()), [])
+                self.assertEqual(sorted(root.iterdir()), root_entries)
+                self.assertFalse(os.path.lexists(reserved))
+                print(f"ISOLATION site={site} refusal=source_profile_not_disposable "
+                      "reserved_absent_before=1 reserved_absent_after=1 qa_entries_unchanged=1", flush=True)
                 store = m3.open_sources(root, identity=pins, checkpoint=None, now=stamp(11))
                 value = row(pins)
                 raw, expected = packet(value)
@@ -329,6 +355,59 @@ class VerifySources(unittest.TestCase):
                 (second_dir / "0000000000000001.source").write_bytes(
                     (directory / "0000000000000001.source").read_bytes())
                 self.reject("identity_mismatch", foreign.get, expected=expected2, now=stamp(11))
+
+    def test_conflicting_payload_facts(self):
+        for site in SITES:
+            with self.subTest(site=site):
+                root, pins, directory = self.workspace(site)
+                encoding = "utf-16" if site == "CN/Douyin" else "utf-8"
+                store = m3.open_sources(root, identity=pins, checkpoint=None, now=stamp(11))
+                other = SITES[1 - SITES.index(site)]
+                conflicts = {
+                    "currency": identity.SITE_PROFILES[other]["currency"],
+                    "product_id": pins["competitor_product_id"],
+                    "seller_product_id": "wrong-product",
+                    "seller_sku_id": "wrong-sku",
+                    "seller_shop": pins["observed_shop"],
+                    "site": identity.SITE_PROFILES[other]["site"],
+                    "platform": identity.SITE_PROFILES[other]["platform"],
+                    "nested_currency": [{"currency": identity.SITE_PROFILES[other]["currency"]}],
+                }
+                for field, fact in conflicts.items():
+                    with self.subTest(field=field):
+                        value = row(pins)
+                        value["data"][field] = fact
+                        raw, expected = packet(value, encoding)
+                        self.assertEqual(expected["identity"], pins)
+                        self.reject("source_payload_identity_mismatch", store.put,
+                                    raw, expected=expected, now=stamp(11))
+                        self.assertIsNone(store.checkpoint)
+                        self.assertFalse(directory.exists())
+                        self.assertEqual(list(root.glob(".m3-source-*")), [])
+
+                        # Model a correctly sealed record from the old writer.
+                        header = json.dumps({
+                            "scope": pins["scope"], "sequence": 1, "event_id": value["event_id"],
+                            "previous_byte_sha256": None, "recorded_at": stamp(11),
+                            "source_byte_sha256": expected["source_byte_sha256"],
+                            "source_semantic_sha256": expected["source_semantic_sha256"],
+                        }, sort_keys=True, separators=(",", ":")).encode()
+                        body = header + b"\n" + raw
+                        checkpoint = sha256(body).hexdigest()
+                        directory.mkdir()
+                        event = directory / "0000000000000001.source"
+                        event.write_bytes(checkpoint.encode("ascii") + b"\n" + body)
+                        try:
+                            self.reject("source_payload_identity_mismatch", m3.open_sources, root,
+                                        identity=pins, checkpoint=checkpoint, now=stamp(11))
+                        finally:
+                            event.unlink()
+                            directory.rmdir()
+                        print(f"PAYLOAD_CONFLICT site={site} field={field} encoding={encoding} "
+                              f"raw_sha256={expected['source_byte_sha256']} "
+                              f"semantic_sha256={expected['source_semantic_sha256']} "
+                              "outer_identity_valid=1 put_refused=1 reopen_refused=1 "
+                              "code=source_payload_identity_mismatch", flush=True)
 
     def test_corruption_and_link_defenses(self):
         for site in SITES:
@@ -458,14 +537,8 @@ def probe():
     (TEST_ROOT / pins["profile"]).mkdir()
     store = m3.open_sources(TEST_ROOT, identity=pins, checkpoint=None, now=stamp(11))
     raw, expected = packet(row(pins))
-    original = m3.validate_recorded_evidence
-
-    def injected(*args, **kwargs):
-        Path(__file__).with_name("m2-view.fixture.json").read_bytes()
-        return original(*args, **kwargs)
-
     try:
-        with patch.object(m3, "validate_recorded_evidence", side_effect=injected):
+        with seed_indirect_read("validate_recorded_evidence"):
             store.put(raw, expected=expected, now=stamp(11))
     except AssertionError as error:
         intended = "forbidden indirect operation: open"
@@ -477,9 +550,24 @@ def probe():
     return 1
 
 
-def verify():
+@contextmanager
+def seed_indirect_read(function):
+    original = getattr(m3, function)
+
+    def injected(*args, **kwargs):
+        Path(__file__).with_name("m2-view.fixture.json").read_bytes()
+        return original(*args, **kwargs)
+
+    with patch.object(m3, function, side_effect=injected):
+        yield
+
+
+@contextmanager
+def audited_sources(root):
     global ACTIVE, STARTING, TEST_ROOT, m3, identity
-    static_scan()
+    TEST_ROOT = Path(root).resolve(strict=True)
+    if MODULE in sys.modules or "workflow_m3_identity" in sys.modules:
+        raise AssertionError("Production modules must start under audit")
     tzdata = find_spec("tzdata")
     zone_roots = [Path(path) for path in TZPATH]
     if tzdata is not None:
@@ -490,18 +578,27 @@ def verify():
     ZoneInfo.clear_cache()
     sys.path.insert(0, str(PRODUCTION))
     sys.addaudithook(runtime_audit)
+    ACTIVE = STARTING = True
+    sys.setprofile(profile)
+    try:
+        import workflow_m3_sources as sources
+        import workflow_m3_identity as key
+        STARTING = False
+        m3, identity = sources, key
+        yield
+    finally:
+        ACTIVE = STARTING = False
+        sys.setprofile(None)
+
+
+def verify():
+    static_scan()
     with TemporaryDirectory(prefix="a2-", dir="C:/tmp") as run_root:
-        TEST_ROOT = Path(run_root).resolve()
-        print(f"DISPOSABLE_ROOT {TEST_ROOT}", flush=True)
-        if len(str(TEST_ROOT)) > 25:
+        root = Path(run_root).resolve()
+        print(f"DISPOSABLE_ROOT {root}", flush=True)
+        if len(str(root)) > 25:
             raise AssertionError("Disposable root exceeds 25 characters")
-        ACTIVE = STARTING = True
-        sys.setprofile(profile)
-        try:
-            import workflow_m3_sources as sources
-            import workflow_m3_identity as key
-            STARTING = False
-            m3, identity = sources, key
+        with audited_sources(root):
             suite = unittest.defaultTestLoader.loadTestsFromTestCase(VerifySources)
             result = unittest.TextTestRunner(verbosity=2).run(suite)
             if not result.wasSuccessful() or result.skipped or HITS:
@@ -512,9 +609,6 @@ def verify():
             print(f"OPTION_A runtime_entrypoints={len(required)} runtime_hits=0", flush=True)
             print(f"PARITY profiles={len(SITES)} test_groups={result.testsRun} failures=0", flush=True)
             return probe()
-        finally:
-            ACTIVE = STARTING = False
-            sys.setprofile(None)
 
 
 def main():
@@ -534,24 +628,59 @@ def main():
     if (child.returncode != 1 or "runtime_hits=0" not in child.stdout
             or "Indirect fixture access was missed" not in child.stderr.splitlines()):
         raise AssertionError((child.returncode, child.stdout, child.stderr))
+    isolation = [line for line in child.stdout.splitlines() if line.startswith("ISOLATION ")]
+    if len(isolation) != len(SITES) or any(
+        sum(line.startswith(f"ISOLATION site={site} ") for line in isolation) != 1 for site in SITES
+    ):
+        raise AssertionError(isolation)
     for line in child.stdout.splitlines():
         if line.startswith("DISPOSABLE_ROOT "):
             print(line, flush=True)
+    for line in isolation:
+        print(line + " attribution_disabled=1", flush=True)
     print("OPTION_A attribution_disabled_exit=1 - Indirect fixture access was missed", flush=True)
     return 0
 
 
-def reload_process(root, checkpoint, pins_json):
-    sys.path.insert(0, str(PRODUCTION))
-    from workflow_m3_sources import open_sources
+def require_restart_coverage(*required):
+    if not set(required) <= CALLS or HITS:
+        raise AssertionError(f"Incomplete restart coverage: {required}; hits={HITS}")
+    CALLS.clear()
 
+
+def reload_process(root, checkpoint, pins_json, mode=None):
     expected = json.loads(pins_json)
-    reopened = open_sources(root, identity=expected[0]["identity"], checkpoint=checkpoint, now=stamp(12))
-    print(*(reopened.get(expected=pins, now=stamp(12))["source_byte_sha256"] for pins in expected))
+    pins = expected[0]["identity"]
+    site = pins["site_profile"]
+    with audited_sources(root):
+        require_restart_coverage((MODULE, "<module>"), ("workflow_m3_identity", "<module>"))
+        reopened = m3.open_sources(root, identity=pins, checkpoint=checkpoint, now=stamp(12))
+        require_restart_coverage((MODULE, "open_sources"), (MODULE, "_verify_event"))
+        first = reopened.get(expected=expected[0], now=stamp(12))
+        require_restart_coverage((MODULE, "get"), (MODULE, "_verify_event"),
+                                 ("workflow_m3_identity", "validate_active_evidence"))
+        if mode == "--seed-indirect-open":
+            try:
+                with seed_indirect_read("validate_active_evidence"):
+                    reopened.get(expected=expected[1], now=stamp(12))
+            except AssertionError as error:
+                intended = "forbidden indirect operation: open"
+                if (str(error) != intended or HITS != [intended]
+                        or not {(MODULE, "get"), (MODULE, "_verify_event")} <= CALLS):
+                    raise
+                print(f"OPTION_A restart site={site} seeded_indirect_open_blocked=1 "
+                      "after_reopen=1 after_first_read=1 hits=1", flush=True)
+                return 0
+            raise AssertionError("Restart missed the seeded indirect fixture read")
+        second = reopened.get(expected=expected[1], now=stamp(12))
+        require_restart_coverage((MODULE, "get"), (MODULE, "_verify_event"),
+                                 ("workflow_m3_identity", "validate_active_evidence"))
+        print(f"OPTION_A restart site={site} startup=2 reopen=1 reads=2 hits=0", flush=True)
+        print(first["source_byte_sha256"], second["source_byte_sha256"], flush=True)
+        return 0
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--reload"]:
-        reload_process(*sys.argv[2:])
-    else:
-        sys.exit(main())
+        sys.exit(reload_process(*sys.argv[2:]))
+    sys.exit(main())
