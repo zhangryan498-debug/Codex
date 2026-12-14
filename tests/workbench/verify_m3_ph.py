@@ -27,6 +27,7 @@ import workflow_m2_simulation as simulation
 
 MODULE = "workflow_m3_ph"
 SOURCE = option.PRODUCTION / (MODULE + ".py")
+PRODUCTION = SOURCE.parent.relative_to(option.ROOT)
 QA = "bava-tokenplan-new-test-design-qa-ph-"
 ACTIVE = False
 ATTRIBUTION = True
@@ -36,13 +37,13 @@ ROOT = None
 ph = None
 
 
-def static_scan():
-    git = str(option.SYS_GIT) if option.SYS_GIT.is_file() else shutil.which("git")
+def static_scan(git, root):
+    source = root / PRODUCTION / SOURCE.name
     tracked = subprocess.check_output(
-        [git, "ls-files", "-z", "--", "tools/dt-client-poster-mvp"], cwd=option.ROOT,
-    ).decode().split("\0")
-    files = {option.ROOT / name for name in tracked if name.endswith(".py")}
-    assert SOURCE in files and len(files) == 147, len(files)
+        [git, "ls-files", "-z", "--", PRODUCTION.as_posix()], cwd=root,
+    ).decode("utf-8").split("\0")
+    files = {root / name for name in tracked if name.endswith(".py")}
+    assert source in files, "PH production module must be tracked"
     for path in sorted(files):
         data = path.read_bytes()
         for node in ast.walk(ast.parse(data, filename=str(path))):
@@ -50,13 +51,13 @@ def static_scan():
                 root = module.split(".")[0]
                 assert root not in {"tests", "scripts"}, (path, node.lineno)
                 assert module or member not in {"tests", "scripts"}, (path, node.lineno)
-                if path == SOURCE:
+                if path == source:
                     assert not getattr(node, "level", 0), node.lineno
                     assert (root in option.PURE and root != "workflow_live" and member in option.PURE[root]
                             or root.startswith(("workflow_m1_", "workflow_m2_", "workflow_m3_"))
                             or root in sys.stdlib_module_names and root not in option.BLOCKED_MODULES), (
                                 path, node.lineno, root)
-        if path == SOURCE:
+        if path == source:
             banned = option.BLOCKED_NAMES | {"__loader__", "sys", "insert", "run_path", "run_module"}
             for token in tokenize.tokenize(io.BytesIO(data).readline):
                 if token.type == tokenize.NAME:
@@ -64,7 +65,36 @@ def static_scan():
                 if token.type == tokenize.STRING:
                     assert not set(token.string.replace("\\", "/").strip("'\"").split("/")) & {
                         "tests", "scripts", "fixtures"}, token
+    return files
+
+
+def verify_static_inventory():
+    git = str(option.SYS_GIT) if option.SYS_GIT.is_file() else shutil.which("git")
+    if git is None:
+        raise RuntimeError("Local Git executable is unavailable")
+    files = static_scan(git, option.ROOT)
     print(f"OPTION_A static_files={len(files)} static_hits=0")
+    with TemporaryDirectory(prefix="a4-", dir="C:/tmp") as temp:
+        root = Path(temp).resolve(strict=True)
+        print(f"DISPOSABLE_ROOT {root}", flush=True)
+        subprocess.run([git, "init", "--quiet"], cwd=root, check=True)
+        for path in files:
+            copy = root / path.relative_to(option.ROOT)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(path.read_bytes())
+        additional = root / PRODUCTION / "option_a_inventory_probe.py"
+        assert not additional.exists(), additional
+        additional.write_text("import pathlib\n", encoding="utf-8")
+        subprocess.run([git, "-c", "core.autocrlf=false", "add", "--force", "--",
+                        PRODUCTION.as_posix()], cwd=root, check=True)
+        expanded = static_scan(git, root)
+        assert expanded == {root / path.relative_to(option.ROOT) for path in files} | {additional}
+        print(f"OPTION_A expanded_static_files={len(expanded)} expanded_static_hits=0")
+        additional.write_text("import tests\n", encoding="utf-8")
+        with unittest.TestCase().assertRaises(AssertionError) as caught:
+            static_scan(git, root)
+        assert caught.exception.args == ((additional, 1),), caught.exception
+        print("OPTION_A expanded_prohibited_import_denied=1")
 
 
 def attributed(frame):
@@ -192,9 +222,16 @@ class VerifyPH(unittest.TestCase):
             "seller_shop": SELLER["seller_shop"], "product_id": SELLER["product_id"],
             "sku_id": SELLER["sku_id"], "sku_revision": str(SELLER["sku_revision"]),
         }
+        self.case_bindings = {self.screening: self.identity.copy()}
+
+    def successor(self, **options):
+        screening = self.case.successor(**options)
+        self.case_bindings = {screening: self.identity.copy()}
+        return screening
 
     def read(self, **changes):
         arguments = {"workspace_root": ROOT, "identity": self.identity,
+                     "case_bindings": self.case_bindings,
                      "request_envelope_sha256": getattr(self, "request_pin", None), **changes}
         screening = arguments.pop("screening", self.screening)
         before = self.case.artifact_hashes()
@@ -335,7 +372,7 @@ class VerifyPH(unittest.TestCase):
 
     def test_latest_screening_history_and_withdrawal(self):
         accepted = self.accept()
-        newer = self.case.successor()
+        newer = self.successor()
         historic = self.read()
         self.assertEqual(historic, self.read(screening=newer))
         self.assertEqual(historic["reason"], ph.HISTORICAL)
@@ -347,9 +384,50 @@ class VerifyPH(unittest.TestCase):
         self.deny(ph.WITHDRAWN, operation=3, phase="validate")
         self.assertEqual(self.read()["history"], historic["history"])
 
+    def test_independent_case_id_binding(self):
+        accepted = self.accept()
+        self.assertFalse((self.case.profile / "m3-sources").exists())
+        self.assertTrue(self.read(operation=4, phase="commit")["ads_evaluation_eligible"])
+        self.deny(ph.SWAPPED, case_bindings={})
+        swapped = {**self.identity, "case_id": "b" * 32}
+        self.deny(ph.SWAPPED, identity=swapped)
+        self.deny(ph.SWAPPED, identity=swapped, operation=4, phase="commit")
+        newer = self.successor()
+        historic = self.read(screening=newer)
+        self.assertEqual(historic["history"][0]["receipt"], accepted["receipt"])
+        self.assertEqual(historic["identity"]["case_id"], self.identity["case_id"])
+        self.assertFalse(historic["ads_evaluation_eligible"])
+        self.deny(ph.SWAPPED, screening=newer, identity=swapped)
+        self.deny(ph.SWAPPED, screening=newer, identity=swapped, operation=4, phase="commit")
+
+    def deny_hard_link(self, path):
+        original = path.read_bytes()
+        self.assertEqual(path.stat().st_nlink, 1)
+        self.assertTrue(self.read(operation=4, phase="commit")["ads_evaluation_eligible"])
+        alias = self.case.profile / "proof-alias"
+        os.link(path, alias)
+        self.assertEqual(path.stat().st_nlink, 2)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(alias.read_bytes(), original)
+        self.deny(ph.INVALID)
+        self.deny(ph.INVALID, operation=4, phase="commit")
+
+    def test_hard_linked_result_event(self):
+        accepted = self.accept()
+        path = self.records()[-1]
+        event = ph._decode(path.read_bytes())
+        self.assertEqual((event["kind"], event["envelope_id"]), ("result", accepted["envelope_id"]))
+        self.deny_hard_link(path)
+
+    def test_hard_linked_active_source_receipt(self):
+        self.accept()
+        visual = self.store.active(self.screening)["sources"]["visual"]
+        path, = self.store.root.rglob(f'{visual["sha256"]}.receipt')
+        self.deny_hard_link(path)
+
     def test_source_stop_and_journal_flag_spoof(self):
         self.accept()
-        self.case.successor(stop=True)
+        self.successor(stop=True)
         with patch.object(JournalStore, "inspect", side_effect=AssertionError("Flag used as proof")):
             self.deny(ph.WITHDRAWN, operation=7, phase="validate")
         self.assertFalse(self.read()["reuse_allowed"])
@@ -375,7 +453,7 @@ class VerifyPH(unittest.TestCase):
 
     def test_pending_successor_claim_fails_closed(self):
         self.accept()
-        newer = self.case.successor()
+        newer = self.successor()
         path = self.app.tasks_dir / newer / ph.LINK
         path.unlink()
         self.deny(ph.AMBIGUOUS, operation=4, phase="validate")
@@ -430,7 +508,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 2:
         sys.addaudithook(block_egress)
         sys.exit(run(sys.argv[1]))
-    static_scan()
+    verify_static_inventory()
     for mode, expected_exit in (("normal", 0), ("seed", 0), ("attribution-disabled", 1)):
         result = subprocess.run([sys.executable, "-B", "-X", "utf8", __file__, mode], check=False,
                                 capture_output=True, text=True, encoding="utf-8", timeout=220)

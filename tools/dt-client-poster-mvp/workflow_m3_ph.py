@@ -10,7 +10,7 @@ from workflow_m2_context import BindingError
 from workflow_m2_journal import JournalStore
 import workflow_m2_simulation as simulation
 from workflow_m3_identity import (
-    IdentityError, bind_identity, offline_flags, raw_sha256, semantic_sha256,
+    IdentityError, _validate_identity, bind_identity, offline_flags, raw_sha256, semantic_sha256,
     site_timestamp, validate_active_evidence, validate_offline_flags, validate_preview_sha256,
     validate_recorded_evidence,
 )
@@ -143,9 +143,37 @@ def _claims(value):
             _claims(member)
 
 
+def _proof_files(folder):
+    if _path_info(folder, stat.S_ISDIR, absent=True) is None:
+        return {}
+    files = {}
+    for path in folder.iterdir():
+        info = _path_info(path, stat.S_ISREG)
+        files[path] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return files
+
+
+def _source_files(root, bindings):
+    if _path_info(root, stat.S_ISDIR, absent=True) is None:
+        return {}
+    # M2 source slots are scoped by the digest of the immutable draft binding.
+    prefixes = tuple(raw_sha256(encode({key: value for key, value in binding.items()
+                                        if key not in {"draft_state", "reuse_allowed"}}))
+                     for binding in bindings)
+    files = {}
+    for slot in root.iterdir():
+        if slot.name.lower().startswith(prefixes):
+            files.update(_proof_files(slot))
+    return files
+
+
 class _ReadbackJournal(JournalStore):
     def _sources(self, inspection, now):
+        root = self.profile / "m2-sources"
+        files = _source_files(root, inspection["drafts"])
         verified = super()._sources(inspection, now)
+        if files != _source_files(root, inspection["drafts"]):
+            raise PHError(INVALID)
         for _, records in verified.values():
             for row, _, _ in records.values():
                 _claims(row)
@@ -153,6 +181,13 @@ class _ReadbackJournal(JournalStore):
                 if _clock(row["observed_at"]) > now:
                     raise PHError(ROLLBACK)
         return verified
+
+    def _read(self, folder, now, history, sources):
+        files = _proof_files(folder)
+        result = super()._read(folder, now, history, sources)
+        if files != _proof_files(folder):
+            raise PHError(INVALID)
+        return result
 
     def _event(self, event, attempts, when, history, sources):
         _clock(event["recorded_at"])
@@ -181,7 +216,11 @@ def _listing(attempt, binding, workbench, screening, now, request_envelope_sha25
         raise PHError(SWAPPED)
     recorded_at = envelope["recorded_at"]
     _clock(recorded_at)
+    root = workbench.tasks_dir.parent / "m2-sources"
+    files = _source_files(root, (binding,))
     active, preview = simulation._active_preview(workbench, screening, binding["decision_id"], now)
+    if files != _source_files(root, (binding,)):
+        raise PHError(INVALID)
     if encode(payload["source_pins"]) != encode(active["source_pins"]) or payload["preview_sha256"] != preview:
         return STALE, None
 
@@ -210,9 +249,16 @@ def _listing(attempt, binding, workbench, screening, now, request_envelope_sha25
     }
 
 
-def _read(workbench, anchor, identity, now, envelope_id, request_envelope_sha256):
+def _read(workbench, anchor, identity, case_bindings, now, workspace_root,
+          source_checkpoint, envelope_id, request_envelope_sha256):
     mapping = workbench.m1
     screening, link = _latest(mapping, anchor, identity, _clock(now))
+    if link is not None:
+        expected = case_bindings.get(screening) if case_bindings is not None else None
+        if expected is None:
+            raise PHError(SWAPPED)
+        identity = bind_identity(identity, expected=expected)
+    open_sources(workspace_root, identity=identity, checkpoint=source_checkpoint, now=now)
     if link is None:
         return "unbound", ABSENT, None, None, []
     screen, screen_pin = mapping._screening(screening)
@@ -266,20 +312,22 @@ def _read(workbench, anchor, identity, now, envelope_id, request_envelope_sha256
 
 
 def read_ph(workbench, screening, *, workspace_root=None, identity=None, now=None,
-            source_checkpoint=None, envelope_id=None, request_envelope_sha256=None,
+            case_bindings=None, source_checkpoint=None, envelope_id=None, request_envelope_sha256=None,
             operation=None, phase=None):
     """Inspect PH eligibility, or require eligibility for operation 3 through 7.
 
     Trusted local callers supply a disposable workspace, complete M3 identity
-    and anchor screening ID. Acceptance also requires the byte SHA-256 of the
-    original M2 request envelope from trusted local issuance. The latest link
-    is resolved under the same gate.
+    and anchor screening ID. Case evidence requires a trusted local mapping
+    from the latest linked screening ID to its complete M3 identity, sourced
+    independently of the request. Acceptance also requires the byte SHA-256
+    of the original M2 request envelope from trusted local issuance. The latest
+    link and its identity are checked under the same gate.
     With no operation, return read-only history and a current eligibility state.
     A downstream denial raises PHError.code. Consumers that commit must retain
     the Workbench gate across this read and their own operation.
     """
     if workspace_root is None:
-        if any(value is not None for value in (identity, source_checkpoint, envelope_id,
+        if any(value is not None for value in (identity, case_bindings, source_checkpoint, envelope_id,
                                                request_envelope_sha256, operation, phase)):
             raise PHError("PH_WORKSPACE_REQUIRED")
         return None
@@ -294,7 +342,8 @@ def read_ph(workbench, screening, *, workspace_root=None, identity=None, now=Non
     try:
         if request_envelope_sha256 is not None:
             validate_preview_sha256(request_envelope_sha256)
-        scoped = bind_identity(identity, expected=identity)
+        _validate_identity(identity)
+        scoped = identity.copy()
         if scoped["site_profile"] != SITE:
             raise PHError(SWAPPED)
         with workbench.gate:
@@ -303,7 +352,7 @@ def read_ph(workbench, screening, *, workspace_root=None, identity=None, now=Non
                 raise PHError("PH_WORKSPACE_REQUIRED")
             now = workbench.m1_clock() if now is None else now
             _clock(now)
-            open_sources(workspace_root, identity=scoped, checkpoint=source_checkpoint, now=now)
+            _path_info(profile, stat.S_ISDIR)
             _path_info(workbench.tasks_dir, stat.S_ISDIR)
             mapping = workbench.m1
             if (mapping.tasks != workbench.tasks_dir
@@ -311,13 +360,15 @@ def read_ph(workbench, screening, *, workspace_root=None, identity=None, now=Non
                     != (scoped["workspace_id"], scoped["seller_shop"])):
                 raise PHError(SWAPPED)
             state, reason, binding, listing, history = _read(
-                workbench, screening, scoped, now, envelope_id, request_envelope_sha256)
+                workbench, screening, scoped, case_bindings, now, workspace_root,
+                source_checkpoint, envelope_id, request_envelope_sha256)
     except PHError:
         raise
     except (BindingError, IdentityError) as error:
         codes = {"CLOCK_ROLLBACK": ROLLBACK, "SOURCE_CLOCK_ROLLBACK": ROLLBACK,
                  "clock_rollback": ROLLBACK, "invalid_site_timestamp": "PH_INVALID_CLOCK",
                  "AMBIGUOUS_SOURCE_REVISION": AMBIGUOUS, "FOREIGN_SOURCE": SWAPPED,
+                 "identity_mismatch": SWAPPED,
                  "source_profile_not_disposable": "PH_WORKSPACE_REQUIRED",
                  "INVALID_SIMULATION_RECEIPT": "PH_READBACK_MISMATCH",
                  "INVALID_SIMULATION_ENVELOPE": "PH_ENVELOPE_MISMATCH"}
