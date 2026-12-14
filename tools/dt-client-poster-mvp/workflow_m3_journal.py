@@ -1,8 +1,8 @@
 """Append-only custody for a locally configured synthetic M3 case.
 
 The Workbench supplies its shared gate, clock, and trusted lifecycle readback.
-Persist checkpoint separately and supply the exact last trusted byte digest
-when reopening. A missing or mismatched checkpoint fails closed.
+The Workbench also persists a trusted checkpoint outside the event directory.
+A mismatch without a matching pending transition fails closed.
 """
 
 from contextlib import contextmanager
@@ -60,7 +60,7 @@ def _object(data):
     return value
 
 
-def _path_info(path, kind, *, absent=False):
+def _path_info(path, kind, *, absent=False, links=(1,)):
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -70,19 +70,19 @@ def _path_info(path, kind, *, absent=False):
     _require(kind(info.st_mode)
              and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
              and path.resolve(strict=True) == path
-             and (kind is not stat.S_ISREG or info.st_nlink == 1))
+             and (kind is not stat.S_ISREG or info.st_nlink in links))
     return info
 
 
-def _read_file(path):
-    before = _path_info(path, stat.S_ISREG)
+def _read_file(path, *, links=1):
+    before = _path_info(path, stat.S_ISREG, links=(links,))
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
         opened = os.fstat(stream.fileno())
         _require(stat.S_ISREG(opened.st_mode) and os.path.samestat(before, opened))
         data = stream.read()
-        after = _path_info(path, stat.S_ISREG)
+        after = _path_info(path, stat.S_ISREG, links=(links,))
         _require(os.path.samestat(opened, after)
                  and (opened.st_size, opened.st_mtime_ns) == (after.st_size, after.st_mtime_ns))
     return data
@@ -231,6 +231,7 @@ class _History:
         time = site_timestamp(proof["effect_recorded_at"], site_profile=self.site)
         _require(site_timestamp(attempt["reserved_at"], site_profile=self.site) <= time <= now, _CONFLICT)
         _receipt(proof["receipt"], attempt["intent"]["parent"])
+        _parent(proof["effect_parent"])
         _require(proof["effect_parent"] == attempt["intent"]["parent"]
                  and proof["effect_decision_sha256"] == proof["receipt"]["parent_after"]["decision_sha256"],
                  _CONFLICT)
@@ -254,9 +255,14 @@ class JournalStore:
     and block (a lifecycle/fence error code or None). It revalidates trusted
     evidence and eligibility each time, including inspection during uncertainty.
     Parent combines a monotonically increasing revision and decision byte digest.
+
+    checkpoint_store.load() returns (committed_digest, pending_digest, stage_name).
+    An empty store returns (None, None, None). save(state) atomically and durably
+    replaces that tuple for this exact identity, under the shared Workbench gate.
+    A digest-only checkpoint remains usable for opening existing history read-only.
     """
 
-    def __init__(self, root, *, identity, checkpoint, gate, clock, read_state):
+    def __init__(self, root, *, identity, checkpoint, gate, clock, read_state, checkpoint_store=None):
         self._root = Path(root)
         _require(self._root.is_absolute() and not self._root.drive.startswith("\\\\")
                  and all(part != ".." and not part.endswith((" ", ".")) and ":" not in part
@@ -269,9 +275,10 @@ class JournalStore:
         self._directory = self._profile / "m3-journal"
         _digest(checkpoint, optional=True)
         self._checkpoint = checkpoint
+        self._checkpoint_store = checkpoint_store
         self._gate, self._clock, self._read_state = gate, clock, read_state
         with self._operation():
-            pass
+            _require(checkpoint is None or checkpoint == self._checkpoint)
 
     @property
     def checkpoint(self):
@@ -285,21 +292,60 @@ class JournalStore:
         history = _History(self._identity)
         try:
             self._parents()
+            committed, pending, stage_name = self._load_checkpoint()
+            stage = self._root / stage_name if stage_name is not None else None
+            stage_info = _path_info(stage, stat.S_ISREG, absent=True, links=(1, 2)) if stage else None
             directory = _path_info(self._directory, stat.S_ISDIR, absent=True)
+            linked_stage = False
+            previous = None
             if directory is not None:
                 entries = sorted(self._directory.iterdir())
-                _require(bool(entries) or self._checkpoint is None)
                 for sequence, path in enumerate(entries, 1):
                     _require(path.name == _name(sequence))
-                    history.accept(_read_file(path))
+                    previous = history.last_digest
+                    linked = (sequence == len(entries) and stage_info is not None
+                              and stage_info.st_nlink == 2
+                              and os.path.samestat(stage_info, path.lstat()))
+                    history.accept(_read_file(path, links=2 if linked else 1))
+                    linked_stage = linked
                 self._parents()
                 _require(os.path.samestat(directory, _path_info(self._directory, stat.S_ISDIR))
                          and sorted(self._directory.iterdir()) == entries)
-            _require(history.last_digest == self._checkpoint)
+            published = pending is not None and history.last_digest == pending and previous == committed
+            _require(history.last_digest == committed or published)
+            _require(stage_info is None or stage_info.st_nlink == 1 or (published and linked_stage))
+            if pending is not None:
+                if stage_info is not None:
+                    _require(raw_sha256(_read_file(stage, links=stage_info.st_nlink)) == pending)
         except (OSError, ValueError, RuntimeError) as error:
             raise JournalError(_CORRUPT) from error
         _require(history.last_recorded is None or now >= history.last_recorded, "CLOCK_ROLLBACK")
+        if pending is not None:
+            try:
+                if stage_info is not None:
+                    stage.unlink()
+                self._checkpoint_store.save((history.last_digest, None, None))
+            except OSError as error:
+                raise JournalError("M3_JOURNAL_IO_ERROR") from error
+        self._checkpoint = history.last_digest
         return history
+
+    def _load_checkpoint(self):
+        if self._checkpoint_store is None:
+            return self._checkpoint, None, None
+        state = self._checkpoint_store.load()
+        _require(type(state) is tuple and len(state) == 3)
+        committed, pending, stage_name = state
+        _digest(committed, optional=True)
+        _digest(pending, optional=True)
+        if pending is None:
+            _require(stage_name is None)
+        else:
+            _require(pending != committed and type(stage_name) is str
+                     and stage_name.startswith(".m3-journal-")
+                     and stage_name.removeprefix(".m3-journal-").replace("_", "").isalnum()
+                     and stage_name.isascii())
+        return committed, pending, stage_name
 
     @contextmanager
     def _operation(self):
@@ -320,6 +366,7 @@ class JournalStore:
         return _object(semantic_json_bytes(state))
 
     def _append(self, history, now, stamp, kind, payload):
+        _require(self._checkpoint_store is not None, "M3_JOURNAL_IO_ERROR")
         previous = history.last_digest
         event = {
             "scope": self._identity, "sequence": history.count + 1, "previous_byte_sha256": previous,
@@ -341,11 +388,11 @@ class JournalStore:
                 self._directory.mkdir(exist_ok=True)
                 _path_info(self._directory, stat.S_ISDIR)
                 target = self._directory / name
+                self._checkpoint_store.save((previous, raw_sha256(content), stage.name))
                 if os.name == "nt":
                     os.rename(stage, target)
                 else:
                     os.link(stage, target)
-                self._checkpoint = raw_sha256(content)
             finally:
                 stage.unlink(missing_ok=True)
         except FileExistsError:
@@ -439,10 +486,10 @@ class JournalStore:
 
 
 def open_journal(workspace_root=None, *, identity=None, checkpoint=None, gate=None,
-                 clock=None, read_state=None):
+                 clock=None, read_state=None, checkpoint_store=None):
     """Open the configured synthetic case, or return None for an ordinary profile."""
     if workspace_root is None:
-        _require(checkpoint is None, _CORRUPT)
+        _require(checkpoint is None and checkpoint_store is None, _CORRUPT)
         return None
     return JournalStore(workspace_root, identity=identity, checkpoint=checkpoint, gate=gate,
-                        clock=clock, read_state=read_state)
+                        clock=clock, read_state=read_state, checkpoint_store=checkpoint_store)

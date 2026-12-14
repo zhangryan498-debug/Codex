@@ -33,10 +33,13 @@ CONFLICT = "M3_IDEMPOTENCY_CONFLICT"
 UNCERTAIN = "M3_UNCERTAIN_RECONCILIATION_REQUIRED"
 STALE = "M3_STALE_PREVIEW"
 STAMP = "2026-12-14T08:00:00+08:00"
+SUPERSEDED = "2026-12-16T08:00:00+08:00"
 HITS = []
 CALLS = set()
 ZONE_FILES = set()
 PROOF_FILES = set()
+CHECKPOINT_FILES = set()
+JOURNAL_ROOTS = set()
 STARTING = False
 ACTIVE = False
 ATTRIBUTION = True
@@ -103,7 +106,7 @@ def allowed_path(value):
     path = Path(os.fsdecode(value))
     if not path.is_relative_to(TEST_ROOT) or ".." in path.parts:
         return False
-    return (path.parent == TEST_ROOT and path.name.startswith(".m3-journal-")
+    return (path.parent in JOURNAL_ROOTS and path.name.startswith(".m3-journal-")
             or path.parent.name == "m3-journal" and path.suffix == ".event")
 
 
@@ -123,7 +126,11 @@ def audit(event, args):
             block("forbidden dynamic execution")
     if event == "open":
         path = Path(os.fsdecode(args[0])) if type(args[0]) in (str, bytes) else None
-        if path in ZONE_FILES | PROOF_FILES and args[1] in {"r", "rb"}:
+        if path in ZONE_FILES and args[1] in {"r", "rb"}:
+            return
+        if path in PROOF_FILES and args[1] in {"r", "rb", "xb", "x"}:
+            return
+        if path in CHECKPOINT_FILES:
             return
         if STARTING and path is not None:
             if path in {SOURCE, PRODUCTION / f"{KEY}.py"} or (
@@ -141,6 +148,8 @@ def audit(event, args):
         values = args[:2] if event in {"os.rename", "os.link"} else args[:1]
         for value in values:
             path = Path(value)
+            if event == "os.rename" and path in CHECKPOINT_FILES:
+                continue
             if (event == "os.mkdir" and path.name == "m3-journal"
                     and path.is_relative_to(TEST_ROOT) and ".." not in path.parts):
                 continue
@@ -179,8 +188,34 @@ def monitor(root):
         sys.setprofile(None)
 
 
+def write_synced(path, data, mode):
+    with path.open(mode) as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+class FileCheckpoint:
+    """Independent checkpoint fixture owned by the shared gate."""
+
+    def __init__(self, profile):
+        self.path = profile / "checkpoint"
+        self.stage = profile / "checkpoint.next"
+        CHECKPOINT_FILES.update((self.path, self.stage))
+
+    def load(self):
+        try:
+            return tuple(json.loads(self.path.read_bytes()))
+        except FileNotFoundError:
+            return None, None, None
+
+    def save(self, state):
+        write_synced(self.stage, json.dumps(state, separators=(",", ":")).encode("ascii"), "wb")
+        self.stage.replace(self.path)
+
+
 class Workspace:
-    def __init__(self, site, suffix, *, create=True, checkpoint=None):
+    def __init__(self, site, suffix, *, create=True, root=None, stamp=STAMP):
         site_code, platform, currency, timezone, *_ = key_tests.PROFILES[site]
         self.scope = {
             "scope": "synthetic_offline", "site_profile": site, "profile": QA + suffix,
@@ -190,19 +225,26 @@ class Workspace:
             "competitor_sku_id": "other-sku", "seller_shop": "seller",
             "product_id": "product", "sku_id": "shared-sku", "sku_revision": "r1",
         }
-        self.profile = TEST_ROOT / self.scope["profile"]
+        self.root = TEST_ROOT if root is None else root
+        assert self.root.is_relative_to(TEST_ROOT)
+        JOURNAL_ROOTS.add(self.root)
+        self.profile = self.root / self.scope["profile"]
         if create:
             self.profile.mkdir()
         self.directory = self.profile / "m3-journal"
         self.gate = threading.RLock()
         self.clock_calls = 0
-        self.clock_stamp = STAMP
+        self.clock_stamp = stamp
         self.parent = {"revision": 3, "decision_sha256": "a" * 64}
         self.external_pins = {"policy": "f" * 64}
         self.cutoffs = [STAMP]
         self.block = None
         self.called = []
-        self.store = self.open(checkpoint)
+        self.checkpoints = FileCheckpoint(self.profile)
+        self.effect = self.profile / "effect"
+        self.effect_pin = self.profile / "effect.sha256"
+        PROOF_FILES.update((self.effect, self.effect_pin))
+        self.store = self.open()
 
     def clock(self):
         assert self.gate._is_owned()
@@ -216,10 +258,10 @@ class Workspace:
             "linked_cutoffs": self.cutoffs, "block": self.block,
         }
 
-    def open(self, checkpoint, *, scope=None, gate=None):
+    def open(self, checkpoint=None, *, scope=None):
         return journal.open_journal(
-            TEST_ROOT, identity=self.scope if scope is None else scope, checkpoint=checkpoint,
-            gate=self.gate if gate is None else gate, clock=self.clock, read_state=self.state,
+            self.root, identity=self.scope if scope is None else scope, checkpoint=checkpoint,
+            gate=self.gate, clock=self.clock, read_state=self.state, checkpoint_store=self.checkpoints,
         )
 
     def intent(self, **changes):
@@ -245,6 +287,59 @@ class Workspace:
         self.called.append(attempt_id)
         return self.receipt()
 
+    def execute_recorded(self, key, intent, attempt_id, now):
+        receipt = self.execute(attempt_id, now)
+        successor = {
+            "revision": self.parent["revision"], "attempt_id": attempt_id,
+            "parent": intent["parent"], "recorded_at": now,
+        }
+        self.parent["decision_sha256"] = identity.semantic_sha256(successor)
+        receipt["parent_after"] = dict(self.parent)
+        record = {
+            "scope": self.scope, "attempt_id": attempt_id, "key": key, "intent": intent,
+            "external_pins": self.external_pins, "effect_recorded_at": now,
+            "effect_parent": intent["parent"], "successor": successor, "receipt": receipt,
+        }
+        raw = identity.semantic_json_bytes(record)
+        write_synced(self.effect, raw, "xb")
+        write_synced(self.effect_pin, sha256(raw).hexdigest().encode("ascii"), "xb")
+        return receipt
+
+    def read_proof(self, reservation, now):
+        raw = self.effect.read_bytes()
+        digest = sha256(raw).hexdigest()
+        if digest.encode("ascii") != self.effect_pin.read_bytes():
+            return None
+        record = json.loads(raw)
+        identity.require_canonical_json(raw, record)
+        for field in ("scope", "attempt_id", "key", "intent", "external_pins"):
+            if record[field] != reservation[field]:
+                return None
+        time = identity.site_timestamp(record["effect_recorded_at"], site_profile=self.scope["site_profile"])
+        reserved = identity.site_timestamp(reservation["reserved_at"], site_profile=self.scope["site_profile"])
+        current = identity.site_timestamp(now, site_profile=self.scope["site_profile"])
+        if not reserved <= time <= current:
+            return None
+        parent, receipt = record["effect_parent"], record["receipt"]
+        journal._parent(parent)
+        if parent != reservation["intent"]["parent"] or receipt["outcome"] != "APPLIED":
+            return None
+        journal._receipt(receipt, parent)
+        successor = record["successor"]
+        if (identity.semantic_json_bytes(successor) != identity.semantic_json_bytes({
+            "revision": parent["revision"] + 1, "attempt_id": reservation["attempt_id"],
+            "parent": parent, "recorded_at": record["effect_recorded_at"],
+        }) or identity.semantic_sha256(successor) != receipt["parent_after"]["decision_sha256"]):
+            return None
+        return {
+            **{field: record[field] for field in (
+                "scope", "attempt_id", "key", "external_pins", "effect_recorded_at", "effect_parent", "receipt",
+            )},
+            "intent_sha256": identity.semantic_sha256(record["intent"]),
+            "effect_byte_sha256": digest,
+            "effect_decision_sha256": receipt["parent_after"]["decision_sha256"],
+        }
+
     def bytes(self):
         return {path.name: path.read_bytes() for path in sorted(self.directory.glob("*.event"))}
 
@@ -256,8 +351,9 @@ class VerifyJournal(unittest.TestCase):
         self.assertEqual(error.exception.code, code)
 
     def test_scope_clock_and_exact_replay(self):
+        inventory = sorted(TEST_ROOT.iterdir())
         self.assertIsNone(journal.open_journal())
-        self.assertEqual(list(TEST_ROOT.glob("ordinary*")), [])
+        self.assertEqual(sorted(TEST_ROOT.iterdir()), inventory)
         self.assertFalse((TEST_ROOT / "m3-journal").exists())
         identities = set()
         for idx, site in enumerate(SITES):
@@ -358,22 +454,27 @@ class VerifyJournal(unittest.TestCase):
                 self.assertEqual(len(ws.bytes()), 4)
 
     def test_exclusive_publish_preserves_winning_bytes(self):
-        ws = Workspace(SITES[0], "exclusive")
-        publish = os.rename if os.name == "nt" else os.link
+        for idx, site in enumerate(SITES):
+            with self.subTest(site=site):
+                ws = Workspace(site, f"exclusive-{idx}")
+                name = "rename" if os.name == "nt" else "link"
+                publish = getattr(os, name)
+                winning = []
 
-        def occupy(stage, target):
-            target.write_bytes(stage.read_bytes())
-            publish(stage, target)
+                def occupy(stage, target):
+                    winning.append(stage.read_bytes())
+                    target.write_bytes(winning[0])
+                    publish(stage, target)
 
-        name = "rename" if os.name == "nt" else "link"
-        with patch.object(journal.os, name, side_effect=occupy):
-            self.deny(CONFLICT, ws.store.commit, "loser", ws.intent(), self.fail)
-        record, = ws.bytes().values()
-        self.assertIsNone(ws.store.checkpoint)
-        self.deny(CORRUPT, ws.open, None)
-        reopened = ws.open(sha256(record).hexdigest())
-        attempt = json.loads(record)["event"]["event_id"]
-        self.assertEqual(reopened.inspect(attempt)["status"], "UNCERTAIN")
+                with patch.object(journal.os, name, side_effect=occupy):
+                    self.deny(CONFLICT, ws.store.commit, "loser", ws.intent(), self.fail)
+                self.assertEqual(list(ws.bytes().values()), winning)
+                self.assertEqual(len(winning), 1)
+                attempt = json.loads(winning[0])["event"]["event_id"]
+                reopened = ws.open()
+                self.assertEqual(reopened.inspect(attempt)["status"], "UNCERTAIN")
+                self.assertEqual(list(ws.bytes().values()), winning)
+                self.assertFalse(ws.called)
 
     def test_corrupt_history_preflight(self):
         for idx, site in enumerate(SITES):
@@ -433,68 +534,92 @@ class VerifyJournal(unittest.TestCase):
 
     def test_uncertain_repair_and_original_time(self):
         for idx, site in enumerate(SITES):
-            with self.subTest(site=site):
-                ws = Workspace(site, f"repair-{idx}")
-                intent = ws.intent()
+            revisions = (1, 0) if site == "CN/Douyin" else (1,)
+            for revision in revisions:
+                with self.subTest(site=site, revision=revision):
+                    self.check_repair(site, f"repair-{idx}-{revision}", revision)
 
-                def lost_after_effect(*args):
-                    receipt = ws.execute(*args)
-                    self.proof_receipt = receipt
-                    raise OSError("effect done before reply")
+    def check_repair(self, site, suffix, revision):
+        ws = Workspace(site, suffix)
+        ws.parent = {"revision": revision, "decision_sha256": "a" * 64 if revision else None}
+        intent = ws.intent(decision_id="2" * 32 if revision else None)
 
-                with self.assertRaisesRegex(OSError, "effect done"):
-                    ws.store.commit("key", intent, lost_after_effect)
-                attempt, = ws.called
-                self.assertEqual(len(ws.bytes()), 1)
-                evidence = ws.profile / "local-effect.proof"
-                evidence.write_bytes(identity.semantic_json_bytes(self.proof_receipt))
-                PROOF_FILES.add(evidence)
-                ws.store = ws.open(ws.store.checkpoint)
-                for key in ("key", "fresh"):
-                    self.deny(UNCERTAIN, ws.store.commit, key, intent, self.fail)
-                self.assertEqual(ws.store.reconcile(attempt, lambda *_: None)["status"], "UNCERTAIN")
-                self.assertEqual(len(ws.bytes()), 1)
-                ws.block = "M3_BLOCKED_HISTORICAL"
-                ws.clock_stamp = "2026-12-16T08:00:00+08:00"
-                ws.parent = {"revision": 9, "decision_sha256": "9" * 64}
+        def lost_after_effect(attempt, now):
+            ws.execute_recorded("key", intent, attempt, now)
+            raise OSError("effect done before reply")
 
-                def proof(reservation, now):
-                    self.assertEqual(now, ws.clock_stamp)
-                    self.assertEqual(reservation["intent"], intent)
-                    self.assertEqual(reservation["reserved_at"], STAMP)
-                    raw = evidence.read_bytes()
-                    receipt = json.loads(raw)
-                    return {
-                        **{field: reservation[field] for field in (
-                            "scope", "attempt_id", "key", "intent_sha256", "external_pins",
-                        )},
-                        "effect_byte_sha256": sha256(raw).hexdigest(), "effect_recorded_at": STAMP,
-                        "effect_parent": reservation["intent"]["parent"],
-                        "effect_decision_sha256": receipt["parent_after"]["decision_sha256"],
-                        "receipt": receipt,
-                    }
+        with self.assertRaisesRegex(OSError, "effect done"):
+            ws.store.commit("key", intent, lost_after_effect)
+        attempt, = ws.called
+        reserved = ws.bytes()
+        self.assertEqual(len(reserved), 1)
+        ws.store = ws.open()
+        original, pin = ws.effect.read_bytes(), ws.effect_pin.read_bytes()
+        original_receipt = json.loads(original)["receipt"]
 
-                def wrong(reservation, now):
-                    return dict(proof(reservation, now), intent_sha256="5" * 64)
+        def locked():
+            self.assertEqual(ws.store.inspect(attempt)["status"], "UNCERTAIN")
+            for key in ("key", "fresh"):
+                self.deny(UNCERTAIN, ws.store.commit, key, intent, self.fail)
+            self.assertEqual(ws.bytes(), reserved)
 
-                self.deny(CONFLICT, ws.store.reconcile, attempt, wrong)
-                self.deny(CONFLICT, ws.store.reconcile, attempt, lambda *args: dict(
-                    proof(*args), effect_parent={"revision": 99, "decision_sha256": "a" * 64},
-                ))
-                self.assertEqual(len(ws.bytes()), 1)
-                result = ws.store.reconcile(attempt, proof)
-                self.assertEqual(result["block"], ws.block)
-                self.assertTrue(result["created"])
-                ws.store = ws.open(ws.store.checkpoint)
-                self.assertEqual(ws.store.inspect(attempt)["receipt_bytes"], result["receipt_bytes"])
-                self.assertFalse(ws.store.reconcile(attempt, proof)["created"])
+        ws.effect.write_bytes(original.replace(b'"key":"key"', b'"key":"tampered"'))
+        self.assertNotEqual(ws.effect.read_bytes(), original)
+        self.assertEqual(ws.store.reconcile(attempt, ws.read_proof)["status"], "UNCERTAIN")
+        locked()
+        rival_root = TEST_ROOT / (suffix + "-rival")
+        rival_root.mkdir()
+        rival = Workspace(site, suffix, root=rival_root)
+        rival.parent = dict(intent["parent"])
+        rival_intent = rival.intent(decision_id=intent["decision_id"])
+        rival.store.commit("rival", rival_intent,
+                           lambda aid, now: rival.execute_recorded("rival", rival_intent, aid, now))
+        rival_record = json.loads(rival.effect.read_bytes())
+        self.assertNotEqual(rival_record["attempt_id"], attempt)
+        self.assertEqual(rival_record["effect_parent"], intent["parent"])
+        self.assertEqual(rival_record["receipt"]["parent_after"]["revision"],
+                         original_receipt["parent_after"]["revision"])
+        ws.effect.write_bytes(rival.effect.read_bytes())
+        ws.effect_pin.write_bytes(rival.effect_pin.read_bytes())
+        self.assertEqual(ws.store.reconcile(attempt, ws.read_proof)["status"], "UNCERTAIN")
+        locked()
+        ws.effect.write_bytes(original)
+        ws.effect_pin.write_bytes(pin)
 
-                def changed(reservation, now):
-                    return dict(proof(reservation, now), effect_byte_sha256="5" * 64)
+        def boolean_parent(*args):
+            proof = ws.read_proof(*args)
+            proof["effect_parent"] = dict(proof["effect_parent"], revision=bool(revision))
+            return proof
 
-                self.deny(CONFLICT, ws.store.reconcile, attempt, changed)
-                self.assertEqual(len(ws.bytes()), 2)
-                self.assertEqual(len(ws.called), 1)
+        self.deny(CONFLICT, ws.store.reconcile, attempt, boolean_parent)
+        locked()
+        ws.block = "M3_BLOCKED_HISTORICAL"
+        ws.clock_stamp = SUPERSEDED
+        ws.parent = {"revision": 9, "decision_sha256": "9" * 64}
+
+        def changed(*args):
+            return dict(ws.read_proof(*args), effect_byte_sha256="5" * 64)
+
+        result = ws.store.reconcile(attempt, ws.read_proof)
+        self.assertEqual(result["block"], ws.block)
+        self.assertTrue(result["created"])
+        records = ws.bytes()
+        self.assertEqual(len(records), 2)
+        link = json.loads(list(records.values())[-1])["event"]["payload"]
+        self.assertEqual(link["proof"]["effect_recorded_at"], STAMP)
+        self.assertEqual(link["proof"]["effect_byte_sha256"], pin.decode("ascii"))
+        self.assertEqual(link["receipt"], original_receipt)
+        ws.store = ws.open()
+        self.assertEqual(ws.store.inspect(attempt)["receipt_bytes"], result["receipt_bytes"])
+        self.assertFalse(ws.store.reconcile(attempt, ws.read_proof)["created"])
+        self.deny(CONFLICT, ws.store.reconcile, attempt, changed)
+        self.assertEqual(ws.bytes(), records)
+        self.assertEqual(ws.called, [attempt])
+        proc = child(["--repair-reload", str(TEST_ROOT), site, suffix, attempt])
+        self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
+        self.assertEqual(ws.bytes(), records)
+        print(f"REPAIR site={site} revision={revision} altered_denied=1 rival_denied=1 "
+              "boolean_denied=1 links=1 restart_links_added=0")
 
     def test_fault_windows(self):
         for idx, site in enumerate(SITES):
@@ -505,43 +630,109 @@ class VerifyJournal(unittest.TestCase):
                     self.deny("M3_JOURNAL_IO_ERROR", ws.store.commit, "key", intent, self.fail)
                 self.assertFalse(ws.directory.exists())
                 self.assertEqual(list(TEST_ROOT.glob(".m3-journal-*")), [])
-                append = ws.store._append
-
-                def lost_after_result(*args):
-                    result = append(*args)
-                    if args[3] == "RESULT":
-                        raise OSError("durable result before reply")
-                    return result
-
-                with patch.object(ws.store, "_append", side_effect=lost_after_result):
-                    with self.assertRaisesRegex(OSError, "durable result"):
-                        ws.store.commit("key", intent, ws.execute)
-                attempt, = ws.called
-                ws.store = ws.open(ws.store.checkpoint)
-                view = ws.store.inspect(attempt)
-                self.assertEqual(view["status"], "SETTLED")
-                self.assertEqual(view["receipt_bytes"],
-                                 ws.store.commit("key", intent, self.fail)["receipt_bytes"])
-                ambiguous = ws.store.commit("unknown", ws.intent(operation="next"), lambda *_: None)
+                ambiguous = ws.store.commit("unknown", intent, lambda *_: None)
                 self.assertEqual(ambiguous["status"], "UNCERTAIN")
-                self.assertEqual(len(ws.bytes()), 4)
                 self.deny(UNCERTAIN, ws.store.commit, "new", ws.intent(operation="other"), self.fail)
-                self.assertEqual(len(ws.bytes()), 4)
+                self.assertEqual(len(ws.bytes()), 2)
+
+    def test_process_crash_recovery(self):
+        windows = ("reserved", "before-result", "published-result", "before-reply")
+        for idx, site in enumerate(SITES):
+            for window in windows:
+                with self.subTest(site=site, window=window):
+                    suffix = f"crash-{idx}-{window}"
+                    proc = child(["--crash", str(TEST_ROOT), site, suffix, window])
+                    self.assertEqual(proc.returncode, 73, (proc.stdout, proc.stderr))
+                    profile = TEST_ROOT / (QA + suffix)
+                    checkpoint_path = profile / "checkpoint"
+                    checkpoint_bytes = checkpoint_path.read_bytes()
+                    raw_checkpoint = json.loads(checkpoint_bytes)
+                    self.assertEqual(raw_checkpoint[1] is not None, window != "before-reply")
+                    if window in ("reserved", "published-result"):
+                        published = sorted((profile / "m3-journal").glob("*.event"))[-1]
+                        raw = published.read_bytes()
+                        published.write_bytes(raw[:-1])
+                        self.deny(CORRUPT, Workspace, site, suffix, create=False)
+                        self.assertEqual(checkpoint_path.read_bytes(), checkpoint_bytes)
+                        published.write_bytes(raw)
+                    ws = Workspace(site, suffix, create=False)
+                    events = ws.bytes()
+                    first, *tail = events.values()
+                    reservation = json.loads(first)["event"]
+                    attempt = reservation["event_id"]
+                    intent = reservation["payload"]["intent"]
+                    inspection = ws.store.inspect(attempt)
+                    self.assertEqual(ws.called, [])
+                    self.assertEqual(ws.effect.exists(), window != "reserved")
+                    if window in ("reserved", "before-result"):
+                        self.assertEqual(inspection["status"], "UNCERTAIN")
+                        self.assertEqual(tail, [])
+                        self.deny(UNCERTAIN, ws.store.commit, "key", intent, self.fail)
+                        self.deny(UNCERTAIN, ws.store.commit, "fresh", intent, self.fail)
+                    else:
+                        self.assertEqual(inspection["status"], "SETTLED")
+                        receipt = json.loads(ws.effect.read_bytes())["receipt"]
+                        expected = identity.semantic_json_bytes({
+                            "scope": ws.scope, "attempt_id": attempt, **receipt,
+                        }, self_digest_field="receipt_sha256")
+                        self.assertEqual(inspection["receipt_bytes"], expected)
+                        ws.parent = receipt["parent_after"]
+                        self.assertEqual(ws.store.commit("key", intent, self.fail), inspection)
+                    self.assertEqual(ws.bytes(), events)
+                    last = ws.directory / next(reversed(events))
+                    data = last.read_bytes()
+                    last.write_bytes(data[:-1])
+                    self.deny(CORRUPT, ws.open)
+                    last.unlink()
+                    self.deny(CORRUPT, ws.open)
+                    last.write_bytes(data)
+                    self.assertEqual(ws.checkpoints.load()[1:], (None, None))
+                    self.assertFalse(list(TEST_ROOT.glob(".m3-journal-*")))
+                    print(f"CRASH site={site} window={window} exit=73 status={inspection['status']} "
+                          "repeated_effects=0 truncated_tail_denied=1 missing_tail_denied=1")
+
+    def test_unproved_valid_tail_denied(self):
+        for idx, site in enumerate(SITES):
+            with self.subTest(site=site):
+                ws = Workspace(site, f"unproved-{idx}")
+                checkpoint = None, None, None
+                ws.store.commit("key", ws.intent(), ws.execute)
+                records = ws.bytes()
+                ws.checkpoints.save(checkpoint)
+                self.deny(CORRUPT, ws.open)
+                self.assertEqual(ws.checkpoints.load(), checkpoint)
+                self.assertEqual(ws.bytes(), records)
 
     def test_invalid_payload_and_result_validation(self):
-        ws = Workspace(SITES[1], "invalid")
-        self.deny("invalid_json_value", ws.store.commit, "key", ws.intent(choices={"x": 1.1}), self.fail)
-        self.deny("channel_mismatch", ws.store.commit, "key",
-                  ws.intent(channel={"kind": "product", "id": "product_gmv_max"}), self.fail)
-        self.assertFalse(ws.directory.exists())
+        for idx, site in enumerate(SITES):
+            with self.subTest(site=site):
+                ws = Workspace(site, f"invalid-{idx}")
+                for name in ("bava-tokenplan-new-test-design-workspace",
+                             "bava-tokenplan-new-customer-demo", "ordinary"):
+                    profile = TEST_ROOT / f"{name}-{idx}"
+                    profile.mkdir()
+                    inventory = sorted(TEST_ROOT.rglob("*"))
+                    self.deny("M3_INVALID_EVIDENCE", ws.open, scope=dict(ws.scope, profile=profile.name))
+                    self.assertEqual(sorted(TEST_ROOT.rglob("*")), inventory)
+                self.deny("invalid_json_value", ws.store.commit, "key",
+                          ws.intent(choices={"x": 1.1}), self.fail)
+                foreign_channel = key_tests.PROFILES[SITES[1 - idx]][7]
+                self.deny("channel_mismatch", ws.store.commit, "key",
+                          ws.intent(channel={"kind": "product", "id": foreign_channel}), self.fail)
+                self.assertEqual(list(ws.profile.iterdir()), [])
 
-        def invalid_result(*args):
-            result = ws.execute(*args)
-            result["flags"]["spend_executed"] = True
-            return result
+                def invalid_result(*args):
+                    result = ws.execute(*args)
+                    result["flags"]["spend_executed"] = True
+                    return result
 
-        self.deny("contradictory_offline_flags", ws.store.commit, "key", ws.intent(), invalid_result)
-        self.assertEqual(len(ws.bytes()), 1)
+                self.deny("contradictory_offline_flags", ws.store.commit, "key", ws.intent(), invalid_result)
+                records = ws.bytes()
+                self.assertEqual(len(records), 1)
+                attempt, = ws.called
+                self.assertEqual(ws.open().inspect(attempt)["status"], "UNCERTAIN")
+                self.deny(UNCERTAIN, ws.store.commit, "fresh", ws.intent(), self.fail)
+                self.assertEqual(ws.bytes(), records)
 
 
 def child(args):
@@ -551,12 +742,33 @@ def child(args):
     )
 
 
-def reload_journal(root, site, suffix, checkpoint, attempt, intent, mode):
+def crash_journal(root, site, suffix, window):
+    with monitor(root):
+        ws = Workspace(site, suffix)
+        intent = ws.intent()
+        name = "rename" if os.name == "nt" else "link"
+        publish = getattr(os, name)
+
+        def terminate(stage, target):
+            kind = json.loads(stage.read_bytes())["event"]["kind"]
+            if window == "before-result" and kind == "RESULT":
+                os._exit(73)
+            publish(stage, target)
+            if (window, kind) in (("reserved", "RESERVED"), ("published-result", "RESULT")):
+                os._exit(73)
+
+        with patch.object(journal.os, name, side_effect=terminate):
+            ws.store.commit("key", intent, lambda aid, now: ws.execute_recorded("key", intent, aid, now))
+        assert window == "before-reply"
+        os._exit(73)
+
+
+def reload_journal(root, site, suffix, attempt, intent, mode):
     global ATTRIBUTION
     ATTRIBUTION = mode != "attribution-disabled"
     with monitor(root):
         assert {(MODULE, "<module>"), (KEY, "<module>")} <= CALLS
-        ws = Workspace(site, suffix, create=False, checkpoint=checkpoint)
+        ws = Workspace(site, suffix, create=False)
         intent = json.loads(intent)
         view = ws.store.inspect(attempt)
         ws.parent = json.loads(view["receipt_bytes"])["parent_after"]
@@ -591,6 +803,18 @@ def reload_journal(root, site, suffix, checkpoint, attempt, intent, mode):
         return 1
 
 
+def reload_repair(root, site, suffix, attempt):
+    with monitor(root):
+        ws = Workspace(site, suffix, create=False, stamp=SUPERSEDED)
+        ws.block = "M3_BLOCKED_HISTORICAL"
+        ws.parent = {"revision": 9, "decision_sha256": "9" * 64}
+        before = ws.store.inspect(attempt)
+        assert before["status"] == "SETTLED" and before["block"] == ws.block
+        assert ws.store.reconcile(attempt, ws.read_proof) == before
+        assert not HITS
+    return 0
+
+
 def verify():
     assert sys.flags.utf8_mode and sys.dont_write_bytecode
     assert os.environ.get("PYTHONDONTWRITEBYTECODE") == "1"
@@ -614,7 +838,7 @@ def verify():
                 ws = Workspace(site, suffix)
                 intent = ws.intent()
                 view = ws.store.commit("replay", intent, ws.execute)
-                args = ["--reload", str(root), site, suffix, ws.store.checkpoint,
+                args = ["--reload", str(root), site, suffix,
                         view["attempt_id"], json.dumps(intent, ensure_ascii=True)]
                 for mode, code in (("normal", 0), ("seed", 0), ("attribution-disabled", 1)):
                     proc = child([*args, mode])
@@ -630,9 +854,13 @@ def verify():
             assert not list(root.glob(".m3-journal-*"))
         print(f"PARITY profiles={len(SITES)} tests={result.testsRun} failures=0 errors=0 skips=0")
     assert not root.exists(), root
-    print("ISOLATION owned_root_absent=1 child_processes_joined=6")
+    print("ISOLATION owned_root_absent=1 child_processes_joined=17")
     return 0
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--crash"]:
+        crash_journal(*sys.argv[2:])
+    if sys.argv[1:2] == ["--repair-reload"]:
+        sys.exit(reload_repair(*sys.argv[2:]))
     sys.exit(reload_journal(*sys.argv[2:]) if sys.argv[1:2] == ["--reload"] else verify())
