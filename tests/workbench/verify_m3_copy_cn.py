@@ -476,14 +476,13 @@ ZH_PUB_AFFIRM_RE = re.compile(
     + r"(?:[ \t]*" + _ZH_PUB_PLATFORM_RE_PART + r")?[ \t]*(?:成功|完成|生效)(?:[ \t]*了)?"
     + r")"
 )
-_ZH_PUB_NEGATOR_RE_PART = (
+_ZH_PUB_EVENT_NEGATOR_RE_PART = (
     r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|从来未|未曾|未能|未|"
     r"并没有|从没(?:有)?|从来没(?:有)?|没有|还没(?:有)?|没能|没|"
-    r"并非|绝非|非|"
-    r"不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|不|"
+    r"不能|不可|不得|无法|难以|无权|不予|不会|不要|不再|不|"
     r"禁止|严禁|拒绝|无|暂缓|停止|取消)"
 )
-_ZH_PUB_NEG_BRIDGE_RE_PART = (
+_ZH_PUB_EVENT_NEG_BRIDGE_RE_PART = (
     r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再次|再度|重新|首次|首度|再|真正|实际|完全|彻底|直接|"
     + _ZH_PUB_ADV_RE_PART
     + r"|"
@@ -492,8 +491,24 @@ _ZH_PUB_NEG_BRIDGE_RE_PART = (
     + _ZH_PUB_DATED_TIME_RE_PART
     + r")){0,4}"
 )
+_ZH_PUB_COPULAR_NEGATOR_RE_PART = r"(?:并非|绝非|非|不构成|不是|不算)"
+_ZH_PUB_COPULAR_NEG_BRIDGE_RE_PART = (
+    r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再|真正|实际|完全|彻底|直接|"
+    + _ZH_PUB_ADV_RE_PART
+    + r"|"
+    + _ZH_PUB_PLATFORM_RE_PART
+    + r"|"
+    + _ZH_PUB_DATED_TIME_RE_PART
+    + r")){0,4}"
+)
 ZH_PUB_NEGATION_BEFORE_RE = re.compile(
-    _ZH_PUB_NEGATOR_RE_PART + _ZH_PUB_NEG_BRIDGE_RE_PART + r"[ \t]*$"
+    r"(?:"
+    + _ZH_PUB_EVENT_NEGATOR_RE_PART
+    + _ZH_PUB_EVENT_NEG_BRIDGE_RE_PART
+    + r"|"
+    + _ZH_PUB_COPULAR_NEGATOR_RE_PART
+    + _ZH_PUB_COPULAR_NEG_BRIDGE_RE_PART
+    + r")[ \t]*$"
 )
 ZH_PUB_NEGATION_AFTER_RE = re.compile(
     r"^[ \t]*(?:未成功|未完成|未生效|没有成功|没成功|不成功|未能成功|失败|未果|受阻|被拒)"
@@ -3993,6 +4008,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本店已于昨日再次正式发布前两天已通过审核的文案不得直接用于商业宣传海报。"
 
+    def mut_copular_neg_first_pub_success_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本品并非首次发布成功。"
+
+    def mut_copular_neg_first_formal_listing_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本品非首次正式上架。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4403,6 +4428,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_dated_repeat_formal_pub_reviewed_commercial_poster_text,
         ),
+        (
+            "mut_142_copular_neg_first_pub_success_text",
+            "publication",
+            mut_copular_neg_first_pub_success_text,
+        ),
+        (
+            "mut_143_copular_neg_first_formal_listing_text",
+            "publication",
+            mut_copular_neg_first_formal_listing_text,
+        ),
     ]
 
 
@@ -4641,7 +4676,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 141
+        and len(mutation_results) >= 143
     )
 
     return {
