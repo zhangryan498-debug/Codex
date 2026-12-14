@@ -161,22 +161,75 @@ assert.throws(() => guard('GET', 'https://' + external, origin), {code: 'M3.exte
 assert.throws(() => guard('POST', publish, origin), {code: 'M3.forbidden_path'});
 
 // A restore requires equality. A response can advance the revision, never lower it.
-function sameScope(a, b) {
-  return spec.storage.key.every(key => a[key] === b[key]);
+const counter = value => Number.isSafeInteger(value) && value >= 0;
+const reference = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+const identifier = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+
+function owns(record, fields) {
+  return record !== null && typeof record === 'object' && !Array.isArray(record) &&
+    fields.every(key => Object.hasOwn(record, key));
 }
 
-function canRestore(saved, now) {
-  return sameScope(saved, now) && saved.revision === now.revision;
+// The current workflow supplies the phase independently of saved or returned data.
+function validScope(record, phase) {
+  return owns(record, spec.storage.key) &&
+    reference(record.profile) && reference(record.workspace_id) && identifier(record.case_id) &&
+    typeof record.line === 'string' && Object.hasOwn(spec.sites, record.line) &&
+    (identifier(record.decision_id) ||
+      (record.decision_id === null && record.line === 'CN/Douyin' && phase === 'initial_cn_choice')) &&
+    typeof record.preview_sha256 === 'string' && /^[a-f0-9]{64}$/.test(record.preview_sha256);
 }
 
-function accepts(reply, now) {
-  return sameScope(reply, now) && spec.fence.require.every(key => {
-    if (key === 'connected_panel') return now.connected_panel;
-    if (key === 'revision_high_water_mark') return reply.revision >= now.revision_high_water_mark;
-    return reply[key] === now[key];
-  });
+function sameScope(a, b, phase) {
+  return validScope(a, phase) && validScope(b, phase) && spec.storage.key.every(key => a[key] === b[key]);
 }
 
+function validRevision(record) {
+  return owns(record, ['revision']) && counter(record.revision);
+}
+
+function canRestore(saved, now, phase) {
+  return validRevision(saved) && validRevision(now) && sameScope(saved, now, phase) &&
+    saved.revision === now.revision;
+}
+
+const sharedFence = ['request_epoch', 'screening', 'loop_product_id'];
+function validFence(record) {
+  return owns(record, sharedFence) && counter(record.request_epoch) &&
+    reference(record.screening) && reference(record.loop_product_id);
+}
+
+function accepts(reply, now, phase) {
+  // Connection and high-water mark belong to the current panel alone.
+  return owns(now, spec.fence.require) && now.connected_panel === true &&
+    counter(now.revision_high_water_mark) && validRevision(reply) &&
+    validFence(reply) && validFence(now) && sameScope(reply, now, phase) &&
+    sharedFence.every(key => reply[key] === now[key]) && reply.revision >= now.revision_high_water_mark;
+}
+
+const invalidNumbers = ['3', 2.5, -1, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, true, null, undefined];
+const invalidRefs = ['', 'bad ref', 'x'.repeat(65), 1, null];
+const invalidScope = {
+  profile: invalidRefs, workspace_id: invalidRefs,
+  case_id: ['a'.repeat(31), 'A'.repeat(32), ['a'.repeat(32)], null],
+  line: ['unknown', 'toString', ['TK/PH'], null],
+  decision_id: ['b'.repeat(33), 'B'.repeat(32), ['b'.repeat(32)], null],
+  preview_sha256: ['c'.repeat(63), 'G'.repeat(64), ['c'.repeat(64)], null]
+};
+
+// Include inherited values that would pass a direct property comparison.
+function* malformed(record, fields) {
+  for (const [key, values] of Object.entries(fields)) {
+    const copy = {...record};
+    delete copy[key];
+    yield [key + '/missing', copy];
+    yield [key + '/inherited', Object.assign(Object.create({[key]: record[key]}), copy)];
+    for (const [index, value] of values.entries()) yield [key + '/invalid-' + index, {...record, [key]: value}];
+  }
+}
+
+const malformedRestores = {};
+const malformedReplies = {};
 let staleRejected = 0;
 let restoresRejected = 0;
 for (const line of Object.keys(spec.sites)) {
@@ -188,6 +241,31 @@ for (const line of Object.keys(spec.sites)) {
     assert.ok(!canRestore(start, {...start, [key]: key === 'revision' ? 3 : 'different'}), key);
     restoresRejected++;
   }
+  // Keep equality checks observable even when "different" fails format validation.
+  const alternate = {case_id: 'd'.repeat(32), decision_id: 'e'.repeat(32), preview_sha256: 'f'.repeat(64),
+    line: line === 'TK/PH' ? 'CN/Douyin' : 'TK/PH'};
+  for (const [key, value] of Object.entries(alternate)) {
+    assert.equal(canRestore(start, {...start, [key]: value}), false, key);
+    assert.equal(accepts(start, {...start, [key]: value}), false, key);
+  }
+  malformedRestores[line] = 0;
+  for (const [label, bad] of malformed(start, {...invalidScope, revision: invalidNumbers})) {
+    const other = Object.assign(Object.create(Object.getPrototypeOf(bad)), bad);
+    if (label.endsWith('/inherited')) {
+      assert.equal(canRestore(bad, start), false, line + '/saved/' + label);
+      assert.equal(canRestore(start, bad), false, line + '/current/' + label);
+      malformedRestores[line] += 2;
+    }
+    assert.equal(canRestore(bad, other), false, line + '/restore/' + label);
+    malformedRestores[line]++;
+  }
+  const initial = {...start, decision_id: null, revision: 0, revision_high_water_mark: 0};
+  assert.equal(canRestore(initial, {...initial}, 'initial_cn_choice'), line === 'CN/Douyin');
+  for (const revision of [0, Number.MAX_SAFE_INTEGER]) {
+    const boundary = {...start, revision, revision_high_water_mark: revision};
+    assert.ok(canRestore(boundary, {...boundary}));
+    assert.ok(accepts(boundary, {...boundary}));
+  }
   assert.ok(accepts(start, start));
   assert.ok(accepts({...start, revision: 3}, start));
   const changes = {connected_panel: false, request_epoch: 2, screening: 'S2',
@@ -195,6 +273,30 @@ for (const line of Object.keys(spec.sites)) {
   for (const key of tuple) changes[key] = 'different';
   for (const method of spec.fence.methods) {
     for (const outcome of spec.fence.outcomes) {
+      const id = [line, method, outcome].join('/');
+      const reply = {...start, method, outcome};
+      assert.ok(accepts(reply, start));
+      assert.ok(accepts({...reply, revision: 3}, start));
+      assert.equal(accepts({...initial, method, outcome}, initial, 'initial_cn_choice'), line === 'CN/Douyin');
+      malformedReplies[id] = 0;
+      function reject(response, current, label) {
+        assert.equal(accepts(response, current), false, id + '/' + label);
+        malformedReplies[id]++;
+      }
+      const shared = {...invalidScope, request_epoch: invalidNumbers, screening: invalidRefs, loop_product_id: invalidRefs};
+      for (const [label, bad] of malformed(reply, shared)) {
+        reject(bad, start, 'reply/' + label);
+        reject(reply, bad, 'current/' + label);
+        reject(bad, bad, 'paired/' + label);
+      }
+      for (const [label, bad] of malformed(reply, {revision: invalidNumbers})) {
+        reject(bad, start, label);
+      }
+      for (const [label, bad] of malformed(start, {
+        connected_panel: ['false', 'true', 1, {}, null], revision_high_water_mark: invalidNumbers
+      })) {
+        reject({...reply, revision: Number.MAX_SAFE_INTEGER}, bad, label);
+      }
       for (const [field, value] of Object.entries(changes)) {
         assert.ok(!accepts({...start, method, outcome}, {...start, [field]: value}), [method, outcome, field].join('/'));
         staleRejected++;
@@ -273,6 +375,9 @@ console.log(JSON.stringify({
   holds: spec.holds, cn_snapshot: spec.cn_snapshot, effects: spec.effects,
   mode: 'offline_contract', browser_invoked: false, checks, states: Object.keys(states).length,
   configurations: Object.fromEntries(Object.entries(spec.configurations).map(([id, rows]) => [id, rows.length])),
-  staleRejected, restoresRejected, blockedBeforeTransport: [external, publish],
+  staleRejected, restoresRejected, malformedRestores, malformedReplies,
+  malformedRestoreCount: Object.values(malformedRestores).reduce((a, b) => a + b, 0),
+  malformedReplyCount: Object.values(malformedReplies).reduce((a, b) => a + b, 0),
+  blockedBeforeTransport: [external, publish],
   externalRequests: 0, faultCount: rejected.length, rejected
 }, null, 2));
