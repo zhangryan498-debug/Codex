@@ -694,8 +694,11 @@ class VerifyCN(unittest.TestCase):
         previous = self.add("resolution", "unused", fields, decision_id="c" * 32, **window)
         self.add("resolution", "unused", fields, revision=2, previous=previous, linked=(NEXT,),
                  decision_id="c" * 32, parent_decision_id="b" * 32, **window)
+        self.add("gate", "other-decision", {"gate": "ad_eligibility", "hit": True},
+                 decision_id="e" * 32, **window)
         current = self.blocked("decision_lineage_mismatch", now=NEXT, cutoff=NEXT)
         self.assertEqual(current["state"], "BLOCKED")
+        self.assertEqual(current["hit_gates"], [])
         self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
 
     def test_independent_late_resolution_requires_repin_before_preparation(self):
@@ -822,7 +825,10 @@ class VerifyCN(unittest.TestCase):
         self.assertTrue(result["preparation_eligible"])
 
     def test_missing_or_invalid_floor_and_rule_version(self):
-        self.blocked("rubric_missing")
+        self.add("gate", "unscoped-hit", {"gate": "ad_eligibility", "hit": True})
+        result = self.blocked("rubric_missing")
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
         self.add("rubric", "rubric", {"score_floor": 26, "window_end": END.isoformat()})
         self.invalid("cn_invalid_evidence")
 
@@ -847,6 +853,38 @@ class VerifyCN(unittest.TestCase):
         self.assertIn("decision_lineage_mismatch", result["reason_codes"])
         self.assertEqual(result["state"], "BLOCKED")
         self.assertEqual(result["hit_gates"], [])
+
+    def test_missing_parent_does_not_follow_foreign_rule_parent_edges(self):
+        gate = "ad_eligibility"
+        self.fixture(hit=gate, rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "d" * 32})
+        self.quote(identifier="foreign-edge", rule_version="cn-r2",
+                   decision_id="d" * 32, parent_decision_id="b" * 32)
+        self.add("counter", "disconnected-counter", {"against": gate})
+
+        result = self.blocked("decision_lineage_mismatch")
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
+        self.assertIsNone(result["supplier_quote"])
+        self.assertIsNone(result["seller_mapping"])
+        self.assertNotIn("counterevidence_unresolved", result["reason_codes"])
+
+    def test_cycle_keeps_connected_hit_and_ignores_disconnected_clearance(self):
+        gate = "ad_eligibility"
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "d" * 32})
+        hit = self.add("gate", "connected-hit", {"gate": gate, "hit": True},
+                       decision_id="c" * 32, parent_decision_id="d" * 32)
+        counter = self.add("counter", "connected-counter", {"against": gate},
+                           decision_id="d" * 32, parent_decision_id="c" * 32)
+        self.add("resolution", "disconnected-clearance", {
+            "against": gate, "counter_byte_sha256": counter,
+            "assessment_byte_sha256": hit, "cleared": True,
+        })
+
+        result = self.blocked("decision_lineage_mismatch")
+        self.assertEqual(result["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(result["hit_gates"], [gate])
+        self.assertTrue(result["red_line_gates"][gate]["hit"])
+        self.assertIn("counterevidence_unresolved", result["reason_codes"])
 
     def test_ph_dimension_rejected(self):
         self.add("rating", "bad", {"dimension": "logistics", "rating": 4})

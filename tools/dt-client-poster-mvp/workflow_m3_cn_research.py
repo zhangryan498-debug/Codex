@@ -189,6 +189,20 @@ def _decision_lineage(rubric, parents):
     return lineage
 
 
+def _reachable_decisions(rubric, parents):
+    rule, decision = _decision_key(rubric[1])
+    pending = {decision, rubric[1]["parent_decision_id"]} - {None}
+    reachable = set()
+    while pending:
+        decision = pending.pop()
+        key = rule, decision
+        if key in reachable:
+            continue
+        reachable.add(key)
+        pending.update(parent for parent in parents.get(key, ()) if parent is not None)
+    return reachable
+
+
 def _in_lineage(pins, lineage):
     key = _decision_key(pins)
     return key in lineage and lineage[key] == pins["parent_decision_id"]
@@ -380,23 +394,28 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                     current, current_parents, lineage, now, clock
                 ):
                     reasons.append("historical_evidence_superseded")
-            market_reasons = []
-            deltas, ambiguous, weeks = _market(rows["cn_market"], rubric, at, market_reasons)
-            reasons.extend(market_reasons)
-            quote, mapping = _supplier(rows, reasons)
-            screen_rows = rows
-            if rubric is not None:
-                rule = rubric[1]["rule_version"]
-                rule_rows = {kind: [row for row in group if row[1]["rule_version"] == rule]
-                             for kind, group in rows.items()}
-                if rule_rows != rows:
-                    reasons.append("rule_version_mismatch")
-                # Same-rule hits remain visible when conflicting parent pins
-                # prevent a valid lineage. That conflict already blocks preparation.
-                screen_rows = rule_rows if lineage is None else {
-                    kind: [row for row in group if _in_lineage(row[1], lineage)]
-                    for kind, group in rule_rows.items()
+            if lineage is None:
+                # Invalid lineage blocks preparation. Hits on reachable decisions
+                # still take priority, including hits whose parent pins conflict.
+                reachable = _reachable_decisions(rubric, parents) if rubric is not None else set()
+                screen_rows = {
+                    kind: [row for row in group if _decision_key(row[1]) in reachable]
+                    for kind, group in rows.items()
                 }
+            else:
+                screen_rows = {
+                    kind: [row for row in group if _in_lineage(row[1], lineage)]
+                    for kind, group in rows.items()
+                }
+            market_reasons = []
+            deltas, ambiguous, weeks = _market(screen_rows["cn_market"], rubric, at, market_reasons)
+            reasons.extend(market_reasons)
+            quote, mapping = _supplier(screen_rows, reasons)
+            if rubric is not None and any(
+                pins["rule_version"] != rubric[1]["rule_version"]
+                for group in rows.values() for _, pins, _, _ in group
+            ):
+                reasons.append("rule_version_mismatch")
             score, floor, hits, ratings, gates, _ = _screen(screen_rows, rubric, reasons)
             ready = not (hits or reasons)
             graph = {
