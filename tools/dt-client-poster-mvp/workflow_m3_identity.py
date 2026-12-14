@@ -80,6 +80,8 @@ def validate_case_id(value):
 
 def validate_decision_id(value, *, site_profile, initial_cn_choice=False):
     validate_site_profile(site_profile)
+    if type(initial_cn_choice) is not bool:
+        raise IdentityError("invalid_decision_id")
     if value is None and site_profile == "CN/Douyin" and initial_cn_choice is True:
         return None
     return _require_match(_ID, value, "invalid_decision_id")

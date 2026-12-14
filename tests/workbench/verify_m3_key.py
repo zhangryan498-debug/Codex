@@ -51,7 +51,6 @@ FUNCTIONS_CALLED = set()
 ZONE_FILES = set()
 HITS = []
 MONITOR = False
-SEED = False
 m3 = None
 
 
@@ -117,6 +116,14 @@ def profile(frame, event, _arg):
         block(f"excluded call: {module}.{name}")
 
 
+def has_production_frame(frame):
+    while frame is not None:
+        if frame.f_globals.get("__name__") == MODULE:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def runtime_audit(event, args):
     if not MONITOR:
         return
@@ -126,14 +133,7 @@ def runtime_audit(event, args):
         block(f"network/process operation: {event}")
     if event not in {"open", "exec"}:
         return
-    frame = sys._getframe(1)
-    from_production = False
-    while frame is not None:
-        if frame.f_globals.get("__name__") == MODULE:
-            from_production = True
-            break
-        frame = frame.f_back
-    if not (from_production or SEED):
+    if not has_production_frame(sys._getframe(1)):
         return
     if event == "open" and isinstance(args[0], (str, bytes)):
         path = Path(args[0].decode() if isinstance(args[0], bytes) else args[0])
@@ -231,10 +231,22 @@ class VerifyKey(unittest.TestCase):
                     self.assertEqual(m3.validate_key(key), key)
                 for bad in ("", "x" * 65, "é", "a\n", "a.b", "a/b", "a b", True):
                     self.reject("invalid_key", m3.validate_key, bad)
-        self.assertIsNone(m3.validate_decision_id(None, site_profile="CN/Douyin", initial_cn_choice=True))
-        self.reject("invalid_decision_id", m3.validate_decision_id, None,
+
+    def test_strict_initial_cn_choice(self):
+        validate = m3.validate_decision_id
+        valid = "09ab" * 8
+        for site_profile in PROFILES:
+            self.assertEqual(validate(valid, site_profile=site_profile, initial_cn_choice=False), valid)
+            self.reject("invalid_decision_id", validate, None,
+                        site_profile=site_profile, initial_cn_choice=False)
+            for flag in (0, 1, None, "", "true", "false"):
+                with self.subTest(site_profile=site_profile, initial_cn_choice=flag):
+                    self.reject("invalid_decision_id", validate, valid,
+                                site_profile=site_profile, initial_cn_choice=flag)
+        self.assertIsNone(validate(None, site_profile="CN/Douyin", initial_cn_choice=True))
+        self.reject("invalid_decision_id", validate, None,
                     site_profile="TK/PH", initial_cn_choice=True)
-        self.reject("invalid_decision_id", m3.validate_decision_id, None,
+        self.reject("invalid_decision_id", validate, None,
                     site_profile="CN/Douyin", initial_cn_choice=1)
 
     def test_hashes_and_canonical_bytes(self):
@@ -320,12 +332,13 @@ class VerifyKey(unittest.TestCase):
         self.reject("unknown_offline_flag", m3.offline_flags, "unknown")
 
 
-def indirect_probe(callback):
-    return callback()
+def probe_cutoffs():
+    Path(__file__).with_name("m2-view.fixture.json").read_bytes()
+    yield stamp(10)
 
 
-def main():
-    global MONITOR, SEED, m3
+def verify():
+    global MONITOR, m3
     static_scan()
     # Load the runtime's local tzdata machinery before monitoring production startup.
     from zoneinfo import TZPATH, ZoneInfo
@@ -347,34 +360,57 @@ def main():
         import workflow_m3_identity as identity
         m3 = identity
         result = unittest.TextTestRunner(verbosity=2).run(suite)
+        if not result.wasSuccessful() or result.skipped or HITS:
+            return 1
+        public_functions = {
+            name for name, value in vars(m3).items()
+            if not name.startswith("_") and getattr(value, "__module__", None) == MODULE
+            and hasattr(value, "__code__")
+        }
+        missing = (public_functions | {"<module>"}) - FUNCTIONS_CALLED
+        if missing:
+            raise AssertionError(f"Untraced production functions: {sorted(missing)}")
+        print(f"OPTION_A runtime_public={len(public_functions)} runtime_hits=0", flush=True)
+
+        expected = "forbidden indirect operation: open"
+        try:
+            m3.validate_active_evidence(
+                site_profile="TK/PH", observed_at=stamp(9), cutoff=stamp(10),
+                received_at=stamp(11), valid_until=stamp(13), now=stamp(11),
+                linked_cutoffs=probe_cutoffs(),
+            )
+        except AssertionError as error:
+            if str(error) != expected or HITS != [expected]:
+                raise
+        else:
+            print("Indirect fixture access was missed", file=sys.stderr)
+            return 1
+        print("OPTION_A production_indirect_open_blocked=1", flush=True)
+        return 0
     finally:
         sys.setprofile(None)
         MONITOR = False
-    if not result.wasSuccessful() or HITS:
-        return 1
-    public_functions = {
-        name for name, value in vars(m3).items()
-        if not name.startswith("_") and getattr(value, "__module__", None) == MODULE
-        and hasattr(value, "__code__")
-    }
-    missing = (public_functions | {"<module>"}) - FUNCTIONS_CALLED
-    if missing:
-        raise AssertionError(f"Untraced production functions: {sorted(missing)}")
-    print(f"OPTION_A runtime_public={len(public_functions)} runtime_hits=0", flush=True)
 
-    MONITOR = SEED = True
-    try:
-        indirect_probe((ROOT / "tests" / "fixtures" / "m3-indirect-probe.json").read_bytes)
-    except AssertionError as error:
-        if str(error) != "forbidden indirect operation: open":
-            raise
-    else:
-        raise AssertionError("Indirect fixture access was missed")
-    finally:
-        MONITOR = SEED = False
-    if HITS != ["forbidden indirect operation: open"]:
-        raise AssertionError(HITS)
-    print("OPTION_A seeded_indirect_detected=1", flush=True)
+
+def main():
+    if verify():
+        return 1
+    # Disable only the frame walk in a fresh process with its own audit hook.
+    mutation = (
+        "import runpy, sys\n"
+        "verify = runpy.run_path(sys.argv[1])['verify']\n"
+        "verify.__globals__['has_production_frame'] = lambda frame: False\n"
+        "sys.exit(verify())\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-X", "utf8", "-c", mutation, str(Path(__file__).resolve())],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    if (result.returncode != 1 or "runtime_hits=0" not in result.stdout
+            or "Indirect fixture access was missed" not in result.stderr.splitlines()):
+        raise AssertionError((result.returncode, result.stdout, result.stderr))
+    print(f"OPTION_A attribution_disabled_exit={result.returncode} — Indirect fixture access was missed",
+          flush=True)
     return 0
 
 
