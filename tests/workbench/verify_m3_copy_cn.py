@@ -465,7 +465,7 @@ _ZH_PUB_MID_RE_PART = (
     r"(?:[ \t]*(?:"
     + _ZH_PUB_ADV_RE_PART
     + r"|"
-    + _ZH_PUB_REPEAT_ORDINAL_RE_PART
+    + _ZH_PUB_MANNER_BRIDGE_RE_PART
     + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
     + r"|"
@@ -582,6 +582,7 @@ _ZH_PUB_TEMPORAL_POST_STATE_RE = re.compile(
 )
 _ZH_PUB_TEMPORAL_ANCHOR_RE_PART = r"^[ \t]*(?:(?:成功|完成|生效)[ \t]*)?(?:(?:之|以)前|前)[ \t]*"
 _ZH_PUB_TEMPORAL_ANCHOR_RE = re.compile(_ZH_PUB_TEMPORAL_ANCHOR_RE_PART)
+_ZH_PUB_COMPLETED_DE_ANCHOR_RE = re.compile(r"^[ \t]*的[ \t]*")
 _ZH_PUB_TEMPORAL_TIME_OFFSET_RE_PART = (
     r"(?:约|近|大约|大概|提前)?[0-9一二两三四五六七八九十百千半几数]+[ \t]*"
     r"(?:秒|分(?:钟)?|小时|时|天|日|周|星期|礼拜|个?月|季度|年)(?:内|左右|之内|以内)?"
@@ -619,6 +620,23 @@ _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART = (
 )
 _ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE = re.compile(r"^" + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART)
 _ZH_PUB_PREPUB_TASK_CHAIN_FULL_RE = re.compile(r"^" + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART + r"$")
+_ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART = (
+    r"(?:"
+    r"核对|审核|审校|复核|复审|初审|终审|检查|校验|自查|自检|排查|核验|核查|查验|评审|评议|评估|校对|勘误|质检|品控|抽检|抽查|比对|对照|审查|审批|报审|送审|签审|把关"
+    r"|准备|筹备|预备|预演|演练|预热|预览|规划|策划|排期|梳理|整理|汇总|盘点|对齐|交底|交接|修订|修改|润色|打磨|优化|完善|定稿|配置|调试|联调|起草|拟定|编写|撰写"
+    r"|清单|方案|计划|预案|草稿|底稿|样稿|待办"
+    r")(?:工作|任务|事项|清单|流程|步骤|环节|记录|台账|报告|结果|表|项|阶段|计划|方案|安排|说明)?"
+)
+_ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART = (
+    r"(?:" + _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART + r"[ \t]*){0,6}"
+    + _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART
+    + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*(?:" + _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART + r"[ \t]*){0,4}"
+    + _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART
+    + r")?"
+)
+_ZH_PUB_COMPLETED_DE_TASK_CHAIN_PREFIX_RE = re.compile(
+    r"^" + _ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART
+)
 _ZH_PUB_PREPUB_TASK_CONTINUATION_RE = re.compile(
     r"^(?:"
     r"$"
@@ -1609,6 +1627,28 @@ def _is_zh_pub_prepub_task_after(after: str) -> bool:
     return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
 
 
+def _is_zh_pub_completed_task_de_after(after: str) -> bool:
+    """Match a completed-task nominal complement after 的 while checking the full clause remainder."""
+    anchor_m = _ZH_PUB_COMPLETED_DE_ANCHOR_RE.match(after)
+    if not anchor_m:
+        return False
+    body = after[anchor_m.end() :]
+    core = _strip_zh_pub_trailing_wrapper(body)
+    if not core:
+        return False
+    if _has_relative_clause_direct_object_tail(core):
+        return False
+    task_m = _ZH_PUB_COMPLETED_DE_TASK_CHAIN_PREFIX_RE.match(core)
+    if not task_m:
+        return False
+    tail = core[task_m.end() :].strip()
+    if not tail:
+        return True
+    if tail.startswith("的") or _has_relative_clause_direct_object_tail(tail):
+        return False
+    return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
+
+
 def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
     """Match a hypothetical pre-publication directive/offline-state clause after 前/之前."""
     anchor_m = _ZH_PUB_TEMPORAL_ANCHOR_RE.match(after)
@@ -1735,9 +1775,10 @@ def _is_zh_pub_temporal_modifier(matched: str, after: str, before: str = "") -> 
         )
     )
     if is_hypothetical_temporal_prefix:
-        return _is_zh_pub_prepub_task_after(after) or _is_zh_pub_temporal_adverbial_after(after)
+        if _is_zh_pub_prepub_task_after(after) or _is_zh_pub_temporal_adverbial_after(after):
+            return True
     if _ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE.search(matched):
-        return _is_zh_pub_prepub_task_after(after)
+        return _is_zh_pub_prepub_task_after(after) or _is_zh_pub_completed_task_de_after(after)
     return False
 
 
@@ -4060,6 +4101,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本品已于昨日重新上架。"
 
+    def mut_dated_manner_repeat_bare_pub_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已于昨日按计划再次发布。"
+
+    def mut_dated_manner_repeat_bare_listing_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本品已于昨日按计划重新上架。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4490,6 +4541,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_dated_repeat_bare_listing_text,
         ),
+        (
+            "mut_146_dated_manner_repeat_bare_pub_text",
+            "publication",
+            mut_dated_manner_repeat_bare_pub_text,
+        ),
+        (
+            "mut_147_dated_manner_repeat_bare_listing_text",
+            "publication",
+            mut_dated_manner_repeat_bare_listing_text,
+        ),
     ]
 
 
@@ -4728,7 +4789,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 145
+        and len(mutation_results) >= 147
     )
 
     return {
