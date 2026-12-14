@@ -338,6 +338,25 @@ class VerifyChoice(unittest.TestCase):
         self.assertFalse(result["created"])
         self.assertEqual(self.files(), before)
 
+    def test_sourced_stop_preview_denied_during_bare_reservation(self):
+        self.rate()
+        self.commit(self.preview())
+        preview = self.preview("defer")
+        with patch.object(cn._Choice, "publish", side_effect=RuntimeError("before effect")):
+            with self.assertRaisesRegex(RuntimeError, "before effect"):
+                self.commit(preview, "choice-2")
+        pending = self.inspect()["pending_attempt_id"]
+        self.assertIsNotNone(pending)
+        renewed = self.renew(True)
+        before = self.files(), self.checkpoint.load()
+        view = self.inspect(**renewed)
+        self.assertEqual(view["pending_attempt_id"], pending)
+        self.assertEqual(view["system_block"], "ELIMINATE_RED_LINE")
+        self.assertFalse(view["reuse_allowed"])
+        self.assertEqual((self.files(), self.checkpoint.load()), before)
+        self.denied("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.preview, None,
+                    reason="sourced-hit", **renewed)
+
     def test_reservation_failure_and_lost_reply(self):
         self.rate()
         preview = self.preview()
@@ -416,6 +435,63 @@ class VerifyChoice(unittest.TestCase):
                   cutoff=research.LATE)
         second = self.commit(self.preview(**renewed), "choice-2", **renewed)
         self.assert_historical_reconciliation(first, second, **renewed)
+
+    def assert_settled_reconciliation(self, receipt, block, **changes):
+        before = self.files(), self.checkpoint.load()
+        result = self.call(cn.reconcile_cn_choice, receipt["attempt_id"], **self.custody(**changes))
+        self.assertEqual(result["status"], "SETTLED")
+        self.assertFalse(result["created"])
+        self.assertEqual(result["block"], block)
+        self.assertEqual(result["receipt_bytes"], receipt["receipt_bytes"])
+        self.assertEqual((self.files(), self.checkpoint.load()), before)
+
+    def test_reconcile_current_defer_on_active_screening(self):
+        receipt = self.commit(self.preview("defer"))
+        self.assert_settled_reconciliation(receipt, "CN_CURRENT_DEFER")
+
+    def test_reconcile_current_defer_with_pending_renewal(self):
+        receipt = self.commit(self.preview("defer"))
+        renewed = self.renew(False)
+        self.assert_settled_reconciliation(receipt, "CN_SCREENING_SUPERSEDED", **renewed)
+        self.rate(decision_id="c" * 32, parent_decision_id="b" * 32,
+                  observed=research.LATE, received=research.LATE, recorded=research.LATE,
+                  cutoff=research.LATE)
+        preview = self.preview(**renewed)
+        with patch.object(cn._Choice, "publish", side_effect=RuntimeError("before effect")):
+            with self.assertRaisesRegex(RuntimeError, "before effect"):
+                self.commit(preview, "choice-2", **renewed)
+        self.assertIsNotNone(self.inspect(**renewed)["pending_attempt_id"])
+        self.assert_settled_reconciliation(receipt, "CN_SCREENING_SUPERSEDED", **renewed)
+
+    def test_reconcile_current_prepare_with_pending_renewal_and_no_rate(self):
+        self.rate()
+        receipt = self.commit(self.preview())
+        renewed = self.renew(False)
+        self.denied("CN_RATE_UNKNOWN", self.preview, **renewed)
+        self.assert_settled_reconciliation(receipt, "CN_SCREENING_SUPERSEDED", **renewed)
+
+    def test_reconcile_pending_defer_once_after_expiry(self):
+        preview = self.preview("defer")
+        append = cn.JournalStore._append
+
+        def interrupt(store, history, now, stamp, kind, payload):
+            if kind == "RESULT":
+                raise RuntimeError("after effect")
+            return append(store, history, now, stamp, kind, payload)
+
+        with patch.object(cn.JournalStore, "_append", interrupt):
+            with self.assertRaisesRegex(RuntimeError, "after effect"):
+                self.commit(preview)
+        pending = self.inspect()["pending_attempt_id"]
+        self.assertIsNotNone(pending)
+        resolved = self.call(cn.reconcile_cn_choice, pending, **self.custody(now=research.EXPIRY))
+        self.assertEqual(resolved["status"], "SETTLED")
+        self.assertTrue(resolved["created"])
+        self.assertEqual(resolved["block"], "CN_CURRENT_DEFER")
+        view = self.inspect(now=research.EXPIRY)
+        self.assertIsNone(view["pending_attempt_id"])
+        self.assertEqual([entry["attempt_id"] for entry in view["history"]], [pending])
+        self.assert_settled_reconciliation(resolved, "CN_CURRENT_DEFER", now=research.EXPIRY)
 
     def test_proven_effect_recovers_once_after_expiry(self):
         self.rate()

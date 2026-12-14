@@ -30,6 +30,12 @@ class CNChoiceError(IdentityError):
 
 
 _STOP = "ELIMINATE_RED_LINE"
+_SUPERSEDED_REASONS = {
+    "historical_evidence_superseded",
+    "evidence_cutoff_repin_required",
+    "decision_lineage_mismatch",
+    "rule_version_mismatch",
+}
 _STALE = "M3_STALE_PREVIEW"
 _CONFLICT = "M3_IDEMPOTENCY_CONFLICT"
 _PENDING = "M3_UNCERTAIN_RECONCILIATION_REQUIRED"
@@ -257,9 +263,7 @@ class _Choice:
             for row in self.graph["sources"]
         ):
             return "CN_SCREENING_EXPIRED"
-        reasons = set(self.research["reason_codes"])
-        if reasons & {"historical_evidence_superseded", "evidence_cutoff_repin_required",
-                      "decision_lineage_mismatch", "rule_version_mismatch"}:
+        if _SUPERSEDED_REASONS.intersection(self.research["reason_codes"]):
             return "CN_SCREENING_SUPERSEDED"
         if prior and prior["system_block"]:
             return "CN_ACTIVE_SYSTEM_STOP"
@@ -267,7 +271,7 @@ class _Choice:
         if stop:
             if (self.research["state"] == _STOP and self.successor(old_screen)
                     and self.sourced_hit(old_screen)):
-                return None
+                return _PENDING if self.history.pending else None
             return "CN_SOURCED_STOP_REQUIRED"
         if self.research["state"] == _STOP:
             return "CN_ACTIVE_SYSTEM_STOP"
@@ -429,8 +433,16 @@ class _Choice:
         if attempt_id != self.decisions[-1]["attempt_id"]:
             return {**result, "block": "M3_BLOCKED_HISTORICAL"}
         view = self.inspect()
-        block = view["system_block"]
-        if block is None and self.current["actor_choice"] == "prepare":
+        if view["system_block"] is not None:
+            block = view["system_block"]
+        elif self.rubric is None:
+            block = "CN_SCREENING_REQUIRED"
+        elif (self.current["screening"] != self.screen()
+              or _SUPERSEDED_REASONS.intersection(self.research["reason_codes"])):
+            block = "CN_SCREENING_SUPERSEDED"
+        elif self.current["actor_choice"] == "defer":
+            block = "CN_CURRENT_DEFER"
+        else:
             block = self.block("prepare", False, self.current)
             if block is None and not view["reuse_allowed"]:
                 block = _STALE
