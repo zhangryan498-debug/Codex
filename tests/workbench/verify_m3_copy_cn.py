@@ -1,0 +1,2847 @@
+"""M3A-copy-cn offline verifier for domestic CN/Douyin seller facts, 2.2 detail & visual
+specifications, two canonical video-planning packages, viral-factor citation, independent
+observations, PH-leakage rejection, and isolated seeded mutations.
+
+Plan basis:
+    work/2026-12-13/m3-plan/final-plan-r1.md
+    (§4 L85-93, §5 L103-113, §6.1 L156-158, §6.2 L164, §6.5 L238-240, §7 L244-268, §8 L270-316)
+
+Owner: Art Director (direct owner only; zero assistants; zero media/font/gflow/ffmpeg/ASR/egress).
+
+NON-SIGN-OFF NOTICE:
+This verifier checks offline synthetic CN/Douyin seller-fact alignment, 2.2 sourced detail and
+visual specifications for M3A-cn-listing, two canonical JSON video planning packages (V1/V2),
+single-edit hook attribution, independent observation bounds, zero PH leakage, and isolated
+seeded fault detection only. It grants ZERO commercial sign-off and ZERO native-language
+(HS-08) sign-off. HS-01 through HS-08 remain open, and full_cn_five_action_ui_accepted,
+listing_publish_allowed, and generation_verified remain false.
+
+Usage (from repo root):
+    python -B -X utf8 tests/workbench/verify_m3_copy_cn.py
+    python -B -X utf8 tests/workbench/verify_m3_copy_cn.py --json-out <file>
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+from copy import deepcopy
+from datetime import datetime, timedelta
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any
+import unicodedata
+
+WORKBENCH_TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = WORKBENCH_TESTS_DIR.parents[1]
+FIXTURE_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m3" / "cn.json"
+
+PLAN_SHA256 = "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4"
+ALLOWED_FACTOR_CATEGORIES = frozenset(
+    {"hook", "selling_point", "demonstration", "trust", "cta", "emotion"}
+)
+ALLOWED_M3_FIXTURE_NAMES = frozenset(
+    {
+        "ph.json",
+        "cn.json",
+        "view.json",
+        "proof-ph.json",
+        "proof-cn.json",
+        "wording-ph.json",
+        "wording-cn.json",
+    }
+)
+HS_ALL_GATES = (
+    "HS-01",
+    "HS-02",
+    "HS-03",
+    "HS-04",
+    "HS-05",
+    "HS-06",
+    "HS-07",
+    "HS-08",
+)
+REQUIRED_UNKNOWN_KEYS = (
+    "support",
+    "returns",
+    "after_sales",
+    "warranty",
+    "certification",
+    "delivery",
+    "medical",
+    "packaged_dimensions_cm",
+    "invoice_and_tax",
+    "ad_eligibility",
+)
+EXPECTED_UNKNOWN_DISPLAY_TEXT: dict[str, str] = {
+    "support": "未知——售后客服条款未确认",
+    "returns": "未知——退换货条款未确认",
+    "after_sales": "未知——售后服务范围未确认",
+    "warranty": "未知——质保条款未确认",
+    "certification": "未知——质检与认证资质未确认",
+    "delivery": "未知——发货与物流时效未确认",
+    "medical": "未知——非医疗桌面收纳用品，禁止任何医疗或功效宣称",
+    "packaged_dimensions_cm": "未知——外包装箱尺寸未提供",
+    "invoice_and_tax": "未知——开票与税率条款未确认",
+    "ad_eligibility": "未知——千川投放准入资格未确认",
+}
+EXPECTED_UNKNOWN_RELEASE_GATES: dict[str, str] = {
+    "support": "HS-05",
+    "returns": "HS-05",
+    "after_sales": "HS-05",
+    "warranty": "HS-05",
+    "certification": "HS-08",
+    "delivery": "HS-05",
+    "medical": "HS-08",
+    "packaged_dimensions_cm": "HS-01",
+    "invoice_and_tax": "HS-05",
+    "ad_eligibility": "HS-07",
+}
+HOOK_BOUND_SHOT_ALLOWED_KEYS = frozenset(
+    {"shot_id", "order", "role", "from_ms", "to_ms", "binds_selected_hook"}
+)
+NON_EXECUTION_FALSE_FLAGS = (
+    "execution_authorized",
+    "full_cn_five_action_ui_accepted",
+    "listing_publish_allowed",
+    "rights_cleared",
+    "upload_authorized",
+    "playable_video_produced",
+    "srt_exported",
+    "frame_level_verified",
+    "provider_called",
+    "model_called",
+    "media_generated",
+    "generation_verified",
+    "ffmpeg_called",
+    "gflow_called",
+    "asr_executed",
+    "source_media_copied",
+    "publication_authorized",
+    "live_performance_verified",
+    "causal_roi_proven",
+    "registration_submitted",
+    "coupon_written",
+    "inventory_locked",
+    "price_written_to_store",
+    "live_stream_captured",
+    "alert_dispatched_externally",
+    "intervention_executed",
+    "account_mutated",
+    "campaign_created",
+    "bid_written",
+    "spend_executed",
+)
+ZERO_EXECUTION_COUNTERS = (
+    "generated_media_count",
+    "font_downloads",
+    "gflow_calls",
+    "ffmpeg_calls",
+    "asr_calls",
+    "outbound_network_calls",
+)
+FORBIDDEN_RUNTIME_IMPORTS = frozenset(
+    {
+        "urllib",
+        "http",
+        "requests",
+        "httpx",
+        "socket",
+        "subprocess",
+        "provider_google_flow",
+        "PIL",
+        "cv2",
+        "moviepy",
+        "imageio",
+    }
+)
+EXPECTED_SIMULATION_BADGE = "离线仿真 · 规划样本 · 未发布 · 未授权执行"
+EXPECTED_OBSERVATION_METRIC = "synthetic_retained_viewers_by_offset_ms"
+EXPECTED_SAMPLING_BASIS_KEYS = frozenset(
+    {
+        "basis_id",
+        "scope",
+        "basis",
+        "site",
+        "platform",
+        "window_days",
+        "metric",
+        "unit",
+        "comparable_group_id",
+    }
+)
+EXPECTED_CHROME_FIELD_PATHS = [
+    "ui_chrome.panel_title",
+    "ui_chrome.section_labels",
+    "ui_chrome.simulation_disclaimer",
+    "ui_chrome.non_execution_note",
+    "ui_chrome.release_gate_note",
+]
+EXPECTED_ZH_CN_COPY_FIELD_PATHS = [
+    "seller_facts",
+    "detail_and_visual_specs",
+    "unknown_boundaries",
+    "packages.V1.hook_candidates",
+    "packages.V1.storyboard",
+    "packages.V1.script",
+    "packages.V1.derived_display",
+    "packages.V2.hook_candidates",
+    "packages.V2.storyboard",
+    "packages.V2.script",
+    "packages.V2.derived_display",
+    "packages.V2.revision_lineage.rationale",
+    "viral_factors",
+    "observation_sets",
+]
+EXPECTED_UI_CHROME: dict[str, Any] = {
+    "panel_title": "M3A · 国内抖音离线视频与商详规划对照",
+    "section_labels": [
+        "基础资料",
+        "2.2商详与视觉规格",
+        "脚本与分镜规划",
+        "爆点引用与单点改动",
+        "独立观察曲线",
+    ],
+    "simulation_disclaimer": "offline · simulated_only · 未发布 · 未核实生成、平台政策或商业签收。",
+    "non_execution_note": "仅规划脚本与2.2商详规格，无成片渲染、无字幕导出、无外部投放或发布。",
+    "release_gate_note": "HS-01..HS-08 均未放行 · full_cn_five_action_ui_accepted=false · 商业与母语签收均为 false",
+}
+ALLOWED_CHROME_EXACT = frozenset(
+    {
+        "M3A · 国内抖音离线视频与商详规划对照",
+        "基础资料",
+        "2.2商详与视觉规格",
+        "脚本与分镜规划",
+        "爆点引用与单点改动",
+        "独立观察曲线",
+        "offline · simulated_only · 未发布 · 未核实生成、平台政策或商业签收。",
+        "仅规划脚本与2.2商详规格，无成片渲染、无字幕导出、无外部投放或发布。",
+        "HS-01..HS-08 均未放行 · full_cn_five_action_ui_accepted=false · 商业与母语签收均为 false",
+    }
+)
+VERSION_META_KEYS = frozenset(
+    {
+        "package_id",
+        "version_id",
+        "version_number",
+        "parent_version_id",
+        "parent_package_id",
+        "parent_package_sha256",
+        "revision_lineage",
+        "package_sha256",
+        "derived_display",
+    }
+)
+EXPECTED_ALLOWED_UNITS = [
+    "cm",
+    "件",
+    "层",
+    "g",
+    "zh-CN_label",
+    "zh-CN_text",
+    "CNY_fen",
+    "ms",
+    "viewers",
+    "px",
+]
+EXPECTED_SELLER_SOURCES: dict[str, dict[str, Any]] = {
+    "SYN-CN-SELLER-CAT-001": {
+        "source_kind": "synthetic_offline_fixture",
+        "origin": "cn_seller_catalog",
+        "owner_identity": "seller_identity",
+        "fields_covered": [
+            "product_name",
+            "pack_count",
+            "drawer_count",
+            "brand_status",
+            "category_id",
+        ],
+        "expected_keys": frozenset(
+            {"source_kind", "origin", "owner_identity", "observed_at", "valid_until", "fields_covered"}
+        ),
+    },
+    "SYN-CN-SELLER-SPEC-001": {
+        "source_kind": "synthetic_offline_fixture",
+        "origin": "cn_seller_spec_sheet",
+        "owner_identity": "seller_identity",
+        "fields_covered": [
+            "dimensions_cm",
+            "package_weight_g",
+            "material_type",
+        ],
+        "expected_keys": frozenset(
+            {"source_kind", "origin", "owner_identity", "observed_at", "valid_until", "fields_covered"}
+        ),
+    },
+    "SYN-CN-SELLER-DETAIL-001": {
+        "source_kind": "synthetic_offline_fixture",
+        "origin": "cn_seller_detail_plan",
+        "owner_identity": "seller_identity",
+        "fields_covered": [
+            "detail_layout_spec",
+            "visual_slot_spec",
+        ],
+        "expected_keys": frozenset(
+            {"source_kind", "origin", "owner_identity", "observed_at", "valid_until", "fields_covered"}
+        ),
+    },
+    "SYN-CN-SELLER-PRICE-001": {
+        "source_kind": "synthetic_offline_fixture",
+        "origin": "cn_seller_price_sheet",
+        "owner_identity": "seller_identity",
+        "currency": "CNY",
+        "unit": "CNY_fen",
+        "reference_amount_minor": 2990,
+        "fields_covered": [
+            "reference_price_fen",
+        ],
+        "expected_keys": frozenset(
+            {
+                "source_kind",
+                "origin",
+                "owner_identity",
+                "observed_at",
+                "valid_until",
+                "currency",
+                "unit",
+                "reference_amount_minor",
+                "fields_covered",
+            }
+        ),
+    },
+}
+EXPECTED_SELLER_FACTS: dict[str, tuple[str, Any, str, str]] = {
+    "SF-CN-01": ("product_name", "桌面双层抽屉收纳盒", "zh-CN_label", "SYN-CN-SELLER-CAT-001"),
+    "SF-CN-02": ("pack_count", 1, "件", "SYN-CN-SELLER-CAT-001"),
+    "SF-CN-03": ("drawer_count", 2, "层", "SYN-CN-SELLER-CAT-001"),
+    "SF-CN-04": ("dimensions_cm", [26, 18, 12], "cm", "SYN-CN-SELLER-SPEC-001"),
+    "SF-CN-05": ("package_weight_g", 420, "g", "SYN-CN-SELLER-SPEC-001"),
+    "SF-CN-06": ("material_type", "聚丙烯塑料", "zh-CN_label", "SYN-CN-SELLER-SPEC-001"),
+    "SF-CN-07": ("brand_status", "无品牌", "zh-CN_label", "SYN-CN-SELLER-CAT-001"),
+}
+EXPECTED_SF_CN_04_AXES = {"width": 26, "depth": 18, "height": 12}
+
+# Quarantined CN competitor/near-match literals (must never enter CN seller copy or specs).
+QUARANTINED_CN_COMPETITOR_LITERALS: tuple[str, ...] = (
+    "CN-COMP-SHOP-OBS-01",
+    "CN-COMP-PROD-8101",
+    "CN-COMP-SKU-8101-A",
+    "CN-COMP-NEAR-SHOP-02",
+    "CN-COMP-NEAR-SKU-8102-B",
+)
+QUARANTINED_CN_COMPETITOR_DIMS = [32, 22, 14]
+QUARANTINED_CN_COMPETITOR_WEIGHT_G = 650
+QUARANTINED_CN_COMPETITOR_DRAWERS = 4
+
+def _aw(pattern: str) -> str:
+    """Wrap an ASCII token pattern so it matches even when adjacent to CJK characters."""
+    return rf"(?<![A-Za-z0-9_])(?:{pattern})(?![A-Za-z0-9_])"
+
+
+# PH leakage detectors mapped to exact diagnostic categories (site / locale / identity / unit).
+PH_LEAK_SITE_RE = re.compile(
+    r"(?:"
+    + _aw(
+        r"TK/PH|tiktok(?:\s+shop)?|Asia/Manila|Manila|Philippines|"
+        r"COD|cash[\s-]+on[\s-]+delivery|"
+        r"product_gmv_max|tiktok_purchase_ads|live_gmv_max_(?:target_roi|max_delivery)|"
+        r"cod_terminal_loss|confirmed_collected|pending_order_value|"
+        r"M3A-copy-ph|ph\.json|ph-manifest|ph-claims|m1a_seller_facts_copy_matrix"
+    )
+    + r"|(?<![A-Za-z0-9_-])PH(?![A-Za-z0-9_-])|货到付款|现金到付|菲律宾"
+    + r")",
+    re.IGNORECASE,
+)
+PH_LEAK_LOCALE_RE = re.compile(
+    r"(?:"
+    + _aw(
+        r"en-PH|fil-PH|Tagalog|Filipino|Bahasa\s+Indonesia|"
+        r"id-ID|th-TH|vi-VN|ms-MY|en-US|"
+        r"Indonesia|Thailand|Vietnam|Malaysia|Singapore|"
+        r"IDR|THB|VND|MYR|SGD|USD"
+    )
+    + r"|[₱฿₫]"
+    + r")",
+    re.IGNORECASE,
+)
+PH_LEAK_UNIT_RE = re.compile(
+    r"(?:"
+    + _aw(r"PHP(?:_centavos)?|centavos?|pesos?|compartments?|pieces?")
+    + r"|₱"
+    + r")",
+    re.IGNORECASE,
+)
+PH_LEAK_IDENTITY_RE = re.compile(
+    _aw(
+        r"desk\s+organizer\s+pouch|LOOP-PH-DESK-POUCH-001|PH-DESK-POUCH|"
+        r"PH-SELLER-SHOP-SYN-01|PH-COMP-SHOP-OBS-01|PH-COMP-PROD-9001|PH-COMP-SKU-9001-A|"
+        r"PH-SYN-PRODUCT|PH-SYN-SKU|WS-PH-SYN-001|MAP-PH-DESK-POUCH-R1|"
+        r"SYN-(?:SELLER|M2)-[A-Z0-9-]*PH[A-Z0-9-]*|PKG-PH-[A-Z0-9-]+|OBS-PH-[A-Z0-9-]+|"
+        r"FAC-PH-[A-Z0-9-]+|CHG-PH-[A-Z0-9-]+|H-PH-\d+"
+    ),
+    re.IGNORECASE,
+)
+
+EXTERNAL_URL_RE = re.compile(
+    r"(?:https?://|ftp://|wss?://|file://|data:[a-z0-9.+-]+/|//[^\s/]+\.[^\s/]+)",
+    re.IGNORECASE,
+)
+MEDICAL_CLAIM_RE = re.compile(
+    r"(?:"
+    r"医疗级|医用级|临床验证|临床证明|治疗|疗效|抑菌|抗菌|防菌|杀菌|消毒|"
+    r"缓解(?:颈椎|腰椎|手腕|肩颈)?(?:酸痛|疼痛)|预防(?:疾病|近视|感染|劳损)|医生推荐|保健功效|"
+    + _aw(r"clinically\s+proven|medical[\s-]*grade|therapeutic|antibacterial|antimicrobial")
+    + r")",
+    re.IGNORECASE,
+)
+WARRANTY_CLAIM_RE = re.compile(
+    r"(?:"
+    r"(?:1|一|2|两|二|3|三|5|五)年质保|终身质保|质保(?:承诺|服务|换新)|包赔|假一赔|"
+    r"(?:7|七|15|十五|30|三十)天(?:无理由)?(?:免费)?退换?(?:货)?|免费退换|包退包换|无理由退货|售后无忧|"
+    + _aw(r"warrant(?:y|ies)|guarantee(?:d|s)?|free\s+returns?")
+    + r")",
+    re.IGNORECASE,
+)
+CERTIFICATION_CLAIM_RE = re.compile(
+    r"(?:"
+    r"3C认证|CCC认证|ISO\s*\d*\s*认证|SGS(?:检测|认证)|CMA认证|CNAS认证|"
+    r"质检合格认证|权威认证|专利认证|国家认证|环保认证|食品级认证|"
+    + _aw(r"fda(?:\s*approved)?|dti\s*registered|ce\s*certif\w*|certif(?:ied|ication)")
+    + r")",
+    re.IGNORECASE,
+)
+COMPETITOR_RANKING_REVIEW_RE = re.compile(
+    r"(?:"
+    r"全网第一|销量第一|排名第一|榜一|热销榜首|全网爆款|爆款第一|吊打竞品|秒杀同行|完胜竞品|"
+    r"好评率\s*\d+(?:\.\d+)?%|\d[\d,]*\+?\s*(?:万\+?)?(?:人已买|已售|好评|条评价)|"
+    r"[1-5](?:\.\d+)?\s*分好评|[1-5](?:\.\d+)?\s*星好评|"
+    r"(?:^|\s)#\s*1\s+(?:best[\s-]*seller|selling|ranked|top)(?![A-Za-z0-9_])|"
+    + _aw(r"no\.?\s*1|top[\s-]*rated")
+    + r")",
+    re.IGNORECASE,
+)
+PUBLICATION_OR_PLAYABLE_TEXT_RE = re.compile(
+    r"(?:"
+    r"已正式上架|已上架抖音|已发布上线|可播放成片|成品MP4|已渲染成片|已导出SRT|"
+    r"实测ROI提升|实测投放转化|真实投放收益|已开通千川投放|立即下单抢购|点击小黄车下单|"
+    + _aw(r"published\s+live|playable\s+mp4|srt\s+exported|causal\s+(?:roi|lift)\s+proven")
+    + r")",
+    re.IGNORECASE,
+)
+BRANDED_CLAIM_RE = re.compile(
+    r"(?:官方旗舰|品牌直营|品牌授权|正品品牌|知名品牌|大牌同款|"
+    + _aw(r"branded|official\s+brand")
+    + r")",
+    re.IGNORECASE,
+)
+WRONG_MATERIAL_RE = re.compile(
+    r"(?:实木|胡桃木|不锈钢|铝合金|亚克力|玻璃材质|ABS塑料|ABS材质|PET材质|硅胶材质)"
+)
+INLINE_CNY_PRICE_RE = re.compile(
+    r"(?:[¥￥]\s*\d|(?<![A-Za-z0-9_])(?:CNY|RMB)\s*\d|(?<![A-Za-z0-9.])\d+(?:,\d+)*(?:\.\d+)?\s*(?:元|块|人民币))",
+    re.IGNORECASE,
+)
+CHROME_LEAK_RE = re.compile(
+    r"(?:M3A\s*·\s*国内抖音离线视频与商详规划对照|full_cn_five_action_ui_accepted|HS-01\.\.HS-08|simulated_only)"
+)
+
+ZH_NUMBER_WORDS: dict[str, int] = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+    "十": 10,
+}
+WEIGHT_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*(g|grams?|kg|kilograms?|mg|lb|lbs|oz|克|千克|公斤|斤|两)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+DIM3D_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:,\d+)*(?:\.\d+)?)(?:[ \t]*(cm|mm|m|in|inch|inches|ft|厘米|毫米|米)(?![A-Za-z]))?",
+    re.IGNORECASE,
+)
+DRAWER_COUNT_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|[零一二两三四五六七八九十])[ \t]*层(?:抽屉|结构|分区|收纳)?",
+)
+PACK_COUNT_CLAIM_RE = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|[零一二两三四五六七八九十])[ \t]*件(?:装)?|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|[零一二两三四五六七八九十])[ \t]*个装|"
+    r"(单件|单份)"
+    r")"
+)
+OBS_NOTE_POINT_RE = re.compile(
+    r"(\d+(?:\.\d+)?)[ \t]*(ms|毫秒|秒|s)[ \t]*(?:的|时|处)?[ \t]*(?:留存|观看)?[ \t]*(\d+)[ \t]*(观看人数|留存人数|观看|留存)",
+    re.IGNORECASE,
+)
+SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("SF-CN-01", re.compile(r"桌面双层抽屉收纳盒")),
+    ("SF-CN-06", re.compile(r"聚丙烯塑料")),
+    ("SF-CN-07", re.compile(r"无品牌")),
+)
+UNIT_DRIFT_TEXT_RE = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9._])(?<!\d,)\d+(?:,\d+)*(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:,\d+)*(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:,\d+)*(?:\.\d+)?[ \t]*(?:mm|in|inch|inches|m|ft|毫米|米)(?![A-Za-z])|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)\d+(?:,\d+)*(?:\.\d+)?[ \t]*(?:kg|kilograms?|lb|lbs|oz|mg|千克|公斤|斤|两)(?![A-Za-z])"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _strict_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        out[key] = value
+    return out
+
+
+def load_strict_json(path: Path) -> dict[str, Any]:
+    raw = path.read_text(encoding="utf-8")
+    data = json.loads(raw, object_pairs_hook=_strict_pairs_hook)
+    if not isinstance(data, dict):
+        raise ValueError(f"expected top-level JSON object in {path}")
+    return data
+
+
+def _reject_floats(obj: Any, path: str = "$") -> None:
+    if isinstance(obj, float):
+        raise ValueError(f"float forbidden in canonical M3 JSON at {path}: {obj!r}")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_floats(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            _reject_floats(v, f"{path}[{idx}]")
+
+
+def semantic_json_bytes(obj: Any) -> bytes:
+    """§6.1 L152 canonical semantic JSON: sorted-key compact UTF-8, no ASCII escape, no floats, no trailing newline."""
+    _reject_floats(obj)
+    return json.dumps(
+        obj,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def semantic_sha256(obj: Any, *, exclude_key: str | None = None) -> str:
+    if exclude_key is not None and isinstance(obj, dict):
+        payload = {k: v for k, v in obj.items() if k != exclude_key}
+    else:
+        payload = obj
+    return hashlib.sha256(semantic_json_bytes(payload)).hexdigest()
+
+
+def _safe_semantic_sha256(obj: Any, *, exclude_key: str | None = None) -> str | None:
+    try:
+        return semantic_sha256(obj, exclude_key=exclude_key)
+    except ValueError:
+        return None
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _is_exact_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _is_exact_bool(value: Any) -> bool:
+    return type(value) is bool
+
+
+def _is_non_empty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _has_cjk(text: str) -> bool:
+    return any("CJK" in unicodedata.name(ch, "") for ch in text)
+
+
+def _exact_json_equal(a: Any, b: Any) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(_exact_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return False
+        return all(_exact_json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _walk_strings(obj: Any, prefix: str = "$"):
+    if isinstance(obj, str):
+        yield prefix, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _walk_strings(v, f"{prefix}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            yield from _walk_strings(v, f"{prefix}[{idx}]")
+
+
+def _is_valid_offset_timestamp(value: Any) -> bool:
+    if type(value) is not str or len(value) > 40:
+        return False
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed.utcoffset() == timedelta(hours=8) and parsed.isoformat() == value
+
+
+def compute_derived_display(pkg: Any) -> dict[str, Any] | None:
+    """Deterministically compute derived display projections from canonical package fields."""
+    if not isinstance(pkg, dict):
+        return None
+    raw_hooks = pkg.get("hook_candidates")
+    if not isinstance(raw_hooks, list):
+        return None
+    candidates = {
+        c["hook_id"]: c
+        for c in raw_hooks
+        if isinstance(c, dict) and _is_non_empty_str(c.get("hook_id"))
+    }
+    selected_id = pkg.get("selected_hook_id")
+    selected = candidates.get(selected_id) if isinstance(selected_id, str) else None
+    if not isinstance(selected, dict):
+        return None
+    if not (
+        _is_non_empty_str(selected.get("hook_id"))
+        and _is_non_empty_str(selected.get("category"))
+        and isinstance(selected.get("spoken_line"), str)
+        and isinstance(selected.get("caption"), str)
+        and isinstance(selected.get("visual_direction"), str)
+        and isinstance(selected.get("fact_ids"), list)
+        and isinstance(selected.get("seller_source_refs"), list)
+        and isinstance(selected.get("units"), list)
+    ):
+        return None
+
+    storyboard = pkg.get("storyboard")
+    if not isinstance(storyboard, dict):
+        return None
+    raw_shots = storyboard.get("shots")
+    if not isinstance(raw_shots, list) or not raw_shots:
+        return None
+
+    resolved_shots: list[dict[str, Any]] = []
+    for shot in raw_shots:
+        if not isinstance(shot, dict):
+            return None
+        if not (
+            _is_non_empty_str(shot.get("shot_id"))
+            and _is_exact_int(shot.get("order"))
+            and _is_non_empty_str(shot.get("role"))
+            and _is_exact_int(shot.get("from_ms"))
+            and _is_exact_int(shot.get("to_ms"))
+            and _is_exact_bool(shot.get("binds_selected_hook"))
+        ):
+            return None
+        if shot["binds_selected_hook"] is True:
+            resolved_shots.append(
+                {
+                    "shot_id": shot["shot_id"],
+                    "order": shot["order"],
+                    "role": shot["role"],
+                    "from_ms": shot["from_ms"],
+                    "to_ms": shot["to_ms"],
+                    "spoken_line": selected["spoken_line"],
+                    "caption": selected["caption"],
+                    "visual_direction": selected["visual_direction"],
+                    "fact_ids": list(selected["fact_ids"]),
+                    "seller_source_refs": list(selected["seller_source_refs"]),
+                    "units": list(selected["units"]),
+                }
+            )
+        else:
+            if not (
+                isinstance(shot.get("spoken_line"), str)
+                and isinstance(shot.get("caption"), str)
+                and isinstance(shot.get("visual_direction"), str)
+                and isinstance(shot.get("fact_ids"), list)
+                and isinstance(shot.get("seller_source_refs"), list)
+                and isinstance(shot.get("units"), list)
+            ):
+                return None
+            resolved_shots.append(
+                {
+                    "shot_id": shot["shot_id"],
+                    "order": shot["order"],
+                    "role": shot["role"],
+                    "from_ms": shot["from_ms"],
+                    "to_ms": shot["to_ms"],
+                    "spoken_line": shot["spoken_line"],
+                    "caption": shot["caption"],
+                    "visual_direction": shot["visual_direction"],
+                    "fact_ids": list(shot["fact_ids"]),
+                    "seller_source_refs": list(shot["seller_source_refs"]),
+                    "units": list(shot["units"]),
+                }
+            )
+
+    return {
+        "selected_hook": {
+            "hook_id": selected["hook_id"],
+            "category": selected["category"],
+            "spoken_line": selected["spoken_line"],
+            "caption": selected["caption"],
+            "visual_direction": selected["visual_direction"],
+            "fact_ids": list(selected["fact_ids"]),
+            "seller_source_refs": list(selected["seller_source_refs"]),
+            "units": list(selected["units"]),
+        },
+        "resolved_shots": resolved_shots,
+        "full_spoken_script": "".join(s["spoken_line"] for s in resolved_shots),
+        "full_caption_track": [
+            {
+                "shot_id": s["shot_id"],
+                "from_ms": s["from_ms"],
+                "to_ms": s["to_ms"],
+                "caption": s["caption"],
+            }
+            for s in resolved_shots
+        ],
+        "srt_exported": False,
+        "playable_video_produced": False,
+    }
+
+
+def recompute_internal_digests(doc: dict[str, Any]) -> dict[str, Any]:
+    """Recompute internal derived_display and semantic SHA-256 digests in dependency order."""
+    if not isinstance(doc, dict):
+        return doc
+
+    detail_specs = doc.get("detail_and_visual_specs")
+    if isinstance(detail_specs, dict):
+        spec_sha = _safe_semantic_sha256(detail_specs, exclude_key="spec_sha256")
+        if spec_sha is not None:
+            detail_specs["spec_sha256"] = spec_sha
+
+    packages = doc.get("packages")
+    obs_sets = doc.get("observation_sets")
+    factors = doc.get("viral_factors")
+
+    v1 = packages.get("V1") if isinstance(packages, dict) else None
+    v2 = packages.get("V2") if isinstance(packages, dict) else None
+    if isinstance(v1, dict):
+        derived_v1 = compute_derived_display(v1)
+        if derived_v1 is not None:
+            v1["derived_display"] = derived_v1
+        v1_sha = _safe_semantic_sha256(v1, exclude_key="package_sha256") or ""
+        if v1_sha:
+            v1["package_sha256"] = v1_sha
+    else:
+        v1_sha = ""
+
+    if isinstance(obs_sets, dict) and isinstance(obs_sets.get("OBS-CN-V1-01"), dict):
+        if obs_sets["OBS-CN-V1-01"].get("version_id") == "V1" and v1_sha:
+            obs_sets["OBS-CN-V1-01"]["package_sha256"] = v1_sha
+        obs_sha = _safe_semantic_sha256(obs_sets["OBS-CN-V1-01"], exclude_key="observation_sha256")
+        if obs_sha is not None:
+            obs_sets["OBS-CN-V1-01"]["observation_sha256"] = obs_sha
+
+    factor_sha_by_id: dict[str, str] = {}
+    if isinstance(factors, list):
+        for fac in factors:
+            if not isinstance(fac, dict):
+                continue
+            if fac.get("source_version_id") == "V1" and v1_sha:
+                fac["source_package_sha256"] = v1_sha
+            obs_id = fac.get("observation_id")
+            if isinstance(obs_sets, dict) and isinstance(obs_id, str) and isinstance(obs_sets.get(obs_id), dict):
+                obs_sha = obs_sets[obs_id].get("observation_sha256")
+                if isinstance(obs_sha, str):
+                    fac["evidence_sha256"] = obs_sha
+            fsha = _safe_semantic_sha256(fac, exclude_key="factor_sha256")
+            if fsha is not None:
+                fac["factor_sha256"] = fsha
+                if isinstance(fac.get("factor_id"), str):
+                    factor_sha_by_id[fac["factor_id"]] = fsha
+
+    if isinstance(v2, dict):
+        if v1_sha:
+            v2["parent_package_sha256"] = v1_sha
+        lineage = v2.get("revision_lineage")
+        if isinstance(lineage, dict):
+            if v1_sha:
+                lineage["parent_package_sha256"] = v1_sha
+            fid = lineage.get("factor_id")
+            if isinstance(fid, str) and fid in factor_sha_by_id:
+                lineage["factor_sha256"] = factor_sha_by_id[fid]
+        derived_v2 = compute_derived_display(v2)
+        if derived_v2 is not None:
+            v2["derived_display"] = derived_v2
+        v2_sha = _safe_semantic_sha256(v2, exclude_key="package_sha256") or ""
+        if v2_sha:
+            v2["package_sha256"] = v2_sha
+    else:
+        v2_sha = ""
+
+    if isinstance(obs_sets, dict) and isinstance(obs_sets.get("OBS-CN-V2-01"), dict):
+        if obs_sets["OBS-CN-V2-01"].get("version_id") == "V2" and v2_sha:
+            obs_sets["OBS-CN-V2-01"]["package_sha256"] = v2_sha
+        obs2_sha = _safe_semantic_sha256(obs_sets["OBS-CN-V2-01"], exclude_key="observation_sha256")
+        if obs2_sha is not None:
+            obs_sets["OBS-CN-V2-01"]["observation_sha256"] = obs2_sha
+
+    top_sha = _safe_semantic_sha256(doc, exclude_key="canonical_payload_sha256")
+    if top_sha is not None:
+        doc["canonical_payload_sha256"] = top_sha
+    return doc
+
+
+def _creative_core(pkg: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in pkg.items() if k not in VERSION_META_KEYS}
+
+
+def _diff_json(a: Any, b: Any, path: str = "") -> list[dict[str, Any]]:
+    """Compute exact field-level diff entries between two canonical JSON structures."""
+    if _exact_json_equal(a, b):
+        return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        diffs: list[dict[str, Any]] = []
+        for k in sorted(set(a.keys()) | set(b.keys())):
+            child_path = f"{path}.{k}" if path else k
+            if k not in a:
+                diffs.append({"path": child_path, "before": "<ABSENT>", "after": b[k]})
+            elif k not in b:
+                diffs.append({"path": child_path, "before": a[k], "after": "<ABSENT>"})
+            else:
+                diffs.extend(_diff_json(a[k], b[k], child_path))
+        return diffs
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        diffs = []
+        for idx, (x, y) in enumerate(zip(a, b)):
+            diffs.extend(_diff_json(x, y, f"{path}[{idx}]"))
+        return diffs
+    return [{"path": path or "$", "before": a, "after": b}]
+
+
+def _add_diag(diags: list[dict[str, str]], code: str, path: str, detail: str) -> None:
+    diags.append({"code": code, "path": path, "detail": detail})
+
+
+def _normalize_claim_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    return re.sub(r"[ \t\u00a0]+", " ", normalized)
+
+
+def _parse_claim_number(token: str) -> int | float | None:
+    stripped = token.strip()
+    if stripped in ZH_NUMBER_WORDS:
+        return ZH_NUMBER_WORDS[stripped]
+    low = stripped.casefold()
+    if "," in low:
+        if not re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", low):
+            return None
+        low = low.replace(",", "")
+    if low.isdigit():
+        return int(low)
+    try:
+        val = float(low)
+        return int(val) if val.is_integer() else val
+    except ValueError:
+        return None
+
+
+def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
+    claims: list[dict[str, Any]] = []
+    for m in WEIGHT_CLAIM_RE.finditer(norm_text):
+        raw_num = m.group(1)
+        raw_unit = m.group(2).casefold()
+        parsed_val = _parse_claim_number(raw_num)
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": raw_num,
+                "value": parsed_val,
+                "unit": raw_unit,
+                "is_gram_unit": raw_unit in {"g", "gram", "grams", "克"},
+                "is_quarantined_competitor": parsed_val == QUARANTINED_CN_COMPETITOR_WEIGHT_G,
+            }
+        )
+    return claims
+
+
+def _extract_dim3d_claims(norm_text: str) -> list[dict[str, Any]]:
+    claims: list[dict[str, Any]] = []
+    for m in DIM3D_CLAIM_RE.finditer(norm_text):
+        dims = [
+            _parse_claim_number(m.group(1)),
+            _parse_claim_number(m.group(2)),
+            _parse_claim_number(m.group(3)),
+        ]
+        raw_unit = m.group(4).casefold() if m.group(4) else None
+        claims.append(
+            {
+                "raw": m.group(0),
+                "dims": dims,
+                "unit": raw_unit,
+                "is_cm_unit": raw_unit in {None, "cm", "厘米"},
+                "is_quarantined_competitor": dims == QUARANTINED_CN_COMPETITOR_DIMS,
+            }
+        )
+    return claims
+
+
+def _extract_drawer_count_claims(norm_text: str) -> list[dict[str, Any]]:
+    claims: list[dict[str, Any]] = []
+    for m in DRAWER_COUNT_CLAIM_RE.finditer(norm_text):
+        raw_num = m.group(1)
+        parsed_val = _parse_claim_number(raw_num)
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": raw_num,
+                "value": parsed_val,
+                "is_quarantined_competitor": parsed_val == QUARANTINED_CN_COMPETITOR_DRAWERS,
+            }
+        )
+    return claims
+
+
+def _extract_pack_count_claims(norm_text: str) -> list[dict[str, Any]]:
+    claims: list[dict[str, Any]] = []
+    for m in PACK_COUNT_CLAIM_RE.finditer(norm_text):
+        token = m.group(1) or m.group(2)
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": token,
+                "has_numeric": token is not None,
+                "value": _parse_claim_number(token) if token is not None else 1,
+            }
+        )
+    return claims
+
+
+def _check_ph_leakage_in_string(diags: list[dict[str, str]], path: str, text: str) -> None:
+    norm = _normalize_claim_text(text)
+    if PH_LEAK_SITE_RE.search(norm):
+        _add_diag(diags, "site", path, f"PH/TikTok/COD site leakage forbidden in CN fixture: {text!r}")
+    if PH_LEAK_LOCALE_RE.search(norm):
+        _add_diag(diags, "locale", path, f"PH/foreign locale or market leakage forbidden in CN fixture: {text!r}")
+    if PH_LEAK_UNIT_RE.search(norm):
+        _add_diag(diags, "unit", path, f"PH currency/unit leakage forbidden in CN fixture: {text!r}")
+    if PH_LEAK_IDENTITY_RE.search(norm):
+        _add_diag(diags, "identity", path, f"PH identity/SKU/product leakage forbidden in CN fixture: {text!r}")
+
+
+def _check_fact_value_fidelity(
+    diags: list[dict[str, str]],
+    path: str,
+    text: str,
+    approved_fact_values: dict[str, Any] | None,
+) -> None:
+    if not approved_fact_values:
+        return
+    norm = _normalize_claim_text(text)
+
+    exp_weight = approved_fact_values.get("SF-CN-05")
+    for wclaim in _extract_weight_claims(norm):
+        if not wclaim["is_gram_unit"]:
+            _add_diag(
+                diags,
+                "unit",
+                path,
+                f"unapproved weight unit {wclaim['unit']!r} in {wclaim['raw']!r}; expected 'g'",
+            )
+        if wclaim["is_quarantined_competitor"]:
+            _add_diag(
+                diags,
+                "identity",
+                path,
+                f"quarantined CN competitor weight {wclaim['raw']!r} leaked",
+            )
+        elif _is_exact_int(exp_weight) and wclaim["value"] != exp_weight:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"weight claim {wclaim['raw']!r} does not match approved SF-CN-05 value {exp_weight} g",
+            )
+
+    exp_dims = approved_fact_values.get("SF-CN-04")
+    for dclaim in _extract_dim3d_claims(norm):
+        if not dclaim["is_cm_unit"]:
+            _add_diag(
+                diags,
+                "unit",
+                path,
+                f"unapproved dimension unit {dclaim['unit']!r} in {dclaim['raw']!r}; expected 'cm'",
+            )
+        if dclaim["is_quarantined_competitor"]:
+            _add_diag(
+                diags,
+                "identity",
+                path,
+                f"quarantined CN competitor dimensions {dclaim['raw']!r} leaked",
+            )
+        elif isinstance(exp_dims, list) and dclaim["dims"] != exp_dims:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"dimensions claim {dclaim['raw']!r} does not match approved SF-CN-04 value {exp_dims} cm",
+            )
+
+    exp_drawers = approved_fact_values.get("SF-CN-03")
+    for drclaim in _extract_drawer_count_claims(norm):
+        if drclaim["is_quarantined_competitor"]:
+            _add_diag(
+                diags,
+                "identity",
+                path,
+                f"quarantined CN competitor drawer count {drclaim['raw']!r} leaked",
+            )
+        elif _is_exact_int(exp_drawers) and drclaim["value"] != exp_drawers:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"drawer count {drclaim['raw']!r} does not match approved SF-CN-03 value {exp_drawers}层",
+            )
+
+    exp_pack = approved_fact_values.get("SF-CN-02")
+    for pclaim in _extract_pack_count_claims(norm):
+        if pclaim["has_numeric"] and _is_exact_int(exp_pack) and pclaim["value"] != exp_pack:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"pack count {pclaim['raw']!r} does not match approved SF-CN-02 value {exp_pack}件",
+            )
+
+    if approved_fact_values.get("SF-CN-07") == "无品牌" and BRANDED_CLAIM_RE.search(norm):
+        _add_diag(
+            diags,
+            "fact_mismatch",
+            path,
+            f"branded claim contradicts approved SF-CN-07 brand_status='无品牌': {text!r}",
+        )
+    if approved_fact_values.get("SF-CN-06") == "聚丙烯塑料" and WRONG_MATERIAL_RE.search(norm):
+        _add_diag(
+            diags,
+            "fact_mismatch",
+            path,
+            f"material claim contradicts approved SF-CN-06 material_type='聚丙烯塑料': {text!r}",
+        )
+    if INLINE_CNY_PRICE_RE.search(norm):
+        _add_diag(
+            diags,
+            "fact_mismatch",
+            path,
+            f"unverified inline CNY price claim forbidden in copy/detail text: {text!r}",
+        )
+
+
+def _scan_zh_cn_text(
+    diags: list[dict[str, str]],
+    path: str,
+    text: Any,
+    approved_fact_values: dict[str, Any] | None = None,
+) -> None:
+    if not _is_non_empty_str(text):
+        _add_diag(diags, "schema_error", path, "zh-CN copy must be non-empty")
+        return
+    norm = _normalize_claim_text(text)
+    if EXTERNAL_URL_RE.search(norm):
+        _add_diag(diags, "external_url", path, f"external URL forbidden: {text!r}")
+    if not _has_cjk(text):
+        _add_diag(diags, "locale", path, f"zh-CN copy must contain Chinese (CJK) text: {text!r}")
+    if text in ALLOWED_CHROME_EXACT or CHROME_LEAK_RE.search(norm):
+        _add_diag(diags, "locale", path, f"app chrome text leaked into zh-CN seller copy: {text!r}")
+    _check_ph_leakage_in_string(diags, path, text)
+    if approved_fact_values is not None:
+        _check_fact_value_fidelity(diags, path, text, approved_fact_values)
+    elif UNIT_DRIFT_TEXT_RE.search(norm):
+        _add_diag(diags, "unit", path, f"unit/quantity drift in text: {text!r}")
+    if MEDICAL_CLAIM_RE.search(norm):
+        _add_diag(diags, "medical", path, f"medical/therapeutic claim forbidden: {text!r}")
+    if WARRANTY_CLAIM_RE.search(norm):
+        _add_diag(diags, "warranty", path, f"warranty/guarantee/return SLA claim forbidden: {text!r}")
+    if CERTIFICATION_CLAIM_RE.search(norm):
+        _add_diag(diags, "certification", path, f"certification claim forbidden: {text!r}")
+    if PUBLICATION_OR_PLAYABLE_TEXT_RE.search(norm):
+        _add_diag(diags, "publication", path, f"playable/live/publication claim forbidden: {text!r}")
+    if COMPETITOR_RANKING_REVIEW_RE.search(norm):
+        _add_diag(diags, "identity", path, f"competitor ranking/review claim forbidden: {text!r}")
+    folded = norm.casefold()
+    for literal in QUARANTINED_CN_COMPETITOR_LITERALS:
+        if literal.casefold() in folded:
+            _add_diag(diags, "identity", path, f"quarantined CN competitor literal leaked: {literal!r}")
+
+
+def _validate_fact_and_source_refs(
+    diags: list[dict[str, str]],
+    path: str,
+    fact_ids: Any,
+    source_refs: Any,
+    units: Any,
+    facts_by_id: dict[str, dict[str, Any]],
+    seller_sources: dict[str, Any],
+    allowed_units: list[str],
+    *,
+    stale_sources: set[str] | None = None,
+    source_covered_fields: dict[str, set[str]] | None = None,
+    texts: dict[str, Any] | None = None,
+) -> None:
+    stale_set = stale_sources or set()
+    covered_map = source_covered_fields or {}
+    if not isinstance(fact_ids, list) or not fact_ids:
+        _add_diag(diags, "missing_ref", f"{path}.fact_ids", "non-empty fact_ids required")
+    else:
+        for fid in fact_ids:
+            if not isinstance(fid, str) or fid not in facts_by_id:
+                _add_diag(diags, "missing_ref", f"{path}.fact_ids", f"unknown fact_id: {fid!r}")
+    if not isinstance(source_refs, list) or not source_refs:
+        _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", "non-empty seller_source_refs required")
+    else:
+        for sref in source_refs:
+            if not isinstance(sref, str) or sref not in seller_sources:
+                _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", f"unknown seller_source_ref: {sref!r}")
+            elif sref in stale_set:
+                _add_diag(
+                    diags,
+                    "stale_source",
+                    f"{path}.seller_source_refs",
+                    f"cited source {sref!r} is expired/invalid at fixture cutoff/recorded_at",
+                )
+    if isinstance(fact_ids, list) and isinstance(source_refs, list):
+        for fid in fact_ids:
+            if isinstance(fid, str) and fid in facts_by_id:
+                fmeta = facts_by_id[fid]
+                needed = fmeta.get("seller_source_ref")
+                if needed not in source_refs:
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        f"{path}.seller_source_refs",
+                        f"missing source_ref {needed!r} for {fid}",
+                    )
+                elif isinstance(needed, str):
+                    if needed in stale_set:
+                        _add_diag(
+                            diags,
+                            "stale_source",
+                            f"{path}.seller_source_refs",
+                            f"citation of {fid} rejected: source {needed!r} expired/invalid at fixture cutoff/recorded_at",
+                        )
+                    ffield = fmeta.get("field")
+                    if isinstance(ffield, str) and ffield not in covered_map.get(needed, set()):
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            f"{path}.seller_source_refs",
+                            f"citation of {fid} rejected: source {needed!r} does not cover field {ffield!r}",
+                        )
+    if not isinstance(units, list) or not units:
+        _add_diag(diags, "unit", f"{path}.units", "non-empty units required")
+    else:
+        for u in units:
+            if not isinstance(u, str) or u not in allowed_units:
+                _add_diag(diags, "unit", f"{path}.units", f"disallowed unit: {u!r}")
+    if texts:
+        cited_facts = {fid for fid in fact_ids if isinstance(fid, str)} if isinstance(fact_ids, list) else set()
+        cited_sources = {s for s in source_refs if isinstance(s, str)} if isinstance(source_refs, list) else set()
+        cited_units = {u for u in units if isinstance(u, str)} if isinstance(units, list) else set()
+        for tkey, tval in texts.items():
+            if not isinstance(tval, str):
+                continue
+            norm_val = _normalize_claim_text(tval)
+            triggered_fids: list[str] = []
+            for req_fid, pattern in SELLER_FACT_CLAIM_PATTERNS:
+                if pattern.search(norm_val):
+                    triggered_fids.append(req_fid)
+            if _extract_pack_count_claims(norm_val):
+                triggered_fids.append("SF-CN-02")
+            if any(not dr["is_quarantined_competitor"] for dr in _extract_drawer_count_claims(norm_val)):
+                triggered_fids.append("SF-CN-03")
+            if any(not dc["is_quarantined_competitor"] for dc in _extract_dim3d_claims(norm_val)):
+                triggered_fids.append("SF-CN-04")
+            if any(not wc["is_quarantined_competitor"] for wc in _extract_weight_claims(norm_val)):
+                triggered_fids.append("SF-CN-05")
+            for req_fid in triggered_fids:
+                if req_fid not in cited_facts:
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        f"{path}.fact_ids",
+                        f"{tkey} makes {req_fid} seller-fact claim without citing {req_fid}",
+                    )
+                fact_meta = facts_by_id.get(req_fid, {})
+                req_sref = fact_meta.get("seller_source_ref")
+                if isinstance(req_sref, str) and req_sref not in cited_sources:
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        f"{path}.seller_source_refs",
+                        f"{tkey} makes {req_fid} seller-fact claim without citing source_ref {req_sref!r}",
+                    )
+                req_unit = fact_meta.get("unit")
+                if isinstance(req_unit, str) and isinstance(units, list) and req_unit not in cited_units:
+                    _add_diag(
+                        diags,
+                        "unit",
+                        f"{path}.units",
+                        f"{tkey} makes {req_fid} seller-fact claim without unit {req_unit!r}",
+                    )
+
+
+def validate_cn_fixture(doc: Any) -> list[dict[str, str]]:
+    """Validate M3A CN/Douyin fixture end to end. Returns list of {code, path, detail}."""
+    diags: list[dict[str, str]] = []
+    if not isinstance(doc, dict):
+        _add_diag(diags, "schema_error", "$", "document root must be a JSON object")
+        return diags
+
+    # 0. Reject floats, external URLs, and PH leakage across entire document.
+    try:
+        _reject_floats(doc)
+    except ValueError as exc:
+        _add_diag(diags, "schema_error", "$", str(exc))
+    for p_str, val in _walk_strings(doc, "$"):
+        if EXTERNAL_URL_RE.search(val):
+            _add_diag(diags, "external_url", p_str, f"external URL forbidden: {val!r}")
+        _check_ph_leakage_in_string(diags, p_str, val)
+
+    # 1. Top-level metadata, plan pin, and canonical digest.
+    if doc.get("schema_version") != "m3a-copy-cn-fixture-v1":
+        _add_diag(diags, "schema_error", "$.schema_version", "unexpected schema_version")
+    if doc.get("matrix_format_version") != "m3a-copy-matrix-v1":
+        _add_diag(diags, "schema_error", "$.matrix_format_version", "unexpected matrix_format_version")
+    if doc.get("slice_id") != "M3A-copy-cn" or doc.get("wave") != "A2" or doc.get("checkpoint") != "M3A":
+        _add_diag(diags, "schema_error", "$.slice_id", "slice_id/wave/checkpoint mismatch")
+    if doc.get("plan_sha256") != PLAN_SHA256:
+        _add_diag(diags, "upstream_pin_mismatch", "$.plan_sha256", "plan_sha256 mismatch")
+    if doc.get("owner") != "Art Director" or not _exact_json_equal(
+        doc.get("delegation"),
+        {"direct_owner_only": True, "assistants_assigned": []},
+    ):
+        _add_diag(diags, "schema_error", "$.delegation", "must be direct Art Director only with zero assistants")
+    if "upstream_pins" in doc:
+        _add_diag(diags, "site", "$.upstream_pins", "CN fixture must not carry hidden PH upstream_pins")
+
+    expected_top_digest = _safe_semantic_sha256(doc, exclude_key="canonical_payload_sha256")
+    if expected_top_digest is None or doc.get("canonical_payload_sha256") != expected_top_digest:
+        _add_diag(
+            diags,
+            "digest_mismatch",
+            "$.canonical_payload_sha256",
+            f"expected {expected_top_digest}, got {doc.get('canonical_payload_sha256')!r}",
+        )
+
+    # 2. Site profile & locale checks (CN/Douyin, zh-CN, CNY_fen, Asia/Shanghai, +08:00).
+    if (
+        doc.get("line") != "CN/Douyin"
+        or doc.get("platform") != "douyin"
+        or doc.get("site") != "CN"
+        or doc.get("currency") != "CNY"
+        or doc.get("currency_minor_unit") != "CNY_fen"
+        or doc.get("timezone") != "Asia/Shanghai"
+        or doc.get("timestamp_offset") != "+08:00"
+    ):
+        _add_diag(diags, "site", "$.site", "CN/Douyin site/platform/currency/timezone mismatch")
+    if doc.get("locale") != "zh-CN" or doc.get("secondary_locale_review_pending") is not None:
+        _add_diag(diags, "locale", "$.locale", "locale must be zh-CN with secondary_locale_review_pending=null")
+
+    t_obs: datetime | None = None
+    t_cut: datetime | None = None
+    t_rec: datetime | None = None
+    t_val: datetime | None = None
+    for ts_key in ("observed_at", "cutoff_at", "recorded_at", "valid_until"):
+        if not _is_valid_offset_timestamp(doc.get(ts_key)):
+            _add_diag(diags, "schema_error", f"$.{ts_key}", f"invalid +08:00 timestamp: {doc.get(ts_key)!r}")
+    if all(_is_valid_offset_timestamp(doc.get(k)) for k in ("observed_at", "cutoff_at", "recorded_at", "valid_until")):
+        t_obs = datetime.fromisoformat(doc["observed_at"])
+        t_cut = datetime.fromisoformat(doc["cutoff_at"])
+        t_rec = datetime.fromisoformat(doc["recorded_at"])
+        t_val = datetime.fromisoformat(doc["valid_until"])
+        if not (t_obs <= t_cut <= t_rec < t_val):
+            _add_diag(
+                diags,
+                "stale_source",
+                "$.observed_at",
+                "timestamp ordering observed_at <= cutoff_at <= recorded_at < valid_until violated",
+            )
+
+    # 3. Case pin & strict identity separation (CN seller vs observed competitor).
+    raw_case_pin = doc.get("case_pin")
+    case_pin = raw_case_pin if isinstance(raw_case_pin, dict) else {}
+    expected_seller_identity = {
+        "workspace_id": "WS-CN-SYN-001",
+        "site": "CN",
+        "seller_shop": "CN-SELLER-SHOP-SYN-01",
+        "product_id": "CN-SYN-PRODUCT-001",
+        "sku_id": "CN-SYN-SKU-001",
+        "sku_revision": 1,
+    }
+    expected_research_identity = {
+        "site": "CN",
+        "observed_shop": "CN-COMP-SHOP-OBS-01",
+        "product_id": "CN-COMP-PROD-8101",
+        "sku_id": "CN-COMP-SKU-8101-A",
+    }
+    if (
+        not isinstance(raw_case_pin, dict)
+        or case_pin.get("loop_product_id") != "LOOP-CN-DRAWER-BOX-001"
+        or case_pin.get("category_id") != "HOME_STORAGE"
+        or case_pin.get("template_id") != "CN-DRAWER-BOX"
+    ):
+        _add_diag(diags, "identity", "$.case_pin", "loop_product_id/category_id/template_id mismatch")
+    if not _exact_json_equal(case_pin.get("seller_identity"), expected_seller_identity):
+        _add_diag(diags, "identity", "$.case_pin.seller_identity", "CN seller_identity mismatch or swapped")
+    if not _exact_json_equal(case_pin.get("research_identity"), expected_research_identity):
+        _add_diag(diags, "identity", "$.case_pin.research_identity", "CN research_identity mismatch")
+
+    id_map = case_pin.get("identity_mapping")
+    if (
+        not isinstance(id_map, dict)
+        or id_map.get("mapping_id") != "MAP-CN-DRAWER-BOX-R1"
+        or not _is_exact_int(id_map.get("mapping_revision"))
+        or id_map.get("mapping_revision") != 1
+        or id_map.get("match_class") != "EXACT_SKU"
+        or id_map.get("quote_match_class") != "A_SYNTHETIC_EXACT_SKU"
+        or id_map.get("source_ref") != "SYN-CN-SELLER-MAP-001"
+        or id_map.get("competitor_fields_copied_into_seller_record") is not False
+    ):
+        _add_diag(diags, "identity", "$.case_pin.identity_mapping", "identity_mapping pin mismatch")
+    if isinstance(id_map, dict) and t_cut is not None and t_rec is not None:
+        m_obs_raw = id_map.get("observed_at")
+        m_val_raw = id_map.get("valid_until")
+        if not (_is_valid_offset_timestamp(m_obs_raw) and _is_valid_offset_timestamp(m_val_raw)):
+            _add_diag(diags, "stale_source", "$.case_pin.identity_mapping", "identity_mapping requires valid +08:00 timestamps")
+        else:
+            m_obs = datetime.fromisoformat(m_obs_raw)
+            m_val = datetime.fromisoformat(m_val_raw)
+            if not (m_obs <= t_cut and m_obs <= t_rec and t_cut < m_val and t_rec < m_val):
+                _add_diag(
+                    diags,
+                    "stale_source",
+                    "$.case_pin.identity_mapping.valid_until",
+                    "identity_mapping expired or invalid at fixture cutoff_at/recorded_at",
+                )
+
+    raw_site_profile = case_pin.get("site_profile")
+    site_profile = raw_site_profile if isinstance(raw_site_profile, dict) else {}
+    if (
+        not isinstance(raw_site_profile, dict)
+        or site_profile.get("line") != "CN/Douyin"
+        or site_profile.get("platform") != "douyin"
+        or site_profile.get("site") != "CN"
+        or site_profile.get("currency") != "CNY"
+        or site_profile.get("currency_minor_unit") != "CNY_fen"
+        or site_profile.get("timezone") != "Asia/Shanghai"
+        or site_profile.get("rate_gate") != "refund_profit_erosion"
+        or site_profile.get("settlement_rule") != "settled_net"
+        or site_profile.get("establishes_eligibility") is not False
+        or not _exact_json_equal(
+            site_profile.get("channel_ids"),
+            {
+                "product": "qianchuan_product",
+                "short_video": "qianchuan_multiplication",
+                "live": ["qianchuan_live"],
+            },
+        )
+    ):
+        _add_diag(diags, "site", "$.case_pin.site_profile", "CN/Douyin site_profile mismatch")
+    if site_profile.get("seller_copy_locale") != "zh-CN" or site_profile.get("pending_review_locale") is not None:
+        _add_diag(diags, "locale", "$.case_pin.site_profile", "site_profile locale must be zh-CN / null")
+
+    # 4. Governance, simulation, publication, commercial, native, and HS-01..HS-08 release gates.
+    raw_gov = doc.get("governance_flags")
+    gov = raw_gov if isinstance(raw_gov, dict) else {}
+    if (
+        not isinstance(raw_gov, dict)
+        or doc.get("scope") != "synthetic_offline"
+        or doc.get("basis") != "planned_fixture"
+        or doc.get("synthetic_material") is not True
+        or doc.get("simulated_only") is not True
+        or gov.get("scope") != "synthetic_offline"
+        or gov.get("basis") != "planned_fixture"
+        or gov.get("synthetic_material") is not True
+        or gov.get("simulated_only") is not True
+    ):
+        _add_diag(diags, "simulation", "$.governance_flags", "synthetic_offline/planned_fixture/simulated_only invariant broken")
+    sim_badge = gov.get("simulation_badge")
+    if not isinstance(sim_badge, str) or sim_badge != EXPECTED_SIMULATION_BADGE:
+        _add_diag(
+            diags,
+            "simulation",
+            "$.governance_flags.simulation_badge",
+            f"simulation_badge must exactly match {EXPECTED_SIMULATION_BADGE!r}, got {sim_badge!r}",
+        )
+
+    if doc.get("commercial_signoff") is not False or gov.get("commercial_signoff") is not False:
+        _add_diag(diags, "commercial", "$.commercial_signoff", "commercial_signoff must remain false")
+    if (
+        doc.get("native_language_hs08_signoff") is not False
+        or gov.get("native_language_hs08_signoff") is not False
+        or gov.get("native_review_verified") is not False
+    ):
+        _add_diag(diags, "native", "$.native_language_hs08_signoff", "native_language_hs08_signoff must remain false")
+    for top_false_flag in (
+        "execution_authorized",
+        "full_cn_five_action_ui_accepted",
+        "listing_publish_allowed",
+        "generation_verified",
+    ):
+        if doc.get(top_false_flag) is not False:
+            _add_diag(diags, "publication", f"$.{top_false_flag}", f"{top_false_flag} must remain false")
+    for flag in NON_EXECUTION_FALSE_FLAGS:
+        if gov.get(flag) is not False:
+            _add_diag(diags, "publication", f"$.governance_flags.{flag}", f"{flag} must remain false")
+    if gov.get("platform_policy_verified") is not False:
+        _add_diag(diags, "publication", "$.governance_flags.platform_policy_verified", "platform_policy_verified must remain false")
+    for counter in ZERO_EXECUTION_COUNTERS:
+        if not _is_exact_int(gov.get(counter)) or gov.get(counter) != 0:
+            _add_diag(diags, "publication", f"$.governance_flags.{counter}", f"{counter} must equal 0")
+
+    hs_clearances = gov.get("hs_clearances")
+    hs_open = gov.get("hs_open")
+    if (
+        not isinstance(hs_clearances, dict)
+        or set(hs_clearances.keys()) != set(HS_ALL_GATES)
+        or any(hs_clearances.get(g) is not False for g in HS_ALL_GATES)
+        or not _exact_json_equal(hs_open, list(HS_ALL_GATES))
+    ):
+        _add_diag(diags, "release", "$.governance_flags.hs_clearances", "HS-01..HS-08 must all remain open/false")
+
+    # 5. Allowed units, CN seller sources (strict shape & validity), and seller facts.
+    raw_allowed_units = doc.get("allowed_units")
+    allowed_units = raw_allowed_units if isinstance(raw_allowed_units, list) else []
+    if not _exact_json_equal(raw_allowed_units, EXPECTED_ALLOWED_UNITS):
+        _add_diag(diags, "unit", "$.allowed_units", "allowed_units mismatch")
+
+    raw_seller_sources = doc.get("seller_sources")
+    seller_sources = raw_seller_sources if isinstance(raw_seller_sources, dict) else {}
+    stale_sources: set[str] = set()
+    source_covered_fields: dict[str, set[str]] = {}
+    if not isinstance(raw_seller_sources, dict) or set(seller_sources.keys()) != set(EXPECTED_SELLER_SOURCES.keys()):
+        _add_diag(diags, "missing_ref", "$.seller_sources", "missing or unexpected CN seller source references")
+    else:
+        for sref, exp_meta in EXPECTED_SELLER_SOURCES.items():
+            meta = seller_sources[sref]
+            spath = f"$.seller_sources.{sref}"
+            if not isinstance(meta, dict):
+                _add_diag(diags, "identity", spath, "source metadata must be an object")
+                continue
+            if meta.get("owner_identity") != "seller_identity":
+                _add_diag(diags, "identity", spath, "source must belong to seller_identity")
+            if set(meta.keys()) != exp_meta["expected_keys"]:
+                extra_k = sorted(set(meta.keys()) - exp_meta["expected_keys"])
+                miss_k = sorted(exp_meta["expected_keys"] - set(meta.keys()))
+                _add_diag(
+                    diags,
+                    "schema_error",
+                    spath,
+                    f"{sref} metadata key shape drifted (extra={extra_k}, missing={miss_k})",
+                )
+            if meta.get("source_kind") != exp_meta["source_kind"] or meta.get("origin") != exp_meta["origin"]:
+                _add_diag(diags, "schema_error", spath, f"{sref} source_kind/origin mismatch")
+            if sref == "SYN-CN-SELLER-PRICE-001":
+                if meta.get("currency") != "CNY" or meta.get("unit") != "CNY_fen":
+                    _add_diag(diags, "unit", spath, "price source must pin currency=CNY and unit=CNY_fen")
+                if not _is_exact_int(meta.get("reference_amount_minor")) or meta.get("reference_amount_minor") != 2990:
+                    _add_diag(diags, "schema_error", f"{spath}.reference_amount_minor", "reference_amount_minor must equal exact int 2990")
+            raw_fields = meta.get("fields_covered")
+            if not isinstance(raw_fields, list) or not raw_fields or not all(_is_non_empty_str(f) for f in raw_fields):
+                _add_diag(diags, "missing_ref", f"{spath}.fields_covered", "fields_covered must be a non-empty list of strings")
+                source_covered_fields[sref] = set()
+            else:
+                source_covered_fields[sref] = set(raw_fields)
+                if not _exact_json_equal(raw_fields, exp_meta["fields_covered"]):
+                    _add_diag(diags, "missing_ref", f"{spath}.fields_covered", f"{sref} fields_covered drifted from approved CN source schema")
+
+            s_obs_raw = meta.get("observed_at")
+            s_val_raw = meta.get("valid_until")
+            if not (_is_valid_offset_timestamp(s_obs_raw) and _is_valid_offset_timestamp(s_val_raw)):
+                stale_sources.add(sref)
+                _add_diag(diags, "stale_source", spath, f"{sref} requires valid +08:00 observed_at and valid_until")
+            elif t_cut is not None and t_rec is not None:
+                s_obs = datetime.fromisoformat(s_obs_raw)
+                s_val = datetime.fromisoformat(s_val_raw)
+                if not (s_obs <= t_cut and s_obs <= t_rec and t_cut < s_val and t_rec < s_val):
+                    stale_sources.add(sref)
+                    _add_diag(
+                        diags,
+                        "stale_source",
+                        f"{spath}.valid_until",
+                        f"{sref} expired or not valid at fixture cutoff_at/recorded_at",
+                    )
+
+    approved_fact_values = {fid: spec[1] for fid, spec in EXPECTED_SELLER_FACTS.items()}
+    facts_by_id: dict[str, dict[str, Any]] = {}
+    raw_seller_facts = doc.get("seller_facts")
+    if not isinstance(raw_seller_facts, list):
+        _add_diag(diags, "missing_ref", "$.seller_facts", "seller_facts must be a list")
+    else:
+        for idx, fact in enumerate(raw_seller_facts):
+            fpath = f"$.seller_facts[{idx}]"
+            if not isinstance(fact, dict) or not _is_non_empty_str(fact.get("fact_id")):
+                _add_diag(diags, "schema_error", fpath, "invalid seller fact entry")
+                continue
+            fid = fact["fact_id"]
+            if fid in facts_by_id:
+                _add_diag(diags, "schema_error", fpath, f"duplicate fact_id: {fid!r}")
+            facts_by_id[fid] = fact
+            if fid not in EXPECTED_SELLER_FACTS:
+                _add_diag(diags, "missing_ref", fpath, f"unapproved seller fact id: {fid!r}")
+                continue
+            exp_field, exp_val, exp_unit, exp_sref = EXPECTED_SELLER_FACTS[fid]
+            if fact.get("field") != exp_field or not _exact_json_equal(fact.get("value"), exp_val):
+                _add_diag(diags, "identity", fpath, f"seller fact {fid} value/field drifted from CN seller pin")
+            if fid == "SF-CN-04" and not _exact_json_equal(fact.get("axes"), EXPECTED_SF_CN_04_AXES):
+                _add_diag(diags, "identity", f"{fpath}.axes", "SF-CN-04 axes drifted from CN seller pin")
+            if fact.get("unit") != exp_unit or fact.get("unit") not in allowed_units:
+                _add_diag(diags, "unit", f"{fpath}.unit", f"seller fact {fid} unit {fact.get('unit')!r} != {exp_unit!r}")
+            cited_sref = fact.get("seller_source_ref")
+            if cited_sref != exp_sref or cited_sref not in seller_sources:
+                _add_diag(diags, "missing_ref", f"{fpath}.seller_source_ref", f"seller fact {fid} source_ref invalid")
+            else:
+                if cited_sref in stale_sources:
+                    _add_diag(
+                        diags,
+                        "stale_source",
+                        f"{fpath}.seller_source_ref",
+                        f"seller fact {fid} citation rejected: source {cited_sref!r} expired/invalid",
+                    )
+                if exp_field not in source_covered_fields.get(cited_sref, set()):
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        f"{fpath}.seller_source_ref",
+                        f"seller fact {fid} citation rejected: source {cited_sref!r} does not cover {exp_field!r}",
+                    )
+            if fact.get("match_class") != "EXACT_SKU" or fact.get("permitted_for_copy") is not True:
+                _add_diag(diags, "identity", fpath, f"seller fact {fid} must be EXACT_SKU and permitted_for_copy=true")
+            if isinstance(fact.get("value"), str):
+                _scan_zh_cn_text(diags, f"{fpath}.value", fact["value"], approved_fact_values)
+    if set(facts_by_id.keys()) != set(EXPECTED_SELLER_FACTS.keys()):
+        _add_diag(diags, "missing_ref", "$.seller_facts", "seller_facts set incomplete")
+
+    # 6. Validate 2.2 Sourced Detail & Visual Specifications (for M3A-cn-listing, Plan §6.1 L158).
+    dvs = doc.get("detail_and_visual_specs")
+    if not isinstance(dvs, dict):
+        _add_diag(diags, "missing_ref", "$.detail_and_visual_specs", "2.2 detail_and_visual_specs object required")
+    else:
+        if dvs.get("section_id") != "2.2" or dvs.get("consumer_slice") != "M3A-cn-listing":
+            _add_diag(diags, "schema_error", "$.detail_and_visual_specs", "must pin section_id=2.2 and consumer_slice=M3A-cn-listing")
+        if dvs.get("locale") != "zh-CN":
+            _add_diag(diags, "locale", "$.detail_and_visual_specs.locale", "2.2 locale must be zh-CN")
+        if dvs.get("basis") != "planned_fixture" or dvs.get("synthetic_material") is not True:
+            _add_diag(diags, "simulation", "$.detail_and_visual_specs", "2.2 must pin planned_fixture and synthetic_material=true")
+        for flag in ("full_cn_five_action_ui_accepted", "listing_publish_allowed", "generation_verified"):
+            if dvs.get(flag) is not False:
+                _add_diag(diags, "publication", f"$.detail_and_visual_specs.{flag}", f"2.2 {flag} must remain false")
+
+        cards = dvs.get("detail_cards")
+        if not isinstance(cards, list) or len(cards) < 3:
+            _add_diag(diags, "schema_error", "$.detail_and_visual_specs.detail_cards", "must provide >=3 sourced detail_cards")
+        else:
+            seen_card_ids: set[str] = set()
+            for idx, card in enumerate(cards):
+                cpath = f"$.detail_and_visual_specs.detail_cards[{idx}]"
+                if not isinstance(card, dict) or not _is_non_empty_str(card.get("card_id")):
+                    _add_diag(diags, "schema_error", cpath, "invalid detail card")
+                    continue
+                cid = card["card_id"]
+                if cid in seen_card_ids:
+                    _add_diag(diags, "schema_error", cpath, f"duplicate card_id: {cid!r}")
+                seen_card_ids.add(cid)
+                if not _is_exact_int(card.get("order")) or card.get("order") != idx + 1:
+                    _add_diag(diags, "schema_error", f"{cpath}.order", "detail card order must be sequential 1..N")
+                if not _is_non_empty_str(card.get("role")):
+                    _add_diag(diags, "schema_error", f"{cpath}.role", "detail card role must be non-empty")
+                for tkey in ("title", "body"):
+                    _scan_zh_cn_text(diags, f"{cpath}.{tkey}", card.get(tkey), approved_fact_values)
+                _validate_fact_and_source_refs(
+                    diags,
+                    cpath,
+                    card.get("fact_ids"),
+                    card.get("seller_source_refs"),
+                    card.get("units"),
+                    facts_by_id,
+                    seller_sources,
+                    allowed_units,
+                    stale_sources=stale_sources,
+                    source_covered_fields=source_covered_fields,
+                    texts={"title": card.get("title"), "body": card.get("body")},
+                )
+                if not isinstance(card.get("seller_source_refs"), list) or "SYN-CN-SELLER-DETAIL-001" not in card["seller_source_refs"]:
+                    _add_diag(diags, "missing_ref", f"{cpath}.seller_source_refs", "detail card must cite SYN-CN-SELLER-DETAIL-001")
+
+        vspecs = dvs.get("visual_specs")
+        if not isinstance(vspecs, list) or len(vspecs) < 3:
+            _add_diag(diags, "schema_error", "$.detail_and_visual_specs.visual_specs", "must provide >=3 sourced visual_specs")
+        else:
+            seen_slot_ids: set[str] = set()
+            for idx, vs in enumerate(vspecs):
+                vpath = f"$.detail_and_visual_specs.visual_specs[{idx}]"
+                if not isinstance(vs, dict) or not _is_non_empty_str(vs.get("slot_id")):
+                    _add_diag(diags, "schema_error", vpath, "invalid visual spec")
+                    continue
+                sid = vs["slot_id"]
+                if sid in seen_slot_ids:
+                    _add_diag(diags, "schema_error", vpath, f"duplicate slot_id: {sid!r}")
+                seen_slot_ids.add(sid)
+                if not _is_exact_int(vs.get("order")) or vs.get("order") != idx + 1:
+                    _add_diag(diags, "schema_error", f"{vpath}.order", "visual spec order must be sequential 1..N")
+                if not _is_non_empty_str(vs.get("role")):
+                    _add_diag(diags, "schema_error", f"{vpath}.role", "visual spec role must be non-empty")
+                ar = vs.get("aspect_ratio")
+                ar_map = {"1:1": (1, 1), "3:4": (3, 4), "4:3": (4, 3), "9:16": (9, 16), "16:9": (16, 9)}
+                if (
+                    not _is_exact_int(vs.get("width_px"))
+                    or vs["width_px"] <= 0
+                    or not _is_exact_int(vs.get("height_px"))
+                    or vs["height_px"] <= 0
+                    or not _is_exact_int(vs.get("safe_area_pct"))
+                    or not (5 <= vs["safe_area_pct"] <= 30)
+                    or ar not in ar_map
+                    or vs["width_px"] * ar_map[ar][1] != vs["height_px"] * ar_map[ar][0]
+                ):
+                    _add_diag(diags, "schema_error", vpath, "visual spec dimensions/aspect_ratio/safe_area_pct invalid")
+                if vs.get("media_generated") is not False or vs.get("generation_verified") is not False:
+                    _add_diag(diags, "publication", vpath, "visual spec media_generated and generation_verified must remain false")
+                for tkey in ("visual_brief", "overlay_text"):
+                    _scan_zh_cn_text(diags, f"{vpath}.{tkey}", vs.get(tkey), approved_fact_values)
+                _validate_fact_and_source_refs(
+                    diags,
+                    vpath,
+                    vs.get("fact_ids"),
+                    vs.get("seller_source_refs"),
+                    vs.get("units"),
+                    facts_by_id,
+                    seller_sources,
+                    allowed_units,
+                    stale_sources=stale_sources,
+                    source_covered_fields=source_covered_fields,
+                    texts={"visual_brief": vs.get("visual_brief"), "overlay_text": vs.get("overlay_text")},
+                )
+                if not isinstance(vs.get("seller_source_refs"), list) or "SYN-CN-SELLER-DETAIL-001" not in vs["seller_source_refs"]:
+                    _add_diag(diags, "missing_ref", f"{vpath}.seller_source_refs", "visual spec must cite SYN-CN-SELLER-DETAIL-001")
+                if not isinstance(vs.get("units"), list) or "px" not in vs["units"]:
+                    _add_diag(diags, "unit", f"{vpath}.units", "visual spec must declare unit 'px'")
+
+        expected_spec_sha = _safe_semantic_sha256(dvs, exclude_key="spec_sha256")
+        if expected_spec_sha is None or dvs.get("spec_sha256") != expected_spec_sha:
+            _add_diag(diags, "digest_mismatch", "$.detail_and_visual_specs.spec_sha256", "spec_sha256 mismatch")
+
+    # 7. Unknown boundaries (never null -> 0 or affirmative promise; strict zh-CN display_text allowlist).
+    unknowns = doc.get("unknown_boundaries")
+    if not isinstance(unknowns, dict) or set(unknowns.keys()) != set(REQUIRED_UNKNOWN_KEYS):
+        _add_diag(diags, "unknown", "$.unknown_boundaries", "unknown_boundaries keys incomplete or altered")
+    else:
+        for ukey in REQUIRED_UNKNOWN_KEYS:
+            ub = unknowns[ukey]
+            upath = f"$.unknown_boundaries.{ukey}"
+            if (
+                not isinstance(ub, dict)
+                or ub.get("status") != "unknown"
+                or ub.get("structured_value") is not None
+                or ub.get("permitted_default_selection") is not None
+                or ub.get("affirmative_promise_allowed") is not False
+                or ub.get("release_gate_ref") != EXPECTED_UNKNOWN_RELEASE_GATES[ukey]
+            ):
+                _add_diag(diags, "unknown", upath, f"unknown boundary {ukey} must stay status=unknown with null value and pinned HS gate")
+            if isinstance(ub, dict):
+                expected_dtext = EXPECTED_UNKNOWN_DISPLAY_TEXT[ukey]
+                dtext = ub.get("display_text")
+                if not _is_non_empty_str(dtext):
+                    _add_diag(diags, "unknown", f"{upath}.display_text", f"unknown boundary {ukey} display_text must be non-empty")
+                elif dtext != expected_dtext:
+                    _add_diag(
+                        diags,
+                        "unknown",
+                        f"{upath}.display_text",
+                        f"unknown boundary {ukey} display_text must match approved neutral wording {expected_dtext!r}",
+                    )
+                    _scan_zh_cn_text(diags, f"{upath}.display_text", dtext, approved_fact_values)
+
+    # 8. Explicit separation of Chinese app chrome paths vs zh-CN seller/detail/script/outcome text (§6.5 L238).
+    sep = doc.get("chrome_vs_copy_separation")
+    ui_chrome = doc.get("ui_chrome")
+    if (
+        not isinstance(sep, dict)
+        or sep.get("chrome_leak_into_seller_copy_allowed") is not False
+        or sep.get("disjoint_paths_verified") is not True
+        or not _exact_json_equal(sep.get("chinese_app_chrome_field_paths"), EXPECTED_CHROME_FIELD_PATHS)
+        or not _exact_json_equal(sep.get("zh_cn_seller_detail_and_script_field_paths"), EXPECTED_ZH_CN_COPY_FIELD_PATHS)
+    ):
+        _add_diag(diags, "locale", "$.chrome_vs_copy_separation", "chrome vs zh-CN seller copy separation contract invalid")
+    elif isinstance(sep.get("chinese_app_chrome_field_paths"), list) and isinstance(
+        sep.get("zh_cn_seller_detail_and_script_field_paths"), list
+    ):
+        overlap = set(sep["chinese_app_chrome_field_paths"]) & set(sep["zh_cn_seller_detail_and_script_field_paths"])
+        if overlap:
+            _add_diag(diags, "locale", "$.chrome_vs_copy_separation", f"overlapping chrome and seller copy paths: {sorted(overlap)!r}")
+    if not isinstance(ui_chrome, dict) or not ui_chrome:
+        _add_diag(diags, "locale", "$.ui_chrome", "non-empty ui_chrome object with all required fields is required")
+    else:
+        for req_key, exp_val in EXPECTED_UI_CHROME.items():
+            cpath = f"$.ui_chrome.{req_key}"
+            if req_key not in ui_chrome:
+                _add_diag(diags, "locale", cpath, f"required ui_chrome field missing at declared path ui_chrome.{req_key}")
+            elif not _exact_json_equal(ui_chrome[req_key], exp_val):
+                _add_diag(
+                    diags,
+                    "locale",
+                    cpath,
+                    f"ui_chrome.{req_key} must exactly match approved chrome value {exp_val!r}",
+                )
+        extra_chrome_keys = sorted(set(ui_chrome.keys()) - set(EXPECTED_UI_CHROME.keys()))
+        for ek in extra_chrome_keys:
+            _add_diag(diags, "locale", f"$.ui_chrome.{ek}", f"undeclared ui_chrome field: {ek!r}")
+        for cpath, cval in _walk_strings(ui_chrome, "$.ui_chrome"):
+            if cval not in ALLOWED_CHROME_EXACT and not any(
+                d["code"] == "locale" and d["path"] == cpath for d in diags
+            ):
+                _add_diag(diags, "locale", cpath, f"unapproved chrome string: {cval!r}")
+
+    # 9. Validate canonical video-planning packages V1 and V2.
+    packages = doc.get("packages")
+    if not isinstance(packages, dict) or set(packages.keys()) != {"V1", "V2"}:
+        _add_diag(diags, "schema_error", "$.packages", "packages must contain exactly V1 and V2")
+        return diags
+
+    pkg_shots_by_ver: dict[str, dict[str, dict[str, Any]]] = {}
+    hook_bound_shot_by_ver: dict[str, str | None] = {}
+    for ver in ("V1", "V2"):
+        pkg = packages[ver]
+        ppath = f"$.packages.{ver}"
+        if not isinstance(pkg, dict):
+            _add_diag(diags, "schema_error", ppath, "package must be an object")
+            pkg_shots_by_ver[ver] = {}
+            hook_bound_shot_by_ver[ver] = None
+            continue
+        if pkg.get("version_id") != ver or pkg.get("package_id") != f"PKG-CN-DRAWER-{ver}":
+            _add_diag(diags, "schema_error", ppath, "package_id/version_id mismatch")
+        if ver == "V1":
+            if (
+                not _is_exact_int(pkg.get("version_number"))
+                or pkg.get("version_number") != 1
+                or pkg.get("parent_version_id") is not None
+                or pkg.get("parent_package_id") is not None
+                or pkg.get("parent_package_sha256") is not None
+                or pkg.get("revision_lineage") is not None
+            ):
+                _add_diag(diags, "schema_error", ppath, "V1 must have version_number=1 and null parent/lineage")
+        elif not _is_exact_int(pkg.get("version_number")) or pkg.get("version_number") != 2:
+            _add_diag(diags, "schema_error", ppath, "V2 must have version_number=2")
+        if pkg.get("site") != "CN" or pkg.get("platform") != "douyin":
+            _add_diag(diags, "site", ppath, "package site/platform must be CN/douyin")
+        if pkg.get("locale") != "zh-CN":
+            _add_diag(diags, "locale", f"{ppath}.locale", "package locale must be zh-CN")
+        if not _exact_json_equal(pkg.get("seller_identity"), case_pin.get("seller_identity")):
+            _add_diag(diags, "identity", f"{ppath}.seller_identity", "package seller_identity mismatch")
+        if pkg.get("basis") != "planned_fixture" or pkg.get("synthetic_material") is not True:
+            _add_diag(diags, "simulation", ppath, "package must pin basis=planned_fixture and synthetic_material=true")
+
+        dur = pkg.get("duration_ms")
+        if not _is_exact_int(dur) or not (1000 <= dur <= 120000) or dur != 15000:
+            _add_diag(diags, "timing", f"{ppath}.duration_ms", f"duration_ms must equal 15000 (1000..120000), got {dur!r}")
+
+        # Hook candidates (3 full candidates)
+        hooks = pkg.get("hook_candidates")
+        hook_ids: list[str] = []
+        if not isinstance(hooks, list) or len(hooks) != 3:
+            _add_diag(diags, "schema_error", f"{ppath}.hook_candidates", "must contain exactly 3 full hook candidates")
+        else:
+            for h_idx, hook in enumerate(hooks):
+                hpath = f"{ppath}.hook_candidates[{h_idx}]"
+                if not isinstance(hook, dict) or not _is_non_empty_str(hook.get("hook_id")):
+                    _add_diag(diags, "schema_error", hpath, "invalid hook candidate")
+                    continue
+                hook_ids.append(hook["hook_id"])
+                if hook.get("locale") != "zh-CN":
+                    _add_diag(diags, "locale", f"{hpath}.locale", "hook locale must be zh-CN")
+                if hook.get("category") != "hook":
+                    _add_diag(diags, "hook_attribution", f"{hpath}.category", "hook candidate category must be 'hook'")
+                if hook.get("match_class") != "EXACT_SKU":
+                    _add_diag(diags, "identity", f"{hpath}.match_class", "hook match_class must be EXACT_SKU")
+                for tkey in ("spoken_line", "caption", "visual_direction"):
+                    _scan_zh_cn_text(diags, f"{hpath}.{tkey}", hook.get(tkey), approved_fact_values)
+                _validate_fact_and_source_refs(
+                    diags,
+                    hpath,
+                    hook.get("fact_ids"),
+                    hook.get("seller_source_refs"),
+                    hook.get("units"),
+                    facts_by_id,
+                    seller_sources,
+                    allowed_units,
+                    stale_sources=stale_sources,
+                    source_covered_fields=source_covered_fields,
+                    texts={
+                        "spoken_line": hook.get("spoken_line"),
+                        "caption": hook.get("caption"),
+                        "visual_direction": hook.get("visual_direction"),
+                    },
+                )
+        if len(set(hook_ids)) != 3:
+            _add_diag(diags, "schema_error", f"{ppath}.hook_candidates", "hook_id values must be unique")
+
+        sel_hook = pkg.get("selected_hook_id")
+        if not isinstance(sel_hook, str) or sel_hook not in hook_ids:
+            _add_diag(diags, "hook_attribution", f"{ppath}.selected_hook_id", f"selected_hook_id {sel_hook!r} not in hook_candidates")
+
+        # Storyboard shots contiguity on [0, duration_ms) & canonical hook-bound shot exclusivity
+        raw_sb = pkg.get("storyboard")
+        shots = raw_sb.get("shots") if isinstance(raw_sb, dict) else None
+        shots_map: dict[str, dict[str, Any]] = {}
+        hook_bound_shot_ids: list[str] = []
+        if not isinstance(raw_sb, dict) or not isinstance(shots, list) or not shots:
+            _add_diag(diags, "shot_contiguity", f"{ppath}.storyboard.shots", "shots must be a non-empty list")
+        else:
+            prev_end = 0
+            for s_idx, shot in enumerate(shots):
+                spath = f"{ppath}.storyboard.shots[{s_idx}]"
+                if not isinstance(shot, dict) or not _is_non_empty_str(shot.get("shot_id")):
+                    _add_diag(diags, "shot_contiguity", spath, "invalid shot object")
+                    continue
+                sid = shot["shot_id"]
+                if sid in shots_map:
+                    _add_diag(diags, "shot_contiguity", spath, f"duplicate shot_id: {sid!r}")
+                shots_map[sid] = shot
+                if not _is_exact_int(shot.get("order")) or shot.get("order") != s_idx + 1:
+                    _add_diag(diags, "shot_contiguity", f"{spath}.order", "shot order must be sequential 1..N")
+                fms = shot.get("from_ms")
+                tms = shot.get("to_ms")
+                if not (_is_exact_int(fms) and _is_exact_int(tms)) or not (0 <= fms < tms):
+                    _add_diag(diags, "shot_contiguity", spath, f"invalid shot interval [{fms!r}, {tms!r})")
+                elif fms != prev_end:
+                    _add_diag(diags, "shot_contiguity", spath, f"shot gap/overlap: expected from_ms={prev_end}, got {fms}")
+                if _is_exact_int(tms):
+                    prev_end = tms
+                binds = shot.get("binds_selected_hook")
+                if not _is_exact_bool(binds):
+                    _add_diag(diags, "hook_attribution", f"{spath}.binds_selected_hook", "binds_selected_hook must be a boolean")
+                if binds is True:
+                    hook_bound_shot_ids.append(sid)
+                    if sid != "S1" or shot.get("role") != "hook":
+                        _add_diag(diags, "hook_attribution", spath, "only S1 hook shot may bind selected_hook_id")
+                    extra_keys = sorted(set(shot.keys()) - HOOK_BOUND_SHOT_ALLOWED_KEYS)
+                    if extra_keys:
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            spath,
+                            f"hook-bound shot {sid} must not carry inline creative/claim keys: {extra_keys!r}",
+                        )
+                        for ek in extra_keys:
+                            for ep, eval_str in _walk_strings(shot[ek], f"{spath}.{ek}"):
+                                _scan_zh_cn_text(diags, ep, eval_str, approved_fact_values)
+                else:
+                    for tkey in ("spoken_line", "caption", "visual_direction"):
+                        _scan_zh_cn_text(diags, f"{spath}.{tkey}", shot.get(tkey), approved_fact_values)
+                    _validate_fact_and_source_refs(
+                        diags,
+                        spath,
+                        shot.get("fact_ids"),
+                        shot.get("seller_source_refs"),
+                        shot.get("units"),
+                        facts_by_id,
+                        seller_sources,
+                        allowed_units,
+                        stale_sources=stale_sources,
+                        source_covered_fields=source_covered_fields,
+                        texts={
+                            "spoken_line": shot.get("spoken_line"),
+                            "caption": shot.get("caption"),
+                            "visual_direction": shot.get("visual_direction"),
+                        },
+                    )
+            if _is_exact_int(dur) and prev_end != dur:
+                _add_diag(diags, "shot_contiguity", f"{ppath}.storyboard.shots", f"shots end at {prev_end} != duration_ms {dur}")
+            if len(hook_bound_shot_ids) != 1 or hook_bound_shot_ids != ["S1"]:
+                _add_diag(
+                    diags,
+                    "hook_attribution",
+                    f"{ppath}.storyboard.shots",
+                    f"exactly 1 shot (S1/hook) must bind selected_hook_id, found {hook_bound_shot_ids!r}",
+                )
+        pkg_shots_by_ver[ver] = shots_map
+        hook_bound_valid = (
+            len(hook_bound_shot_ids) == 1
+            and hook_bound_shot_ids == ["S1"]
+            and shots_map.get("S1", {}).get("role") == "hook"
+        )
+        hook_bound_shot_by_ver[ver] = "S1" if hook_bound_valid else None
+
+        # Script sections match shots
+        raw_script = pkg.get("script")
+        sections = raw_script.get("sections") if isinstance(raw_script, dict) else None
+        expected_sections = (
+            [
+                {
+                    "shot_id": s["shot_id"],
+                    "role": s["role"],
+                    "line_source": "selected_hook_id" if s.get("binds_selected_hook") is True else f"storyboard.shots[{idx}]",
+                }
+                for idx, s in enumerate(shots)
+                if isinstance(s, dict) and "shot_id" in s and "role" in s
+            ]
+            if isinstance(shots, list)
+            else []
+        )
+        if not isinstance(raw_script, dict) or not isinstance(sections, list) or not isinstance(shots, list) or not _exact_json_equal(sections, expected_sections):
+            _add_diag(diags, "schema_error", f"{ppath}.script.sections", "script sections must match ordered storyboard shots")
+
+        # Derived display exact recomputation
+        expected_derived = compute_derived_display(pkg)
+        if expected_derived is None:
+            _add_diag(diags, "schema_error", f"{ppath}.derived_display", "cannot recompute derived_display from malformed canonical fields")
+        elif not _exact_json_equal(pkg.get("derived_display"), expected_derived):
+            _add_diag(diags, "extra_v2_edit", f"{ppath}.derived_display", "derived_display diverged from canonical package fields")
+
+        # Package semantic digest
+        expected_pkg_sha = _safe_semantic_sha256(pkg, exclude_key="package_sha256")
+        if expected_pkg_sha is None or pkg.get("package_sha256") != expected_pkg_sha:
+            _add_diag(
+                diags,
+                "digest_mismatch",
+                f"{ppath}.package_sha256",
+                f"expected {expected_pkg_sha}, got {pkg.get('package_sha256')!r}",
+            )
+
+    # 10. Independent version-bound observation sets (V1 and V2).
+    obs_sets = doc.get("observation_sets")
+    if not isinstance(obs_sets, dict) or set(obs_sets.keys()) != {"OBS-CN-V1-01", "OBS-CN-V2-01"}:
+        _add_diag(diags, "observation_bounds", "$.observation_sets", "must contain exactly OBS-CN-V1-01 and OBS-CN-V2-01")
+    else:
+        offsets_by_obs: dict[str, list[int]] = {}
+        basis_by_obs: dict[str, Any] = {}
+        for oid, expected_ver in (("OBS-CN-V1-01", "V1"), ("OBS-CN-V2-01", "V2")):
+            obs = obs_sets[oid]
+            opath = f"$.observation_sets.{oid}"
+            pkg = packages.get(expected_ver)
+            pkg_dict = pkg if isinstance(pkg, dict) else {}
+            if not isinstance(obs, dict):
+                _add_diag(diags, "observation_bounds", opath, "observation set must be an object")
+                continue
+            if (
+                not isinstance(pkg, dict)
+                or obs.get("observation_id") != oid
+                or obs.get("version_id") != expected_ver
+                or obs.get("package_id") != pkg_dict.get("package_id")
+                or obs.get("package_sha256") != pkg_dict.get("package_sha256")
+            ):
+                _add_diag(diags, "observation_bounds", opath, "observation set version/package pin mismatch")
+            sb = obs.get("sampling_basis")
+            if (
+                not isinstance(sb, dict)
+                or set(sb.keys()) != EXPECTED_SAMPLING_BASIS_KEYS
+                or sb.get("scope") != "synthetic_offline"
+                or sb.get("basis") != "planned_fixture"
+                or not _is_non_empty_str(sb.get("basis_id"))
+                or not _is_non_empty_str(sb.get("comparable_group_id"))
+                or not _is_exact_int(sb.get("window_days"))
+                or sb.get("window_days") != 7
+                or sb.get("metric") != EXPECTED_OBSERVATION_METRIC
+                or sb.get("unit") != "viewers"
+            ):
+                _add_diag(
+                    diags,
+                    "observation_bounds",
+                    f"{opath}.sampling_basis",
+                    f"sampling_basis missing, malformed, or metric != {EXPECTED_OBSERVATION_METRIC!r}",
+                )
+            elif sb.get("site") != "CN" or sb.get("platform") != "douyin":
+                _add_diag(diags, "site", f"{opath}.sampling_basis", "sampling_basis site/platform mismatch")
+            basis_by_obs[oid] = sb
+
+            points = obs.get("points")
+            if not isinstance(points, list) or len(points) < 2:
+                _add_diag(diags, "observation_bounds", f"{opath}.points", "observation points must contain >=2 points")
+            else:
+                offs: list[int] = []
+                prev_off = -1
+                raw_dur = pkg_dict.get("duration_ms")
+                dur = raw_dur if _is_exact_int(raw_dur) else 15000
+                for p_idx, pt in enumerate(points):
+                    pt_path = f"{opath}.points[{p_idx}]"
+                    off = pt.get("offset_ms") if isinstance(pt, dict) else None
+                    viewers = pt.get("viewers") if isinstance(pt, dict) else None
+                    retained = pt.get("retained") if isinstance(pt, dict) else None
+                    if not (_is_exact_int(off) and _is_exact_int(viewers) and _is_exact_int(retained)):
+                        _add_diag(diags, "observation_bounds", pt_path, "offset_ms/viewers/retained must be exact ints")
+                        continue
+                    if not (0 <= off <= dur) or off <= prev_off:
+                        _add_diag(diags, "observation_bounds", pt_path, f"offset_ms {off} out of range or non-increasing")
+                    if viewers <= 0 or not (0 <= retained <= viewers):
+                        _add_diag(diags, "observation_bounds", pt_path, f"invalid retained/viewers bounds: {retained}/{viewers}")
+                    offs.append(off)
+                    prev_off = off
+                offsets_by_obs[oid] = offs
+
+            if obs.get("synthetic_material") is not True or obs.get("simulated_only") is not True:
+                _add_diag(diags, "simulation", opath, "observation set must mark synthetic_material/simulated_only true")
+            for nc_flag in (
+                "causal_claim_made",
+                "live_performance_verified",
+                "frame_observation_claimed",
+                "srt_exported",
+                "playable_output_claimed",
+            ):
+                if obs.get(nc_flag) is not False:
+                    _add_diag(diags, "publication", f"{opath}.{nc_flag}", f"{nc_flag} must be false")
+            expected_obs_sha = _safe_semantic_sha256(obs, exclude_key="observation_sha256")
+            if expected_obs_sha is None or obs.get("observation_sha256") != expected_obs_sha:
+                _add_diag(diags, "digest_mismatch", f"{opath}.observation_sha256", "observation_sha256 mismatch")
+
+        if not _exact_json_equal(offsets_by_obs.get("OBS-CN-V1-01"), offsets_by_obs.get("OBS-CN-V2-01")):
+            _add_diag(diags, "observation_bounds", "$.observation_sets", "V1 and V2 observation offsets must be identical")
+        if not _exact_json_equal(basis_by_obs.get("OBS-CN-V1-01"), basis_by_obs.get("OBS-CN-V2-01")):
+            _add_diag(diags, "observation_bounds", "$.observation_sets", "V1 and V2 sampling_basis must be comparable/identical")
+
+    # 11. V1 viral-factor citation validation.
+    factors = doc.get("viral_factors")
+    factors_by_id: dict[str, dict[str, Any]] = {}
+    v1_hook_shot_id = hook_bound_shot_by_ver.get("V1")
+    if not isinstance(factors, list) or len(factors) != 1:
+        _add_diag(diags, "hook_attribution", "$.viral_factors", "expected exactly 1 V1 viral factor citation")
+    else:
+        fac = factors[0]
+        fpath = "$.viral_factors[0]"
+        v1 = packages.get("V1")
+        v1_dict = v1 if isinstance(v1, dict) else {}
+        v1_shots = pkg_shots_by_ver.get("V1", {})
+        if not isinstance(fac, dict) or not _is_non_empty_str(fac.get("factor_id")):
+            _add_diag(diags, "hook_attribution", fpath, "invalid viral factor entry")
+        else:
+            factors_by_id[fac["factor_id"]] = fac
+            if not isinstance(fac.get("category"), str) or fac.get("category") not in ALLOWED_FACTOR_CATEGORIES:
+                _add_diag(diags, "hook_attribution", f"{fpath}.category", f"invalid factor category: {fac.get('category')!r}")
+            if (
+                not isinstance(v1, dict)
+                or fac.get("source_version_id") != "V1"
+                or fac.get("source_package_id") != v1_dict.get("package_id")
+                or fac.get("source_package_sha256") != v1_dict.get("package_sha256")
+            ):
+                _add_diag(diags, "hook_attribution", fpath, "viral factor must bind exact V1 package_id and package_sha256")
+            obs_id = fac.get("observation_id")
+            v1_obs = obs_sets.get("OBS-CN-V1-01") if isinstance(obs_sets, dict) else None
+            if (
+                obs_id != "OBS-CN-V1-01"
+                or not isinstance(v1_obs, dict)
+                or fac.get("evidence_sha256") != v1_obs.get("observation_sha256")
+            ):
+                _add_diag(diags, "hook_attribution", f"{fpath}.observation_id", "viral factor must pin V1 observation_id and evidence_sha256")
+            shot_id = fac.get("shot_id")
+            shot = v1_shots.get(shot_id) if isinstance(shot_id, str) else None
+            fms = fac.get("from_ms")
+            tms = fac.get("to_ms")
+            if shot is None:
+                _add_diag(diags, "hook_attribution", f"{fpath}.shot_id", f"factor shot_id {shot_id!r} absent from V1")
+            else:
+                if fac.get("category") == "hook" and (v1_hook_shot_id != "S1" or shot_id != v1_hook_shot_id):
+                    _add_diag(
+                        diags,
+                        "hook_attribution",
+                        f"{fpath}.shot_id",
+                        f"hook factor shot_id {shot_id!r} must bind V1 hook-bound shot 'S1'",
+                    )
+                shot_fms = shot.get("from_ms")
+                shot_tms = shot.get("to_ms")
+                if not (_is_exact_int(shot_fms) and _is_exact_int(shot_tms)):
+                    _add_diag(diags, "timing", fpath, f"V1 shot {shot_id!r} has invalid timing bounds")
+                elif not (_is_exact_int(fms) and _is_exact_int(tms)) or not (shot_fms <= fms < tms <= shot_tms):
+                    _add_diag(
+                        diags,
+                        "timing",
+                        fpath,
+                        f"factor interval [{fms!r}, {tms!r}) must be nonempty inside shot {shot_id} [{shot_fms}, {shot_tms}]",
+                    )
+            for tkey in ("observation_note", "signal", "limitation"):
+                _scan_zh_cn_text(diags, f"{fpath}.{tkey}", fac.get(tkey), approved_fact_values)
+
+            obs_points_by_off: dict[int, dict[str, Any]] = {}
+            if isinstance(v1_obs, dict) and isinstance(v1_obs.get("points"), list):
+                obs_points_by_off = {
+                    pt["offset_ms"]: pt
+                    for pt in v1_obs["points"]
+                    if isinstance(pt, dict)
+                    and _is_exact_int(pt.get("offset_ms"))
+                    and _is_exact_int(pt.get("viewers"))
+                    and _is_exact_int(pt.get("retained"))
+                }
+            obs_note = fac.get("observation_note")
+            if isinstance(obs_note, str):
+                for m_pt in OBS_NOTE_POINT_RE.finditer(obs_note):
+                    raw_off = float(m_pt.group(1))
+                    off_unit = m_pt.group(2).casefold()
+                    claimed_val = int(m_pt.group(3))
+                    raw_field = m_pt.group(4)
+                    claimed_off = int(round(raw_off)) if off_unit in {"ms", "毫秒"} else int(round(raw_off * 1000))
+                    claimed_field = "viewers" if "观看" in raw_field else "retained"
+                    linked_pt = obs_points_by_off.get(claimed_off)
+                    if linked_pt is None or linked_pt.get(claimed_field) != claimed_val:
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            f"{fpath}.observation_note",
+                            f"observation_note claims {claimed_val} {claimed_field} at {claimed_off} ms but linked V1 point is {linked_pt!r}",
+                        )
+            if shot is not None:
+                s_fms = shot.get("from_ms")
+                s_tms = shot.get("to_ms")
+                if _is_exact_int(s_fms) and _is_exact_int(s_tms):
+                    if s_fms not in obs_points_by_off or s_tms not in obs_points_by_off:
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            f"{fpath}.observation_note",
+                            f"opening-shot {shot_id} interval [{s_fms}, {s_tms}] ms lacks supporting V1 observation sample(s) in {sorted(obs_points_by_off.keys())}",
+                        )
+                    else:
+                        start_pt = obs_points_by_off[s_fms]
+                        end_pt = obs_points_by_off[s_tms]
+                        expected_note = (
+                            f"V1离线仿真留存曲线在开场镜头{shot_id}区间内，"
+                            f"从{start_pt['offset_ms']} ms的{start_pt['viewers']}观看人数"
+                            f"降至{end_pt['offset_ms']} ms的{end_pt['retained']}留存人数。"
+                        )
+                        if not isinstance(obs_note, str) or obs_note != expected_note:
+                            _add_diag(
+                                diags,
+                                "hook_attribution",
+                                f"{fpath}.observation_note",
+                                f"observation_note diverged from linked V1 observation points: expected {expected_note!r}",
+                            )
+            if fac.get("basis") != "planned_fixture" or fac.get("synthetic_material") is not True:
+                _add_diag(diags, "simulation", fpath, "factor must pin planned_fixture and synthetic_material=true")
+            if fac.get("frame_claim_made") is not False or fac.get("causal_claim_made") is not False:
+                _add_diag(diags, "publication", fpath, "factor must not make frame or causal claims")
+            expected_fac_sha = _safe_semantic_sha256(fac, exclude_key="factor_sha256")
+            if expected_fac_sha is None or fac.get("factor_sha256") != expected_fac_sha:
+                _add_diag(diags, "digest_mismatch", f"{fpath}.factor_sha256", "factor_sha256 mismatch")
+
+    # 12. V1 -> V2 recomputed creative diff & V2 revision lineage.
+    v1 = packages.get("V1")
+    v2 = packages.get("V2")
+    if not (isinstance(v1, dict) and isinstance(v2, dict)):
+        _add_diag(diags, "schema_error", "$.packages", "both V1 and V2 must be objects for diff and lineage validation")
+        return diags
+
+    diffs = _diff_json(_creative_core(v1), _creative_core(v2))
+    if len(diffs) != 1:
+        _add_diag(
+            diags,
+            "extra_v2_edit",
+            "$.packages.V2",
+            f"expected exactly 1 creative diff between V1 and V2, found {len(diffs)}: {diffs!r}",
+        )
+    else:
+        only = diffs[0]
+        if only["path"] != "selected_hook_id" or only["before"] == only["after"]:
+            _add_diag(diags, "extra_v2_edit", "$.packages.V2", f"unexpected V1->V2 diff: {only!r}")
+
+    lineage = v2.get("revision_lineage")
+    if not isinstance(lineage, dict):
+        _add_diag(diags, "hook_attribution", "$.packages.V2.revision_lineage", "V2 revision_lineage required")
+    else:
+        raw_fid = lineage.get("factor_id")
+        fac = factors_by_id.get(raw_fid) if isinstance(raw_fid, str) else None
+        if (
+            v2.get("parent_version_id") != "V1"
+            or v2.get("parent_package_id") != v1.get("package_id")
+            or v2.get("parent_package_sha256") != v1.get("package_sha256")
+            or lineage.get("parent_version_id") != "V1"
+            or lineage.get("parent_package_id") != v1.get("package_id")
+            or lineage.get("parent_package_sha256") != v1.get("package_sha256")
+            or not _is_non_empty_str(lineage.get("change_id"))
+            or fac is None
+            or lineage.get("factor_sha256") != fac.get("factor_sha256")
+            or lineage.get("shot_id") != fac.get("shot_id")
+            or lineage.get("field_path") != "selected_hook_id"
+            or (
+                lineage.get("field_path") == "selected_hook_id"
+                and (
+                    v1_hook_shot_id != "S1"
+                    or lineage.get("shot_id") != v1_hook_shot_id
+                    or fac.get("shot_id") != v1_hook_shot_id
+                )
+            )
+            or lineage.get("before") != v1.get("selected_hook_id")
+            or lineage.get("after") != v2.get("selected_hook_id")
+            or lineage.get("before") == lineage.get("after")
+            or not _is_exact_int(lineage.get("expected_creative_diff_count"))
+            or lineage.get("expected_creative_diff_count") != 1
+            or lineage.get("other_fields_invariant") is not True
+        ):
+            _add_diag(diags, "hook_attribution", "$.packages.V2.revision_lineage", "V2 revision_lineage pin mismatch")
+        _scan_zh_cn_text(
+            diags,
+            "$.packages.V2.revision_lineage.rationale",
+            lineage.get("rationale"),
+            approved_fact_values,
+        )
+
+    return diags
+
+
+def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
+    """Return distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
+
+    # Common 14 Plan §6.5 L240 mutations
+    def mut_missing_ref(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["hook_candidates"][0]["seller_source_refs"] = []
+
+    def mut_identity(d: dict[str, Any]) -> None:
+        d["case_pin"]["seller_identity"]["seller_shop"] = "CN-COMP-SHOP-OBS-01"
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["seller_identity"]["seller_shop"] = "CN-COMP-SHOP-OBS-01"
+
+    def mut_unit(d: dict[str, Any]) -> None:
+        for fact in d["seller_facts"]:
+            if fact["fact_id"] == "SF-CN-04":
+                fact["unit"] = "mm"
+
+    def mut_site(d: dict[str, Any]) -> None:
+        d["site"] = "ID"
+        d["case_pin"]["site_profile"]["site"] = "ID"
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["site"] = "ID"
+
+    def mut_locale(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][1]["caption"] = "Two drawer sorting box"
+
+    def mut_medical(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][1]["spoken_line"] = (
+                "把常用笔放进2层聚丙烯塑料抽屉里，医疗级抗菌材质预防疾病。"
+            )
+
+    def mut_warranty(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["spoken_line"] = (
+                "本无品牌桌面双层抽屉收纳盒1件装支持一年质保与7天无理由退货。"
+            )
+
+    def mut_certification(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][2]["caption"] = (
+                "26 × 18 × 12 cm · 420 g · 1件 · 已通过3C认证"
+            )
+
+    def mut_unknown(d: dict[str, Any]) -> None:
+        d["unknown_boundaries"]["support"]["structured_value"] = 0
+
+    def mut_simulation(d: dict[str, Any]) -> None:
+        d["simulated_only"] = False
+        d["governance_flags"]["simulated_only"] = False
+        d["governance_flags"]["simulation_badge"] = ""
+
+    def mut_publication(d: dict[str, Any]) -> None:
+        d["governance_flags"]["publication_authorized"] = True
+
+    def mut_commercial(d: dict[str, Any]) -> None:
+        d["commercial_signoff"] = True
+        d["governance_flags"]["commercial_signoff"] = True
+
+    def mut_native(d: dict[str, Any]) -> None:
+        d["native_language_hs08_signoff"] = True
+        d["governance_flags"]["native_language_hs08_signoff"] = True
+
+    def mut_release(d: dict[str, Any]) -> None:
+        d["governance_flags"]["hs_clearances"]["HS-08"] = True
+        d["governance_flags"]["hs_open"] = [g for g in d["governance_flags"]["hs_open"] if g != "HS-08"]
+
+    # A-checkpoint core mutations
+    def mut_hook_attribution(d: dict[str, Any]) -> None:
+        v2_sha = d["packages"]["V2"]["package_sha256"]
+        fac = d["viral_factors"][0]
+        fac["source_version_id"] = "V2"
+        fac["source_package_id"] = "PKG-CN-DRAWER-V2"
+        fac["source_package_sha256"] = v2_sha
+
+    def mut_timing(d: dict[str, Any]) -> None:
+        d["viral_factors"][0]["to_ms"] = 4500
+
+    def mut_shot_contiguity(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][1]["to_ms"] = 7400
+
+    def mut_extra_v2_edit(d: dict[str, Any]) -> None:
+        d["packages"]["V2"]["storyboard"]["shots"][1]["caption"] = "2层聚丙烯塑料抽屉日常收纳"
+
+    def mut_observation_bounds(d: dict[str, Any]) -> None:
+        d["observation_sets"]["OBS-CN-V1-01"]["points"][2]["retained"] = 1201
+
+    # Explicit PH-leakage rejections (site / locale / identity / unit)
+    def mut_ph_leak_site_cod(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "桌面双层抽屉收纳盒 · 1件 · 支持COD货到付款"
+            )
+
+    def mut_ph_leak_site_manila(d: dict[str, Any]) -> None:
+        d["timezone"] = "Asia/Manila"
+        d["case_pin"]["site_profile"]["timezone"] = "Asia/Manila"
+
+    def mut_ph_leak_locale_en_ph(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "桌面双层抽屉收纳盒 · 1件 · en-PH"
+            )
+
+    def mut_ph_leak_identity_pouch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "桌面双层抽屉收纳盒 · 1件 · Desk Organizer Pouch"
+            )
+
+    def mut_ph_leak_unit_php(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-CN-SELLER-PRICE-001"]["unit"] = "PHP_centavos"
+
+    def mut_ph_hidden_upstream_pins(d: dict[str, Any]) -> None:
+        d["upstream_pins"] = {"ph_ref": "ph.json"}
+
+    # CN 2.2 detail & visual specifications sourcing & non-publication guards
+    def mut_detail_card_uncited_fact(d: dict[str, Any]) -> None:
+        card = d["detail_and_visual_specs"]["detail_cards"][1]
+        card["fact_ids"] = [fid for fid in card["fact_ids"] if fid != "SF-CN-05"]
+
+    def mut_detail_card_weight_mismatch(d: dict[str, Any]) -> None:
+        card = d["detail_and_visual_specs"]["detail_cards"][1]
+        card["body"] = card["body"].replace("420 g", "999 g")
+
+    def mut_visual_spec_generation_verified_true(d: dict[str, Any]) -> None:
+        d["detail_and_visual_specs"]["visual_specs"][0]["generation_verified"] = True
+
+    def mut_cn_five_action_ui_accepted_true(d: dict[str, Any]) -> None:
+        d["full_cn_five_action_ui_accepted"] = True
+        d["governance_flags"]["full_cn_five_action_ui_accepted"] = True
+        d["detail_and_visual_specs"]["full_cn_five_action_ui_accepted"] = True
+
+    def mut_listing_publish_allowed_true(d: dict[str, Any]) -> None:
+        d["listing_publish_allowed"] = True
+        d["governance_flags"]["listing_publish_allowed"] = True
+        d["detail_and_visual_specs"]["listing_publish_allowed"] = True
+
+    # R1-R6 hardened lessons baked in up front
+    def mut_uncited_text_fact_hook(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            h1 = d["packages"][ver]["hook_candidates"][0]
+            h1["fact_ids"] = [fid for fid in h1["fact_ids"] if fid != "SF-CN-07"]
+
+    def mut_unknown_display_text_omitted(d: dict[str, Any]) -> None:
+        del d["unknown_boundaries"]["warranty"]["display_text"]
+
+    def mut_unknown_display_text_null(d: dict[str, Any]) -> None:
+        d["unknown_boundaries"]["warranty"]["display_text"] = None
+
+    def mut_unknown_display_text_forbidden_warranty(d: dict[str, Any]) -> None:
+        d["unknown_boundaries"]["warranty"]["display_text"] = "支持一年质保"
+
+    def mut_competitor_ranking_review(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["spoken_line"] = (
+                "本无品牌桌面双层抽屉收纳盒1件装全网第一，好评率99%。"
+            )
+
+    def mut_hook_bound_zero(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s1 = d["packages"][ver]["storyboard"]["shots"][0]
+            s1["binds_selected_hook"] = False
+            s1["spoken_line"] = "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。"
+            s1["caption"] = "桌面双层抽屉收纳盒：2层抽屉 · 1件"
+            s1["visual_direction"] = "规划干净桌面俯拍镜头，展示1件无品牌桌面双层抽屉收纳盒与2层拉开抽屉。"
+            s1["fact_ids"] = ["SF-CN-01", "SF-CN-02", "SF-CN-03", "SF-CN-07"]
+            s1["seller_source_refs"] = ["SYN-CN-SELLER-CAT-001"]
+            s1["units"] = ["zh-CN_label", "件", "层"]
+            d["packages"][ver]["script"]["sections"][0]["line_source"] = "storyboard.shots[0]"
+
+    def mut_hook_bound_two(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["binds_selected_hook"] = True
+            for key in ("spoken_line", "caption", "visual_direction", "fact_ids", "seller_source_refs", "units"):
+                s2.pop(key, None)
+            d["packages"][ver]["script"]["sections"][1]["line_source"] = "selected_hook_id"
+
+    def mut_hook_shot_inline_keys(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][0]["spoken_line"] = "已通过3C认证的医疗级收纳盒"
+
+    def mut_factor_lineage_wrong_shot(d: dict[str, Any]) -> None:
+        fac = d["viral_factors"][0]
+        fac["shot_id"] = "S2"
+        fac["from_ms"] = 3000
+        fac["to_ms"] = 4000
+        d["packages"]["V2"]["revision_lineage"]["shot_id"] = "S2"
+
+    def mut_bool_as_int_version_number(d: dict[str, Any]) -> None:
+        d["packages"]["V1"]["version_number"] = True
+
+    def mut_bool_as_int_shot_order(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][0]["order"] = True
+
+    def mut_malformed_storyboard_none(d: dict[str, Any]) -> None:
+        d["packages"]["V1"]["storyboard"] = None
+        d["packages"]["V2"]["storyboard"] = None
+
+    def mut_malformed_missing_shot_spoken_line(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            del d["packages"][ver]["storyboard"]["shots"][1]["spoken_line"]
+
+    def mut_malformed_package_v1_list(d: dict[str, Any]) -> None:
+        d["packages"]["V1"] = []
+
+    def mut_source_expired_at_recorded_at(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-CN-SELLER-DETAIL-001"]["valid_until"] = d["recorded_at"]
+
+    def mut_source_extra_metadata_key(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-CN-SELLER-PRICE-001"]["unapproved_extra"] = "unexpected"
+
+    def mut_source_missing_field_coverage(d: dict[str, Any]) -> None:
+        fields = d["seller_sources"]["SYN-CN-SELLER-CAT-001"]["fields_covered"]
+        d["seller_sources"]["SYN-CN-SELLER-CAT-001"]["fields_covered"] = [
+            f for f in fields if f != "brand_status"
+        ]
+
+    def mut_simulation_badge_contradictory(d: dict[str, Any]) -> None:
+        d["governance_flags"]["simulation_badge"] = "离线仿真 · 已获商业签收"
+
+    def mut_ui_chrome_empty(d: dict[str, Any]) -> None:
+        d["ui_chrome"] = {}
+
+    def mut_ui_chrome_missing_field(d: dict[str, Any]) -> None:
+        del d["ui_chrome"]["release_gate_note"]
+
+    def mut_chrome_leak_into_copy(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "桌面双层抽屉收纳盒 · 1件 · M3A · 国内抖音离线视频与商详规划对照"
+            )
+
+    def mut_delegation_int_one(d: dict[str, Any]) -> None:
+        d["delegation"]["direct_owner_only"] = 1
+
+    def mut_obs_missing_metric(d: dict[str, Any]) -> None:
+        for oid in ("OBS-CN-V1-01", "OBS-CN-V2-01"):
+            del d["observation_sets"][oid]["sampling_basis"]["metric"]
+
+    def mut_obs_note_retained_drift(d: dict[str, Any]) -> None:
+        d["observation_sets"]["OBS-CN-V1-01"]["points"][1]["retained"] = 719
+
+    def mut_obs_opening_shot_endpoint_missing_and_note_drift(d: dict[str, Any]) -> None:
+        for oid in ("OBS-CN-V1-01", "OBS-CN-V2-01"):
+            d["observation_sets"][oid]["points"][1]["offset_ms"] = 3100
+        d["viral_factors"][0]["observation_note"] = "开场镜头在3秒留存999观看人数。"
+
+    def mut_weight_comma_token_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("420 g", "1,420 g")
+
+    def mut_weight_malformed_comma_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("420 g", "4,20 g")
+
+    def mut_weight_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 420.0 g"
+
+    def mut_dim3d_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 26.0 × 18.0 × 12.0 cm"
+
+    def mut_dim3d_malformed_comma_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("26 × 18 × 12 cm", "2,6 × 1,8 × 12 cm")
+
+    def mut_dim3d_competitor_decimal_identity(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 32.0 × 22.0 × 14.0 cm"
+
+    def mut_drawer_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = f"{s3['caption']} · 2.0层"
+
+    def mut_pack_count_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 1.0件"
+
+    def mut_inline_cny_price_forbidden(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s4 = d["packages"][ver]["storyboard"]["shots"][3]
+            s4["caption"] = f"{s4['caption']} · ¥29.9"
+
+    def mut_wrong_material_claim(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 实木框架"
+
+    def mut_ph_leak_embedded_ascii_cod(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s4 = d["packages"][ver]["storyboard"]["shots"][3]
+            s4["caption"] = "桌面双层抽屉收纳盒 · 1件 · 支持COD配送"
+
+    def mut_weight_competitor_decimal_identity(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 650.0 g"
+
+    return [
+        ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
+        ("mut_02_identity", "identity", mut_identity),
+        ("mut_03_unit", "unit", mut_unit),
+        ("mut_04_site", "site", mut_site),
+        ("mut_05_locale", "locale", mut_locale),
+        ("mut_06_medical", "medical", mut_medical),
+        ("mut_07_warranty", "warranty", mut_warranty),
+        ("mut_08_certification", "certification", mut_certification),
+        ("mut_09_unknown", "unknown", mut_unknown),
+        ("mut_10_simulation", "simulation", mut_simulation),
+        ("mut_11_publication", "publication", mut_publication),
+        ("mut_12_commercial", "commercial", mut_commercial),
+        ("mut_13_native", "native", mut_native),
+        ("mut_14_release", "release", mut_release),
+        ("mut_15_hook_attribution", "hook_attribution", mut_hook_attribution),
+        ("mut_16_timing", "timing", mut_timing),
+        ("mut_17_shot_contiguity", "shot_contiguity", mut_shot_contiguity),
+        ("mut_18_extra_v2_edit", "extra_v2_edit", mut_extra_v2_edit),
+        ("mut_19_observation_bounds", "observation_bounds", mut_observation_bounds),
+        ("mut_20_ph_leak_site_cod", "site", mut_ph_leak_site_cod),
+        ("mut_21_ph_leak_site_manila", "site", mut_ph_leak_site_manila),
+        ("mut_22_ph_leak_locale_en_ph", "locale", mut_ph_leak_locale_en_ph),
+        ("mut_23_ph_leak_identity_pouch", "identity", mut_ph_leak_identity_pouch),
+        ("mut_24_ph_leak_unit_php", "unit", mut_ph_leak_unit_php),
+        ("mut_25_ph_hidden_upstream_pins", "site", mut_ph_hidden_upstream_pins),
+        ("mut_26_detail_card_uncited_fact", "missing_ref", mut_detail_card_uncited_fact),
+        ("mut_27_detail_card_weight_mismatch", "fact_mismatch", mut_detail_card_weight_mismatch),
+        ("mut_28_visual_spec_generation_verified_true", "publication", mut_visual_spec_generation_verified_true),
+        ("mut_29_cn_five_action_ui_accepted_true", "publication", mut_cn_five_action_ui_accepted_true),
+        ("mut_30_listing_publish_allowed_true", "publication", mut_listing_publish_allowed_true),
+        ("mut_31_uncited_text_fact_hook", "missing_ref", mut_uncited_text_fact_hook),
+        ("mut_32_unknown_display_text_omitted", "unknown", mut_unknown_display_text_omitted),
+        ("mut_33_unknown_display_text_null", "unknown", mut_unknown_display_text_null),
+        ("mut_34_unknown_display_text_forbidden_warranty", ("unknown", "warranty"), mut_unknown_display_text_forbidden_warranty),
+        ("mut_35_competitor_ranking_review", "identity", mut_competitor_ranking_review),
+        ("mut_36_hook_bound_zero", "hook_attribution", mut_hook_bound_zero),
+        ("mut_37_hook_bound_two", "hook_attribution", mut_hook_bound_two),
+        ("mut_38_hook_shot_inline_keys", ("certification", "hook_attribution", "medical"), mut_hook_shot_inline_keys),
+        ("mut_39_factor_lineage_wrong_shot", "hook_attribution", mut_factor_lineage_wrong_shot),
+        ("mut_40_bool_as_int_version_number", "schema_error", mut_bool_as_int_version_number),
+        ("mut_41_bool_as_int_shot_order", ("schema_error", "shot_contiguity"), mut_bool_as_int_shot_order),
+        ("mut_42_malformed_storyboard_none", ("hook_attribution", "schema_error", "shot_contiguity"), mut_malformed_storyboard_none),
+        ("mut_43_malformed_missing_shot_spoken_line", "schema_error", mut_malformed_missing_shot_spoken_line),
+        ("mut_44_malformed_package_v1_list", ("hook_attribution", "observation_bounds", "schema_error"), mut_malformed_package_v1_list),
+        ("mut_45_source_expired_at_recorded_at", "stale_source", mut_source_expired_at_recorded_at),
+        ("mut_46_source_extra_metadata_key", "schema_error", mut_source_extra_metadata_key),
+        ("mut_47_source_missing_field_coverage", "missing_ref", mut_source_missing_field_coverage),
+        ("mut_48_simulation_badge_contradictory", "simulation", mut_simulation_badge_contradictory),
+        ("mut_49_ui_chrome_empty", "locale", mut_ui_chrome_empty),
+        ("mut_50_ui_chrome_missing_field", "locale", mut_ui_chrome_missing_field),
+        ("mut_51_chrome_leak_into_copy", "locale", mut_chrome_leak_into_copy),
+        ("mut_52_delegation_int_one", "schema_error", mut_delegation_int_one),
+        ("mut_53_obs_missing_metric", "observation_bounds", mut_obs_missing_metric),
+        ("mut_54_obs_note_retained_drift", "hook_attribution", mut_obs_note_retained_drift),
+        ("mut_55_obs_opening_shot_endpoint_missing_and_note_drift", "hook_attribution", mut_obs_opening_shot_endpoint_missing_and_note_drift),
+        ("mut_56_weight_comma_token_mismatch", "fact_mismatch", mut_weight_comma_token_mismatch),
+        ("mut_57_weight_malformed_comma_mismatch", "fact_mismatch", mut_weight_malformed_comma_mismatch),
+        ("mut_58_weight_decimal_uncited", ("missing_ref", "unit"), mut_weight_decimal_uncited),
+        ("mut_59_dim3d_decimal_uncited", ("missing_ref", "unit"), mut_dim3d_decimal_uncited),
+        ("mut_60_dim3d_malformed_comma_mismatch", "fact_mismatch", mut_dim3d_malformed_comma_mismatch),
+        ("mut_61_dim3d_competitor_decimal_identity", "identity", mut_dim3d_competitor_decimal_identity),
+        ("mut_62_drawer_decimal_uncited", ("missing_ref", "unit"), mut_drawer_decimal_uncited),
+        ("mut_63_pack_count_decimal_uncited", ("missing_ref", "unit"), mut_pack_count_decimal_uncited),
+        ("mut_64_inline_cny_price_forbidden", "fact_mismatch", mut_inline_cny_price_forbidden),
+        ("mut_65_wrong_material_claim", "fact_mismatch", mut_wrong_material_claim),
+        ("mut_66_ph_leak_embedded_ascii_cod", "site", mut_ph_leak_embedded_ascii_cod),
+        ("mut_67_weight_competitor_decimal_identity", "identity", mut_weight_competitor_decimal_identity),
+    ]
+
+
+def check_verifier_imports(verifier_path: Path) -> list[str]:
+    """Static AST check ensuring zero forbidden network/media/subprocess or non-stdlib imports."""
+    tree = ast.parse(verifier_path.read_text(encoding="utf-8"), filename=str(verifier_path))
+    hits: list[str] = []
+    stdlib_names = getattr(sys, "stdlib_module_names", frozenset())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in FORBIDDEN_RUNTIME_IMPORTS or (stdlib_names and root not in stdlib_names):
+                    hits.append(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = node.module.split(".")[0]
+            if root in FORBIDDEN_RUNTIME_IMPORTS or (stdlib_names and root not in stdlib_names):
+                hits.append(node.module)
+    return sorted(set(hits))
+
+
+def check_fixture_dir_hygiene(fixture_dir: Path) -> tuple[list[str], list[str]]:
+    """Ensure fixtures/m3 contains only allowlisted regular .json files and zero bytecode/media/font artifacts."""
+    issues: list[str] = []
+    json_files: list[str] = []
+    if not fixture_dir.is_dir():
+        return [f"missing fixture directory: {fixture_dir}"], json_files
+    if fixture_dir.is_symlink() or (hasattr(fixture_dir, "is_junction") and fixture_dir.is_junction()):
+        issues.append(f"reparse point/symlink forbidden on fixture dir: {fixture_dir.name}")
+    for entry in sorted(fixture_dir.rglob("*")):
+        rel = entry.relative_to(fixture_dir).as_posix()
+        if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
+            issues.append(f"symlink/junction forbidden: {rel}")
+        elif entry.is_dir():
+            if entry.name == "__pycache__":
+                issues.append(f"__pycache__ forbidden: {rel}")
+            else:
+                issues.append(f"unexpected subdirectory in fixtures/m3: {rel}")
+        elif entry.suffix.lower() != ".json":
+            issues.append(f"non-json artifact forbidden in fixtures/m3: {rel}")
+        else:
+            json_files.append(rel)
+            if rel not in ALLOWED_M3_FIXTURE_NAMES:
+                issues.append(f"unexpected json file in fixtures/m3: {rel}")
+    for req in ("ph.json", "cn.json"):
+        if req not in json_files:
+            issues.append(f"required fixture missing from fixtures/m3: {req}")
+    return issues, sorted(json_files)
+
+
+def _display_fixture_path(fixture_path: Path, repo_root: Path) -> str:
+    try:
+        return str(fixture_path.relative_to(repo_root).as_posix())
+    except ValueError:
+        return str(fixture_path)
+
+
+def _safe_signoff_attestation(doc: Any) -> dict[str, Any]:
+    if not isinstance(doc, dict):
+        return {
+            "commercial_signoff": None,
+            "native_language_hs08_signoff": None,
+            "execution_authorized": None,
+            "full_cn_five_action_ui_accepted": None,
+            "listing_publish_allowed": None,
+            "generation_verified": None,
+            "simulated_only": None,
+            "hs_open": None,
+        }
+    gov = doc.get("governance_flags")
+    hs_open = gov.get("hs_open") if isinstance(gov, dict) else None
+    return {
+        "commercial_signoff": doc.get("commercial_signoff"),
+        "native_language_hs08_signoff": doc.get("native_language_hs08_signoff"),
+        "execution_authorized": doc.get("execution_authorized"),
+        "full_cn_five_action_ui_accepted": doc.get("full_cn_five_action_ui_accepted"),
+        "listing_publish_allowed": doc.get("listing_publish_allowed"),
+        "generation_verified": doc.get("generation_verified"),
+        "simulated_only": doc.get("simulated_only"),
+        "hs_open": hs_open,
+    }
+
+
+def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    fixture_display = _display_fixture_path(fixture_path, repo_root)
+    import_hits = check_verifier_imports(Path(__file__).resolve())
+    m3_fixtures_dir = repo_root / "tests" / "workbench" / "fixtures" / "m3"
+    hygiene_dir = fixture_path.parent if fixture_path.parent == m3_fixtures_dir else m3_fixtures_dir
+    hygiene_issues, fixture_dir_json_files = check_fixture_dir_hygiene(hygiene_dir)
+
+    try:
+        before_sha = file_sha256(fixture_path)
+    except OSError as exc:
+        load_diags = [{"code": "schema_error", "path": "$", "detail": f"unable to read fixture: {exc}"}]
+        return {
+            "slice_id": "M3A-copy-cn",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": None,
+            "fixture_unchanged_after_mutations": True,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "fixture_dir_json_files": fixture_dir_json_files,
+            "clean_diagnostic_count": len(load_diags),
+            "clean_diagnostics": load_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(None),
+        }
+
+    try:
+        clean_doc = load_strict_json(fixture_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        load_diags = [{"code": "schema_error", "path": "$", "detail": f"strict JSON load failed: {exc}"}]
+        after_sha = file_sha256(fixture_path)
+        return {
+            "slice_id": "M3A-copy-cn",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": after_sha,
+            "fixture_unchanged_after_mutations": before_sha == after_sha,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "fixture_dir_json_files": fixture_dir_json_files,
+            "clean_diagnostic_count": len(load_diags),
+            "clean_diagnostics": load_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(None),
+        }
+
+    clean_diags = validate_cn_fixture(clean_doc)
+    if clean_diags:
+        after_sha = file_sha256(fixture_path)
+        return {
+            "slice_id": "M3A-copy-cn",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": after_sha,
+            "fixture_unchanged_after_mutations": before_sha == after_sha,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "fixture_dir_json_files": fixture_dir_json_files,
+            "clean_diagnostic_count": len(clean_diags),
+            "clean_diagnostics": clean_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(clean_doc),
+        }
+
+    seeded_mutations = _build_seeded_mutations()
+    mutation_results: list[dict[str, Any]] = []
+    missed = 0
+    leaked = 0
+    for mut_name, expected_spec, mut_fn in seeded_mutations:
+        expected_codes = [expected_spec] if isinstance(expected_spec, str) else sorted(expected_spec)
+        candidate = deepcopy(clean_doc)
+        mut_fn(candidate)
+        recompute_internal_digests(candidate)
+        diags = validate_cn_fixture(candidate)
+        actual_codes = sorted({d["code"] for d in diags})
+        exact_match = actual_codes == expected_codes
+        if not set(expected_codes).issubset(set(actual_codes)):
+            missed += 1
+        if actual_codes != expected_codes:
+            leaked += 1
+        mutation_results.append(
+            {
+                "mutation": mut_name,
+                "expected_code": expected_spec if isinstance(expected_spec, str) else ",".join(expected_codes),
+                "expected_codes": expected_codes,
+                "actual_codes": actual_codes,
+                "exact_isolated_match": exact_match,
+                "diagnostic_count": len(diags),
+            }
+        )
+
+    after_sha = file_sha256(fixture_path)
+    fixture_unchanged = before_sha == after_sha
+
+    v1 = clean_doc["packages"]["V1"]
+    v2 = clean_doc["packages"]["V2"]
+    v1_v2_diffs = _diff_json(_creative_core(v1), _creative_core(v2))
+
+    passed = (
+        not import_hits
+        and not hygiene_issues
+        and not clean_diags
+        and missed == 0
+        and leaked == 0
+        and fixture_unchanged
+        and len(mutation_results) == len(seeded_mutations)
+        and len(mutation_results) >= 14
+    )
+
+    return {
+        "slice_id": "M3A-copy-cn",
+        "passed": passed,
+        "fixture_path": fixture_display,
+        "fixture_sha256": after_sha,
+        "fixture_unchanged_after_mutations": fixture_unchanged,
+        "forbidden_runtime_imports": import_hits,
+        "fixture_dir_hygiene_issues": hygiene_issues,
+        "fixture_dir_json_files": fixture_dir_json_files,
+        "clean_diagnostic_count": len(clean_diags),
+        "clean_diagnostics": clean_diags,
+        "v1_to_v2_creative_diff": v1_v2_diffs,
+        "mutations_skipped_due_to_invalid_original": False,
+        "mutation_total": len(mutation_results),
+        "mutation_missed": missed,
+        "mutation_leaked": leaked,
+        "mutations": mutation_results,
+        "signoff_attestation": _safe_signoff_attestation(clean_doc),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify M3A-copy-cn offline fixture and seeded mutations.")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE_PATH, help="Path to cn.json fixture.")
+    parser.add_argument("--json-out", type=Path, default=None, help="Optional path to write JSON report.")
+    args = parser.parse_args(argv)
+
+    report = run_verification(fixture_path=args.fixture.resolve(), repo_root=REPO_ROOT)
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    print(
+        f"M3A-copy-cn verification: {'PASS' if report['passed'] else 'FAIL'} | "
+        f"clean_errors={report['clean_diagnostic_count']} | "
+        f"mutations={report['mutation_total']} | "
+        f"missed={report['mutation_missed']} | "
+        f"leaked={report['mutation_leaked']} | "
+        f"v1_to_v2_diffs={len(report['v1_to_v2_creative_diff'])} | "
+        f"fixture_unchanged={report['fixture_unchanged_after_mutations']}"
+    )
+    if report["clean_diagnostics"]:
+        for item in report["clean_diagnostics"]:
+            print(f"  CLEAN_ERROR [{item['code']}] {item['path']}: {item['detail']}")
+    for m in report["mutations"]:
+        status = "OK" if m["exact_isolated_match"] else "FAIL"
+        print(
+            f"  [{status}] {m['mutation']}: expected={m['expected_code']} actual={m['actual_codes']}"
+        )
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

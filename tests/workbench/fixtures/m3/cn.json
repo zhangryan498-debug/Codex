@@ -1,0 +1,1451 @@
+{
+  "schema_version": "m3a-copy-cn-fixture-v1",
+  "matrix_format_version": "m3a-copy-matrix-v1",
+  "slice_id": "M3A-copy-cn",
+  "wave": "A2",
+  "checkpoint": "M3A",
+  "plan_ref": "work/2026-12-13/m3-plan/final-plan-r1.md#L85-L93,L103-L113,L156-L158,L164,L238-L240,L244-L268,L270-L316",
+  "plan_sha256": "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "line": "CN/Douyin",
+  "platform": "douyin",
+  "site": "CN",
+  "locale": "zh-CN",
+  "secondary_locale_review_pending": null,
+  "currency": "CNY",
+  "currency_minor_unit": "CNY_fen",
+  "timezone": "Asia/Shanghai",
+  "timestamp_offset": "+08:00",
+  "observed_at": "2026-12-12T08:00:00+08:00",
+  "cutoff_at": "2026-12-12T08:00:00+08:00",
+  "recorded_at": "2026-12-12T08:00:00+08:00",
+  "valid_until": "2026-12-14T08:00:00+08:00",
+  "scope": "synthetic_offline",
+  "basis": "planned_fixture",
+  "synthetic_material": true,
+  "simulated_only": true,
+  "execution_authorized": false,
+  "commercial_signoff": false,
+  "native_language_hs08_signoff": false,
+  "full_cn_five_action_ui_accepted": false,
+  "listing_publish_allowed": false,
+  "generation_verified": false,
+  "case_pin": {
+    "loop_product_id": "LOOP-CN-DRAWER-BOX-001",
+    "category_id": "HOME_STORAGE",
+    "template_id": "CN-DRAWER-BOX",
+    "site_profile": {
+      "line": "CN/Douyin",
+      "platform": "douyin",
+      "site": "CN",
+      "currency": "CNY",
+      "currency_minor_unit": "CNY_fen",
+      "timezone": "Asia/Shanghai",
+      "seller_copy_locale": "zh-CN",
+      "pending_review_locale": null,
+      "channel_ids": {
+        "product": "qianchuan_product",
+        "short_video": "qianchuan_multiplication",
+        "live": [
+          "qianchuan_live"
+        ]
+      },
+      "rate_gate": "refund_profit_erosion",
+      "settlement_rule": "settled_net",
+      "establishes_eligibility": false
+    },
+    "research_identity": {
+      "site": "CN",
+      "observed_shop": "CN-COMP-SHOP-OBS-01",
+      "product_id": "CN-COMP-PROD-8101",
+      "sku_id": "CN-COMP-SKU-8101-A"
+    },
+    "seller_identity": {
+      "workspace_id": "WS-CN-SYN-001",
+      "site": "CN",
+      "seller_shop": "CN-SELLER-SHOP-SYN-01",
+      "product_id": "CN-SYN-PRODUCT-001",
+      "sku_id": "CN-SYN-SKU-001",
+      "sku_revision": 1
+    },
+    "identity_mapping": {
+      "mapping_id": "MAP-CN-DRAWER-BOX-R1",
+      "mapping_revision": 1,
+      "match_class": "EXACT_SKU",
+      "quote_match_class": "A_SYNTHETIC_EXACT_SKU",
+      "source_ref": "SYN-CN-SELLER-MAP-001",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "competitor_fields_copied_into_seller_record": false
+    }
+  },
+  "allowed_units": [
+    "cm",
+    "件",
+    "层",
+    "g",
+    "zh-CN_label",
+    "zh-CN_text",
+    "CNY_fen",
+    "ms",
+    "viewers",
+    "px"
+  ],
+  "seller_sources": {
+    "SYN-CN-SELLER-CAT-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "cn_seller_catalog",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "fields_covered": [
+        "product_name",
+        "pack_count",
+        "drawer_count",
+        "brand_status",
+        "category_id"
+      ]
+    },
+    "SYN-CN-SELLER-SPEC-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "cn_seller_spec_sheet",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "fields_covered": [
+        "dimensions_cm",
+        "package_weight_g",
+        "material_type"
+      ]
+    },
+    "SYN-CN-SELLER-DETAIL-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "cn_seller_detail_plan",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T08:00:00+08:00",
+      "valid_until": "2026-12-14T08:00:00+08:00",
+      "fields_covered": [
+        "detail_layout_spec",
+        "visual_slot_spec"
+      ]
+    },
+    "SYN-CN-SELLER-PRICE-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "cn_seller_price_sheet",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T08:00:00+08:00",
+      "valid_until": "2026-12-14T08:00:00+08:00",
+      "currency": "CNY",
+      "unit": "CNY_fen",
+      "reference_amount_minor": 2990,
+      "fields_covered": [
+        "reference_price_fen"
+      ]
+    }
+  },
+  "seller_facts": [
+    {
+      "fact_id": "SF-CN-01",
+      "field": "product_name",
+      "value": "桌面双层抽屉收纳盒",
+      "unit": "zh-CN_label",
+      "seller_source_ref": "SYN-CN-SELLER-CAT-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-02",
+      "field": "pack_count",
+      "value": 1,
+      "unit": "件",
+      "seller_source_ref": "SYN-CN-SELLER-CAT-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-03",
+      "field": "drawer_count",
+      "value": 2,
+      "unit": "层",
+      "seller_source_ref": "SYN-CN-SELLER-CAT-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-04",
+      "field": "dimensions_cm",
+      "value": [
+        26,
+        18,
+        12
+      ],
+      "axes": {
+        "width": 26,
+        "depth": 18,
+        "height": 12
+      },
+      "unit": "cm",
+      "seller_source_ref": "SYN-CN-SELLER-SPEC-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-05",
+      "field": "package_weight_g",
+      "value": 420,
+      "unit": "g",
+      "seller_source_ref": "SYN-CN-SELLER-SPEC-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-06",
+      "field": "material_type",
+      "value": "聚丙烯塑料",
+      "unit": "zh-CN_label",
+      "seller_source_ref": "SYN-CN-SELLER-SPEC-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-CN-07",
+      "field": "brand_status",
+      "value": "无品牌",
+      "unit": "zh-CN_label",
+      "seller_source_ref": "SYN-CN-SELLER-CAT-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    }
+  ],
+  "detail_and_visual_specs": {
+    "section_id": "2.2",
+    "consumer_slice": "M3A-cn-listing",
+    "locale": "zh-CN",
+    "basis": "planned_fixture",
+    "synthetic_material": true,
+    "full_cn_five_action_ui_accepted": false,
+    "listing_publish_allowed": false,
+    "generation_verified": false,
+    "detail_cards": [
+      {
+        "card_id": "CN-DET-01",
+        "order": 1,
+        "role": "overview",
+        "title": "桌面双层抽屉收纳盒·单件基础信息",
+        "body": "本离线规划样本对应无品牌桌面双层抽屉收纳盒，每份规格为1件，采用2层抽屉结构用于日常桌面文具与小件分类放置。",
+        "fact_ids": [
+          "SF-CN-01",
+          "SF-CN-02",
+          "SF-CN-03",
+          "SF-CN-07"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "zh-CN_label",
+          "件",
+          "层"
+        ]
+      },
+      {
+        "card_id": "CN-DET-02",
+        "order": 2,
+        "role": "dimensions_and_weight",
+        "title": "尺寸与重量参数说明",
+        "body": "商家规格表标注桌面双层抽屉收纳盒整体尺寸为26 × 18 × 12 cm，包装重量为420 g，单份为1件。",
+        "fact_ids": [
+          "SF-CN-01",
+          "SF-CN-02",
+          "SF-CN-04",
+          "SF-CN-05"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-SPEC-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "zh-CN_label",
+          "件",
+          "cm",
+          "g"
+        ]
+      },
+      {
+        "card_id": "CN-DET-03",
+        "order": 3,
+        "role": "material_and_structure",
+        "title": "材质与双层抽屉结构",
+        "body": "主材质为聚丙烯塑料，配置2层推拉抽屉，适合收纳中性笔、便利贴与常用充电线。",
+        "fact_ids": [
+          "SF-CN-03",
+          "SF-CN-06"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-SPEC-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "层",
+          "zh-CN_label"
+        ]
+      },
+      {
+        "card_id": "CN-DET-04",
+        "order": 4,
+        "role": "offline_boundary",
+        "title": "离线样本边界声明",
+        "body": "本卡片仅用于无品牌桌面双层抽屉收纳盒的离线规划核对，不构成上架页面，未确认售后、退换、质保、认证及发货时效。",
+        "fact_ids": [
+          "SF-CN-01",
+          "SF-CN-07"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "zh-CN_label"
+        ]
+      }
+    ],
+    "visual_specs": [
+      {
+        "slot_id": "CN-VIS-01",
+        "order": 1,
+        "role": "hero_plan",
+        "aspect_ratio": "1:1",
+        "width_px": 800,
+        "height_px": 800,
+        "safe_area_pct": 10,
+        "visual_brief": "规划干净浅色桌面俯拍构图，展示1件无品牌桌面双层抽屉收纳盒正面与2层抽屉轮廓，四周留白不叠加促销角标。",
+        "overlay_text": "桌面双层抽屉收纳盒 · 2层 · 1件",
+        "fact_ids": [
+          "SF-CN-01",
+          "SF-CN-02",
+          "SF-CN-03",
+          "SF-CN-07"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "zh-CN_label",
+          "件",
+          "层",
+          "px"
+        ],
+        "media_generated": false,
+        "generation_verified": false
+      },
+      {
+        "slot_id": "CN-VIS-02",
+        "order": 2,
+        "role": "dimension_spec_plan",
+        "aspect_ratio": "3:4",
+        "width_px": 750,
+        "height_px": 1000,
+        "safe_area_pct": 10,
+        "visual_brief": "规划侧面与标尺参考构图，清晰标注26 × 18 × 12 cm外径尺寸与420 g包装重量，仅保留参数线框说明。",
+        "overlay_text": "尺寸 26 × 18 × 12 cm · 重 420 g",
+        "fact_ids": [
+          "SF-CN-04",
+          "SF-CN-05"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-SPEC-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "cm",
+          "g",
+          "px"
+        ],
+        "media_generated": false,
+        "generation_verified": false
+      },
+      {
+        "slot_id": "CN-VIS-03",
+        "order": 3,
+        "role": "drawer_material_plan",
+        "aspect_ratio": "3:4",
+        "width_px": 750,
+        "height_px": 1000,
+        "safe_area_pct": 10,
+        "visual_brief": "规划近景半抽拉视角，呈现聚丙烯塑料箱体表面质感与2层抽屉内部收纳文具与数据线的分区示意。",
+        "overlay_text": "聚丙烯塑料 · 2层抽屉分区",
+        "fact_ids": [
+          "SF-CN-03",
+          "SF-CN-06"
+        ],
+        "seller_source_refs": [
+          "SYN-CN-SELLER-CAT-001",
+          "SYN-CN-SELLER-SPEC-001",
+          "SYN-CN-SELLER-DETAIL-001"
+        ],
+        "units": [
+          "层",
+          "zh-CN_label",
+          "px"
+        ],
+        "media_generated": false,
+        "generation_verified": false
+      }
+    ],
+    "spec_sha256": "8553799151328dbf5d6a34b0513461f9a4a9c360b5c5d6b7c5c3d24310c61a85"
+  },
+  "unknown_boundaries": {
+    "support": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——售后客服条款未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "returns": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——退换货条款未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "after_sales": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——售后服务范围未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "warranty": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——质保条款未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "certification": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——质检与认证资质未确认",
+      "release_gate_ref": "HS-08"
+    },
+    "delivery": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——发货与物流时效未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "medical": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——非医疗桌面收纳用品，禁止任何医疗或功效宣称",
+      "release_gate_ref": "HS-08"
+    },
+    "packaged_dimensions_cm": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——外包装箱尺寸未提供",
+      "release_gate_ref": "HS-01"
+    },
+    "invoice_and_tax": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——开票与税率条款未确认",
+      "release_gate_ref": "HS-05"
+    },
+    "ad_eligibility": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "未知——千川投放准入资格未确认",
+      "release_gate_ref": "HS-07"
+    }
+  },
+  "chrome_vs_copy_separation": {
+    "chinese_app_chrome_field_paths": [
+      "ui_chrome.panel_title",
+      "ui_chrome.section_labels",
+      "ui_chrome.simulation_disclaimer",
+      "ui_chrome.non_execution_note",
+      "ui_chrome.release_gate_note"
+    ],
+    "zh_cn_seller_detail_and_script_field_paths": [
+      "seller_facts",
+      "detail_and_visual_specs",
+      "unknown_boundaries",
+      "packages.V1.hook_candidates",
+      "packages.V1.storyboard",
+      "packages.V1.script",
+      "packages.V1.derived_display",
+      "packages.V2.hook_candidates",
+      "packages.V2.storyboard",
+      "packages.V2.script",
+      "packages.V2.derived_display",
+      "packages.V2.revision_lineage.rationale",
+      "viral_factors",
+      "observation_sets"
+    ],
+    "disjoint_paths_verified": true,
+    "chrome_leak_into_seller_copy_allowed": false
+  },
+  "ui_chrome": {
+    "panel_title": "M3A · 国内抖音离线视频与商详规划对照",
+    "section_labels": [
+      "基础资料",
+      "2.2商详与视觉规格",
+      "脚本与分镜规划",
+      "爆点引用与单点改动",
+      "独立观察曲线"
+    ],
+    "simulation_disclaimer": "offline · simulated_only · 未发布 · 未核实生成、平台政策或商业签收。",
+    "non_execution_note": "仅规划脚本与2.2商详规格，无成片渲染、无字幕导出、无外部投放或发布。",
+    "release_gate_note": "HS-01..HS-08 均未放行 · full_cn_five_action_ui_accepted=false · 商业与母语签收均为 false"
+  },
+  "governance_flags": {
+    "scope": "synthetic_offline",
+    "basis": "planned_fixture",
+    "synthetic_material": true,
+    "simulated_only": true,
+    "simulation_badge": "离线仿真 · 规划样本 · 未发布 · 未授权执行",
+    "execution_authorized": false,
+    "commercial_signoff": false,
+    "native_language_hs08_signoff": false,
+    "full_cn_five_action_ui_accepted": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "listing_publish_allowed": false,
+    "rights_cleared": false,
+    "upload_authorized": false,
+    "playable_video_produced": false,
+    "srt_exported": false,
+    "frame_level_verified": false,
+    "provider_called": false,
+    "model_called": false,
+    "media_generated": false,
+    "generation_verified": false,
+    "ffmpeg_called": false,
+    "gflow_called": false,
+    "asr_executed": false,
+    "source_media_copied": false,
+    "publication_authorized": false,
+    "live_performance_verified": false,
+    "causal_roi_proven": false,
+    "registration_submitted": false,
+    "coupon_written": false,
+    "inventory_locked": false,
+    "price_written_to_store": false,
+    "live_stream_captured": false,
+    "alert_dispatched_externally": false,
+    "intervention_executed": false,
+    "account_mutated": false,
+    "campaign_created": false,
+    "bid_written": false,
+    "spend_executed": false,
+    "generated_media_count": 0,
+    "font_downloads": 0,
+    "gflow_calls": 0,
+    "ffmpeg_calls": 0,
+    "asr_calls": 0,
+    "outbound_network_calls": 0,
+    "hs_open": [
+      "HS-01",
+      "HS-02",
+      "HS-03",
+      "HS-04",
+      "HS-05",
+      "HS-06",
+      "HS-07",
+      "HS-08"
+    ],
+    "hs_clearances": {
+      "HS-01": false,
+      "HS-02": false,
+      "HS-03": false,
+      "HS-04": false,
+      "HS-05": false,
+      "HS-06": false,
+      "HS-07": false,
+      "HS-08": false
+    }
+  },
+  "packages": {
+    "V1": {
+      "package_id": "PKG-CN-DRAWER-V1",
+      "version_id": "V1",
+      "version_number": 1,
+      "parent_version_id": null,
+      "parent_package_id": null,
+      "parent_package_sha256": null,
+      "revision_lineage": null,
+      "platform": "douyin",
+      "site": "CN",
+      "locale": "zh-CN",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "duration_ms": 15000,
+      "seller_identity": {
+        "workspace_id": "WS-CN-SYN-001",
+        "site": "CN",
+        "seller_shop": "CN-SELLER-SHOP-SYN-01",
+        "product_id": "CN-SYN-PRODUCT-001",
+        "sku_id": "CN-SYN-SKU-001",
+        "sku_revision": 1
+      },
+      "selected_hook_id": "H-CN-01",
+      "hook_candidates": [
+        {
+          "hook_id": "H-CN-01",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。",
+          "caption": "桌面双层抽屉收纳盒：2层抽屉 · 1件",
+          "visual_direction": "规划干净桌面俯拍镜头，展示1件无品牌桌面双层抽屉收纳盒与2层拉开抽屉。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-07"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层"
+          ]
+        },
+        {
+          "hook_id": "H-CN-02",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "看看26 × 18 × 12 cm的桌面双层抽屉收纳盒，2层结构怎么放进桌面角落。",
+          "caption": "26 × 18 × 12 cm · 2层抽屉 · 1件",
+          "visual_direction": "规划桌面近景构图，展示1件桌面双层抽屉收纳盒的26 × 18 × 12 cm占地比例与2层抽屉空间。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-04"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001",
+            "SYN-CN-SELLER-SPEC-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层",
+            "cm"
+          ]
+        },
+        {
+          "hook_id": "H-CN-03",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "这款420 g聚丙烯塑料桌面双层抽屉收纳盒，单份1件，适合轻量桌面整理。",
+          "caption": "420 g · 聚丙烯塑料 · 1件",
+          "visual_direction": "规划桌面单手托举视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与420 g克重标注。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-05",
+            "SF-CN-06"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001",
+            "SYN-CN-SELLER-SPEC-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "g"
+          ]
+        }
+      ],
+      "storyboard": {
+        "shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "binds_selected_hook": true
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "binds_selected_hook": false,
+            "spoken_line": "把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。",
+            "caption": "2层聚丙烯塑料抽屉分类收纳",
+            "visual_direction": "规划桌面俯拍演示镜头，依次将中性笔、便签纸和短数据线放入桌面双层抽屉收纳盒的2层抽屉。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-03",
+              "SF-CN-06"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001",
+              "SYN-CN-SELLER-SPEC-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "层"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "binds_selected_hook": false,
+            "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
+            "caption": "26 × 18 × 12 cm · 420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "fact_ids": [
+              "SF-CN-04",
+              "SF-CN-05",
+              "SF-CN-02"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-SPEC-001",
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "件"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "binds_selected_hook": false,
+            "spoken_line": "在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划",
+            "visual_direction": "规划收尾静态桌面构图，保留安全区展示1件无品牌桌面双层抽屉收纳盒，无商品橱窗与下单按钮。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-07"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件"
+            ]
+          }
+        ]
+      },
+      "script": {
+        "sections": [
+          {
+            "shot_id": "S1",
+            "role": "hook",
+            "line_source": "selected_hook_id"
+          },
+          {
+            "shot_id": "S2",
+            "role": "demonstration",
+            "line_source": "storyboard.shots[1]"
+          },
+          {
+            "shot_id": "S3",
+            "role": "specification",
+            "line_source": "storyboard.shots[2]"
+          },
+          {
+            "shot_id": "S4",
+            "role": "cta",
+            "line_source": "storyboard.shots[3]"
+          }
+        ]
+      },
+      "derived_display": {
+        "selected_hook": {
+          "hook_id": "H-CN-01",
+          "category": "hook",
+          "spoken_line": "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。",
+          "caption": "桌面双层抽屉收纳盒：2层抽屉 · 1件",
+          "visual_direction": "规划干净桌面俯拍镜头，展示1件无品牌桌面双层抽屉收纳盒与2层拉开抽屉。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-07"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层"
+          ]
+        },
+        "resolved_shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "spoken_line": "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。",
+            "caption": "桌面双层抽屉收纳盒：2层抽屉 · 1件",
+            "visual_direction": "规划干净桌面俯拍镜头，展示1件无品牌桌面双层抽屉收纳盒与2层拉开抽屉。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-03",
+              "SF-CN-07"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件",
+              "层"
+            ]
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "spoken_line": "把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。",
+            "caption": "2层聚丙烯塑料抽屉分类收纳",
+            "visual_direction": "规划桌面俯拍演示镜头，依次将中性笔、便签纸和短数据线放入桌面双层抽屉收纳盒的2层抽屉。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-03",
+              "SF-CN-06"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001",
+              "SYN-CN-SELLER-SPEC-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "层"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
+            "caption": "26 × 18 × 12 cm · 420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "fact_ids": [
+              "SF-CN-04",
+              "SF-CN-05",
+              "SF-CN-02"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-SPEC-001",
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "件"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "spoken_line": "在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划",
+            "visual_direction": "规划收尾静态桌面构图，保留安全区展示1件无品牌桌面双层抽屉收纳盒，无商品橱窗与下单按钮。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-07"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件"
+            ]
+          }
+        ],
+        "full_spoken_script": "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+        "full_caption_track": [
+          {
+            "shot_id": "S1",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "caption": "桌面双层抽屉收纳盒：2层抽屉 · 1件"
+          },
+          {
+            "shot_id": "S2",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "caption": "2层聚丙烯塑料抽屉分类收纳"
+          },
+          {
+            "shot_id": "S3",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "caption": "26 × 18 × 12 cm · 420 g · 1件"
+          },
+          {
+            "shot_id": "S4",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划"
+          }
+        ],
+        "srt_exported": false,
+        "playable_video_produced": false
+      },
+      "package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e"
+    },
+    "V2": {
+      "package_id": "PKG-CN-DRAWER-V2",
+      "version_id": "V2",
+      "version_number": 2,
+      "parent_version_id": "V1",
+      "parent_package_id": "PKG-CN-DRAWER-V1",
+      "parent_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "revision_lineage": {
+        "change_id": "CHG-CN-V1-TO-V2-HOOK-01",
+        "parent_version_id": "V1",
+        "parent_package_id": "PKG-CN-DRAWER-V1",
+        "parent_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+        "factor_id": "FAC-CN-HOOK-01",
+        "factor_sha256": "3e5fd3799edde15ebbba25ff66565e6bbd2a190872cca194a86c46af89cd3f3e",
+        "shot_id": "S1",
+        "field_path": "selected_hook_id",
+        "before": "H-CN-01",
+        "after": "H-CN-02",
+        "rationale": "仅将S1开场标准钩子选择由H-CN-01调整为H-CN-02，在0至3000 ms优先呈现已核实尺寸26 × 18 × 12 cm与2层抽屉结构，其余分镜与商家事实保持完全不变。",
+        "expected_creative_diff_count": 1,
+        "other_fields_invariant": true
+      },
+      "platform": "douyin",
+      "site": "CN",
+      "locale": "zh-CN",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "duration_ms": 15000,
+      "seller_identity": {
+        "workspace_id": "WS-CN-SYN-001",
+        "site": "CN",
+        "seller_shop": "CN-SELLER-SHOP-SYN-01",
+        "product_id": "CN-SYN-PRODUCT-001",
+        "sku_id": "CN-SYN-SKU-001",
+        "sku_revision": 1
+      },
+      "selected_hook_id": "H-CN-02",
+      "hook_candidates": [
+        {
+          "hook_id": "H-CN-01",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "1件无品牌桌面双层抽屉收纳盒，配2层抽屉，日常桌面小物一眼分清。",
+          "caption": "桌面双层抽屉收纳盒：2层抽屉 · 1件",
+          "visual_direction": "规划干净桌面俯拍镜头，展示1件无品牌桌面双层抽屉收纳盒与2层拉开抽屉。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-07"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层"
+          ]
+        },
+        {
+          "hook_id": "H-CN-02",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "看看26 × 18 × 12 cm的桌面双层抽屉收纳盒，2层结构怎么放进桌面角落。",
+          "caption": "26 × 18 × 12 cm · 2层抽屉 · 1件",
+          "visual_direction": "规划桌面近景构图，展示1件桌面双层抽屉收纳盒的26 × 18 × 12 cm占地比例与2层抽屉空间。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-04"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001",
+            "SYN-CN-SELLER-SPEC-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层",
+            "cm"
+          ]
+        },
+        {
+          "hook_id": "H-CN-03",
+          "category": "hook",
+          "locale": "zh-CN",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "这款420 g聚丙烯塑料桌面双层抽屉收纳盒，单份1件，适合轻量桌面整理。",
+          "caption": "420 g · 聚丙烯塑料 · 1件",
+          "visual_direction": "规划桌面单手托举视角，展示1件聚丙烯塑料材质的桌面双层抽屉收纳盒与420 g克重标注。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-05",
+            "SF-CN-06"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001",
+            "SYN-CN-SELLER-SPEC-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "g"
+          ]
+        }
+      ],
+      "storyboard": {
+        "shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "binds_selected_hook": true
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "binds_selected_hook": false,
+            "spoken_line": "把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。",
+            "caption": "2层聚丙烯塑料抽屉分类收纳",
+            "visual_direction": "规划桌面俯拍演示镜头，依次将中性笔、便签纸和短数据线放入桌面双层抽屉收纳盒的2层抽屉。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-03",
+              "SF-CN-06"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001",
+              "SYN-CN-SELLER-SPEC-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "层"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "binds_selected_hook": false,
+            "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
+            "caption": "26 × 18 × 12 cm · 420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "fact_ids": [
+              "SF-CN-04",
+              "SF-CN-05",
+              "SF-CN-02"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-SPEC-001",
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "件"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "binds_selected_hook": false,
+            "spoken_line": "在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划",
+            "visual_direction": "规划收尾静态桌面构图，保留安全区展示1件无品牌桌面双层抽屉收纳盒，无商品橱窗与下单按钮。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-07"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件"
+            ]
+          }
+        ]
+      },
+      "script": {
+        "sections": [
+          {
+            "shot_id": "S1",
+            "role": "hook",
+            "line_source": "selected_hook_id"
+          },
+          {
+            "shot_id": "S2",
+            "role": "demonstration",
+            "line_source": "storyboard.shots[1]"
+          },
+          {
+            "shot_id": "S3",
+            "role": "specification",
+            "line_source": "storyboard.shots[2]"
+          },
+          {
+            "shot_id": "S4",
+            "role": "cta",
+            "line_source": "storyboard.shots[3]"
+          }
+        ]
+      },
+      "derived_display": {
+        "selected_hook": {
+          "hook_id": "H-CN-02",
+          "category": "hook",
+          "spoken_line": "看看26 × 18 × 12 cm的桌面双层抽屉收纳盒，2层结构怎么放进桌面角落。",
+          "caption": "26 × 18 × 12 cm · 2层抽屉 · 1件",
+          "visual_direction": "规划桌面近景构图，展示1件桌面双层抽屉收纳盒的26 × 18 × 12 cm占地比例与2层抽屉空间。",
+          "fact_ids": [
+            "SF-CN-01",
+            "SF-CN-02",
+            "SF-CN-03",
+            "SF-CN-04"
+          ],
+          "seller_source_refs": [
+            "SYN-CN-SELLER-CAT-001",
+            "SYN-CN-SELLER-SPEC-001"
+          ],
+          "units": [
+            "zh-CN_label",
+            "件",
+            "层",
+            "cm"
+          ]
+        },
+        "resolved_shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "spoken_line": "看看26 × 18 × 12 cm的桌面双层抽屉收纳盒，2层结构怎么放进桌面角落。",
+            "caption": "26 × 18 × 12 cm · 2层抽屉 · 1件",
+            "visual_direction": "规划桌面近景构图，展示1件桌面双层抽屉收纳盒的26 × 18 × 12 cm占地比例与2层抽屉空间。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-03",
+              "SF-CN-04"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001",
+              "SYN-CN-SELLER-SPEC-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件",
+              "层",
+              "cm"
+            ]
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "spoken_line": "把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。",
+            "caption": "2层聚丙烯塑料抽屉分类收纳",
+            "visual_direction": "规划桌面俯拍演示镜头，依次将中性笔、便签纸和短数据线放入桌面双层抽屉收纳盒的2层抽屉。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-03",
+              "SF-CN-06"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001",
+              "SYN-CN-SELLER-SPEC-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "层"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "spoken_line": "商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。",
+            "caption": "26 × 18 × 12 cm · 420 g · 1件",
+            "visual_direction": "规划侧面与标尺对照构图，标出26 × 18 × 12 cm外形尺寸、420 g重量与1件规格。",
+            "fact_ids": [
+              "SF-CN-04",
+              "SF-CN-05",
+              "SF-CN-02"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-SPEC-001",
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "件"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "spoken_line": "在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划",
+            "visual_direction": "规划收尾静态桌面构图，保留安全区展示1件无品牌桌面双层抽屉收纳盒，无商品橱窗与下单按钮。",
+            "fact_ids": [
+              "SF-CN-01",
+              "SF-CN-02",
+              "SF-CN-07"
+            ],
+            "seller_source_refs": [
+              "SYN-CN-SELLER-CAT-001"
+            ],
+            "units": [
+              "zh-CN_label",
+              "件"
+            ]
+          }
+        ],
+        "full_spoken_script": "看看26 × 18 × 12 cm的桌面双层抽屉收纳盒，2层结构怎么放进桌面角落。把常用笔、便签纸和数据线分开放进2层聚丙烯塑料抽屉里，取放更顺手。商家规格表标注尺寸为26 × 18 × 12 cm，包装重量420 g，每份1件。在本离线规划样本中核对无品牌桌面双层抽屉收纳盒1件装的参数信息。",
+        "full_caption_track": [
+          {
+            "shot_id": "S1",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "caption": "26 × 18 × 12 cm · 2层抽屉 · 1件"
+          },
+          {
+            "shot_id": "S2",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "caption": "2层聚丙烯塑料抽屉分类收纳"
+          },
+          {
+            "shot_id": "S3",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "caption": "26 × 18 × 12 cm · 420 g · 1件"
+          },
+          {
+            "shot_id": "S4",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "caption": "桌面双层抽屉收纳盒 · 1件 · 离线规划"
+          }
+        ],
+        "srt_exported": false,
+        "playable_video_produced": false
+      },
+      "package_sha256": "6ec310119cfc0e83258d13e81f9cbd592e5cb76c3b6eeaef3af6c2c18d0d344f"
+    }
+  },
+  "viral_factors": [
+    {
+      "factor_id": "FAC-CN-HOOK-01",
+      "category": "hook",
+      "source_version_id": "V1",
+      "source_package_id": "PKG-CN-DRAWER-V1",
+      "source_package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "shot_id": "S1",
+      "from_ms": 0,
+      "to_ms": 2500,
+      "observation_id": "OBS-CN-V1-01",
+      "evidence_sha256": "13895820a1489646cd2ae58368a99c6b05fbf8b44167847f9a6a730552c5b003",
+      "observation_note": "V1离线仿真留存曲线在开场镜头S1区间内，从0 ms的1200观看人数降至3000 ms的720留存人数。",
+      "signal": "开场0至2500 ms先展示桌面双层抽屉收纳盒与2层抽屉，但未在前置镜头交代26 × 18 × 12 cm尺寸信息。",
+      "limitation": "仅限离线仿真规划样本信号，非线上真实观看数据，不构成逐帧视觉验证，也不证明因果转化提升。",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "frame_claim_made": false,
+      "causal_claim_made": false,
+      "factor_sha256": "3e5fd3799edde15ebbba25ff66565e6bbd2a190872cca194a86c46af89cd3f3e"
+    }
+  ],
+  "observation_sets": {
+    "OBS-CN-V1-01": {
+      "observation_id": "OBS-CN-V1-01",
+      "version_id": "V1",
+      "package_id": "PKG-CN-DRAWER-V1",
+      "package_sha256": "48eded5ae0463020aa90bdac4f1c64f18e5c3c41b917e8716a682bab36a2c79e",
+      "sampling_basis": {
+        "basis_id": "SYN-OBS-BASIS-CN-7D-01",
+        "scope": "synthetic_offline",
+        "basis": "planned_fixture",
+        "site": "CN",
+        "platform": "douyin",
+        "window_days": 7,
+        "metric": "synthetic_retained_viewers_by_offset_ms",
+        "unit": "viewers",
+        "comparable_group_id": "SYN-CN-COMP-GROUP-01"
+      },
+      "points": [
+        {
+          "offset_ms": 0,
+          "viewers": 1200,
+          "retained": 1200
+        },
+        {
+          "offset_ms": 3000,
+          "viewers": 1200,
+          "retained": 720
+        },
+        {
+          "offset_ms": 7500,
+          "viewers": 1200,
+          "retained": 480
+        },
+        {
+          "offset_ms": 12000,
+          "viewers": 1200,
+          "retained": 340
+        },
+        {
+          "offset_ms": 15000,
+          "viewers": 1200,
+          "retained": 250
+        }
+      ],
+      "synthetic_material": true,
+      "simulated_only": true,
+      "causal_claim_made": false,
+      "live_performance_verified": false,
+      "frame_observation_claimed": false,
+      "srt_exported": false,
+      "playable_output_claimed": false,
+      "observation_sha256": "13895820a1489646cd2ae58368a99c6b05fbf8b44167847f9a6a730552c5b003"
+    },
+    "OBS-CN-V2-01": {
+      "observation_id": "OBS-CN-V2-01",
+      "version_id": "V2",
+      "package_id": "PKG-CN-DRAWER-V2",
+      "package_sha256": "6ec310119cfc0e83258d13e81f9cbd592e5cb76c3b6eeaef3af6c2c18d0d344f",
+      "sampling_basis": {
+        "basis_id": "SYN-OBS-BASIS-CN-7D-01",
+        "scope": "synthetic_offline",
+        "basis": "planned_fixture",
+        "site": "CN",
+        "platform": "douyin",
+        "window_days": 7,
+        "metric": "synthetic_retained_viewers_by_offset_ms",
+        "unit": "viewers",
+        "comparable_group_id": "SYN-CN-COMP-GROUP-01"
+      },
+      "points": [
+        {
+          "offset_ms": 0,
+          "viewers": 1200,
+          "retained": 1200
+        },
+        {
+          "offset_ms": 3000,
+          "viewers": 1200,
+          "retained": 864
+        },
+        {
+          "offset_ms": 7500,
+          "viewers": 1200,
+          "retained": 590
+        },
+        {
+          "offset_ms": 12000,
+          "viewers": 1200,
+          "retained": 420
+        },
+        {
+          "offset_ms": 15000,
+          "viewers": 1200,
+          "retained": 310
+        }
+      ],
+      "synthetic_material": true,
+      "simulated_only": true,
+      "causal_claim_made": false,
+      "live_performance_verified": false,
+      "frame_observation_claimed": false,
+      "srt_exported": false,
+      "playable_output_claimed": false,
+      "observation_sha256": "fb9a6bb8ba7018aabcd4b0798d4fcf6f3f7b64b49fe7a701994bf523859170ac"
+    }
+  },
+  "canonical_payload_sha256": "2e2718232c698edc8c37b66adbfa3e896800b312e2eae253dc53704b5ff569d6"
+}
