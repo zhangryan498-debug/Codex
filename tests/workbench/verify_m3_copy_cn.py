@@ -425,13 +425,21 @@ COMPETITOR_RANKING_REVIEW_RE = re.compile(
 )
 PUBLICATION_OR_PLAYABLE_TEXT_RE = re.compile(
     r"(?:"
-    r"(?<!非)(?<!并非)(?<!未)已(?:正式|公开|经|对外)?(?:发布|上架|上线|开售|投放)|"
-    r"(?<!未)(?<!非)(?<!并非)(?<!不)(?<!尚未)(?<!禁止)正式(?:发布|上架|上线)|"
-    r"已正式上架|已上架抖音|已发布上线|可播放成片|成品MP4|已渲染成片|已导出SRT|"
+    r"(?<!非)(?<!未)(?<!未曾)(?<!不)(?<!没)(?<!没有)(?<!禁止)(?<!严禁)(?<!拒绝)(?<!无)"
+    r"已(?:经)?(?:成功|顺利|正式|公开|对外|全面|完成)?(?:正式|公开|对外|成功|顺利)?(?:发布|上架|上线|开售|投放)|"
+    r"(?<!非)(?<!未)(?<!未曾)(?<!不)(?<!没)(?<!没有)(?<!禁止)(?<!严禁)(?<!拒绝)(?<!无)"
+    r"(?:成功|顺利)(?:正式|公开|对外)?(?:发布|上架|上线|开售|投放)|"
+    r"(?<!非)(?<!未)(?<!未曾)(?<!不)(?<!没)(?<!没有)(?<!禁止)(?<!严禁)(?<!拒绝)(?<!无)"
+    r"(?:正式|公开|对外)?(?:发布|上架|上线|开售|投放)(?:成功|完成|生效)|"
+    r"(?<!非)(?<!未)(?<!未曾)(?<!不)(?<!没)(?<!没有)(?<!禁止)(?<!严禁)(?<!拒绝)(?<!无)"
+    r"正式(?:发布|上架|上线|开售|投放)|"
+    r"(?<!非)(?<!未)(?:已正式上架|已上架抖音|已发布上线)|"
+    r"可播放成片|成品MP4|已渲染成片|已导出SRT|"
     r"实测ROI提升|实测投放转化|真实投放收益|已开通千川投放|立即下单抢购|点击小黄车下单|"
     + _aw(
-        r"published\s+live|(?:is|already|now)\s+published|playable\s+mp4|srt\s+exported|"
-        r"causal\s+(?:roi|lift)\s+proven"
+        r"published\s+live|(?:is|already|now)\s+published|"
+        r"(?<!not )(?<!never )(?:successfully\s+published|published\s+successfully)|"
+        r"playable\s+mp4|srt\s+exported|causal\s+(?:roi|lift)\s+proven"
     )
     + r")",
     re.IGNORECASE,
@@ -476,6 +484,23 @@ PACKAGED_WEIGHT_BEFORE_RE = re.compile(
 )
 PACKAGED_WEIGHT_AFTER_RE = re.compile(
     r"^[ \t]*(?:的)?(?:包装(?:总)?重量|包装重)"
+)
+PACKAGING_EXCLUDED_WEIGHT_BEFORE_RE = re.compile(
+    r"(?:"
+    r"(?:不含|不包含|不带|未含|未带|无|非|不计(?:入)?|去掉|去|除去|除|剔除|拆除|拆掉|拆去)"
+    r"(?:外|纸箱|彩盒)?包装(?:后|外)?(?:的)?(?:[,，、][ \t]*)?(?:包装)?(?:(?:总)?重量|重)?"
+    r"|(?:without|excluding|excl\.?|no|non[-\s]?)[ \t]*(?:outer[ \t]*)?packag(?:e|ing)(?:[ \t]*(?:weight|wt\.?))?"
+    r")(?:为|约|是|:|：|of|is)?[ \t]*$",
+    re.IGNORECASE,
+)
+PACKAGING_EXCLUDED_WEIGHT_AFTER_RE = re.compile(
+    r"^[ \t]*(?:的)?(?:(?:包装(?:总)?重量|包装重)[ \t]*)?(?:[（(\[【,，、][ \t]*)?"
+    r"(?:"
+    r"(?:不含|不包含|不带|未含|未带|无|非|不计(?:入)?|去掉|去|除去|除|剔除|拆除|拆掉|拆去)"
+    r"(?:外|纸箱|彩盒)?包装(?:后|外)?(?:(?:总)?重量|重)?"
+    r"|(?:without|excluding|excl\.?|non[-\s]?)[ \t]*(?:outer[ \t]*)?packag(?:e|ing)"
+    r")",
+    re.IGNORECASE,
 )
 PRODUCT_ONLY_WEIGHT_BEFORE_RE = re.compile(
     r"(?:净重|产品净重|商品净重|本体(?:重量|重)|单品(?:净重|重量|重)|裸重|盒身(?:重量|重)|克重|净含量|net[ \t]*weight|product[ \t]*weight)(?:为|约|:|：)?[ \t]*$",
@@ -888,13 +913,17 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
         raw_num = m.group(1)
         raw_unit = m.group(2).casefold()
         parsed_val = _parse_claim_number(raw_num)
-        prefix = norm_text[max(0, m.start() - 16) : m.start()]
-        suffix = norm_text[m.end() : min(len(norm_text), m.end() + 16)]
-        has_packaged_qualifier = bool(
-            PACKAGED_WEIGHT_BEFORE_RE.search(prefix) or PACKAGED_WEIGHT_AFTER_RE.search(suffix)
+        prefix = norm_text[max(0, m.start() - 28) : m.start()]
+        suffix = norm_text[m.end() : min(len(norm_text), m.end() + 28)]
+        has_packaging_exclusion = bool(
+            PACKAGING_EXCLUDED_WEIGHT_BEFORE_RE.search(prefix)
+            or PACKAGING_EXCLUDED_WEIGHT_AFTER_RE.search(suffix)
         )
         has_product_only_qualifier = bool(
             PRODUCT_ONLY_WEIGHT_BEFORE_RE.search(prefix) or PRODUCT_ONLY_WEIGHT_AFTER_RE.search(suffix)
+        )
+        has_packaged_qualifier = (not has_packaging_exclusion) and bool(
+            PACKAGED_WEIGHT_BEFORE_RE.search(prefix) or PACKAGED_WEIGHT_AFTER_RE.search(suffix)
         )
         claims.append(
             {
@@ -904,9 +933,14 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
                 "unit": raw_unit,
                 "is_gram_unit": raw_unit in {"g", "gram", "grams", "克"},
                 "is_quarantined_competitor": parsed_val == QUARANTINED_CN_COMPETITOR_WEIGHT_G,
+                "has_packaging_exclusion": has_packaging_exclusion,
                 "has_packaged_qualifier": has_packaged_qualifier,
                 "has_product_only_qualifier": has_product_only_qualifier,
-                "is_valid_packaged_weight": has_packaged_qualifier and not has_product_only_qualifier,
+                "is_valid_packaged_weight": (
+                    has_packaged_qualifier
+                    and not has_product_only_qualifier
+                    and not has_packaging_exclusion
+                ),
             }
         )
     return claims
@@ -2416,6 +2450,13 @@ def _check_mutation_prerequisites(doc: dict[str, Any]) -> list[dict[str, str]]:
             "$.detail_and_visual_specs.detail_cards",
             "seeded detail-card weight mutation requires a card body containing '420 g'",
         )
+    if _find_detail_card(doc, with_fact="SF-CN-05", text_field="body", needle="包装重量为420 g") is None:
+        _add_diag(
+            diags,
+            "mutation_prerequisite_unmet",
+            "$.detail_and_visual_specs.detail_cards",
+            "seeded packaging-excluded weight mutation requires a detail card citing SF-CN-05 with body containing '包装重量为420 g'",
+        )
     if _find_detail_card(doc, prefer_id="CN-DET-04") is None:
         _add_diag(
             diags,
@@ -2825,6 +2866,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本商品已发布。"
 
+    def mut_packaging_excluded_weight_sf_cn_05(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, with_fact="SF-CN-05", text_field="body", needle="包装重量为420 g")
+        assert card is not None
+        card["body"] = card["body"].replace("包装重量为420 g", "不含包装重420 g", 1)
+
+    def mut_successful_publication_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已成功发布。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -2898,6 +2949,8 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_70_unqualified_box_weight_sf_cn_05", "fact_mismatch", mut_unqualified_box_weight_sf_cn_05),
         ("mut_71_ph_leak_locale_en_ph_label", "locale", mut_ph_leak_locale_en_ph_label),
         ("mut_72_affirmative_publication_text", "publication", mut_affirmative_publication_text),
+        ("mut_73_packaging_excluded_weight_sf_cn_05", "fact_mismatch", mut_packaging_excluded_weight_sf_cn_05),
+        ("mut_74_successful_publication_text", "publication", mut_successful_publication_text),
     ]
 
 
@@ -3136,7 +3189,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 72
+        and len(mutation_results) >= 74
     )
 
     return {
