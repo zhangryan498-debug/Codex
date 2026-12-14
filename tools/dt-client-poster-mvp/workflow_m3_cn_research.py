@@ -117,6 +117,7 @@ def _inventory(store, identity, now, cutoff):
     selected = {}
     current = {}
     parents = {}
+    current_parents = {}
     late = []
     superseded = False
     for pins, record in chain.records.values():
@@ -132,13 +133,18 @@ def _inventory(store, identity, now, cutoff):
         key = kind, pins["source_id"]
         # Preflight verifies each revision was in custody by now, with its
         # observation, receipt and source cutoff no later than custody.
-        current[key] = (fields, pins, record, received <= source_cutoff)
+        cutoff_pinned = received <= source_cutoff
+        current[key] = (fields, pins, record, cutoff_pinned)
+        # A later source revision does not erase a recorded parent binding.
+        if cutoff_pinned:
+            decision = pins["rule_version"], pins["decision_id"]
+            current_parents.setdefault(decision, set()).add(pins["parent_decision_id"])
         if _time(record["recorded_at"]) > cutoff:
             superseded |= key in selected
             continue
         if max(observed, received) > cutoff:
             continue
-        cutoff_valid = received <= source_cutoff <= cutoff
+        cutoff_valid = cutoff_pinned and source_cutoff <= cutoff
         if cutoff_valid:
             parents.setdefault(pins["decision_id"], set()).add(pins["parent_decision_id"])
         # Once visible, a successor supersedes its predecessor even while its
@@ -150,7 +156,7 @@ def _inventory(store, identity, now, cutoff):
     for (kind, _), (fields, pins, record, cutoff_valid) in selected.items():
         repin_required |= not cutoff_valid
         result[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
-    return result, late, parents, repin_required, superseded, current
+    return result, late, parents, repin_required, superseded, current, current_parents
 
 
 def _active(pins, now):
@@ -181,12 +187,18 @@ def _in_lineage(pins, lineage):
     return decision in lineage and lineage[decision] == pins["parent_decision_id"]
 
 
-def _current_stop(current, rubric, lineage, now, clock):
+def _current_stop(current, current_parents, rubric, lineage, now, clock):
     rule = rubric[1]["rule_version"]
+    if any(current_parents.get((rule, decision), set()) - {parent}
+           for decision, parent in lineage.items()):
+        return True
     rows = {kind: [] for kind in FIELDS}
     for (kind, _), (fields, pins, record, cutoff_valid) in current.items():
-        if pins["rule_version"] == rule and _in_lineage(pins, lineage):
-            rows[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
+        if pins["rule_version"] != rule or pins["decision_id"] not in lineage:
+            continue
+        if not _in_lineage(pins, lineage) or not cutoff_valid:
+            return True
+        rows[kind].append((fields, pins, record, _active(pins, now)))
 
     reasons = []
     current_rubric = _single(rows["cn_rubric"], "rubric", reasons)
@@ -342,7 +354,9 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                                    gate=workbench.gate, clock=lambda: now)
             with journal._operation() as (history, _, _):
                 pending = history.pending is not None
-            rows, late, parents, repin_required, superseded, current = _inventory(store, identity, now, at)
+            rows, late, parents, repin_required, superseded, current, current_parents = _inventory(
+                store, identity, now, at
+            )
             reasons = ["journal_unresolved"] if pending else []
             if superseded:
                 reasons.append("historical_evidence_superseded")
@@ -357,7 +371,7 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                 ):
                     reasons.append("decision_lineage_mismatch")
                 if not superseded and lineage is not None and at < clock and _current_stop(
-                    current, rubric, lineage, now, clock
+                    current, current_parents, rubric, lineage, now, clock
                 ):
                     reasons.append("historical_evidence_superseded")
             market_reasons = []

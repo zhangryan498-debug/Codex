@@ -634,6 +634,51 @@ class VerifyCN(unittest.TestCase):
         self.assertEqual(current["hit_gates"], [gate])
         self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
 
+    def assert_conflicting_parent_hit(self, decision_id, parent_decision_id):
+        gate = "ad_eligibility"
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("gate", "conflicting-parent", {"gate": gate, "hit": True},
+                 decision_id=decision_id, parent_decision_id=parent_decision_id,
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.blocked("decision_lineage_mismatch", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(current["hit_gates"], [gate])
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_child_conflicting_parent_blocks_historical_preparation(self):
+        self.assert_conflicting_parent_hit("c" * 32, None)
+
+    def test_ancestor_conflicting_parent_blocks_historical_preparation(self):
+        self.assert_conflicting_parent_hit("b" * 32, "c" * 32)
+
+    def test_later_source_revision_does_not_hide_current_parent_conflict(self):
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        fields = dict(against="ad_eligibility", counter_byte_sha256="1" * 64,
+                      assessment_byte_sha256="2" * 64, cleared=True)
+        window = dict(observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        previous = self.add("resolution", "unused", fields, decision_id="c" * 32, **window)
+        self.add("resolution", "unused", fields, revision=2, previous=previous, linked=(NEXT,),
+                 decision_id="c" * 32, parent_decision_id="b" * 32, **window)
+        current = self.blocked("decision_lineage_mismatch", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_independent_late_resolution_requires_repin_before_preparation(self):
+        self.fixture()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("resolution", "unused", {
+            "against": "ad_eligibility", "counter_byte_sha256": "1" * 64,
+            "assessment_byte_sha256": "2" * 64, "cleared": True,
+        }, observed=LATE, received=NEXT, cutoff=LATE, recorded=NEXT)
+        current = self.blocked("evidence_cutoff_repin_required", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
     def test_ancestor_counter_blocks_child_historical_preparation(self):
         self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
         historical = self.read(now=LATE, cutoff=LATE)
@@ -685,7 +730,7 @@ class VerifyCN(unittest.TestCase):
         hit = {"gate": "ad_eligibility", "hit": True}
         window = dict(observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
         self.add("gate", "other-decision", hit, decision_id="d" * 32, **window)
-        self.add("gate", "other-rule", hit, rule_version="cn-r2", **window)
+        self.add("gate", "other-rule", hit, rule_version="cn-r2", decision_id="c" * 32, **window)
         self.assertTrue(self.read(now=NEXT, cutoff=LATE)["preparation_eligible"])
 
     def test_mixed_currency_and_seller_alias_rejected_at_intake(self):
