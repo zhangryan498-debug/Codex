@@ -136,6 +136,40 @@ FORBIDDEN_RUNTIME_IMPORTS = frozenset(
         "imageio",
     }
 )
+EXPECTED_SIMULATION_BADGE = "Simulated · Offline Planned Fixture · Not Published"
+EXPECTED_OBSERVATION_METRIC = "synthetic_retained_viewers_by_offset_ms"
+EXPECTED_SAMPLING_BASIS_KEYS = frozenset(
+    {
+        "basis_id",
+        "scope",
+        "basis",
+        "site",
+        "platform",
+        "window_days",
+        "metric",
+        "unit",
+        "comparable_group_id",
+    }
+)
+EXPECTED_CHROME_FIELD_PATHS = [
+    "ui_chrome.panel_title",
+    "ui_chrome.section_labels",
+    "ui_chrome.simulation_disclaimer",
+    "ui_chrome.non_execution_note",
+    "ui_chrome.release_gate_note",
+]
+EXPECTED_UI_CHROME: dict[str, Any] = {
+    "panel_title": "M3A · 离线视频规划对照",
+    "section_labels": [
+        "基础资料",
+        "脚本与分镜规划",
+        "爆点引用与单点改动",
+        "独立观察曲线",
+    ],
+    "simulation_disclaimer": "offline · simulated_only · 未发布 · 未核实生成、平台政策或原生审核。",
+    "non_execution_note": "仅规划脚本，无成片渲染、无字幕导出、无外部投放或发布。",
+    "release_gate_note": "HS-01..HS-08 均未放行 · 商业与菲律宾母语签收均为 false",
+}
 ALLOWED_CHROME_EXACT = frozenset(
     {
         "M3A · 离线视频规划对照",
@@ -209,10 +243,13 @@ CERTIFICATION_CLAIM_RE = re.compile(
 )
 COD_INVENTED_RE = re.compile(
     r"(?:"
-    r"\bcod\s+(?:available|supported|enabled|included|ready|free|accepted|allowed|offered|nationwide|ok)\b|"
-    r"\bcash\s+on\s+delivery\s+(?:available|supported|enabled|included|ready|nationwide|accepted|allowed|offered|ok)\b|"
-    r"\bpay\s+cash\s+on\s+delivery\b|\bsupports?\s+cod\b|\bwith\s+cod\b|"
-    r"\b(?:cod|cash\s+on\s+delivery)\s*(?:&|and|\+|/)\s*(?:returns?|warranty)\b"
+    r"\b(?:cod|cash[\s-]+on[\s-]+delivery)"
+    r"(?:\s+(?:payment|option|shipping|service|delivery))?"
+    r"(?:\s+(?:is|are|will\s+be|can\s+be|now|also|already|fully|widely|always))*"
+    r"\s+(?:available|supported|enabled|included|ready|free|accepted|allowed|offered|nationwide|ok|provided|confirmed|active|open|yes)\b|"
+    r"\b(?:pay|paying|paid)\s+(?:via|by|with|through|on)?\s*(?:cod|cash[\s-]+on[\s-]+delivery)\b|"
+    r"\b(?:supports?|accepts?|offers?|includes?|enables?|provides?|allows?|has|have|with)\s+(?:cod|cash[\s-]+on[\s-]+delivery)\b|"
+    r"\b(?:cod|cash[\s-]+on[\s-]+delivery)\s*(?:&|and|\+|/)\s*(?:returns?|warranty)\b"
     r")",
     re.IGNORECASE,
 )
@@ -225,6 +262,50 @@ COMPETITOR_RANKING_REVIEW_RE = re.compile(
     r"\b[1-5](?:\.\d+)?\s*(?:out\s+of\s+5\s+)?stars?\b|"
     r"\b\d[\d,]*\+?\s*(?:sold|reviews?|ratings?|orders?\s+completed)\b"
     r")",
+    re.IGNORECASE,
+)
+NUMBER_WORDS: dict[str, int] = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+}
+WEIGHT_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)[ \t]*(g|grams?|kg|kilograms?|mg|lb|lbs|pounds?|oz|ounces?)\b",
+    re.IGNORECASE,
+)
+DIM3D_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:\.\d+)?)(?:[ \t]*(cm|mm|m|in|inch|inches|ft)\b)?",
+    re.IGNORECASE,
+)
+COMPARTMENT_CLAIM_RE = re.compile(
+    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:[ \t]+[A-Za-z-]+){0,2}[ \t]+compartments?\b",
+    re.IGNORECASE,
+)
+PACK_COUNT_CLAIM_RE = re.compile(
+    r"(?:"
+    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+pieces?\b|"
+    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pack\b|"
+    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch(?:es)?\b"
+    r")",
+    re.IGNORECASE,
+)
+BRANDED_CLAIM_RE = re.compile(
+    r"\b(?:branded|official\s+brand|trademarked|name[\s-]*brand)\b",
+    re.IGNORECASE,
+)
+INLINE_PHP_PRICE_RE = re.compile(r"(?:\bPHP[ \t]*\d|₱[ \t]*\d)", re.IGNORECASE)
+OBS_NOTE_POINT_RE = re.compile(
+    r"\b(\d+)[ \t]+(viewers|retained)[ \t]+at[ \t]+(\d+)[ \t]*ms\b",
     re.IGNORECASE,
 )
 SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -259,10 +340,8 @@ SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 UNIT_DRIFT_TEXT_RE = re.compile(
     r"(?:"
-    r"\b24[ \t]*[×xX*][ \t]*16[ \t]*[×xX*][ \t]*9[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
-    r"\b180[ \t]*(?:kg|lb|lbs|oz|mg)\b|"
-    r"\b(?:2|two)[ \t]+pieces?\b|\b2[ \t-]*pack\b|"
-    r"\b(?:[4-9]|1\d)[ \t]+compartments?\b"
+    r"\b\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
+    r"\b\d+(?:\.\d+)?[ \t]*(?:kg|kilograms?|lb|lbs|pounds?|oz|ounces?|mg)\b"
     r")",
     re.IGNORECASE,
 )
@@ -621,38 +700,148 @@ def _near_match_literals(m1a: dict[str, Any]) -> list[str]:
     return literals
 
 
+def _normalize_claim_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text)
+    return re.sub(r"[ \t\u00a0]+", " ", normalized)
+
+
+def _parse_claim_number(token: str) -> int | float | None:
+    low = token.strip().casefold()
+    if low in NUMBER_WORDS:
+        return NUMBER_WORDS[low]
+    if low.isdigit():
+        return int(low)
+    try:
+        val = float(low)
+        return int(val) if val.is_integer() else val
+    except ValueError:
+        return None
+
+
+def _check_fact_value_fidelity(
+    diags: list[dict[str, str]],
+    path: str,
+    text: str,
+    approved_fact_values: dict[str, Any] | None,
+) -> None:
+    if not approved_fact_values:
+        return
+    norm = _normalize_claim_text(text)
+
+    exp_weight = approved_fact_values.get("SF-05")
+    for m in WEIGHT_CLAIM_RE.finditer(norm):
+        raw_num, raw_unit = m.group(1), m.group(2).casefold()
+        num = _parse_claim_number(raw_num)
+        if raw_unit not in {"g", "gram", "grams"}:
+            _add_diag(
+                diags,
+                "unit",
+                path,
+                f"unapproved weight unit {raw_unit!r} in {m.group(0)!r}; expected 'g'",
+            )
+        if _is_exact_int(exp_weight) and num != exp_weight:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"weight claim {m.group(0)!r} does not match approved SF-05 value {exp_weight} g",
+            )
+
+    exp_dims = approved_fact_values.get("SF-04")
+    for m in DIM3D_CLAIM_RE.finditer(norm):
+        dims = [_parse_claim_number(m.group(1)), _parse_claim_number(m.group(2)), _parse_claim_number(m.group(3))]
+        raw_unit = m.group(4).casefold() if m.group(4) else None
+        if raw_unit is not None and raw_unit != "cm":
+            _add_diag(
+                diags,
+                "unit",
+                path,
+                f"unapproved dimension unit {raw_unit!r} in {m.group(0)!r}; expected 'cm'",
+            )
+        if dims != [28, 18, 10] and isinstance(exp_dims, list) and dims != exp_dims:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"dimensions claim {m.group(0)!r} does not match approved SF-04 value {exp_dims} cm",
+            )
+
+    exp_compartments = approved_fact_values.get("SF-03")
+    for m in COMPARTMENT_CLAIM_RE.finditer(norm):
+        num = _parse_claim_number(m.group(1))
+        if _is_exact_int(exp_compartments) and num != exp_compartments:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"compartment count {m.group(0)!r} does not match approved SF-03 value {exp_compartments}",
+            )
+
+    exp_pack = approved_fact_values.get("SF-02")
+    for m in PACK_COUNT_CLAIM_RE.finditer(norm):
+        token = m.group(1) or m.group(2) or m.group(3)
+        num = _parse_claim_number(token) if token else None
+        if _is_exact_int(exp_pack) and num != exp_pack:
+            _add_diag(
+                diags,
+                "fact_mismatch",
+                path,
+                f"pack count {m.group(0)!r} does not match approved SF-02 value {exp_pack} piece",
+            )
+
+    if approved_fact_values.get("SF-06") == "unbranded" and BRANDED_CLAIM_RE.search(norm):
+        _add_diag(
+            diags,
+            "fact_mismatch",
+            path,
+            f"branded claim contradicts approved SF-06 brand_status='unbranded': {text!r}",
+        )
+
+    if INLINE_PHP_PRICE_RE.search(norm):
+        _add_diag(
+            diags,
+            "fact_mismatch",
+            path,
+            f"unverified inline PHP price claim forbidden in video copy: {text!r}",
+        )
+
+
 def _scan_en_ph_text(
     diags: list[dict[str, str]],
     path: str,
     text: Any,
     near_literals: list[str],
+    approved_fact_values: dict[str, Any] | None = None,
 ) -> None:
     if not _is_non_empty_str(text):
         _add_diag(diags, "schema_error", path, "en-PH copy must be non-empty")
         return
-    if EXTERNAL_URL_RE.search(text):
+    norm = _normalize_claim_text(text)
+    if EXTERNAL_URL_RE.search(norm):
         _add_diag(diags, "external_url", path, f"external URL forbidden: {text!r}")
-    if _has_cjk(text) or FOREIGN_MARKET_RE.search(text):
+    if _has_cjk(text) or FOREIGN_MARKET_RE.search(norm):
         _add_diag(diags, "locale", path, f"Han/CJK or foreign-market leak in en-PH text: {text!r}")
-    if UNIT_DRIFT_TEXT_RE.search(text):
+    if approved_fact_values is not None:
+        _check_fact_value_fidelity(diags, path, text, approved_fact_values)
+    elif UNIT_DRIFT_TEXT_RE.search(norm):
         _add_diag(diags, "unit", path, f"unit/quantity drift in text: {text!r}")
-    if MEDICAL_CLAIM_RE.search(text):
+    if MEDICAL_CLAIM_RE.search(norm):
         _add_diag(diags, "medical", path, f"medical/therapeutic claim forbidden: {text!r}")
-    if WARRANTY_CLAIM_RE.search(text):
+    if WARRANTY_CLAIM_RE.search(norm):
         _add_diag(diags, "warranty", path, f"warranty/guarantee/return SLA claim forbidden: {text!r}")
-    if CERTIFICATION_CLAIM_RE.search(text):
+    if CERTIFICATION_CLAIM_RE.search(norm):
         _add_diag(diags, "certification", path, f"certification claim forbidden: {text!r}")
-    if COD_INVENTED_RE.search(text):
+    if COD_INVENTED_RE.search(norm):
         _add_diag(diags, "cod_invented", path, f"invented COD claim forbidden: {text!r}")
-    if PUBLICATION_OR_PLAYABLE_TEXT_RE.search(text):
+    if PUBLICATION_OR_PLAYABLE_TEXT_RE.search(norm):
         _add_diag(diags, "publication", path, f"playable/live/publication claim forbidden: {text!r}")
-    if COMPETITOR_RANKING_REVIEW_RE.search(text):
+    if COMPETITOR_RANKING_REVIEW_RE.search(norm):
         _add_diag(diags, "identity", path, f"competitor ranking/review claim forbidden: {text!r}")
-    folded = text.casefold()
+    folded = norm.casefold()
     for literal in near_literals:
-        if literal.casefold() in folded:
+        if _normalize_claim_text(literal).casefold() in folded:
             _add_diag(diags, "identity", path, f"competitor/near-match literal leaked: {literal!r}")
-    if re.search(r"(?<!\d)28\s*[×xX*]\s*18\s*[×xX*]\s*10(?:\s*cm)?\b", text, re.IGNORECASE):
+    if re.search(r"(?<!\d)28\s*[×xX*]\s*18\s*[×xX*]\s*10(?:\s*cm)?\b", norm, re.IGNORECASE):
         _add_diag(diags, "identity", path, "near-match dimensions 28x18x10 leaked")
 
 
@@ -715,10 +904,13 @@ def validate_ph_fixture(
         _add_diag(diags, "schema_error", "$.slice_id", "slice_id/wave/checkpoint mismatch")
     if doc.get("plan_sha256") != PLAN_SHA256:
         _add_diag(diags, "upstream_pin_mismatch", "$.plan_sha256", "plan_sha256 mismatch")
-    if doc.get("owner") != "Art Director" or doc.get("delegation") != {
-        "direct_owner_only": True,
-        "assistants_assigned": [],
-    }:
+    if doc.get("owner") != "Art Director" or not _exact_json_equal(
+        doc.get("delegation"),
+        {
+            "direct_owner_only": True,
+            "assistants_assigned": [],
+        },
+    ):
         _add_diag(diags, "schema_error", "$.delegation", "must be direct Art Director only with zero assistants")
 
     expected_top_digest = _safe_semantic_sha256(doc, exclude_key="canonical_payload_sha256")
@@ -744,6 +936,10 @@ def validate_ph_fixture(
     if doc.get("locale") != "en-PH" or doc.get("secondary_locale_review_pending") != "fil-PH":
         _add_diag(diags, "locale", "$.locale", "locale must be en-PH with fil-PH review pending")
 
+    t_obs: datetime | None = None
+    t_cut: datetime | None = None
+    t_rec: datetime | None = None
+    t_val: datetime | None = None
     for ts_key in ("observed_at", "cutoff_at", "recorded_at", "valid_until"):
         if not _is_valid_offset_timestamp(doc.get(ts_key)):
             _add_diag(diags, "schema_error", f"$.{ts_key}", f"invalid +08:00 timestamp: {doc.get(ts_key)!r}")
@@ -754,6 +950,8 @@ def validate_ph_fixture(
         t_val = datetime.fromisoformat(doc["valid_until"])
         if not (t_obs <= t_cut <= t_rec < t_val):
             _add_diag(diags, "schema_error", "$.observed_at", "timestamp ordering observed<=cutoff<=recorded<valid_until violated")
+        if doc.get("observed_at") != m2_seller.get("observed_at") or doc.get("valid_until") != m2_seller.get("valid_until"):
+            _add_diag(diags, "upstream_pin_mismatch", "$.valid_until", "top-level synthetic observed_at/valid_until drifted from pinned m2_seller")
 
     # 3. Upstream pins verification against disk files.
     raw_pins = doc.get("upstream_pins")
@@ -838,6 +1036,17 @@ def validate_ph_fixture(
         _add_diag(diags, "identity", "$.case_pin.research_identity", "research_identity drifted from M1-A pin")
     if not _exact_json_equal(case_pin.get("identity_mapping"), m1a_case["identity_mapping"]):
         _add_diag(diags, "identity", "$.case_pin.identity_mapping", "identity_mapping drifted from M1-A pin")
+    id_map = case_pin.get("identity_mapping")
+    if isinstance(id_map, dict) and t_cut is not None and t_rec is not None:
+        m_obs_raw = id_map.get("observed_at")
+        m_val_raw = id_map.get("valid_until")
+        if not (_is_valid_offset_timestamp(m_obs_raw) and _is_valid_offset_timestamp(m_val_raw)):
+            _add_diag(diags, "stale_source", "$.case_pin.identity_mapping", "identity_mapping requires valid +08:00 timestamps")
+        else:
+            m_obs = datetime.fromisoformat(m_obs_raw)
+            m_val = datetime.fromisoformat(m_val_raw)
+            if not (m_obs <= t_cut and m_obs <= t_rec and t_cut < m_val and t_rec < m_val):
+                _add_diag(diags, "stale_source", "$.case_pin.identity_mapping.valid_until", "identity_mapping expired at fixture cutoff_at/recorded_at")
     raw_site_profile = case_pin.get("site_profile")
     site_profile = raw_site_profile if isinstance(raw_site_profile, dict) else {}
     if (
@@ -879,8 +1088,13 @@ def validate_ph_fixture(
     ):
         _add_diag(diags, "simulation", "$.governance_flags", "synthetic_offline/planned_fixture/simulated_only invariant broken")
     sim_badge = gov.get("simulation_badge")
-    if not _is_non_empty_str(sim_badge) or "Simulated" not in sim_badge or "Not Published" not in sim_badge:
-        _add_diag(diags, "simulation", "$.governance_flags.simulation_badge", "simulation badge missing or stripped")
+    if not isinstance(sim_badge, str) or sim_badge != EXPECTED_SIMULATION_BADGE:
+        _add_diag(
+            diags,
+            "simulation",
+            "$.governance_flags.simulation_badge",
+            f"simulation_badge must exactly match {EXPECTED_SIMULATION_BADGE!r}, got {sim_badge!r}",
+        )
 
     if doc.get("commercial_signoff") is not False or gov.get("commercial_signoff") is not False:
         _add_diag(diags, "commercial", "$.commercial_signoff", "commercial_signoff must remain false")
@@ -937,15 +1151,95 @@ def validate_ph_fixture(
         "SYN-SELLER-M2-DESC-PH-DESK-001",
         "SYN-SELLER-M2-PRICE-PH-DESK-001",
     }
-    if not isinstance(raw_seller_sources, dict) or not required_sources <= set(seller_sources.keys()):
-        _add_diag(diags, "missing_ref", "$.seller_sources", "missing required seller source references")
+    m1a_sources = m1a.get("seller_sources", {})
+    m2_typed_refs = m2_manifest.get("typed_source_references", {})
+    m2_seller_values = m2_seller.get("values", {})
+    expected_m2_seller_fields = [
+        "package_weight_g",
+        "brand_status",
+        "category_id",
+        "search_terms",
+        "hashtags",
+    ]
+    stale_sources: set[str] = set()
+    source_covered_fields: dict[str, set[str]] = {}
+    if not isinstance(raw_seller_sources, dict) or set(seller_sources.keys()) != required_sources:
+        _add_diag(diags, "missing_ref", "$.seller_sources", "missing or unexpected seller source references")
     else:
         for sref, meta in seller_sources.items():
-            if not isinstance(meta, dict) or meta.get("owner_identity") != "seller_identity":
-                _add_diag(diags, "identity", f"$.seller_sources.{sref}", "source must belong to seller_identity")
-            if isinstance(meta, dict) and sref in m2_seller.get("m1_source_sha256", {}):
-                if meta.get("m1_source_sha256") != m2_seller["m1_source_sha256"][sref]:
-                    _add_diag(diags, "upstream_pin_mismatch", f"$.seller_sources.{sref}.m1_source_sha256", "m1_source_sha256 mismatch")
+            spath = f"$.seller_sources.{sref}"
+            if not isinstance(meta, dict):
+                _add_diag(diags, "identity", spath, "source metadata must be an object")
+                continue
+            if meta.get("owner_identity") != "seller_identity":
+                _add_diag(diags, "identity", spath, "source must belong to seller_identity")
+            raw_fields = meta.get("fields_covered")
+            if not isinstance(raw_fields, list) or not raw_fields or not all(_is_non_empty_str(f) for f in raw_fields):
+                _add_diag(diags, "missing_ref", f"{spath}.fields_covered", "fields_covered must be a non-empty list of strings")
+                source_covered_fields[sref] = set()
+            else:
+                source_covered_fields[sref] = set(raw_fields)
+
+            if sref in m1a_sources:
+                up_src = m1a_sources[sref]
+                if (
+                    meta.get("source_kind") != up_src.get("source_kind")
+                    or meta.get("origin") != up_src.get("origin")
+                    or meta.get("owner_identity") != up_src.get("owner_identity")
+                    or meta.get("observed_at") != up_src.get("observed_at")
+                    or meta.get("valid_until") != up_src.get("valid_until")
+                    or not _exact_json_equal(meta.get("fields_covered"), up_src.get("fields_covered"))
+                ):
+                    _add_diag(diags, "upstream_pin_mismatch", spath, f"{sref} metadata drifted from M1-A upstream pin")
+                if sref in m2_seller.get("m1_source_sha256", {}):
+                    if meta.get("m1_source_sha256") != m2_seller["m1_source_sha256"][sref]:
+                        _add_diag(diags, "upstream_pin_mismatch", f"{spath}.m1_source_sha256", "m1_source_sha256 mismatch")
+            elif sref == "SYN-M2-SELLER-PH-DESK-001":
+                if (
+                    meta.get("source_kind") != m2_seller.get("source_kind")
+                    or meta.get("origin") != "m2_seller_fixture"
+                    or meta.get("observed_at") != m2_seller.get("observed_at")
+                    or meta.get("valid_until") != m2_seller.get("valid_until")
+                ):
+                    _add_diag(diags, "upstream_pin_mismatch", spath, "SYN-M2-SELLER-PH-DESK-001 metadata drifted from pinned m2_seller")
+                if not _exact_json_equal(meta.get("fields_covered"), expected_m2_seller_fields) or any(
+                    m2_seller_values.get(f) is None for f in (raw_fields if isinstance(raw_fields, list) else [])
+                ):
+                    _add_diag(
+                        diags,
+                        "upstream_pin_mismatch",
+                        f"{spath}.fields_covered",
+                        "SYN-M2-SELLER-PH-DESK-001 fields_covered drifted from pinned m2_seller values",
+                    )
+            elif sref in m2_typed_refs:
+                up_ref = m2_typed_refs[sref]
+                if (
+                    meta.get("source_kind") != up_ref.get("source_kind")
+                    or meta.get("origin") != up_ref.get("origin")
+                    or meta.get("owner_identity") != up_ref.get("owner_identity")
+                    or not _exact_json_equal(meta.get("fields_covered"), up_ref.get("fields_covered"))
+                ):
+                    _add_diag(diags, "upstream_pin_mismatch", spath, f"{sref} metadata drifted from pinned M2 manifest")
+
+            # Synthetic validity window check (strictly against fixture cutoff_at and recorded_at, never wall clock).
+            if sref in {"SYN-SELLER-CAT-PH-DESK-001", "SYN-SELLER-SPEC-PH-DESK-001", "SYN-M2-SELLER-PH-DESK-001"}:
+                s_obs_raw = meta.get("observed_at")
+                s_val_raw = meta.get("valid_until")
+                if not (_is_valid_offset_timestamp(s_obs_raw) and _is_valid_offset_timestamp(s_val_raw)):
+                    stale_sources.add(sref)
+                    _add_diag(diags, "stale_source", spath, f"{sref} requires valid +08:00 observed_at and valid_until")
+                elif t_cut is not None and t_rec is not None:
+                    s_obs = datetime.fromisoformat(s_obs_raw)
+                    s_val = datetime.fromisoformat(s_val_raw)
+                    if not (s_obs <= t_cut and s_obs <= t_rec and t_cut < s_val and t_rec < s_val):
+                        stale_sources.add(sref)
+                        _add_diag(
+                            diags,
+                            "stale_source",
+                            f"{spath}.valid_until",
+                            f"{sref} expired or not valid at fixture cutoff_at/recorded_at (observed={s_obs_raw}, valid_until={s_val_raw}, cutoff={doc.get('cutoff_at')}, recorded={doc.get('recorded_at')})",
+                        )
+
         price_src = seller_sources.get("SYN-SELLER-M2-PRICE-PH-DESK-001")
         exp_price_minor = m2_manifest["long_detail"]["typed_facts"]["price"]["amount_minor"]
         if (
@@ -966,6 +1260,7 @@ def validate_ph_fixture(
         "SF-05": ("package_weight_g", m2_seller["values"]["package_weight_g"], "g", "SYN-M2-SELLER-PH-DESK-001"),
         "SF-06": ("brand_status", m2_seller["values"]["brand_status"], "en-PH_label", "SYN-M2-SELLER-PH-DESK-001"),
     }
+    approved_fact_values = {fid: spec[1] for fid, spec in expected_facts.items()}
     facts_by_id: dict[str, dict[str, Any]] = {}
     raw_seller_facts = doc.get("seller_facts")
     if not isinstance(raw_seller_facts, list):
@@ -988,12 +1283,28 @@ def validate_ph_fixture(
                 _add_diag(diags, "identity", f"{fpath}.axes", "SF-04 axes drifted from M1-A pin")
             if fact.get("unit") != exp_unit or fact.get("unit") not in allowed_units:
                 _add_diag(diags, "unit", f"{fpath}.unit", f"seller fact {fid} unit {fact.get('unit')!r} != {exp_unit!r}")
-            if fact.get("seller_source_ref") != exp_sref or fact.get("seller_source_ref") not in seller_sources:
+            cited_sref = fact.get("seller_source_ref")
+            if cited_sref != exp_sref or cited_sref not in seller_sources:
                 _add_diag(diags, "missing_ref", f"{fpath}.seller_source_ref", f"seller fact {fid} source_ref invalid")
+            else:
+                if cited_sref in stale_sources:
+                    _add_diag(
+                        diags,
+                        "stale_source",
+                        f"{fpath}.seller_source_ref",
+                        f"seller fact {fid} citation rejected: source {cited_sref!r} is expired/invalid at fixture cutoff/recorded_at",
+                    )
+                if exp_field not in source_covered_fields.get(cited_sref, set()):
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        f"{fpath}.seller_source_ref",
+                        f"seller fact {fid} citation rejected: source {cited_sref!r} does not cover field {exp_field!r}",
+                    )
             if fact.get("match_class") != "EXACT_SKU" or fact.get("permitted_for_copy") is not True:
                 _add_diag(diags, "identity", fpath, f"seller fact {fid} must be EXACT_SKU and permitted_for_copy=true")
             if isinstance(fact.get("value"), str):
-                _scan_en_ph_text(diags, f"{fpath}.value", fact["value"], near_literals)
+                _scan_en_ph_text(diags, f"{fpath}.value", fact["value"], near_literals, approved_fact_values)
     if set(facts_by_id.keys()) != set(expected_facts.keys()):
         _add_diag(diags, "missing_ref", "$.seller_facts", "seller_facts set incomplete")
 
@@ -1038,7 +1349,7 @@ def validate_ph_fixture(
                         f"{upath}.display_text",
                         f"unknown boundary {ukey} display_text must match approved neutral wording {expected_dtext!r}",
                     )
-                    _scan_en_ph_text(diags, f"{upath}.display_text", dtext, near_literals)
+                    _scan_en_ph_text(diags, f"{upath}.display_text", dtext, near_literals, approved_fact_values)
         cod_ub = unknowns.get("cod")
         if not isinstance(cod_ub, dict) or cod_ub.get("distinct_from_returns_and_warranty") is not True:
             _add_diag(diags, "cod_invented", "$.unknown_boundaries.cod", "COD must stay distinct from returns and warranty")
@@ -1050,18 +1361,33 @@ def validate_ph_fixture(
         not isinstance(sep, dict)
         or sep.get("chrome_leak_into_seller_copy_allowed") is not False
         or sep.get("fil_ph_status") != "review_pending_hs08"
-        or not isinstance(sep.get("chinese_app_chrome_field_paths"), list)
-        or not sep["chinese_app_chrome_field_paths"]
+        or not _exact_json_equal(sep.get("chinese_app_chrome_field_paths"), EXPECTED_CHROME_FIELD_PATHS)
         or not isinstance(sep.get("en_ph_seller_and_script_field_paths"), list)
         or not sep["en_ph_seller_and_script_field_paths"]
     ):
         _add_diag(diags, "locale", "$.chrome_vs_copy_separation", "chrome vs seller copy separation contract invalid")
-    if isinstance(ui_chrome, dict):
-        for cpath, cval in _walk_strings(ui_chrome, "$.ui_chrome"):
-            if cval not in ALLOWED_CHROME_EXACT:
-                _add_diag(diags, "locale", cpath, f"unapproved chrome string: {cval!r}")
+    if not isinstance(ui_chrome, dict) or not ui_chrome:
+        _add_diag(diags, "locale", "$.ui_chrome", "non-empty ui_chrome object with all required fields is required")
     else:
-        _add_diag(diags, "locale", "$.ui_chrome", "ui_chrome object required")
+        for req_key, exp_val in EXPECTED_UI_CHROME.items():
+            cpath = f"$.ui_chrome.{req_key}"
+            if req_key not in ui_chrome:
+                _add_diag(diags, "locale", cpath, f"required ui_chrome field missing at declared path ui_chrome.{req_key}")
+            elif not _exact_json_equal(ui_chrome[req_key], exp_val):
+                _add_diag(
+                    diags,
+                    "locale",
+                    cpath,
+                    f"ui_chrome.{req_key} must exactly match approved chrome value {exp_val!r}",
+                )
+        extra_chrome_keys = sorted(set(ui_chrome.keys()) - set(EXPECTED_UI_CHROME.keys()))
+        for ek in extra_chrome_keys:
+            _add_diag(diags, "locale", f"$.ui_chrome.{ek}", f"undeclared ui_chrome field: {ek!r}")
+        for cpath, cval in _walk_strings(ui_chrome, "$.ui_chrome"):
+            if cval not in ALLOWED_CHROME_EXACT and not any(
+                d["code"] == "locale" and d["path"] == cpath for d in diags
+            ):
+                _add_diag(diags, "locale", cpath, f"unapproved chrome string: {cval!r}")
     for p_str, val in _walk_strings(doc, "$"):
         if not p_str.startswith("$.ui_chrome.") and _has_cjk(val):
             # Avoid duplicate locale error for already-scanned storyboard/hook strings if already flagged
@@ -1130,7 +1456,7 @@ def validate_ph_fixture(
                 if hook.get("match_class") != "EXACT_SKU":
                     _add_diag(diags, "identity", f"{hpath}.match_class", "hook match_class must be EXACT_SKU")
                 for tkey in ("spoken_line", "caption", "visual_direction"):
-                    _scan_en_ph_text(diags, f"{hpath}.{tkey}", hook.get(tkey), near_literals)
+                    _scan_en_ph_text(diags, f"{hpath}.{tkey}", hook.get(tkey), near_literals, approved_fact_values)
                 _validate_fact_and_source_refs(
                     diags,
                     hpath,
@@ -1140,6 +1466,8 @@ def validate_ph_fixture(
                     facts_by_id,
                     seller_sources,
                     allowed_units,
+                    stale_sources=stale_sources,
+                    source_covered_fields=source_covered_fields,
                     texts={
                         "spoken_line": hook.get("spoken_line"),
                         "caption": hook.get("caption"),
@@ -1198,10 +1526,10 @@ def validate_ph_fixture(
                         )
                         for ek in extra_keys:
                             for ep, eval_str in _walk_strings(shot[ek], f"{spath}.{ek}"):
-                                _scan_en_ph_text(diags, ep, eval_str, near_literals)
+                                _scan_en_ph_text(diags, ep, eval_str, near_literals, approved_fact_values)
                 else:
                     for tkey in ("spoken_line", "caption", "visual_direction"):
-                        _scan_en_ph_text(diags, f"{spath}.{tkey}", shot.get(tkey), near_literals)
+                        _scan_en_ph_text(diags, f"{spath}.{tkey}", shot.get(tkey), near_literals, approved_fact_values)
                     _validate_fact_and_source_refs(
                         diags,
                         spath,
@@ -1211,6 +1539,8 @@ def validate_ph_fixture(
                         facts_by_id,
                         seller_sources,
                         allowed_units,
+                        stale_sources=stale_sources,
+                        source_covered_fields=source_covered_fields,
                         texts={
                             "spoken_line": shot.get("spoken_line"),
                             "caption": shot.get("caption"),
@@ -1296,15 +1626,22 @@ def validate_ph_fixture(
             sb = obs.get("sampling_basis")
             if (
                 not isinstance(sb, dict)
+                or set(sb.keys()) != EXPECTED_SAMPLING_BASIS_KEYS
                 or sb.get("scope") != "synthetic_offline"
                 or sb.get("basis") != "planned_fixture"
                 or not _is_non_empty_str(sb.get("basis_id"))
                 or not _is_non_empty_str(sb.get("comparable_group_id"))
                 or not _is_exact_int(sb.get("window_days"))
                 or sb.get("window_days") != 7
+                or sb.get("metric") != EXPECTED_OBSERVATION_METRIC
                 or sb.get("unit") != "viewers"
             ):
-                _add_diag(diags, "observation_bounds", f"{opath}.sampling_basis", "sampling_basis missing or invalid")
+                _add_diag(
+                    diags,
+                    "observation_bounds",
+                    f"{opath}.sampling_basis",
+                    f"sampling_basis missing, malformed, or metric != {EXPECTED_OBSERVATION_METRIC!r}",
+                )
             elif sb.get("site") != "PH" or sb.get("platform") != "tiktok":
                 _add_diag(diags, "site", f"{opath}.sampling_basis", "sampling_basis site/platform mismatch")
             basis_by_obs[oid] = sb
@@ -1414,7 +1751,49 @@ def validate_ph_fixture(
                         f"factor interval [{fms!r}, {tms!r}) must be nonempty inside shot {shot_id} [{shot_fms}, {shot_tms}]",
                     )
             for tkey in ("observation_note", "signal", "limitation"):
-                _scan_en_ph_text(diags, f"{fpath}.{tkey}", fac.get(tkey), near_literals)
+                _scan_en_ph_text(diags, f"{fpath}.{tkey}", fac.get(tkey), near_literals, approved_fact_values)
+            if isinstance(v1_obs, dict) and isinstance(v1_obs.get("points"), list) and isinstance(fac.get("observation_note"), str):
+                obs_points_by_off: dict[int, dict[str, Any]] = {
+                    pt["offset_ms"]: pt
+                    for pt in v1_obs["points"]
+                    if isinstance(pt, dict)
+                    and _is_exact_int(pt.get("offset_ms"))
+                    and _is_exact_int(pt.get("viewers"))
+                    and _is_exact_int(pt.get("retained"))
+                }
+                obs_note = fac["observation_note"]
+                note_point_mismatch = False
+                for m_pt in OBS_NOTE_POINT_RE.finditer(obs_note):
+                    claimed_val = int(m_pt.group(1))
+                    claimed_field = m_pt.group(2).casefold()
+                    claimed_off = int(m_pt.group(3))
+                    linked_pt = obs_points_by_off.get(claimed_off)
+                    if linked_pt is None or linked_pt.get(claimed_field) != claimed_val:
+                        note_point_mismatch = True
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            f"{fpath}.observation_note",
+                            f"observation_note claims {claimed_val} {claimed_field} at {claimed_off} ms but linked V1 point is {linked_pt!r}",
+                        )
+                if shot is not None and not note_point_mismatch:
+                    s_fms = shot.get("from_ms")
+                    s_tms = shot.get("to_ms")
+                    if _is_exact_int(s_fms) and _is_exact_int(s_tms) and s_fms in obs_points_by_off and s_tms in obs_points_by_off:
+                        start_pt = obs_points_by_off[s_fms]
+                        end_pt = obs_points_by_off[s_tms]
+                        expected_note = (
+                            f"Synthetic offline retention curve for V1 drops from "
+                            f"{start_pt['viewers']} viewers at {start_pt['offset_ms']} ms to "
+                            f"{end_pt['retained']} retained at {end_pt['offset_ms']} ms across opening shot {shot_id}."
+                        )
+                        if obs_note != expected_note:
+                            _add_diag(
+                                diags,
+                                "hook_attribution",
+                                f"{fpath}.observation_note",
+                                f"observation_note diverged from linked V1 observation points: expected {expected_note!r}",
+                            )
             if fac.get("basis") != "planned_fixture" or fac.get("synthetic_material") is not True:
                 _add_diag(diags, "simulation", fpath, "factor must pin planned_fixture and synthetic_material=true")
             if fac.get("frame_claim_made") is not False or fac.get("causal_claim_made") is not False:
@@ -1477,7 +1856,13 @@ def validate_ph_fixture(
             or lineage.get("other_fields_invariant") is not True
         ):
             _add_diag(diags, "hook_attribution", "$.packages.V2.revision_lineage", "V2 revision_lineage pin mismatch")
-        _scan_en_ph_text(diags, "$.packages.V2.revision_lineage.rationale", lineage.get("rationale"), near_literals)
+        _scan_en_ph_text(
+            diags,
+            "$.packages.V2.revision_lineage.rationale",
+            lineage.get("rationale"),
+            near_literals,
+            approved_fact_values,
+        )
 
     return diags
 
@@ -1492,8 +1877,12 @@ def _validate_fact_and_source_refs(
     seller_sources: dict[str, Any],
     allowed_units: list[str],
     *,
+    stale_sources: set[str] | None = None,
+    source_covered_fields: dict[str, set[str]] | None = None,
     texts: dict[str, Any] | None = None,
 ) -> None:
+    stale_set = stale_sources or set()
+    covered_map = source_covered_fields or {}
     if not isinstance(fact_ids, list) or not fact_ids:
         _add_diag(diags, "missing_ref", f"{path}.fact_ids", "non-empty fact_ids required")
     else:
@@ -1506,12 +1895,36 @@ def _validate_fact_and_source_refs(
         for sref in source_refs:
             if not isinstance(sref, str) or sref not in seller_sources:
                 _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", f"unknown seller_source_ref: {sref!r}")
+            elif sref in stale_set:
+                _add_diag(
+                    diags,
+                    "stale_source",
+                    f"{path}.seller_source_refs",
+                    f"cited source {sref!r} is expired/invalid at fixture cutoff/recorded_at",
+                )
     if isinstance(fact_ids, list) and isinstance(source_refs, list):
         for fid in fact_ids:
             if isinstance(fid, str) and fid in facts_by_id:
-                needed = facts_by_id[fid].get("seller_source_ref")
+                fmeta = facts_by_id[fid]
+                needed = fmeta.get("seller_source_ref")
                 if needed not in source_refs:
                     _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", f"missing source_ref {needed!r} for {fid}")
+                elif isinstance(needed, str):
+                    if needed in stale_set:
+                        _add_diag(
+                            diags,
+                            "stale_source",
+                            f"{path}.seller_source_refs",
+                            f"citation of {fid} rejected: source {needed!r} expired/invalid at fixture cutoff/recorded_at",
+                        )
+                    ffield = fmeta.get("field")
+                    if isinstance(ffield, str) and ffield not in covered_map.get(needed, set()):
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            f"{path}.seller_source_refs",
+                            f"citation of {fid} rejected: source {needed!r} does not cover field {ffield!r}",
+                        )
     if not isinstance(units, list) or not units:
         _add_diag(diags, "unit", f"{path}.units", "non-empty units required")
     else:
@@ -1525,8 +1938,9 @@ def _validate_fact_and_source_refs(
         for tkey, tval in texts.items():
             if not isinstance(tval, str):
                 continue
+            norm_val = _normalize_claim_text(tval)
             for req_fid, pattern in SELLER_FACT_CLAIM_PATTERNS:
-                if not pattern.search(tval):
+                if not pattern.search(norm_val):
                     continue
                 if req_fid not in cited_facts:
                     _add_diag(
@@ -1555,7 +1969,7 @@ def _validate_fact_and_source_refs(
 
 
 def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
-    """Return 35 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
+    """Return 45 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
 
     def mut_missing_ref(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
@@ -1648,7 +2062,7 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             )
 
     def mut_observation_bounds(d: dict[str, Any]) -> None:
-        d["observation_sets"]["OBS-PH-V1-01"]["points"][1]["retained"] = 1001
+        d["observation_sets"]["OBS-PH-V1-01"]["points"][2]["retained"] = 1001
 
     # Round 2 remediation mutations (Role 2 findings 1-4)
     def mut_uncited_text_fact(d: dict[str, Any]) -> None:
@@ -1729,6 +2143,47 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
     def mut_malformed_package_v1_list(d: dict[str, Any]) -> None:
         d["packages"]["V1"] = []
 
+    # Round 3 remediation mutations (Role 1 R2 P2 findings 1-6)
+    def mut_fact_value_weight_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][2]["caption"] = (
+                "24 × 16 × 9 cm · 999 g · 1 piece"
+            )
+
+    def mut_cod_affirmative_verb(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "Desk Organizer Pouch · 1 piece · Offline plan · COD is available"
+            )
+
+    def mut_source_expired_at_recorded_at(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-M2-SELLER-PH-DESK-001"]["valid_until"] = d["recorded_at"]
+
+    def mut_source_missing_brand_status_coverage(d: dict[str, Any]) -> None:
+        fields = d["seller_sources"]["SYN-M2-SELLER-PH-DESK-001"]["fields_covered"]
+        d["seller_sources"]["SYN-M2-SELLER-PH-DESK-001"]["fields_covered"] = [
+            f for f in fields if f != "brand_status"
+        ]
+
+    def mut_simulation_badge_contradictory(d: dict[str, Any]) -> None:
+        d["governance_flags"]["simulation_badge"] = "Simulated · Not Published · HS-08 approved"
+
+    def mut_ui_chrome_empty(d: dict[str, Any]) -> None:
+        d["ui_chrome"] = {}
+
+    def mut_ui_chrome_missing_field(d: dict[str, Any]) -> None:
+        del d["ui_chrome"]["release_gate_note"]
+
+    def mut_delegation_int_one(d: dict[str, Any]) -> None:
+        d["delegation"]["direct_owner_only"] = 1
+
+    def mut_obs_missing_metric(d: dict[str, Any]) -> None:
+        for oid in ("OBS-PH-V1-01", "OBS-PH-V2-01"):
+            del d["observation_sets"][oid]["sampling_basis"]["metric"]
+
+    def mut_obs_note_retained_drift(d: dict[str, Any]) -> None:
+        d["observation_sets"]["OBS-PH-V1-01"]["points"][1]["retained"] = 619
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -1765,6 +2220,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_33_malformed_storyboard_none", ("hook_attribution", "schema_error", "shot_contiguity"), mut_malformed_storyboard_none),
         ("mut_34_malformed_missing_shot_spoken_line", "schema_error", mut_malformed_missing_shot_spoken_line),
         ("mut_35_malformed_package_v1_list", ("hook_attribution", "observation_bounds", "schema_error"), mut_malformed_package_v1_list),
+        ("mut_36_fact_value_weight_mismatch", "fact_mismatch", mut_fact_value_weight_mismatch),
+        ("mut_37_cod_affirmative_verb", "cod_invented", mut_cod_affirmative_verb),
+        ("mut_38_source_expired_at_recorded_at", ("stale_source", "upstream_pin_mismatch"), mut_source_expired_at_recorded_at),
+        ("mut_39_source_missing_brand_status_coverage", ("missing_ref", "upstream_pin_mismatch"), mut_source_missing_brand_status_coverage),
+        ("mut_40_simulation_badge_contradictory", "simulation", mut_simulation_badge_contradictory),
+        ("mut_41_ui_chrome_empty", "locale", mut_ui_chrome_empty),
+        ("mut_42_ui_chrome_missing_field", "locale", mut_ui_chrome_missing_field),
+        ("mut_43_delegation_int_one", "schema_error", mut_delegation_int_one),
+        ("mut_44_obs_missing_metric", "observation_bounds", mut_obs_missing_metric),
+        ("mut_45_obs_note_retained_drift", "hook_attribution", mut_obs_note_retained_drift),
     ]
 
 
@@ -1802,14 +2267,109 @@ def check_fixture_dir_hygiene(fixture_dir: Path) -> list[str]:
     return issues
 
 
-def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    before_sha = file_sha256(fixture_path)
-    upstream = load_upstream_context(repo_root)
-    clean_doc = load_strict_json(fixture_path)
+def _display_fixture_path(fixture_path: Path, repo_root: Path) -> str:
+    try:
+        return str(fixture_path.relative_to(repo_root).as_posix())
+    except ValueError:
+        return str(fixture_path)
 
+
+def _safe_signoff_attestation(doc: Any) -> dict[str, Any]:
+    if not isinstance(doc, dict):
+        return {
+            "commercial_signoff": None,
+            "native_language_hs08_signoff": None,
+            "execution_authorized": None,
+            "simulated_only": None,
+            "hs_open": None,
+        }
+    gov = doc.get("governance_flags")
+    hs_open = gov.get("hs_open") if isinstance(gov, dict) else None
+    return {
+        "commercial_signoff": doc.get("commercial_signoff"),
+        "native_language_hs08_signoff": doc.get("native_language_hs08_signoff"),
+        "execution_authorized": doc.get("execution_authorized"),
+        "simulated_only": doc.get("simulated_only"),
+        "hs_open": hs_open,
+    }
+
+
+def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    fixture_display = _display_fixture_path(fixture_path, repo_root)
     import_hits = check_verifier_imports(Path(__file__).resolve())
-    hygiene_issues = check_fixture_dir_hygiene(fixture_path.parent)
+    m3_fixtures_dir = repo_root / "tests" / "workbench" / "fixtures" / "m3"
+    hygiene_dir = fixture_path.parent if fixture_path.parent == m3_fixtures_dir else m3_fixtures_dir
+    hygiene_issues = check_fixture_dir_hygiene(hygiene_dir)
+
+    try:
+        before_sha = file_sha256(fixture_path)
+    except OSError as exc:
+        load_diags = [{"code": "schema_error", "path": "$", "detail": f"unable to read fixture: {exc}"}]
+        return {
+            "slice_id": "M3A-copy-ph",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": None,
+            "fixture_unchanged_after_mutations": True,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "clean_diagnostic_count": len(load_diags),
+            "clean_diagnostics": load_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(None),
+        }
+
+    upstream = load_upstream_context(repo_root)
+    try:
+        clean_doc = load_strict_json(fixture_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        load_diags = [{"code": "schema_error", "path": "$", "detail": f"strict JSON load failed: {exc}"}]
+        after_sha = file_sha256(fixture_path)
+        return {
+            "slice_id": "M3A-copy-ph",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": after_sha,
+            "fixture_unchanged_after_mutations": before_sha == after_sha,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "clean_diagnostic_count": len(load_diags),
+            "clean_diagnostics": load_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(None),
+        }
+
     clean_diags = validate_ph_fixture(clean_doc, upstream)
+    if clean_diags:
+        after_sha = file_sha256(fixture_path)
+        return {
+            "slice_id": "M3A-copy-ph",
+            "passed": False,
+            "fixture_path": fixture_display,
+            "fixture_sha256": after_sha,
+            "fixture_unchanged_after_mutations": before_sha == after_sha,
+            "forbidden_runtime_imports": import_hits,
+            "fixture_dir_hygiene_issues": hygiene_issues,
+            "clean_diagnostic_count": len(clean_diags),
+            "clean_diagnostics": clean_diags,
+            "v1_to_v2_creative_diff": [],
+            "mutations_skipped_due_to_invalid_original": True,
+            "mutation_total": 0,
+            "mutation_missed": 0,
+            "mutation_leaked": 0,
+            "mutations": [],
+            "signoff_attestation": _safe_signoff_attestation(clean_doc),
+        }
 
     mutation_results: list[dict[str, Any]] = []
     missed = 0
@@ -1851,13 +2411,13 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and missed == 0
         and leaked == 0
         and fixture_unchanged
-        and len(mutation_results) >= 16
+        and len(mutation_results) >= 45
     )
 
     return {
         "slice_id": "M3A-copy-ph",
         "passed": passed,
-        "fixture_path": str(fixture_path.relative_to(repo_root).as_posix()),
+        "fixture_path": fixture_display,
         "fixture_sha256": after_sha,
         "fixture_unchanged_after_mutations": fixture_unchanged,
         "forbidden_runtime_imports": import_hits,
@@ -1865,17 +2425,12 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         "clean_diagnostic_count": len(clean_diags),
         "clean_diagnostics": clean_diags,
         "v1_to_v2_creative_diff": v1_v2_diffs,
+        "mutations_skipped_due_to_invalid_original": False,
         "mutation_total": len(mutation_results),
         "mutation_missed": missed,
         "mutation_leaked": leaked,
         "mutations": mutation_results,
-        "signoff_attestation": {
-            "commercial_signoff": clean_doc.get("commercial_signoff"),
-            "native_language_hs08_signoff": clean_doc.get("native_language_hs08_signoff"),
-            "execution_authorized": clean_doc.get("execution_authorized"),
-            "simulated_only": clean_doc.get("simulated_only"),
-            "hs_open": clean_doc.get("governance_flags", {}).get("hs_open"),
-        },
+        "signoff_attestation": _safe_signoff_attestation(clean_doc),
     }
 
 
