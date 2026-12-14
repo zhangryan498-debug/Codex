@@ -18,9 +18,12 @@ Usage (from repo root):
 from __future__ import annotations
 
 import argparse
+import contextlib
 from copy import deepcopy
 from datetime import datetime, timedelta
+import difflib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -171,6 +174,111 @@ EXPECTED_VARIANT_ATTRS: tuple[tuple[str, str | None, str], ...] = (
     ("stock", "units", "seller"),
 )
 ATTEMPT_FIELD_SUBKEYS = ("path", "proposed", "reason", "returned", "source", "status", "unit")
+EXPECTED_PASS1_TOP_KEYS = frozenset({
+    "binding",
+    "blockers",
+    "can_reuse",
+    "current_decision_id",
+    "drafts",
+    "eligible",
+    "fresh",
+    "history",
+    "loop_product_id",
+    "preview_sha256",
+    "reason",
+    "revision_history",
+    "screening",
+    "screening_state",
+    "seller_identity",
+    "source_pins",
+    "system_block",
+    "workspace_id",
+})
+EXPECTED_PASS2_TOP_KEYS = EXPECTED_PASS1_TOP_KEYS - {"source_pins"}
+EXPECTED_2_1_TOP_KEYS = frozenset({
+    "binding_sha256",
+    "seller_source",
+    "source_fingerprint_sha256",
+    "status",
+    "title_choice_id",
+    "title_choices",
+})
+EXPECTED_2_1_FIELD_SUBKEYS = frozenset({
+    "path",
+    "proposed",
+    "reason",
+    "returned",
+    "source_ref",
+    "status",
+    "unit",
+})
+EXPECTED_2_2_EXTRA_TOP_KEYS = frozenset({
+    "binding_sha256",
+    "claims",
+    "claims_sha256",
+    "delivery_positions",
+    "floor_source",
+    "manifest_sha256",
+    "product_description",
+    "selected_sku_price",
+    "seller_identity",
+    "seller_source",
+    "source_fingerprint_sha256",
+    "title",
+    "visual_source",
+})
+EXPECTED_2_3_TOP_KEYS = frozenset({
+    "axes",
+    "binding_sha256",
+    "floor_source",
+    "seller_source",
+    "source_fingerprint_sha256",
+    "status",
+})
+EXPECTED_2_3_ROW_KEYS = frozenset({
+    "axis_values",
+    "currency",
+    "dimensions_cm",
+    "floor_cents",
+    "floor_evidence_sha256",
+    "floor_inclusive",
+    "floor_source_sha256",
+    "lower_bound_cents",
+    "package_weight_g",
+    "packaged_dimensions_cm",
+    "price_cents",
+    "price_choices_cents",
+    "row_ref",
+    "selected_m1_sku",
+    "seller_identity",
+    "seller_source_sha256",
+    "simulation_only_sibling",
+    "status",
+    "stock",
+})
+EXPECTED_2_4_TOP_KEYS = frozenset({
+    "binding_sha256",
+    "execution_authorized",
+    "platform_policy_verified",
+    "policy",
+    "policy_source",
+    "source_fingerprint_sha256",
+    "status",
+})
+EXPECTED_2_4_SLOT_KEYS = frozenset({"choices", "inapplicability", "selection", "status"})
+EXPECTED_POLICY_SLOT_LABELS: tuple[tuple[str, str], ...] = (
+    ("cod_fulfilment", "货到付款"),
+    ("returns_policy", "退货"),
+    ("warranty_policy", "保修"),
+    ("delivery_sla", "配送时效"),
+    ("category_certification", "类目认证"),
+)
+EXPECTED_SECTION_TITLES: tuple[tuple[str, str], ...] = (
+    ("2.1", "商品信息"),
+    ("2.2", "图片与详情规格"),
+    ("2.3", "规格、价格与库存"),
+    ("2.4", "服务条款"),
+)
 OFFLINE_FLAGS: dict[str, Any] = {
     "mode": "offline",
     "simulated_only": True,
@@ -1330,6 +1438,13 @@ def _audit_history_and_pins(
         _add_fault(faults, "READBACK_MISMATCH", f"{pass_name}.history[0].outcome", f"unexpected outcome {h0.get('outcome')!r}")
     if type(h0.get("created")) is not bool:
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.history[0].created", "created must be bool")
+    elif is_historical and h0.get("created") is not False:
+        _add_fault(
+            faults,
+            "READBACK_MISMATCH",
+            f"{pass_name}.history[0].created",
+            "historical inspection history[0].created must be False",
+        )
 
     hrec = h0.get("receipt")
     if not isinstance(hrec, dict) or set(hrec.keys()) != RECEIPT_KEYS:
@@ -1503,6 +1618,13 @@ def _audit_history_and_pins(
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.history[0].hashes", f"failed canonical hash verification: {exc}")
 
     # Cross-check displayed attempt.0.*, attempt.0.receipt.*, and attempt.0.payload.* against history[0] (web/app.js L3507-3524).
+    if is_historical and fields.get("attempt.0.created") != "false":
+        _add_fault(
+            faults,
+            "READBACK_MISMATCH",
+            f"{pass_name}.attempt.0.created",
+            f"historical inspection attempt.0.created must be 'false', got {fields.get('attempt.0.created')!r}",
+        )
     for key in ("envelope_id", "idempotency_key", "recorded_at", "payload_sha256", "outcome", "created", "lifecycle_state", "reuse_allowed"):
         fkey = f"attempt.0.{key}"
         expected_rendered = _display_encode(h0[key])
@@ -1599,6 +1721,228 @@ def _audit_history_and_pins(
     return h0
 
 
+def _expected_rendered_field_keys(manifest: dict[str, Any], *, is_historical: bool) -> set[str]:
+    """Derive the exact expected rendered fields key set for Pass 1 (1,049 keys) or Pass 2 (471 keys)."""
+    attempt_receipt_keys = set(OFFLINE_FLAGS.keys()) | {
+        "binding_sha256",
+        "canonical_payload_sha256",
+        "completion",
+        "outcome",
+        "preview_sha256",
+        "receipt_sha256",
+        "schema_version",
+        "section_sha256",
+        "source_fingerprint_sha256",
+    }
+    expected: set[str] = (
+        {f"attempt.0.{k}" for k in (HISTORY_ITEM_KEYS - {"receipt"})}
+        | {f"attempt.0.receipt.{k}" for k in attempt_receipt_keys}
+        | {f"attempt.0.payload.{k}" for k in PAYLOAD_KEYS}
+        | {f"attempt.0.fields.{i}.{sub}" for i in range(59) for sub in ATTEMPT_FIELD_SUBKEYS}
+    )
+    if is_historical:
+        expected |= set(EXPECTED_PASS2_TOP_KEYS)
+        expected |= {f"section_readback.{sec}.missing" for sec in EXPECTED_SECTIONS}
+        return expected
+
+    expected |= set(EXPECTED_PASS1_TOP_KEYS)
+    expected |= {f"section_readback.2.1.{k}" for k in EXPECTED_2_1_TOP_KEYS}
+    expected |= {
+        f"section_readback.2.1.fields.{i}.{sub}"
+        for i in range(len(EXPECTED_2_1_PATHS))
+        for sub in EXPECTED_2_1_FIELD_SUBKEYS
+    }
+    s22_top_keys = (
+        set(manifest["creation_proof"].keys())
+        | set(manifest["governance_and_rights"].keys())
+        | set(EXPECTED_2_2_EXTRA_TOP_KEYS)
+    )
+    expected |= {f"section_readback.2.2.{k}" for k in s22_top_keys}
+    expected |= {f"section_readback.2.2.cover.{k}" for k in manifest["main_images"]["cover"].keys()}
+    expected |= {
+        f"section_readback.2.2.slots.{i}.{k}"
+        for i, slot_obj in enumerate(manifest["main_images"]["slots"])
+        for k in slot_obj.keys()
+    }
+    expected |= {
+        f"section_readback.2.2.modules.{i}.{k}"
+        for i, mod_obj in enumerate(manifest["long_detail"]["modules"])
+        for k in mod_obj.keys()
+    }
+    expected |= {f"section_readback.2.3.{k}" for k in EXPECTED_2_3_TOP_KEYS}
+    expected |= {
+        f"section_readback.2.3.rows.{ridx}.{k}"
+        for ridx in range(2)
+        for k in EXPECTED_2_3_ROW_KEYS
+    }
+    expected |= {f"section_readback.2.4.{k}" for k in EXPECTED_2_4_TOP_KEYS}
+    expected |= {
+        f"section_readback.2.4.slots.{slot}.{k}"
+        for slot in EXPECTED_POLICY_SLOTS
+        for k in EXPECTED_2_4_SLOT_KEYS
+    }
+    return expected
+
+
+def _audit_rendered_field_key_set(
+    faults: list[dict[str, str]],
+    pass_name: str,
+    fields: dict[str, str],
+    manifest: dict[str, Any],
+    *,
+    is_historical: bool,
+) -> None:
+    """Enforce exact rendered field key sets across all sections, top-level, and attempt keys."""
+    expected_keys = _expected_rendered_field_keys(manifest, is_historical=is_historical)
+    actual_keys = set(fields.keys())
+    extra_keys = sorted(actual_keys - expected_keys)
+    missing_keys = sorted(expected_keys - actual_keys)
+    if extra_keys:
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.fields.extra_keys",
+            f"unexpected extra rendered field keys ({len(extra_keys)}): {extra_keys[:10]!r}",
+        )
+    if missing_keys:
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.fields.missing_keys",
+            f"missing required rendered field keys ({len(missing_keys)}): {missing_keys[:10]!r}",
+        )
+
+
+def _build_expected_ordered_labels(
+    refs: dict[str, Any],
+    expected_seller: dict[str, Any],
+    expected_59_paths: list[str] | None,
+    *,
+    is_historical: bool,
+) -> list[tuple[str, str, str, tuple[str, ...]]]:
+    """Build the exact expected ordered label list (text, fault_code, group_tag, suppress_surfaces)."""
+    receipt_entries: list[tuple[str, str, str, tuple[str, ...]]] = []
+    if expected_59_paths is not None and len(expected_59_paths) == 59:
+        receipt_entries = [
+            (f"{p} · MATCH", "READBACK_MISMATCH", f"receipt.{i}", ())
+            for i, p in enumerate(expected_59_paths)
+        ]
+
+    if is_historical:
+        entries: list[tuple[str, str, str, tuple[str, ...]]] = [
+            (EXPECTED_PASS2_READONLY_LABEL, "HIDDEN_HISTORICAL_LABEL", "p2.readonly", ("pass_2.historical_label",)),
+            ("listing · ELIMINATE_RED_LINE", "HIDDEN_HISTORICAL_LABEL", "p2.blocker", ()),
+        ]
+        for sec, zh_sec in EXPECTED_SECTION_TITLES:
+            entries.append((f"{sec} · {zh_sec}", "HIDDEN_HISTORICAL_LABEL", f"p2.sec.{sec}", ()))
+            entries.append((EXPECTED_PASS2_MISSING_LABEL, "HIDDEN_HISTORICAL_LABEL", f"p2.missing.{sec}", ()))
+        entries.extend([
+            ("历史记录 · 只读，不可复用", "HIDDEN_HISTORICAL_LABEL", "p2.history_hdr", ()),
+            ("当前范围与来源", "READBACK_MISMATCH", "p2.scope_hdr", ()),
+            ("2.5 · 离线模拟", "MISSING_SIMULATION_LABEL", "p2.sec.2.5", ()),
+            (EXPECTED_OFFLINE_DISCLAIMER, "MISSING_SIMULATION_LABEL", "p2.disclaimer", ("pass_2.offline_disclaimer",)),
+            (EXPECTED_PASS2_HISTORY_ONLY_LABEL, "HIDDEN_HISTORICAL_LABEL", "p2.history_only", ("pass_2.historical_label",)),
+            (EXPECTED_SIMULATION_BANNER, "MISSING_SIMULATION_LABEL", "p2.sim_banner", ("pass_2.simulation_banner",)),
+            (EXPECTED_PASS2_HISTORICAL_LABEL, "HIDDEN_HISTORICAL_LABEL", "p2.historical", ("pass_2.historical_label",)),
+            ("提交内容与来源", "READBACK_MISMATCH", "p2.payload_hdr", ()),
+        ])
+        entries.extend(receipt_entries)
+        return entries
+
+    manifest = refs["manifest"]
+    entries = [
+        ("", "INVALID_SNAPSHOT_STRUCTURE", "p1.status", ()),
+        ("2.1 · 商品信息", "READBACK_MISMATCH", "p1.sec.2.1", ()),
+    ]
+    for i, exp_path in enumerate(EXPECTED_2_1_PATHS):
+        entries.append((f"{exp_path} · VALID", "READBACK_MISMATCH", f"p1.2.1.fields.{i}", ()))
+    entries.extend([
+        ("字段来源与卖家选项", "READBACK_MISMATCH", "p1.2.1.meta", ()),
+        ("2.2 · 图片与详情规格", "FALSE_CREATION_CLEARANCE", "p1.sec.2.2", ()),
+        (EXPECTED_SPEC_ONLY_LABEL, "FALSE_CREATION_CLEARANCE", "p1.2.2.spec_label", ("pass_1.2.2.spec_label",)),
+        (
+            f"P01 封面 · {manifest['main_images']['cover']['asset_mode']}",
+            "FALSE_CREATION_CLEARANCE",
+            "p1.2.2.cover",
+            (),
+        ),
+    ])
+    for i, slot_obj in enumerate(manifest["main_images"]["slots"]):
+        entries.append((f"{slot_obj['slot']} · {slot_obj['asset_mode']}", "FALSE_CREATION_CLEARANCE", f"p1.2.2.slots.{i}", ()))
+    for i, mod_obj in enumerate(manifest["long_detail"]["modules"]):
+        entries.append((f"{mod_obj['module']} · {mod_obj['asset_mode']}", "FALSE_CREATION_CLEARANCE", f"p1.2.2.modules.{i}", ()))
+    entries.extend([
+        ("生成、权利与交付记录", "FALSE_CREATION_CLEARANCE", "p1.2.2.meta", ()),
+        ("2.3 · 规格、价格与库存", "READBACK_MISMATCH", "p1.sec.2.3", ()),
+        (f"{expected_seller['sku_id']} · VALID · 库存 25", "UNIT_DRIFT", "p1.2.3.row0.stock", (f"pass_1.labels.stock.{expected_seller['sku_id']}",)),
+        ("PHP 199.00 · 底价 ≥ PHP 12.00", "PRICE_DRIFT", "p1.2.3.row0.price", (f"pass_1.labels.price.{expected_seller['sku_id']}",)),
+        ("规格与价格依据", "READBACK_MISMATCH", "p1.2.3.row0.meta", ()),
+        ("SYN-SIBLING-1 · VALID · 库存 0", "UNIT_DRIFT", "p1.2.3.row1.stock", ("pass_1.labels.stock.SYN-SIBLING-1",)),
+        ("PHP 12.50 · 底价 ≥ PHP 12.00", "PRICE_DRIFT", "p1.2.3.row1.price", ("pass_1.labels.price.SYN-SIBLING-1",)),
+        ("规格与价格依据", "READBACK_MISMATCH", "p1.2.3.row1.meta", ()),
+        ("2.4 · 服务条款", "READBACK_MISMATCH", "p1.sec.2.4", ()),
+    ])
+    for slot, zh_lbl in EXPECTED_POLICY_SLOT_LABELS:
+        entries.append((f"{zh_lbl} · SELECTION_REQUIRED", "READBACK_MISMATCH", f"p1.2.4.{slot}", ()))
+    entries.extend([
+        ("条款来源与适用范围", "READBACK_MISMATCH", "p1.2.4.meta", ()),
+        ("历史记录 · 只读，不可复用", "READBACK_MISMATCH", "p1.history_hdr", ()),
+        ("当前范围与来源", "READBACK_MISMATCH", "p1.scope_hdr", ()),
+        ("2.5 · 离线模拟", "MISSING_SIMULATION_LABEL", "p1.sec.2.5", ()),
+        (EXPECTED_OFFLINE_DISCLAIMER, "MISSING_SIMULATION_LABEL", "p1.disclaimer", ("pass_1.offline_disclaimer",)),
+        (EXPECTED_PASS1_ACCEPTED_BANNER, "MISSING_SIMULATION_LABEL", "p1.accepted_banner", ("pass_1.accepted_banner",)),
+        (EXPECTED_SIMULATION_BANNER, "MISSING_SIMULATION_LABEL", "p1.sim_banner", ("pass_1.simulation_banner",)),
+        ("SIMULATED_DRY_RUN_ACCEPTED", "READBACK_MISMATCH", "p1.outcome", ()),
+        ("提交内容与来源", "READBACK_MISMATCH", "p1.payload_hdr", ()),
+    ])
+    entries.extend(receipt_entries)
+    return entries
+
+
+def _audit_ordered_card_headings(
+    faults: list[dict[str, str]],
+    pass_name: str,
+    labels: list[str],
+    expected_entries: list[tuple[str, str, str, tuple[str, ...]]],
+) -> None:
+    """Bind ordered card/details headings in labels[] to their exact expected records."""
+    if not expected_entries:
+        return
+    expected_texts = [e[0] for e in expected_entries]
+    matcher = difflib.SequenceMatcher(None, expected_texts, labels, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag in ("replace", "delete"):
+            for i in range(i1, i2):
+                exp_txt, code, grp, suppress = expected_entries[i]
+                if suppress and _surface_has_fault(faults, *suppress):
+                    continue
+                act_slice = labels[j1:j2]
+                _add_fault(
+                    faults,
+                    code,
+                    f"{pass_name}.labels.heading.{grp}",
+                    f"ordered label[{i}] mismatch: expected {exp_txt!r}, got {act_slice!r}",
+                )
+        elif tag == "insert":
+            extra_items = labels[j1:j2]
+            anchor_idx = min(i1, len(expected_entries) - 1)
+            anchor_code = expected_entries[anchor_idx][1]
+            if any(("supplied_local_static_sample" in x or "specification_only" in x) for x in extra_items):
+                ins_code = "FALSE_CREATION_CLEARANCE"
+            elif anchor_code in ("FALSE_CREATION_CLEARANCE", "READBACK_MISMATCH", "HIDDEN_HISTORICAL_LABEL", "MISSING_SIMULATION_LABEL"):
+                ins_code = anchor_code
+            else:
+                ins_code = "INVALID_SNAPSHOT_STRUCTURE"
+            _add_fault(
+                faults,
+                ins_code,
+                f"{pass_name}.labels.heading.extra[{j1}:{j2}]",
+                f"unexpected or duplicated heading(s) in labels at [{j1}:{j2}]: {extra_items!r}",
+            )
+
+
 def _audit_visible_text_positions(
     faults: list[dict[str, str]],
     pass_name: str,
@@ -1606,11 +1950,13 @@ def _audit_visible_text_positions(
     text: str,
     *,
     is_historical: bool,
+    expected_record_headings: dict[str, tuple[str, str]] | None = None,
 ) -> None:
-    """Compare the actual visible value at each corresponding field and receipt position in text against fields[key]."""
+    """Compare the actual visible value and card heading at each corresponding field and receipt position in text."""
     lines = text.splitlines()
     ordered_keys = list(fields.keys())
     cursor = 0
+    seen_record_parents: set[str] = set()
 
     for k_idx, full_key in enumerate(ordered_keys):
         expected_val = fields[full_key]
@@ -1658,6 +2004,22 @@ def _audit_visible_text_positions(
                     f"missing visible <dt> label {leaf!r} for {full_key} at position >= line {cursor + 1}",
                 )
             continue
+
+        if (
+            expected_record_headings is not None
+            and parent in expected_record_headings
+            and parent not in seen_record_parents
+        ):
+            seen_record_parents.add(parent)
+            exp_heading, heading_fault_code = expected_record_headings[parent]
+            actual_heading = lines[found_dt - 1] if found_dt > 0 else ""
+            if actual_heading != exp_heading:
+                _add_fault(
+                    faults,
+                    heading_fault_code,
+                    f"{pass_name}.text.heading.{parent}",
+                    f"visible card heading before {parent} ({actual_heading!r}) != expected ({exp_heading!r})",
+                )
 
         val_start = found_dt + 1
         same_dl_next_leaf: str | None = None
@@ -1774,6 +2136,9 @@ def _audit_single_pass(
                 f"{pass_name}.actions[{idx}]",
                 f"forbidden publish/login/payment control {act_name!r}",
             )
+
+    # 1b. Enforce exact rendered fields key set across all sections, top-level, and attempt keys.
+    _audit_rendered_field_key_set(faults, pass_name, fields, manifest, is_historical=is_historical)
 
     # Scan all structured fields values for forbidden wording / foreign-market Han leaks.
     allowed_han_field_keys = (
@@ -2174,7 +2539,7 @@ def _audit_single_pass(
         )
 
     # 7. Attempt payload & exact ordered 59-field readback checks (BOTH Pass 1 and Pass 2).
-    _audit_attempt_fields(
+    expected_59_paths = _audit_attempt_fields(
         faults,
         refs,
         pass_name,
@@ -2192,13 +2557,48 @@ def _audit_single_pass(
         expected_floor_cents=expected_floor_cents,
     )
 
-    # 7b. Positional visible-value comparison in text against structured fields on BOTH passes.
+    # 7a. Bind ordered card/details headings in labels[] to their exact records on BOTH passes.
+    if expected_59_paths is not None:
+        expected_ordered_labels = _build_expected_ordered_labels(
+            refs,
+            expected_seller,
+            expected_59_paths,
+            is_historical=is_historical,
+        )
+        _audit_ordered_card_headings(faults, pass_name, labels, expected_ordered_labels)
+
+    # 7b. Positional visible-value and card-heading comparison in text against structured fields on BOTH passes.
+    expected_record_headings: dict[str, tuple[str, str]] = {}
+    if not is_historical:
+        for i, exp_path in enumerate(EXPECTED_2_1_PATHS):
+            expected_record_headings[f"section_readback.2.1.fields.{i}"] = (f"{exp_path} · VALID", "READBACK_MISMATCH")
+        expected_record_headings["section_readback.2.2.cover"] = (
+            f"P01 封面 · {manifest['main_images']['cover']['asset_mode']}",
+            "FALSE_CREATION_CLEARANCE",
+        )
+        for i, slot_obj in enumerate(manifest["main_images"]["slots"]):
+            expected_record_headings[f"section_readback.2.2.slots.{i}"] = (
+                f"{slot_obj['slot']} · {slot_obj['asset_mode']}",
+                "FALSE_CREATION_CLEARANCE",
+            )
+        for i, mod_obj in enumerate(manifest["long_detail"]["modules"]):
+            expected_record_headings[f"section_readback.2.2.modules.{i}"] = (
+                f"{mod_obj['module']} · {mod_obj['asset_mode']}",
+                "FALSE_CREATION_CLEARANCE",
+            )
+        for ridx in range(2):
+            expected_record_headings[f"section_readback.2.3.rows.{ridx}"] = ("规格与价格依据", "READBACK_MISMATCH")
+    if expected_59_paths is not None and len(expected_59_paths) == 59:
+        for i, exp_p in enumerate(expected_59_paths):
+            expected_record_headings[f"attempt.0.fields.{i}"] = (f"{exp_p} · MATCH", "READBACK_MISMATCH")
+
     _audit_visible_text_positions(
         faults,
         pass_name,
         fields,
         text,
         is_historical=is_historical,
+        expected_record_headings=expected_record_headings,
     )
 
     # 8. Check visible PHP price tokens in text against allowed prices (199.00, 200.00 option, 12.50, 12.00 floor).
@@ -3526,13 +3926,7 @@ def _audit_pass1_sections(
 
     sec24_start = next((idx for idx, ln in enumerate(text_lines) if ln.strip() == "2.4 · 服务条款"), -1)
     pol_cursor = sec24_start + 1 if sec24_start >= 0 else 0
-    for slot, ctrl_label in (
-        ("cod_fulfilment", "货到付款"),
-        ("returns_policy", "退货"),
-        ("warranty_policy", "保修"),
-        ("delivery_sla", "配送时效"),
-        ("category_certification", "类目认证"),
-    ):
+    for slot, ctrl_label in EXPECTED_POLICY_SLOT_LABELS:
         if slot not in choices_by_name:
             continue
         exp_vis_opts = choices_by_name[slot]["options"]
@@ -3545,6 +3939,15 @@ def _audit_pass1_sections(
                 f"missing visible 2.4 <select> label {ctrl_label!r} for {slot}",
             )
             continue
+        exp_24_card_hdr = f"{ctrl_label} · SELECTION_REQUIRED"
+        actual_24_card_hdr = text_lines[lbl_pos - 1] if lbl_pos > 0 else ""
+        if actual_24_card_hdr != exp_24_card_hdr:
+            _add_fault(
+                faults,
+                "READBACK_MISMATCH",
+                f"pass_1.text.heading.2.4.{slot}",
+                f"visible 2.4 card heading before {slot} ({actual_24_card_hdr!r}) != expected ({exp_24_card_hdr!r})",
+            )
         end_pos = next(
             (
                 idx
@@ -3583,7 +3986,7 @@ def _audit_attempt_fields(
     expected_price_cents: int,
     expected_sibling_price_cents: int,
     expected_floor_cents: int,
-) -> None:
+) -> list[str] | None:
     manifest = refs["manifest"]
     policy_set = refs["home_storage_policy"]
     claims_doc = refs["claims"]
@@ -3604,7 +4007,7 @@ def _audit_attempt_fields(
     ok_pf, payload_fields = _try_parse_json_str(fields.get("attempt.0.payload.fields"))
     if not ok_pf or not isinstance(payload_fields, list):
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.attempt.0.payload.fields", "missing or invalid payload.fields")
-        return
+        return None
 
     # Require exact ordered 11 + 20 + 1 + 22 + 5 = 59-field proposal (workflow_m2_simulation.py L190-209, 283-302).
     prefix_paths = (
@@ -3670,7 +4073,7 @@ def _audit_attempt_fields(
         )
 
     if has_malformed_row:
-        return
+        return None
 
     # Require every rendered attempt.0.fields.<i>.<subkey> key and reject extra/missing keys.
     actual_attempt_field_keys = {k for k in fields if k.startswith("attempt.0.fields.")}
@@ -4254,6 +4657,8 @@ def _audit_attempt_fields(
                         f"{pass_name}.{base}.{subkey}.history_parity",
                         f"rendered {base}.{subkey} diverges from history[0].receipt.fields[{i}].{subkey}",
                     )
+
+    return payload_paths if len(payload_paths) == 59 else None
 
 
 def audit_two_pass_snapshots(
@@ -5169,6 +5574,67 @@ def run_malformed_input_tests(
         "binding",
     )
 
+    # Round 8 regressions for Role 1 R7 P2 Items 1-4 (MAL-88..MAL-96).
+    mal88_p1 = deepcopy(pass_1_json)
+    mal88_p1["labels"] = [
+        "quality · supplied_local_static_sample" if lbl == "quality · specification_only" else lbl
+        for lbl in mal88_p1["labels"]
+    ]
+    mal88_p1["text"] = mal88_p1["text"].replace("quality · specification_only", "quality · supplied_local_static_sample", 1)
+    mal88_p1t = mal88_p1["text"] + "\n"
+
+    mal89_p2 = deepcopy(pass_2_json)
+    mal89_p2["labels"] = [
+        "2.1.title · MISMATCH" if lbl == "2.1.title · MATCH" else lbl
+        for lbl in mal89_p2["labels"]
+    ]
+    mal89_p2["text"] = mal89_p2["text"].replace("2.1.title · MATCH", "2.1.title · MISMATCH", 1)
+    mal89_p2t = mal89_p2["text"] + "\n"
+
+    mal90_p1 = deepcopy(pass_1_json)
+    idx_t = mal90_p1["labels"].index("title · VALID")
+    idx_d = mal90_p1["labels"].index("description · VALID")
+    mal90_p1["labels"][idx_t], mal90_p1["labels"][idx_d] = mal90_p1["labels"][idx_d], mal90_p1["labels"][idx_t]
+    mal90_p1["text"] = mal90_p1["text"].replace("title · VALID", "__SWAP_21_TITLE__", 1).replace("description · VALID", "title · VALID", 1).replace("__SWAP_21_TITLE__", "description · VALID", 1)
+    mal90_p1t = mal90_p1["text"] + "\n"
+
+    mal91_p1 = deepcopy(pass_1_json)
+    idx_fit = mal91_p1["labels"].index("fit · supplied_local_static_sample")
+    mal91_p1["labels"].insert(idx_fit + 1, "fit · supplied_local_static_sample")
+    mal91_p1t = pass_1_txt
+
+    mal92_p2 = deepcopy(pass_2_json)
+    mal92_p2["text"] = mal92_p2["text"].replace("2.1.title · MATCH", "2.1.title · MISMATCH", 1)
+    mal92_p2t = mal92_p2["text"] + "\n"
+
+    mal93_p1 = deepcopy(pass_1_json)
+    rebuilt_p1_fields: dict[str, str] = {}
+    for fk, fv in mal93_p1["fields"].items():
+        rebuilt_p1_fields[fk] = fv
+        if fk == "section_readback.2.2.slots.4.verified_front_photograph":
+            rebuilt_p1_fields["section_readback.2.2.slots.5.rights_cleared"] = "true"
+    mal93_p1["fields"] = rebuilt_p1_fields
+    mal93_p1["text"] = mal93_p1["text"].replace(
+        "fit · supplied_local_static_sample",
+        "rights_cleared\ntrue\nfit · supplied_local_static_sample",
+        1,
+    )
+    mal93_p1t = mal93_p1["text"] + "\n"
+
+    mal94_p2 = deepcopy(pass_2_json)
+    mal94_p2["fields"]["section_readback.2.1.status"] = "VALID"
+    mal94_p2t = pass_2_txt
+
+    mal95_p2 = deepcopy(pass_2_json)
+    p2_hist_c = json.loads(mal95_p2["fields"]["history"])
+    p2_hist_c[0]["created"] = True
+    old_p2_hist_str = mal95_p2["fields"]["history"]
+    new_p2_hist_str = json.dumps(p2_hist_c, ensure_ascii=False, separators=(",", ":"))
+    mal95_p2["fields"]["history"] = new_p2_hist_str
+    mal95_p2["fields"]["attempt.0.created"] = "true"
+    mal95_p2["text"] = mal95_p2["text"].replace(old_p2_hist_str, new_p2_hist_str, 1).replace("created\nfalse", "created\ntrue", 1)
+    mal95_p2t = mal95_p2["text"] + "\n"
+
     malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
         ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
         ("MAL-02-fields-list", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "fields": ["bad"]}, pass_1_txt, pass_2_json, pass_2_txt),
@@ -5781,6 +6247,70 @@ def run_malformed_input_tests(
             mal87_p2,
             mal87_p2t,
         ),
+        (
+            "MAL-88-r7-item1a-quality-heading-sample-claim",
+            "FALSE_CREATION_CLEARANCE",
+            mal88_p1,
+            mal88_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-89-r7-item1b-pass2-receipt-heading-mismatch",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal89_p2,
+            mal89_p2t,
+        ),
+        (
+            "MAL-90-r7-item1c-pass1-21-heading-swapped",
+            "READBACK_MISMATCH",
+            mal90_p1,
+            mal90_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-91-r7-item1d-pass1-22-heading-duplicate",
+            "FALSE_CREATION_CLEARANCE",
+            mal91_p1,
+            mal91_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-92-r7-item1e-pass2-receipt-heading-text-only",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal92_p2,
+            mal92_p2t,
+        ),
+        (
+            "MAL-93-r7-item2-pass1-extra-slot5-rights-cleared",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            mal93_p1,
+            mal93_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-94-r7-item2b-pass2-extra-field-key",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            mal94_p2,
+            mal94_p2t,
+        ),
+        (
+            "MAL-95-r7-item3-pass2-created-true",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal95_p2,
+            mal95_p2t,
+        ),
     ]
     failures: list[str] = []
     passed = 0
@@ -5831,7 +6361,7 @@ def run_malformed_input_tests(
             pass_2_txt,
         ),
     ]
-    total_cases = len(malformed_cases) + len(cli_negative_specs)
+    total_cases = len(malformed_cases) + len(cli_negative_specs) + 1
     for cli_cid, p1_json_raw, p1_txt_raw, p2_json_raw, p2_txt_raw in cli_negative_specs:
         cli_tmp = Path(tempfile.mkdtemp(prefix="m2q-mal-", dir=str(_pick_short_temp_base())))
         try:
@@ -5855,6 +6385,37 @@ def run_malformed_input_tests(
             failures.append(f"{cli_cid}: raised unhandled {type(exc).__name__}: {exc}")
         finally:
             _remove_dir_with_retries(cli_tmp, raise_on_failure=False)
+
+    # MAL-96 (Role 1 R7 P2 Item 4): nonexistent --snapshots-dir with --json-out fails closed with structured JSON and writes --json-out.
+    missing_base = Path(tempfile.mkdtemp(prefix="m2q-miss-", dir=str(_pick_short_temp_base())))
+    try:
+        nonexistent_snap_dir = missing_base / "does-not-exist"
+        json_out_path = missing_base / "out" / "receipt.json"
+        stdout_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            rc = main(["--snapshots-dir", str(nonexistent_snap_dir), "--json-out", str(json_out_path)])
+        stdout_raw = stdout_buf.getvalue()
+        file_raw = json_out_path.read_text(encoding="utf-8") if json_out_path.is_file() else ""
+        parsed_out = json.loads(stdout_raw) if stdout_raw.strip() else {}
+        parsed_file = json.loads(file_raw) if file_raw.strip() else {}
+        out_codes = {f["code"] for f in parsed_out.get("intact_audit", {}).get("faults", [])}
+        if (
+            rc == 1
+            and json_out_path.is_file()
+            and parsed_out == parsed_file
+            and parsed_out.get("status") == "FAIL"
+            and parsed_out.get("mutation_suites_skipped_invalid_input") is True
+            and "INVALID_SNAPSHOT_STRUCTURE" in out_codes
+        ):
+            passed += 1
+        else:
+            failures.append(
+                f"MAL-96-r7-item4-nonexistent-snapshots-dir-json-out: rc={rc}, file_exists={json_out_path.is_file()}, status={parsed_out.get('status')!r}, codes={sorted(out_codes)}"
+            )
+    except Exception as exc:  # pragma: no cover - defensive guard
+        failures.append(f"MAL-96-r7-item4-nonexistent-snapshots-dir-json-out: raised unhandled {type(exc).__name__}: {exc}")
+    finally:
+        _remove_dir_with_retries(missing_base, raise_on_failure=False)
 
     return passed, total_cases, failures
 
@@ -5983,15 +6544,19 @@ def run_verification(*, snapshots_dir: Path | None = None) -> dict[str, Any]:
     export_meta: dict[str, Any] | None = None
     mode = "snapshots_dir" if snapshots_dir is not None else "standalone_browser_export"
     try:
-        if snapshots_dir is not None:
-            active_snap_dir = snapshots_dir.resolve(strict=True)
-        else:
+        active_snap_dir: Path | None = None
+        if snapshots_dir is None:
             disposable_work_dir, active_snap_dir, export_meta = _export_fresh_snapshots_via_recovery()
 
         snap_digests: dict[str, str] = {}
         try:
+            if snapshots_dir is not None:
+                active_snap_dir = snapshots_dir.resolve(strict=True)
+                if not active_snap_dir.is_dir():
+                    raise NotADirectoryError(f"snapshots_dir is not a directory: {active_snap_dir}")
+            assert active_snap_dir is not None
             p1_json, p1_txt, p2_json, p2_txt, snap_digests = _load_snapshot_pair(active_snap_dir)
-        except (json.JSONDecodeError, ValueError, UnicodeDecodeError, FileNotFoundError) as exc:
+        except (json.JSONDecodeError, ValueError, UnicodeDecodeError, FileNotFoundError, NotADirectoryError, OSError) as exc:
             intact_faults = [
                 {
                     "code": "INVALID_SNAPSHOT_STRUCTURE",
