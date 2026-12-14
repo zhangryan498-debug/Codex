@@ -455,13 +455,17 @@ _ZH_PUB_DATED_TIME_RE_PART = (
 )
 _ZH_PUB_NON_COMPLETE_ADV_RE_PART = r"(?:成功|顺利|正式|公开|对外|全面|如期|按期|按时|准时)"
 _ZH_PUB_ADV_RE_PART = r"(?:" + _ZH_PUB_NON_COMPLETE_ADV_RE_PART + r"|完成(?:[ \t]*了)?)"
+_ZH_PUB_REPEAT_ORDINAL_RE_PART = r"(?:再次|再度|重新|首次|首度)"
 _ZH_PUB_MANNER_BRIDGE_RE_PART = (
-    r"(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|再次|再度|重新|首次|首度|"
-    r"面向(?:全网|公众|用户|消费者)|向(?:全网|公众|用户|消费者)|同步|统一|批量|直接|全渠道|多渠道)"
+    r"(?:按计划|按原计划|按原定计划|按既定计划|按排期|按流程|提前|"
+    + _ZH_PUB_REPEAT_ORDINAL_RE_PART
+    + r"|面向(?:全网|公众|用户|消费者)|向(?:全网|公众|用户|消费者)|同步|统一|批量|直接|全渠道|多渠道)"
 )
 _ZH_PUB_MID_RE_PART = (
     r"(?:[ \t]*(?:"
     + _ZH_PUB_ADV_RE_PART
+    + r"|"
+    + _ZH_PUB_REPEAT_ORDINAL_RE_PART
     + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
     + r"|"
@@ -483,7 +487,9 @@ _ZH_PUB_EVENT_NEGATOR_RE_PART = (
     r"禁止|严禁|拒绝|无|暂缓|停止|取消)"
 )
 _ZH_PUB_EVENT_NEG_BRIDGE_RE_PART = (
-    r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再次|再度|重新|首次|首度|再|真正|实际|完全|彻底|直接|"
+    r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|"
+    + _ZH_PUB_REPEAT_ORDINAL_RE_PART
+    + r"|再|真正|实际|完全|彻底|直接|"
     + _ZH_PUB_ADV_RE_PART
     + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
@@ -509,6 +515,30 @@ ZH_PUB_NEGATION_BEFORE_RE = re.compile(
     + _ZH_PUB_COPULAR_NEGATOR_RE_PART
     + _ZH_PUB_COPULAR_NEG_BRIDGE_RE_PART
     + r")[ \t]*$"
+)
+_ZH_PUB_PREVIEW_SURFACE_NOUN_RE_PART = (
+    r"(?:核对页面|核对页|核对稿|核对|页面|页|文案|稿件|稿|卡片|样本|说明)"
+)
+_ZH_PUB_PREVIEW_DISCLAIMER_SUBJECT_RE_PART = (
+    r"(?:"
+    r"(?:内部|离线|仿真|模拟|规划){0,2}(?:预览|草稿|草案|演示|样稿|试看)"
+    r"(?:页面|页|文案|稿件|稿|卡片|样本|说明|版本|版|内容)?"
+    r"|"
+    r"(?:内部|离线|仿真|模拟){1,2}(?:规划"
+    + _ZH_PUB_PREVIEW_SURFACE_NOUN_RE_PART
+    + r"?|"
+    + _ZH_PUB_PREVIEW_SURFACE_NOUN_RE_PART
+    + r")"
+    r"|"
+    r"规划"
+    + _ZH_PUB_PREVIEW_SURFACE_NOUN_RE_PART
+    + r")"
+)
+_ZH_PUB_PREVIEW_DISCLAIMER_BEFORE_RE = re.compile(
+    _ZH_PUB_PREVIEW_DISCLAIMER_SUBJECT_RE_PART
+    + r"[ \t]*(?:绝|并|均|都|亦|也)?[ \t]*不构成"
+    + _ZH_PUB_EVENT_NEG_BRIDGE_RE_PART
+    + r"[ \t]*$"
 )
 ZH_PUB_NEGATION_AFTER_RE = re.compile(
     r"^[ \t]*(?:未成功|未完成|未生效|没有成功|没成功|不成功|未能成功|失败|未果|受阻|被拒)"
@@ -1722,6 +1752,8 @@ def _has_publication_or_playable_claim(norm_text: str) -> bool:
             before = clause[: m.start()]
             after = clause[m.end() :]
             if ZH_PUB_NEGATION_BEFORE_RE.search(before):
+                continue
+            if _ZH_PUB_PREVIEW_DISCLAIMER_BEFORE_RE.search(before):
                 continue
             if ZH_PUB_NEGATION_AFTER_RE.search(after):
                 continue
@@ -4018,6 +4050,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本品非首次正式上架。"
 
+    def mut_dated_repeat_bare_pub_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已于昨日再次发布。"
+
+    def mut_dated_repeat_bare_listing_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本品已于昨日重新上架。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4438,6 +4480,16 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_copular_neg_first_formal_listing_text,
         ),
+        (
+            "mut_144_dated_repeat_bare_pub_text",
+            "publication",
+            mut_dated_repeat_bare_pub_text,
+        ),
+        (
+            "mut_145_dated_repeat_bare_listing_text",
+            "publication",
+            mut_dated_repeat_bare_listing_text,
+        ),
     ]
 
 
@@ -4676,7 +4728,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 143
+        and len(mutation_results) >= 145
     )
 
     return {
