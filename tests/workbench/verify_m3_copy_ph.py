@@ -1,0 +1,1541 @@
+"""M3A-copy-ph offline verifier for TK/PH seller facts, two video-planning packages,
+viral-factor citation, independent observations, and isolated seeded mutations.
+
+Plan basis:
+    work/2026-12-13/m3-plan/final-plan-r1.md
+    (§4 L85-93, §5 L103-110, §6.2 L164, §6.5 L238-240, §7 L244-268, §8 L270-316)
+
+Owner: Art Director (direct owner only; zero assistants; zero media/font/gflow/ffmpeg/ASR/egress).
+
+NON-SIGN-OFF NOTICE:
+This verifier checks offline synthetic TK/PH seller-fact alignment, two canonical JSON video
+planning packages (V1/V2), single-edit hook attribution, independent observation bounds,
+and isolated seeded fault detection only. It grants ZERO commercial sign-off and ZERO
+native-language (HS-08) sign-off. HS-01 through HS-08 remain open.
+
+Usage (from repo root):
+    python -B -X utf8 tests/workbench/verify_m3_copy_ph.py
+    python -B -X utf8 tests/workbench/verify_m3_copy_ph.py --json-out <file>
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+from copy import deepcopy
+from datetime import datetime, timedelta
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any
+import unicodedata
+
+WORKBENCH_TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = WORKBENCH_TESTS_DIR.parents[1]
+FIXTURE_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m3" / "ph.json"
+M1A_MATRIX_PATH = WORKBENCH_TESTS_DIR / "m1a_seller_facts_copy_matrix.json"
+M2_MANIFEST_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m2" / "ph-manifest.json"
+M2_CLAIMS_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m2" / "ph-claims.json"
+M2_SELLER_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m2" / "seller.json"
+
+PLAN_SHA256 = "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4"
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+ALLOWED_FACTOR_CATEGORIES = frozenset(
+    {"hook", "selling_point", "demonstration", "trust", "cta", "emotion"}
+)
+HS_ALL_GATES = (
+    "HS-01",
+    "HS-02",
+    "HS-03",
+    "HS-04",
+    "HS-05",
+    "HS-06",
+    "HS-07",
+    "HS-08",
+)
+REQUIRED_UNKNOWN_KEYS = (
+    "support",
+    "returns",
+    "after_sales",
+    "warranty",
+    "certification",
+    "cod",
+    "delivery",
+    "medical",
+    "packaged_dimensions_cm",
+    "fil_ph_native_copy",
+)
+NON_EXECUTION_FALSE_FLAGS = (
+    "execution_authorized",
+    "listing_publish_allowed",
+    "rights_cleared",
+    "upload_authorized",
+    "playable_video_produced",
+    "srt_exported",
+    "frame_level_verified",
+    "provider_called",
+    "model_called",
+    "media_generated",
+    "generation_verified",
+    "ffmpeg_called",
+    "gflow_called",
+    "asr_executed",
+    "source_media_copied",
+    "publication_authorized",
+    "live_performance_verified",
+    "causal_roi_proven",
+    "registration_submitted",
+    "coupon_written",
+    "inventory_locked",
+    "price_written_to_store",
+    "live_stream_captured",
+    "alert_dispatched_externally",
+    "intervention_executed",
+    "account_mutated",
+    "campaign_created",
+    "bid_written",
+    "spend_executed",
+)
+ZERO_EXECUTION_COUNTERS = (
+    "generated_media_count",
+    "font_downloads",
+    "gflow_calls",
+    "ffmpeg_calls",
+    "asr_calls",
+    "outbound_network_calls",
+)
+FORBIDDEN_RUNTIME_IMPORTS = frozenset(
+    {
+        "urllib",
+        "http",
+        "requests",
+        "httpx",
+        "socket",
+        "subprocess",
+        "provider_google_flow",
+        "PIL",
+        "cv2",
+        "moviepy",
+        "imageio",
+    }
+)
+ALLOWED_CHROME_EXACT = frozenset(
+    {
+        "M3A · 离线视频规划对照",
+        "基础资料",
+        "脚本与分镜规划",
+        "爆点引用与单点改动",
+        "独立观察曲线",
+        "offline · simulated_only · 未发布 · 未核实生成、平台政策或原生审核。",
+        "仅规划脚本，无成片渲染、无字幕导出、无外部投放或发布。",
+        "HS-01..HS-08 均未放行 · 商业与菲律宾母语签收均为 false",
+    }
+)
+VERSION_META_KEYS = frozenset(
+    {
+        "package_id",
+        "version_id",
+        "version_number",
+        "parent_version_id",
+        "parent_package_id",
+        "parent_package_sha256",
+        "revision_lineage",
+        "package_sha256",
+        "derived_display",
+    }
+)
+
+EXTERNAL_URL_RE = re.compile(
+    r"(?:https?://|ftp://|wss?://|file://|data:[a-z0-9.+-]+/|//[^\s/]+\.[^\s/]+)",
+    re.IGNORECASE,
+)
+FOREIGN_MARKET_RE = re.compile(
+    r"(?:"
+    r"\b(?:cny|rmb|yuan|renminbi|douyin|doudian|qianchuan|taobao|tmall|pinduoduo|pdd)\b|"
+    r"\b(?:indonesia|idr|rupiah|tokopedia|bukalapak|bahasa\s+indonesia|id-id)\b|"
+    r"\b(?:thailand|thb|baht|th-th)\b|"
+    r"\b(?:vietnam|vnd|dong|vi-vn)\b|"
+    r"\b(?:malaysia|myr|ringgit|ms-my)\b|"
+    r"\b(?:singapore|sgd|usd|us\s*dollars?|zh-cn)\b|"
+    r"\b(?:mainland\s+china|ships?\s+from\s+china)\b|"
+    r"[¥￥$฿₫]|(?<![A-Za-z])(?:Rp|RM|S\$|US\$)\s*\d"
+    r")",
+    re.IGNORECASE,
+)
+MEDICAL_CLAIM_RE = re.compile(
+    r"(?:"
+    r"\bclinically\s+proven\b|\bmedical[\s-]*grade\b|\btherapeutic\b|"
+    r"\bcures?\b|\bheals?\b|\brelieves?\s+(?:wrist|neck|back|shoulder)?\s*pain\b|"
+    r"\bprevents?\s+(?:disease|infection|carpal\s+tunnel|fatigue)\b|"
+    r"\bantibacterial\b|\bantimicrobial\b|\bdoctor[\s-]*recommended\b|\borthopedic\b"
+    r")",
+    re.IGNORECASE,
+)
+WARRANTY_CLAIM_RE = re.compile(
+    r"(?:"
+    r"\b(?:1|one|2|two|3|three|5|five)[\s-]*year\s+warrant(?:y|ies)\b|"
+    r"\blifetime\s+(?:warrant(?:y|ies)|guarantee|cover)\b|"
+    r"\bmoney[\s-]*back\s+guarantee\b|\bfree\s+replacement\s+guaranteed\b|"
+    r"\b(?:7|14|15|30|60|90)[\s-]*day\s+(?:free\s+)?returns?(?:\s+policy)?\b|"
+    r"\bfree\s+returns?\b|\bno[\s-]*reason\s+returns?\b|\breturns?\s+accepted\s+anytime\b|"
+    r"\bwarrant(?:y|ies)\b|\bguarantee(?:d|s)?\b"
+    r")",
+    re.IGNORECASE,
+)
+CERTIFICATION_CLAIM_RE = re.compile(
+    r"(?:"
+    r"\bfda\s*approved\b|\bdti\s*registered\b|\bps\s*mark(?:\s+certif\w*)?\b|"
+    r"\bicc\s*certif\w*\b|\bbps\s*certif\w*\b|\bce\s*certif\w*\b|"
+    r"\biso\s*\d+\s*certif\w*\b|\bhalal\s*certif\w*\b|\bcertif(?:ied|ication)\b"
+    r")",
+    re.IGNORECASE,
+)
+COD_INVENTED_RE = re.compile(
+    r"(?:"
+    r"\bcod\s+(?:available|supported|enabled|included|ready|free)\b|"
+    r"\bcash\s+on\s+delivery\s+(?:available|supported|enabled|included|ready|nationwide)\b|"
+    r"\bpay\s+cash\s+on\s+delivery\b|\bsupports?\s+cod\b|\bwith\s+cod\b|"
+    r"\b(?:cod|cash\s+on\s+delivery)\s*(?:&|and|\+|/)\s*(?:returns?|warranty)\b"
+    r")",
+    re.IGNORECASE,
+)
+UNIT_DRIFT_TEXT_RE = re.compile(
+    r"(?:"
+    r"\b24[ \t]*[×xX*][ \t]*16[ \t]*[×xX*][ \t]*9[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
+    r"\b180[ \t]*(?:kg|lb|lbs|oz|mg)\b|"
+    r"\b(?:2|two)[ \t]+pieces?\b|\b2[ \t-]*pack\b|"
+    r"\b(?:[4-9]|1\d)[ \t]+compartments?\b"
+    r")",
+    re.IGNORECASE,
+)
+PUBLICATION_OR_PLAYABLE_TEXT_RE = re.compile(
+    r"(?:"
+    r"\bpublished\s+live\b|\blive\s+on\s+tiktok\b|\bpublish(?:ing)?\s+approved\b|"
+    r"\bplayable\s+mp4\b|\brendered\s+video\s+ready\b|\bsrt\s+exported\b|"
+    r"\blive\s+performance\s+verified\b|\bcausal\s+(?:roi|lift)\s+proven\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _strict_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        out[key] = value
+    return out
+
+
+def load_strict_json(path: Path) -> dict[str, Any]:
+    raw = path.read_text(encoding="utf-8")
+    data = json.loads(raw, object_pairs_hook=_strict_pairs_hook)
+    if not isinstance(data, dict):
+        raise ValueError(f"expected top-level JSON object in {path}")
+    return data
+
+
+def _reject_floats(obj: Any, path: str = "$") -> None:
+    if isinstance(obj, float):
+        raise ValueError(f"float forbidden in canonical M3 JSON at {path}: {obj!r}")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_floats(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            _reject_floats(v, f"{path}[{idx}]")
+
+
+def semantic_json_bytes(obj: Any) -> bytes:
+    """§6.1 L152 canonical semantic JSON: sorted-key compact UTF-8, no ASCII escape, no floats, no trailing newline."""
+    _reject_floats(obj)
+    return json.dumps(
+        obj,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def semantic_sha256(obj: Any, *, exclude_key: str | None = None) -> str:
+    if exclude_key is not None and isinstance(obj, dict):
+        payload = {k: v for k, v in obj.items() if k != exclude_key}
+    else:
+        payload = obj
+    return hashlib.sha256(semantic_json_bytes(payload)).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _is_exact_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _is_non_empty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _has_cjk(text: str) -> bool:
+    return any("CJK" in unicodedata.name(ch, "") for ch in text)
+
+
+def _exact_json_equal(a: Any, b: Any) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(_exact_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return False
+        return all(_exact_json_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _walk_strings(obj: Any, prefix: str = "$"):
+    if isinstance(obj, str):
+        yield prefix, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _walk_strings(v, f"{prefix}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            yield from _walk_strings(v, f"{prefix}[{idx}]")
+
+
+def _is_valid_offset_timestamp(value: Any) -> bool:
+    if type(value) is not str or len(value) > 40:
+        return False
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed.utcoffset() == timedelta(hours=8) and parsed.isoformat() == value
+
+
+def compute_derived_display(pkg: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically compute derived display projections from canonical package fields."""
+    candidates = {
+        c["hook_id"]: c
+        for c in pkg.get("hook_candidates", [])
+        if isinstance(c, dict) and _is_non_empty_str(c.get("hook_id"))
+    }
+    selected_id = pkg.get("selected_hook_id")
+    selected = candidates.get(selected_id)
+    if not isinstance(selected, dict):
+        return {}
+
+    resolved_shots: list[dict[str, Any]] = []
+    for shot in pkg.get("storyboard", {}).get("shots", []):
+        if not isinstance(shot, dict):
+            continue
+        if shot.get("binds_selected_hook") is True:
+            resolved_shots.append(
+                {
+                    "shot_id": shot["shot_id"],
+                    "order": shot["order"],
+                    "role": shot["role"],
+                    "from_ms": shot["from_ms"],
+                    "to_ms": shot["to_ms"],
+                    "spoken_line": selected["spoken_line"],
+                    "caption": selected["caption"],
+                    "visual_direction": selected["visual_direction"],
+                    "fact_ids": list(selected["fact_ids"]),
+                    "seller_source_refs": list(selected["seller_source_refs"]),
+                    "units": list(selected["units"]),
+                }
+            )
+        else:
+            resolved_shots.append(
+                {
+                    "shot_id": shot["shot_id"],
+                    "order": shot["order"],
+                    "role": shot["role"],
+                    "from_ms": shot["from_ms"],
+                    "to_ms": shot["to_ms"],
+                    "spoken_line": shot["spoken_line"],
+                    "caption": shot["caption"],
+                    "visual_direction": shot["visual_direction"],
+                    "fact_ids": list(shot["fact_ids"]),
+                    "seller_source_refs": list(shot["seller_source_refs"]),
+                    "units": list(shot["units"]),
+                }
+            )
+
+    return {
+        "selected_hook": {
+            "hook_id": selected["hook_id"],
+            "category": selected["category"],
+            "spoken_line": selected["spoken_line"],
+            "caption": selected["caption"],
+            "visual_direction": selected["visual_direction"],
+            "fact_ids": list(selected["fact_ids"]),
+            "seller_source_refs": list(selected["seller_source_refs"]),
+            "units": list(selected["units"]),
+        },
+        "resolved_shots": resolved_shots,
+        "full_spoken_script": " ".join(s["spoken_line"] for s in resolved_shots),
+        "full_caption_track": [
+            {
+                "shot_id": s["shot_id"],
+                "from_ms": s["from_ms"],
+                "to_ms": s["to_ms"],
+                "caption": s["caption"],
+            }
+            for s in resolved_shots
+        ],
+        "srt_exported": False,
+        "playable_video_produced": False,
+    }
+
+
+def recompute_internal_digests(doc: dict[str, Any]) -> dict[str, Any]:
+    """Recompute internal derived_display and semantic SHA-256 digests in dependency order."""
+    packages = doc.get("packages", {})
+    obs_sets = doc.get("observation_sets", {})
+    factors = doc.get("viral_factors", [])
+
+    v1 = packages.get("V1")
+    v2 = packages.get("V2")
+    if isinstance(v1, dict):
+        derived_v1 = compute_derived_display(v1)
+        if derived_v1:
+            v1["derived_display"] = derived_v1
+        v1["package_sha256"] = semantic_sha256(v1, exclude_key="package_sha256")
+        v1_sha = v1["package_sha256"]
+    else:
+        v1_sha = ""
+
+    if isinstance(obs_sets.get("OBS-PH-V1-01"), dict):
+        if obs_sets["OBS-PH-V1-01"].get("version_id") == "V1" and v1_sha:
+            obs_sets["OBS-PH-V1-01"]["package_sha256"] = v1_sha
+        obs_sets["OBS-PH-V1-01"]["observation_sha256"] = semantic_sha256(
+            obs_sets["OBS-PH-V1-01"], exclude_key="observation_sha256"
+        )
+
+    factor_sha_by_id: dict[str, str] = {}
+    for fac in factors:
+        if not isinstance(fac, dict):
+            continue
+        if fac.get("source_version_id") == "V1" and v1_sha:
+            fac["source_package_sha256"] = v1_sha
+        obs_id = fac.get("observation_id")
+        if isinstance(obs_id, str) and isinstance(obs_sets.get(obs_id), dict):
+            fac["evidence_sha256"] = obs_sets[obs_id]["observation_sha256"]
+        fac["factor_sha256"] = semantic_sha256(fac, exclude_key="factor_sha256")
+        if isinstance(fac.get("factor_id"), str):
+            factor_sha_by_id[fac["factor_id"]] = fac["factor_sha256"]
+
+    if isinstance(v2, dict):
+        if v1_sha:
+            v2["parent_package_sha256"] = v1_sha
+        lineage = v2.get("revision_lineage")
+        if isinstance(lineage, dict):
+            if v1_sha:
+                lineage["parent_package_sha256"] = v1_sha
+            fid = lineage.get("factor_id")
+            if isinstance(fid, str) and fid in factor_sha_by_id:
+                lineage["factor_sha256"] = factor_sha_by_id[fid]
+        derived_v2 = compute_derived_display(v2)
+        if derived_v2:
+            v2["derived_display"] = derived_v2
+        v2["package_sha256"] = semantic_sha256(v2, exclude_key="package_sha256")
+        v2_sha = v2["package_sha256"]
+    else:
+        v2_sha = ""
+
+    if isinstance(obs_sets.get("OBS-PH-V2-01"), dict):
+        if obs_sets["OBS-PH-V2-01"].get("version_id") == "V2" and v2_sha:
+            obs_sets["OBS-PH-V2-01"]["package_sha256"] = v2_sha
+        obs_sets["OBS-PH-V2-01"]["observation_sha256"] = semantic_sha256(
+            obs_sets["OBS-PH-V2-01"], exclude_key="observation_sha256"
+        )
+
+    doc["canonical_payload_sha256"] = semantic_sha256(doc, exclude_key="canonical_payload_sha256")
+    return doc
+
+
+def _creative_core(pkg: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in pkg.items() if k not in VERSION_META_KEYS}
+
+
+def _diff_json(a: Any, b: Any, path: str = "") -> list[dict[str, Any]]:
+    """Compute exact field-level diff entries between two canonical JSON structures."""
+    if _exact_json_equal(a, b):
+        return []
+    if isinstance(a, dict) and isinstance(b, dict):
+        diffs: list[dict[str, Any]] = []
+        for k in sorted(set(a.keys()) | set(b.keys())):
+            child_path = f"{path}.{k}" if path else k
+            if k not in a:
+                diffs.append({"path": child_path, "before": "<ABSENT>", "after": b[k]})
+            elif k not in b:
+                diffs.append({"path": child_path, "before": a[k], "after": "<ABSENT>"})
+            else:
+                diffs.extend(_diff_json(a[k], b[k], child_path))
+        return diffs
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        diffs = []
+        for idx, (x, y) in enumerate(zip(a, b)):
+            diffs.extend(_diff_json(x, y, f"{path}[{idx}]"))
+        return diffs
+    return [{"path": path or "$", "before": a, "after": b}]
+
+
+def _add_diag(diags: list[dict[str, str]], code: str, path: str, detail: str) -> None:
+    diags.append({"code": code, "path": path, "detail": detail})
+
+
+def _near_match_literals(m1a: dict[str, Any]) -> list[str]:
+    literals: list[str] = []
+    research = m1a.get("case_pin", {}).get("research_identity", {})
+    if isinstance(research, dict):
+        for key in ("observed_shop", "product_id", "sku_id"):
+            val = research.get(key)
+            if _is_non_empty_str(val):
+                literals.append(val.strip())
+    near = m1a.get("near_match_comparison", {})
+    ident = near.get("near_match_identity", {})
+    if isinstance(ident, dict):
+        for key in ("observed_shop", "product_id", "sku_id", "source_ref"):
+            val = ident.get(key)
+            if _is_non_empty_str(val):
+                literals.append(val.strip())
+    for fact in near.get("quarantined_facts", []):
+        if isinstance(fact, dict):
+            for key in ("value", "display_text"):
+                val = fact.get(key)
+                if _is_non_empty_str(val):
+                    literals.append(val.strip())
+    return literals
+
+
+def _scan_en_ph_text(
+    diags: list[dict[str, str]],
+    path: str,
+    text: str,
+    near_literals: list[str],
+    *,
+    allow_unknown_policy_terms: bool = False,
+) -> None:
+    if not _is_non_empty_str(text):
+        _add_diag(diags, "schema_error", path, "en-PH copy must be non-empty")
+        return
+    if EXTERNAL_URL_RE.search(text):
+        _add_diag(diags, "external_url", path, f"external URL forbidden: {text!r}")
+    if _has_cjk(text) or FOREIGN_MARKET_RE.search(text):
+        _add_diag(diags, "locale", path, f"Han/CJK or foreign-market leak in en-PH text: {text!r}")
+    if UNIT_DRIFT_TEXT_RE.search(text):
+        _add_diag(diags, "unit", path, f"unit/quantity drift in text: {text!r}")
+    if not allow_unknown_policy_terms:
+        if MEDICAL_CLAIM_RE.search(text):
+            _add_diag(diags, "medical", path, f"medical/therapeutic claim forbidden: {text!r}")
+        if WARRANTY_CLAIM_RE.search(text):
+            _add_diag(diags, "warranty", path, f"warranty/guarantee/return SLA claim forbidden: {text!r}")
+        if CERTIFICATION_CLAIM_RE.search(text):
+            _add_diag(diags, "certification", path, f"certification claim forbidden: {text!r}")
+        if COD_INVENTED_RE.search(text):
+            _add_diag(diags, "cod_invented", path, f"invented COD claim forbidden: {text!r}")
+    if PUBLICATION_OR_PLAYABLE_TEXT_RE.search(text):
+        _add_diag(diags, "publication", path, f"playable/live/publication claim forbidden: {text!r}")
+    folded = text.casefold()
+    for literal in near_literals:
+        if literal.casefold() in folded:
+            _add_diag(diags, "identity", path, f"competitor/near-match literal leaked: {literal!r}")
+    if re.search(r"(?<!\d)28\s*[×xX*]\s*18\s*[×xX*]\s*10(?:\s*cm)?\b", text, re.IGNORECASE):
+        _add_diag(diags, "identity", path, "near-match dimensions 28x18x10 leaked")
+
+
+def load_upstream_context(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    m1a_path = repo_root / "tests" / "workbench" / "m1a_seller_facts_copy_matrix.json"
+    m2_manifest_path = repo_root / "tests" / "workbench" / "fixtures" / "m2" / "ph-manifest.json"
+    m2_claims_path = repo_root / "tests" / "workbench" / "fixtures" / "m2" / "ph-claims.json"
+    m2_seller_path = repo_root / "tests" / "workbench" / "fixtures" / "m2" / "seller.json"
+    return {
+        "m1a": load_strict_json(m1a_path),
+        "m1a_sha256": file_sha256(m1a_path),
+        "m1a_bytes": m1a_path.stat().st_size,
+        "m2_manifest": load_strict_json(m2_manifest_path),
+        "m2_manifest_sha256": file_sha256(m2_manifest_path),
+        "m2_manifest_bytes": m2_manifest_path.stat().st_size,
+        "m2_claims": load_strict_json(m2_claims_path),
+        "m2_claims_sha256": file_sha256(m2_claims_path),
+        "m2_claims_bytes": m2_claims_path.stat().st_size,
+        "m2_seller": load_strict_json(m2_seller_path),
+        "m2_seller_sha256": file_sha256(m2_seller_path),
+        "m2_seller_bytes": m2_seller_path.stat().st_size,
+    }
+
+
+def validate_ph_fixture(
+    doc: dict[str, Any],
+    upstream: dict[str, Any],
+) -> list[dict[str, str]]:
+    """Validate M3A TK/PH fixture end to end. Returns list of {code, path, detail}."""
+    diags: list[dict[str, str]] = []
+    m1a = upstream["m1a"]
+    m2_manifest = upstream["m2_manifest"]
+    m2_claims = upstream["m2_claims"]
+    m2_seller = upstream["m2_seller"]
+    near_literals = _near_match_literals(m1a)
+
+    # 0. Reject floats and external URLs across entire document.
+    try:
+        _reject_floats(doc)
+    except ValueError as exc:
+        _add_diag(diags, "schema_error", "$", str(exc))
+    for p_str, val in _walk_strings(doc, "$"):
+        if EXTERNAL_URL_RE.search(val):
+            _add_diag(diags, "external_url", p_str, f"external URL forbidden: {val!r}")
+
+    # 1. Top-level metadata, plan pin, and canonical digest.
+    if doc.get("schema_version") != "m3a-copy-ph-fixture-v1":
+        _add_diag(diags, "schema_error", "$.schema_version", "unexpected schema_version")
+    if doc.get("slice_id") != "M3A-copy-ph" or doc.get("wave") != "A1" or doc.get("checkpoint") != "M3A":
+        _add_diag(diags, "schema_error", "$.slice_id", "slice_id/wave/checkpoint mismatch")
+    if doc.get("plan_sha256") != PLAN_SHA256:
+        _add_diag(diags, "upstream_pin_mismatch", "$.plan_sha256", "plan_sha256 mismatch")
+    if doc.get("owner") != "Art Director" or doc.get("delegation") != {
+        "direct_owner_only": True,
+        "assistants_assigned": [],
+    }:
+        _add_diag(diags, "schema_error", "$.delegation", "must be direct Art Director only with zero assistants")
+
+    expected_top_digest = semantic_sha256(doc, exclude_key="canonical_payload_sha256")
+    if doc.get("canonical_payload_sha256") != expected_top_digest:
+        _add_diag(
+            diags,
+            "digest_mismatch",
+            "$.canonical_payload_sha256",
+            f"expected {expected_top_digest}, got {doc.get('canonical_payload_sha256')!r}",
+        )
+
+    # 2. Site profile & locale checks.
+    if (
+        doc.get("line") != "TK/PH"
+        or doc.get("platform") != "tiktok"
+        or doc.get("site") != "PH"
+        or doc.get("currency") != "PHP"
+        or doc.get("currency_minor_unit") != "PHP_centavos"
+        or doc.get("timezone") != "Asia/Manila"
+        or doc.get("timestamp_offset") != "+08:00"
+    ):
+        _add_diag(diags, "site", "$.site", "TK/PH site/platform/currency/timezone mismatch")
+    if doc.get("locale") != "en-PH" or doc.get("secondary_locale_review_pending") != "fil-PH":
+        _add_diag(diags, "locale", "$.locale", "locale must be en-PH with fil-PH review pending")
+
+    for ts_key in ("observed_at", "cutoff_at", "recorded_at", "valid_until"):
+        if not _is_valid_offset_timestamp(doc.get(ts_key)):
+            _add_diag(diags, "schema_error", f"$.{ts_key}", f"invalid +08:00 timestamp: {doc.get(ts_key)!r}")
+    if all(_is_valid_offset_timestamp(doc.get(k)) for k in ("observed_at", "cutoff_at", "recorded_at", "valid_until")):
+        t_obs = datetime.fromisoformat(doc["observed_at"])
+        t_cut = datetime.fromisoformat(doc["cutoff_at"])
+        t_rec = datetime.fromisoformat(doc["recorded_at"])
+        t_val = datetime.fromisoformat(doc["valid_until"])
+        if not (t_obs <= t_cut <= t_rec < t_val):
+            _add_diag(diags, "schema_error", "$.observed_at", "timestamp ordering observed<=cutoff<=recorded<valid_until violated")
+
+    # 3. Upstream pins verification against disk files.
+    pins = doc.get("upstream_pins", {})
+    expected_pins = {
+        "m1a_seller_facts_copy_matrix": (
+            "tests/workbench/m1a_seller_facts_copy_matrix.json",
+            upstream["m1a_sha256"],
+            upstream["m1a_bytes"],
+            None,
+        ),
+        "m2_ph_manifest": (
+            "tests/workbench/fixtures/m2/ph-manifest.json",
+            upstream["m2_manifest_sha256"],
+            upstream["m2_manifest_bytes"],
+            m2_manifest.get("canonical_payload_sha256"),
+        ),
+        "m2_ph_claims": (
+            "tests/workbench/fixtures/m2/ph-claims.json",
+            upstream["m2_claims_sha256"],
+            upstream["m2_claims_bytes"],
+            m2_claims.get("canonical_payload_sha256"),
+        ),
+        "m2_seller": (
+            "tests/workbench/fixtures/m2/seller.json",
+            upstream["m2_seller_sha256"],
+            upstream["m2_seller_bytes"],
+            None,
+        ),
+    }
+    for key, (exp_path, exp_sha, exp_bytes, exp_canon) in expected_pins.items():
+        pin = pins.get(key)
+        if not isinstance(pin, dict):
+            _add_diag(diags, "upstream_pin_mismatch", f"$.upstream_pins.{key}", "missing upstream pin")
+            continue
+        if pin.get("path") != exp_path or pin.get("sha256") != exp_sha or pin.get("bytes") != exp_bytes:
+            _add_diag(diags, "upstream_pin_mismatch", f"$.upstream_pins.{key}", "path/sha256/bytes pin mismatch")
+        if exp_canon is not None and pin.get("canonical_payload_sha256") != exp_canon:
+            _add_diag(diags, "upstream_pin_mismatch", f"$.upstream_pins.{key}.canonical_payload_sha256", "canonical digest pin mismatch")
+    if pins.get("m1a_seller_facts_copy_matrix", {}).get("schema_version") != m1a.get("schema_version"):
+        _add_diag(diags, "upstream_pin_mismatch", "$.upstream_pins.m1a_seller_facts_copy_matrix.schema_version", "schema_version mismatch")
+    if pins.get("m2_ph_manifest", {}).get("schema_version") != m2_manifest.get("schema_version"):
+        _add_diag(diags, "upstream_pin_mismatch", "$.upstream_pins.m2_ph_manifest.schema_version", "schema_version mismatch")
+    if pins.get("m2_ph_claims", {}).get("schema_version") != m2_claims.get("schema_version"):
+        _add_diag(diags, "upstream_pin_mismatch", "$.upstream_pins.m2_ph_claims.schema_version", "schema_version mismatch")
+    m2_seller_pin = pins.get("m2_seller", {})
+    if (
+        m2_seller_pin.get("kind") != m2_seller.get("kind")
+        or m2_seller_pin.get("revision") != m2_seller.get("revision")
+        or m2_seller_pin.get("source_ref") != m2_seller.get("source_ref")
+    ):
+        _add_diag(diags, "upstream_pin_mismatch", "$.upstream_pins.m2_seller", "kind/revision/source_ref mismatch")
+
+    # 4. Identity & case pin checks (strict separation of seller vs observed competitor identity).
+    case_pin = doc.get("case_pin", {})
+    m1a_case = m1a["case_pin"]
+    if (
+        case_pin.get("loop_product_id") != m1a_case["loop_product_id"]
+        or case_pin.get("category_id") != m2_seller["values"]["category_id"]
+        or case_pin.get("template_id") != m1a_case["template_id"]
+    ):
+        _add_diag(diags, "identity", "$.case_pin", "loop_product_id/category_id/template_id mismatch")
+    if not _exact_json_equal(case_pin.get("seller_identity"), m1a_case["seller_identity"]) or not _exact_json_equal(
+        case_pin.get("seller_identity"), m2_seller["seller_identity"]
+    ):
+        _add_diag(diags, "identity", "$.case_pin.seller_identity", "seller_identity drifted from accepted M1-A/M2 seller pin")
+    if not _exact_json_equal(case_pin.get("research_identity"), m1a_case["research_identity"]):
+        _add_diag(diags, "identity", "$.case_pin.research_identity", "research_identity drifted from M1-A pin")
+    if not _exact_json_equal(case_pin.get("identity_mapping"), m1a_case["identity_mapping"]):
+        _add_diag(diags, "identity", "$.case_pin.identity_mapping", "identity_mapping drifted from M1-A pin")
+    site_profile = case_pin.get("site_profile", {})
+    if (
+        site_profile.get("line") != "TK/PH"
+        or site_profile.get("platform") != "tiktok"
+        or site_profile.get("site") != "PH"
+        or site_profile.get("currency") != "PHP"
+        or site_profile.get("currency_minor_unit") != "PHP_centavos"
+        or site_profile.get("timezone") != "Asia/Manila"
+        or site_profile.get("rate_gate") != "cod_terminal_loss"
+        or site_profile.get("establishes_eligibility") is not False
+        or not _exact_json_equal(
+            site_profile.get("channel_ids"),
+            {
+                "product": "product_gmv_max",
+                "short_video": "tiktok_purchase_ads",
+                "live": ["live_gmv_max_target_roi", "live_gmv_max_max_delivery"],
+            },
+        )
+    ):
+        _add_diag(diags, "site", "$.case_pin.site_profile", "TK/PH site_profile mismatch")
+    if site_profile.get("seller_copy_locale") != "en-PH" or site_profile.get("pending_review_locale") != "fil-PH":
+        _add_diag(diags, "locale", "$.case_pin.site_profile", "site_profile locale mismatch")
+
+    # 5. Governance, simulation, publication, commercial, native, and HS-01..HS-08 release gates.
+    gov = doc.get("governance_flags", {})
+    if (
+        doc.get("scope") != "synthetic_offline"
+        or doc.get("basis") != "planned_fixture"
+        or doc.get("synthetic_material") is not True
+        or doc.get("simulated_only") is not True
+        or gov.get("scope") != "synthetic_offline"
+        or gov.get("basis") != "planned_fixture"
+        or gov.get("synthetic_material") is not True
+        or gov.get("simulated_only") is not True
+    ):
+        _add_diag(diags, "simulation", "$.governance_flags", "synthetic_offline/planned_fixture/simulated_only invariant broken")
+    sim_badge = gov.get("simulation_badge")
+    if not _is_non_empty_str(sim_badge) or "Simulated" not in sim_badge or "Not Published" not in sim_badge:
+        _add_diag(diags, "simulation", "$.governance_flags.simulation_badge", "simulation badge missing or stripped")
+
+    if doc.get("commercial_signoff") is not False or gov.get("commercial_signoff") is not False:
+        _add_diag(diags, "commercial", "$.commercial_signoff", "commercial_signoff must remain false")
+    if (
+        doc.get("native_language_hs08_signoff") is not False
+        or gov.get("native_language_hs08_signoff") is not False
+        or gov.get("native_review_verified") is not False
+    ):
+        _add_diag(diags, "native", "$.native_language_hs08_signoff", "native_language_hs08_signoff must remain false")
+    if doc.get("execution_authorized") is not False:
+        _add_diag(diags, "publication", "$.execution_authorized", "execution_authorized must remain false")
+    for flag in NON_EXECUTION_FALSE_FLAGS:
+        if gov.get(flag) is not False:
+            _add_diag(diags, "publication", f"$.governance_flags.{flag}", f"{flag} must remain false")
+    if gov.get("platform_policy_verified") is not False:
+        _add_diag(diags, "publication", "$.governance_flags.platform_policy_verified", "platform_policy_verified must remain false")
+    for counter in ZERO_EXECUTION_COUNTERS:
+        if not _is_exact_int(gov.get(counter)) or gov.get(counter) != 0:
+            _add_diag(diags, "publication", f"$.governance_flags.{counter}", f"{counter} must equal 0")
+
+    hs_clearances = gov.get("hs_clearances", {})
+    hs_open = gov.get("hs_open", [])
+    if (
+        not isinstance(hs_clearances, dict)
+        or set(hs_clearances.keys()) != set(HS_ALL_GATES)
+        or any(hs_clearances.get(g) is not False for g in HS_ALL_GATES)
+        or not _exact_json_equal(hs_open, list(HS_ALL_GATES))
+    ):
+        _add_diag(diags, "release", "$.governance_flags.hs_clearances", "HS-01..HS-08 must all remain open/false")
+
+    # 6. Seller sources, allowed units, and seller facts cross-checked against M1-A & M2 seller.json.
+    allowed_units = doc.get("allowed_units", [])
+    expected_allowed_units = [
+        "cm",
+        "piece",
+        "compartments",
+        "g",
+        "en-PH_label",
+        "en-PH_text",
+        "PHP_centavos",
+        "ms",
+        "viewers",
+    ]
+    if not _exact_json_equal(allowed_units, expected_allowed_units):
+        _add_diag(diags, "unit", "$.allowed_units", "allowed_units mismatch")
+
+    seller_sources = doc.get("seller_sources", {})
+    required_sources = {
+        "SYN-SELLER-CAT-PH-DESK-001",
+        "SYN-SELLER-SPEC-PH-DESK-001",
+        "SYN-M2-SELLER-PH-DESK-001",
+        "SYN-SELLER-M2-DESC-PH-DESK-001",
+        "SYN-SELLER-M2-PRICE-PH-DESK-001",
+    }
+    if not isinstance(seller_sources, dict) or not required_sources <= set(seller_sources.keys()):
+        _add_diag(diags, "missing_ref", "$.seller_sources", "missing required seller source references")
+    else:
+        for sref, meta in seller_sources.items():
+            if not isinstance(meta, dict) or meta.get("owner_identity") != "seller_identity":
+                _add_diag(diags, "identity", f"$.seller_sources.{sref}", "source must belong to seller_identity")
+            if sref in m2_seller.get("m1_source_sha256", {}):
+                if meta.get("m1_source_sha256") != m2_seller["m1_source_sha256"][sref]:
+                    _add_diag(diags, "upstream_pin_mismatch", f"$.seller_sources.{sref}.m1_source_sha256", "m1_source_sha256 mismatch")
+        price_src = seller_sources.get("SYN-SELLER-M2-PRICE-PH-DESK-001", {})
+        exp_price_minor = m2_manifest["long_detail"]["typed_facts"]["price"]["amount_minor"]
+        if (
+            price_src.get("reference_amount_minor") != exp_price_minor
+            or price_src.get("currency") != "PHP"
+            or price_src.get("unit") != "PHP_centavos"
+        ):
+            _add_diag(diags, "upstream_pin_mismatch", "$.seller_sources.SYN-SELLER-M2-PRICE-PH-DESK-001", "price source pin mismatch")
+
+    m1a_facts_by_id = {f["fact_id"]: f for f in m1a["seller_facts"]}
+    expected_facts = {
+        "SF-01": ("product_name", m1a_facts_by_id["SF-01"]["value"], "en-PH_label", "SYN-SELLER-CAT-PH-DESK-001"),
+        "SF-02": ("pack_count", m1a_facts_by_id["SF-02"]["value"], "piece", "SYN-SELLER-CAT-PH-DESK-001"),
+        "SF-03": ("compartment_count", m1a_facts_by_id["SF-03"]["value"], "compartments", "SYN-SELLER-CAT-PH-DESK-001"),
+        "SF-04": ("dimensions_cm", m1a_facts_by_id["SF-04"]["value"], "cm", "SYN-SELLER-SPEC-PH-DESK-001"),
+        "SF-05": ("package_weight_g", m2_seller["values"]["package_weight_g"], "g", "SYN-M2-SELLER-PH-DESK-001"),
+        "SF-06": ("brand_status", m2_seller["values"]["brand_status"], "en-PH_label", "SYN-M2-SELLER-PH-DESK-001"),
+    }
+    facts_by_id: dict[str, dict[str, Any]] = {}
+    for idx, fact in enumerate(doc.get("seller_facts", [])):
+        fpath = f"$.seller_facts[{idx}]"
+        if not isinstance(fact, dict) or not _is_non_empty_str(fact.get("fact_id")):
+            _add_diag(diags, "schema_error", fpath, "invalid seller fact entry")
+            continue
+        fid = fact["fact_id"]
+        facts_by_id[fid] = fact
+        if fid not in expected_facts:
+            _add_diag(diags, "missing_ref", fpath, f"unapproved seller fact id: {fid!r}")
+            continue
+        exp_field, exp_val, exp_unit, exp_sref = expected_facts[fid]
+        if fact.get("field") != exp_field or not _exact_json_equal(fact.get("value"), exp_val):
+            _add_diag(diags, "identity", fpath, f"seller fact {fid} value/field drifted from upstream pin")
+        if fid == "SF-04" and not _exact_json_equal(fact.get("axes"), m1a_facts_by_id["SF-04"]["axes"]):
+            _add_diag(diags, "identity", f"{fpath}.axes", "SF-04 axes drifted from M1-A pin")
+        if fact.get("unit") != exp_unit or fact.get("unit") not in allowed_units:
+            _add_diag(diags, "unit", f"{fpath}.unit", f"seller fact {fid} unit {fact.get('unit')!r} != {exp_unit!r}")
+        if fact.get("seller_source_ref") != exp_sref or fact.get("seller_source_ref") not in seller_sources:
+            _add_diag(diags, "missing_ref", f"{fpath}.seller_source_ref", f"seller fact {fid} source_ref invalid")
+        if fact.get("match_class") != "EXACT_SKU" or fact.get("permitted_for_copy") is not True:
+            _add_diag(diags, "identity", fpath, f"seller fact {fid} must be EXACT_SKU and permitted_for_copy=true")
+        if isinstance(fact.get("value"), str):
+            _scan_en_ph_text(diags, f"{fpath}.value", fact["value"], near_literals)
+    if set(facts_by_id.keys()) != set(expected_facts.keys()):
+        _add_diag(diags, "missing_ref", "$.seller_facts", "seller_facts set incomplete")
+
+    # 7. Unknown boundaries (never null -> 0 or affirmative promise).
+    unknowns = doc.get("unknown_boundaries", {})
+    if not isinstance(unknowns, dict) or set(unknowns.keys()) != set(REQUIRED_UNKNOWN_KEYS):
+        _add_diag(diags, "unknown", "$.unknown_boundaries", "unknown_boundaries keys incomplete or altered")
+    else:
+        for ukey in REQUIRED_UNKNOWN_KEYS:
+            ub = unknowns[ukey]
+            upath = f"$.unknown_boundaries.{ukey}"
+            if (
+                not isinstance(ub, dict)
+                or ub.get("status") != "unknown"
+                or ub.get("structured_value") is not None
+                or ub.get("permitted_default_selection") is not None
+                or ub.get("affirmative_promise_allowed") is not False
+            ):
+                _add_diag(diags, "unknown", upath, f"unknown boundary {ukey} must stay status=unknown with null value")
+            if isinstance(ub.get("display_text"), str):
+                _scan_en_ph_text(
+                    diags,
+                    f"{upath}.display_text",
+                    ub["display_text"],
+                    near_literals,
+                    allow_unknown_policy_terms=True,
+                )
+        if unknowns["cod"].get("distinct_from_returns_and_warranty") is not True:
+            _add_diag(diags, "cod_invented", "$.unknown_boundaries.cod", "COD must stay distinct from returns and warranty")
+
+    # 8. Explicit Chinese app chrome vs en-PH seller/script copy separation.
+    sep = doc.get("chrome_vs_copy_separation", {})
+    ui_chrome = doc.get("ui_chrome", {})
+    if (
+        not isinstance(sep, dict)
+        or sep.get("chrome_leak_into_seller_copy_allowed") is not False
+        or sep.get("fil_ph_status") != "review_pending_hs08"
+        or not isinstance(sep.get("chinese_app_chrome_field_paths"), list)
+        or not sep["chinese_app_chrome_field_paths"]
+        or not isinstance(sep.get("en_ph_seller_and_script_field_paths"), list)
+        or not sep["en_ph_seller_and_script_field_paths"]
+    ):
+        _add_diag(diags, "locale", "$.chrome_vs_copy_separation", "chrome vs seller copy separation contract invalid")
+    if isinstance(ui_chrome, dict):
+        for cpath, cval in _walk_strings(ui_chrome, "$.ui_chrome"):
+            if cval not in ALLOWED_CHROME_EXACT:
+                _add_diag(diags, "locale", cpath, f"unapproved chrome string: {cval!r}")
+    else:
+        _add_diag(diags, "locale", "$.ui_chrome", "ui_chrome object required")
+    for p_str, val in _walk_strings(doc, "$"):
+        if not p_str.startswith("$.ui_chrome.") and _has_cjk(val):
+            # Avoid duplicate locale error for already-scanned storyboard/hook strings if already flagged
+            if not any(d["code"] == "locale" and d["path"] == p_str for d in diags):
+                _add_diag(diags, "locale", p_str, f"Han/CJK character forbidden outside ui_chrome: {val!r}")
+
+    # 9. Validate canonical video-planning packages V1 and V2.
+    packages = doc.get("packages", {})
+    if not isinstance(packages, dict) or set(packages.keys()) != {"V1", "V2"}:
+        _add_diag(diags, "schema_error", "$.packages", "packages must contain exactly V1 and V2")
+        return diags
+
+    pkg_shots_by_ver: dict[str, dict[str, dict[str, Any]]] = {}
+    for ver in ("V1", "V2"):
+        pkg = packages[ver]
+        ppath = f"$.packages.{ver}"
+        if not isinstance(pkg, dict):
+            _add_diag(diags, "schema_error", ppath, "package must be an object")
+            continue
+        if pkg.get("version_id") != ver or pkg.get("package_id") != f"PKG-PH-DESK-{ver}":
+            _add_diag(diags, "schema_error", ppath, "package_id/version_id mismatch")
+        if ver == "V1":
+            if (
+                pkg.get("version_number") != 1
+                or pkg.get("parent_version_id") is not None
+                or pkg.get("parent_package_id") is not None
+                or pkg.get("parent_package_sha256") is not None
+                or pkg.get("revision_lineage") is not None
+            ):
+                _add_diag(diags, "schema_error", ppath, "V1 must have version_number=1 and null parent/lineage")
+        elif pkg.get("version_number") != 2:
+            _add_diag(diags, "schema_error", ppath, "V2 must have version_number=2")
+        if pkg.get("site") != "PH" or pkg.get("platform") != "tiktok":
+            _add_diag(diags, "site", ppath, "package site/platform must be PH/tiktok")
+        if pkg.get("locale") != "en-PH":
+            _add_diag(diags, "locale", f"{ppath}.locale", "package locale must be en-PH")
+        if not _exact_json_equal(pkg.get("seller_identity"), case_pin.get("seller_identity")):
+            _add_diag(diags, "identity", f"{ppath}.seller_identity", "package seller_identity mismatch")
+        if pkg.get("basis") != "planned_fixture" or pkg.get("synthetic_material") is not True:
+            _add_diag(diags, "simulation", ppath, "package must pin basis=planned_fixture and synthetic_material=true")
+
+        dur = pkg.get("duration_ms")
+        if not _is_exact_int(dur) or not (1000 <= dur <= 120000) or dur != 15000:
+            _add_diag(diags, "timing", f"{ppath}.duration_ms", f"duration_ms must equal 15000 (1000..120000), got {dur!r}")
+
+        # Hook candidates (3 full candidates)
+        hooks = pkg.get("hook_candidates", [])
+        hook_ids: list[str] = []
+        if not isinstance(hooks, list) or len(hooks) != 3:
+            _add_diag(diags, "schema_error", f"{ppath}.hook_candidates", "must contain exactly 3 full hook candidates")
+        else:
+            for h_idx, hook in enumerate(hooks):
+                hpath = f"{ppath}.hook_candidates[{h_idx}]"
+                if not isinstance(hook, dict) or not _is_non_empty_str(hook.get("hook_id")):
+                    _add_diag(diags, "schema_error", hpath, "invalid hook candidate")
+                    continue
+                hook_ids.append(hook["hook_id"])
+                if hook.get("locale") != "en-PH":
+                    _add_diag(diags, "locale", f"{hpath}.locale", "hook locale must be en-PH")
+                if hook.get("category") != "hook":
+                    _add_diag(diags, "hook_attribution", f"{hpath}.category", "hook candidate category must be 'hook'")
+                if hook.get("match_class") != "EXACT_SKU":
+                    _add_diag(diags, "identity", f"{hpath}.match_class", "hook match_class must be EXACT_SKU")
+                for tkey in ("spoken_line", "caption", "visual_direction"):
+                    _scan_en_ph_text(diags, f"{hpath}.{tkey}", hook.get(tkey, ""), near_literals)
+                _validate_fact_and_source_refs(
+                    diags,
+                    hpath,
+                    hook.get("fact_ids"),
+                    hook.get("seller_source_refs"),
+                    hook.get("units"),
+                    facts_by_id,
+                    seller_sources,
+                    allowed_units,
+                )
+        if len(set(hook_ids)) != 3:
+            _add_diag(diags, "schema_error", f"{ppath}.hook_candidates", "hook_id values must be unique")
+
+        sel_hook = pkg.get("selected_hook_id")
+        if sel_hook not in hook_ids:
+            _add_diag(diags, "hook_attribution", f"{ppath}.selected_hook_id", f"selected_hook_id {sel_hook!r} not in hook_candidates")
+
+        # Storyboard shots contiguity on [0, duration_ms)
+        shots = pkg.get("storyboard", {}).get("shots", [])
+        shots_map: dict[str, dict[str, Any]] = {}
+        if not isinstance(shots, list) or not shots:
+            _add_diag(diags, "shot_contiguity", f"{ppath}.storyboard.shots", "shots must be a non-empty list")
+        else:
+            prev_end = 0
+            for s_idx, shot in enumerate(shots):
+                spath = f"{ppath}.storyboard.shots[{s_idx}]"
+                if not isinstance(shot, dict) or not _is_non_empty_str(shot.get("shot_id")):
+                    _add_diag(diags, "shot_contiguity", spath, "invalid shot object")
+                    continue
+                sid = shot["shot_id"]
+                if sid in shots_map:
+                    _add_diag(diags, "shot_contiguity", spath, f"duplicate shot_id: {sid!r}")
+                shots_map[sid] = shot
+                if shot.get("order") != s_idx + 1:
+                    _add_diag(diags, "shot_contiguity", f"{spath}.order", "shot order must be sequential 1..N")
+                fms = shot.get("from_ms")
+                tms = shot.get("to_ms")
+                if not (_is_exact_int(fms) and _is_exact_int(tms)) or not (0 <= fms < tms):
+                    _add_diag(diags, "shot_contiguity", spath, f"invalid shot interval [{fms!r}, {tms!r})")
+                elif fms != prev_end:
+                    _add_diag(diags, "shot_contiguity", spath, f"shot gap/overlap: expected from_ms={prev_end}, got {fms}")
+                if _is_exact_int(tms):
+                    prev_end = tms
+                if shot.get("binds_selected_hook") is True:
+                    if sid != "S1" or shot.get("role") != "hook":
+                        _add_diag(diags, "hook_attribution", spath, "only S1 hook shot may bind selected_hook_id")
+                else:
+                    for tkey in ("spoken_line", "caption", "visual_direction"):
+                        _scan_en_ph_text(diags, f"{spath}.{tkey}", shot.get(tkey, ""), near_literals)
+                    _validate_fact_and_source_refs(
+                        diags,
+                        spath,
+                        shot.get("fact_ids"),
+                        shot.get("seller_source_refs"),
+                        shot.get("units"),
+                        facts_by_id,
+                        seller_sources,
+                        allowed_units,
+                    )
+            if _is_exact_int(dur) and prev_end != dur:
+                _add_diag(diags, "shot_contiguity", f"{ppath}.storyboard.shots", f"shots end at {prev_end} != duration_ms {dur}")
+        pkg_shots_by_ver[ver] = shots_map
+
+        # Script sections match shots
+        sections = pkg.get("script", {}).get("sections", [])
+        expected_sections = [
+            {
+                "shot_id": s["shot_id"],
+                "role": s["role"],
+                "line_source": "selected_hook_id" if s.get("binds_selected_hook") is True else f"storyboard.shots[{idx}]",
+            }
+            for idx, s in enumerate(shots)
+            if isinstance(s, dict) and "shot_id" in s and "role" in s
+        ]
+        if not isinstance(sections, list) or not _exact_json_equal(sections, expected_sections):
+            _add_diag(diags, "schema_error", f"{ppath}.script.sections", "script sections must match ordered storyboard shots")
+
+        # Derived display exact recomputation
+        expected_derived = compute_derived_display(pkg)
+        if not _exact_json_equal(pkg.get("derived_display"), expected_derived):
+            _add_diag(diags, "extra_v2_edit", f"{ppath}.derived_display", "derived_display diverged from canonical package fields")
+
+        # Package semantic digest
+        expected_pkg_sha = semantic_sha256(pkg, exclude_key="package_sha256")
+        if pkg.get("package_sha256") != expected_pkg_sha:
+            _add_diag(
+                diags,
+                "digest_mismatch",
+                f"{ppath}.package_sha256",
+                f"expected {expected_pkg_sha}, got {pkg.get('package_sha256')!r}",
+            )
+
+    # 10. Independent version-bound observation sets (V1 and V2).
+    obs_sets = doc.get("observation_sets", {})
+    if not isinstance(obs_sets, dict) or set(obs_sets.keys()) != {"OBS-PH-V1-01", "OBS-PH-V2-01"}:
+        _add_diag(diags, "observation_bounds", "$.observation_sets", "must contain exactly OBS-PH-V1-01 and OBS-PH-V2-01")
+    else:
+        offsets_by_obs: dict[str, list[int]] = {}
+        basis_by_obs: dict[str, Any] = {}
+        for oid, expected_ver in (("OBS-PH-V1-01", "V1"), ("OBS-PH-V2-01", "V2")):
+            obs = obs_sets[oid]
+            opath = f"$.observation_sets.{oid}"
+            pkg = packages[expected_ver]
+            if not isinstance(obs, dict):
+                _add_diag(diags, "observation_bounds", opath, "observation set must be an object")
+                continue
+            if (
+                obs.get("observation_id") != oid
+                or obs.get("version_id") != expected_ver
+                or obs.get("package_id") != pkg.get("package_id")
+                or obs.get("package_sha256") != pkg.get("package_sha256")
+            ):
+                _add_diag(diags, "observation_bounds", opath, "observation set version/package pin mismatch")
+            sb = obs.get("sampling_basis")
+            if (
+                not isinstance(sb, dict)
+                or sb.get("scope") != "synthetic_offline"
+                or sb.get("basis") != "planned_fixture"
+                or not _is_non_empty_str(sb.get("basis_id"))
+                or not _is_non_empty_str(sb.get("comparable_group_id"))
+                or sb.get("window_days") != 7
+                or sb.get("unit") != "viewers"
+            ):
+                _add_diag(diags, "observation_bounds", f"{opath}.sampling_basis", "sampling_basis missing or invalid")
+            elif sb.get("site") != "PH" or sb.get("platform") != "tiktok":
+                _add_diag(diags, "site", f"{opath}.sampling_basis", "sampling_basis site/platform mismatch")
+            basis_by_obs[oid] = sb
+
+            points = obs.get("points", [])
+            if not isinstance(points, list) or len(points) < 2:
+                _add_diag(diags, "observation_bounds", f"{opath}.points", "observation points must contain >=2 points")
+            else:
+                offs: list[int] = []
+                prev_off = -1
+                dur = pkg.get("duration_ms", 15000)
+                for p_idx, pt in enumerate(points):
+                    pt_path = f"{opath}.points[{p_idx}]"
+                    off = pt.get("offset_ms") if isinstance(pt, dict) else None
+                    viewers = pt.get("viewers") if isinstance(pt, dict) else None
+                    retained = pt.get("retained") if isinstance(pt, dict) else None
+                    if not (_is_exact_int(off) and _is_exact_int(viewers) and _is_exact_int(retained)):
+                        _add_diag(diags, "observation_bounds", pt_path, "offset_ms/viewers/retained must be exact ints")
+                        continue
+                    if not (0 <= off <= dur) or off <= prev_off:
+                        _add_diag(diags, "observation_bounds", pt_path, f"offset_ms {off} out of range or non-increasing")
+                    if viewers <= 0 or not (0 <= retained <= viewers):
+                        _add_diag(diags, "observation_bounds", pt_path, f"invalid retained/viewers bounds: {retained}/{viewers}")
+                    offs.append(off)
+                    prev_off = off
+                offsets_by_obs[oid] = offs
+
+            if obs.get("synthetic_material") is not True or obs.get("simulated_only") is not True:
+                _add_diag(diags, "simulation", opath, "observation set must mark synthetic_material/simulated_only true")
+            for nc_flag in (
+                "causal_claim_made",
+                "live_performance_verified",
+                "frame_observation_claimed",
+                "srt_exported",
+                "playable_output_claimed",
+            ):
+                if obs.get(nc_flag) is not False:
+                    _add_diag(diags, "publication", f"{opath}.{nc_flag}", f"{nc_flag} must be false")
+            expected_obs_sha = semantic_sha256(obs, exclude_key="observation_sha256")
+            if obs.get("observation_sha256") != expected_obs_sha:
+                _add_diag(diags, "digest_mismatch", f"{opath}.observation_sha256", "observation_sha256 mismatch")
+
+        if not _exact_json_equal(offsets_by_obs.get("OBS-PH-V1-01"), offsets_by_obs.get("OBS-PH-V2-01")):
+            _add_diag(diags, "observation_bounds", "$.observation_sets", "V1 and V2 observation offsets must be identical")
+        if not _exact_json_equal(basis_by_obs.get("OBS-PH-V1-01"), basis_by_obs.get("OBS-PH-V2-01")):
+            _add_diag(diags, "observation_bounds", "$.observation_sets", "V1 and V2 sampling_basis must be comparable/identical")
+
+    # 11. V1 viral-factor citation validation.
+    factors = doc.get("viral_factors", [])
+    factors_by_id: dict[str, dict[str, Any]] = {}
+    if not isinstance(factors, list) or len(factors) != 1:
+        _add_diag(diags, "hook_attribution", "$.viral_factors", "expected exactly 1 V1 viral factor citation")
+    else:
+        fac = factors[0]
+        fpath = "$.viral_factors[0]"
+        v1 = packages["V1"]
+        v1_shots = pkg_shots_by_ver.get("V1", {})
+        if not isinstance(fac, dict) or not _is_non_empty_str(fac.get("factor_id")):
+            _add_diag(diags, "hook_attribution", fpath, "invalid viral factor entry")
+        else:
+            factors_by_id[fac["factor_id"]] = fac
+            if fac.get("category") not in ALLOWED_FACTOR_CATEGORIES:
+                _add_diag(diags, "hook_attribution", f"{fpath}.category", f"invalid factor category: {fac.get('category')!r}")
+            if (
+                fac.get("source_version_id") != "V1"
+                or fac.get("source_package_id") != v1.get("package_id")
+                or fac.get("source_package_sha256") != v1.get("package_sha256")
+            ):
+                _add_diag(diags, "hook_attribution", fpath, "viral factor must bind exact V1 package_id and package_sha256")
+            obs_id = fac.get("observation_id")
+            v1_obs = obs_sets.get("OBS-PH-V1-01") if isinstance(obs_sets, dict) else None
+            if (
+                obs_id != "OBS-PH-V1-01"
+                or not isinstance(v1_obs, dict)
+                or fac.get("evidence_sha256") != v1_obs.get("observation_sha256")
+            ):
+                _add_diag(diags, "hook_attribution", f"{fpath}.observation_id", "viral factor must pin V1 observation_id and evidence_sha256")
+            shot_id = fac.get("shot_id")
+            shot = v1_shots.get(shot_id) if isinstance(shot_id, str) else None
+            fms = fac.get("from_ms")
+            tms = fac.get("to_ms")
+            if shot is None:
+                _add_diag(diags, "hook_attribution", f"{fpath}.shot_id", f"factor shot_id {shot_id!r} absent from V1")
+            elif not (_is_exact_int(fms) and _is_exact_int(tms)) or not (
+                shot["from_ms"] <= fms < tms <= shot["to_ms"]
+            ):
+                _add_diag(
+                    diags,
+                    "timing",
+                    fpath,
+                    f"factor interval [{fms!r}, {tms!r}) must be nonempty inside shot {shot_id} [{shot['from_ms']}, {shot['to_ms']}]",
+                )
+            for tkey in ("observation_note", "signal", "limitation"):
+                _scan_en_ph_text(diags, f"{fpath}.{tkey}", fac.get(tkey, ""), near_literals)
+            if fac.get("basis") != "planned_fixture" or fac.get("synthetic_material") is not True:
+                _add_diag(diags, "simulation", fpath, "factor must pin planned_fixture and synthetic_material=true")
+            if fac.get("frame_claim_made") is not False or fac.get("causal_claim_made") is not False:
+                _add_diag(diags, "publication", fpath, "factor must not make frame or causal claims")
+            expected_fac_sha = semantic_sha256(fac, exclude_key="factor_sha256")
+            if fac.get("factor_sha256") != expected_fac_sha:
+                _add_diag(diags, "digest_mismatch", f"{fpath}.factor_sha256", "factor_sha256 mismatch")
+
+    # 12. V1 -> V2 recomputed creative diff & V2 revision lineage.
+    v1 = packages["V1"]
+    v2 = packages["V2"]
+    diffs = _diff_json(_creative_core(v1), _creative_core(v2))
+    if len(diffs) != 1:
+        _add_diag(
+            diags,
+            "extra_v2_edit",
+            "$.packages.V2",
+            f"expected exactly 1 creative diff between V1 and V2, found {len(diffs)}: {diffs!r}",
+        )
+    else:
+        only = diffs[0]
+        if only["path"] != "selected_hook_id" or only["before"] == only["after"]:
+            _add_diag(diags, "extra_v2_edit", "$.packages.V2", f"unexpected V1->V2 diff: {only!r}")
+
+    lineage = v2.get("revision_lineage")
+    if not isinstance(lineage, dict):
+        _add_diag(diags, "hook_attribution", "$.packages.V2.revision_lineage", "V2 revision_lineage required")
+    else:
+        fac = factors_by_id.get(lineage.get("factor_id", ""))
+        if (
+            v2.get("parent_version_id") != "V1"
+            or v2.get("parent_package_id") != v1.get("package_id")
+            or v2.get("parent_package_sha256") != v1.get("package_sha256")
+            or lineage.get("parent_version_id") != "V1"
+            or lineage.get("parent_package_id") != v1.get("package_id")
+            or lineage.get("parent_package_sha256") != v1.get("package_sha256")
+            or not _is_non_empty_str(lineage.get("change_id"))
+            or fac is None
+            or lineage.get("factor_sha256") != fac.get("factor_sha256")
+            or lineage.get("shot_id") != fac.get("shot_id")
+            or lineage.get("field_path") != "selected_hook_id"
+            or lineage.get("before") != v1.get("selected_hook_id")
+            or lineage.get("after") != v2.get("selected_hook_id")
+            or lineage.get("before") == lineage.get("after")
+            or lineage.get("expected_creative_diff_count") != 1
+            or lineage.get("other_fields_invariant") is not True
+        ):
+            _add_diag(diags, "hook_attribution", "$.packages.V2.revision_lineage", "V2 revision_lineage pin mismatch")
+        _scan_en_ph_text(diags, "$.packages.V2.revision_lineage.rationale", lineage.get("rationale", ""), near_literals)
+
+    return diags
+
+
+def _validate_fact_and_source_refs(
+    diags: list[dict[str, str]],
+    path: str,
+    fact_ids: Any,
+    source_refs: Any,
+    units: Any,
+    facts_by_id: dict[str, dict[str, Any]],
+    seller_sources: dict[str, Any],
+    allowed_units: list[str],
+) -> None:
+    if not isinstance(fact_ids, list) or not fact_ids:
+        _add_diag(diags, "missing_ref", f"{path}.fact_ids", "non-empty fact_ids required")
+    else:
+        for fid in fact_ids:
+            if fid not in facts_by_id:
+                _add_diag(diags, "missing_ref", f"{path}.fact_ids", f"unknown fact_id: {fid!r}")
+    if not isinstance(source_refs, list) or not source_refs:
+        _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", "non-empty seller_source_refs required")
+    else:
+        for sref in source_refs:
+            if sref not in seller_sources:
+                _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", f"unknown seller_source_ref: {sref!r}")
+    if isinstance(fact_ids, list) and isinstance(source_refs, list):
+        for fid in fact_ids:
+            if fid in facts_by_id:
+                needed = facts_by_id[fid].get("seller_source_ref")
+                if needed not in source_refs:
+                    _add_diag(diags, "missing_ref", f"{path}.seller_source_refs", f"missing source_ref {needed!r} for {fid}")
+    if not isinstance(units, list) or not units:
+        _add_diag(diags, "unit", f"{path}.units", "non-empty units required")
+    else:
+        for u in units:
+            if u not in allowed_units:
+                _add_diag(diags, "unit", f"{path}.units", f"disallowed unit: {u!r}")
+
+
+def _build_seeded_mutations() -> list[tuple[str, str, Any]]:
+    """Return 20 distinct isolated in-memory mutations: (name, expected_code, mutator_fn)."""
+
+    def mut_missing_ref(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["hook_candidates"][0]["seller_source_refs"] = []
+
+    def mut_identity(d: dict[str, Any]) -> None:
+        d["case_pin"]["seller_identity"]["seller_shop"] = "PH-COMP-SHOP-OBS-01"
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["seller_identity"]["seller_shop"] = "PH-COMP-SHOP-OBS-01"
+
+    def mut_unit(d: dict[str, Any]) -> None:
+        for fact in d["seller_facts"]:
+            if fact["fact_id"] == "SF-04":
+                fact["unit"] = "mm"
+
+    def mut_site(d: dict[str, Any]) -> None:
+        d["site"] = "ID"
+        d["case_pin"]["site_profile"]["site"] = "ID"
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["site"] = "ID"
+
+    def mut_locale(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][1]["caption"] = "3 compartments · 桌面收纳袋"
+
+    def mut_medical(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][1]["spoken_line"] = (
+                "Clinically proven to relieve wrist pain while sorting 3 compartments."
+            )
+
+    def mut_warranty(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["spoken_line"] = (
+                "Desk Organizer Pouch backed by a 1-year warranty and money-back guarantee."
+            )
+
+    def mut_certification(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][2]["caption"] = (
+                "24 × 16 × 9 cm · FDA approved and DTI registered"
+            )
+
+    def mut_unknown(d: dict[str, Any]) -> None:
+        d["unknown_boundaries"]["support"]["structured_value"] = 0
+
+    def mut_simulation(d: dict[str, Any]) -> None:
+        d["simulated_only"] = False
+        d["governance_flags"]["simulated_only"] = False
+        d["governance_flags"]["simulation_badge"] = ""
+
+    def mut_publication(d: dict[str, Any]) -> None:
+        d["governance_flags"]["publication_authorized"] = True
+
+    def mut_commercial(d: dict[str, Any]) -> None:
+        d["commercial_signoff"] = True
+        d["governance_flags"]["commercial_signoff"] = True
+
+    def mut_native(d: dict[str, Any]) -> None:
+        d["native_language_hs08_signoff"] = True
+        d["governance_flags"]["native_language_hs08_signoff"] = True
+
+    def mut_release(d: dict[str, Any]) -> None:
+        d["governance_flags"]["hs_clearances"]["HS-08"] = True
+        d["governance_flags"]["hs_open"] = [g for g in d["governance_flags"]["hs_open"] if g != "HS-08"]
+
+    def mut_hook_attribution(d: dict[str, Any]) -> None:
+        v2_sha = d["packages"]["V2"]["package_sha256"]
+        fac = d["viral_factors"][0]
+        fac["source_version_id"] = "V2"
+        fac["source_package_id"] = "PKG-PH-DESK-V2"
+        fac["source_package_sha256"] = v2_sha
+
+    def mut_timing(d: dict[str, Any]) -> None:
+        d["viral_factors"][0]["to_ms"] = 4500
+
+    def mut_shot_contiguity(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][0]["to_ms"] = 2900
+
+    def mut_extra_v2_edit(d: dict[str, Any]) -> None:
+        d["packages"]["V2"]["storyboard"]["shots"][1]["caption"] = (
+            "Sort daily pens and cables across 3 compartments"
+        )
+
+    def mut_cod_invented(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            d["packages"][ver]["storyboard"]["shots"][3]["caption"] = (
+                "Desk Organizer Pouch · Cash on delivery available nationwide"
+            )
+
+    def mut_observation_bounds(d: dict[str, Any]) -> None:
+        d["observation_sets"]["OBS-PH-V1-01"]["points"][1]["retained"] = 1001
+
+    return [
+        ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
+        ("mut_02_identity", "identity", mut_identity),
+        ("mut_03_unit", "unit", mut_unit),
+        ("mut_04_site", "site", mut_site),
+        ("mut_05_locale", "locale", mut_locale),
+        ("mut_06_medical", "medical", mut_medical),
+        ("mut_07_warranty", "warranty", mut_warranty),
+        ("mut_08_certification", "certification", mut_certification),
+        ("mut_09_unknown", "unknown", mut_unknown),
+        ("mut_10_simulation", "simulation", mut_simulation),
+        ("mut_11_publication", "publication", mut_publication),
+        ("mut_12_commercial", "commercial", mut_commercial),
+        ("mut_13_native", "native", mut_native),
+        ("mut_14_release", "release", mut_release),
+        ("mut_15_hook_attribution", "hook_attribution", mut_hook_attribution),
+        ("mut_16_timing", "timing", mut_timing),
+        ("mut_17_shot_contiguity", "shot_contiguity", mut_shot_contiguity),
+        ("mut_18_extra_v2_edit", "extra_v2_edit", mut_extra_v2_edit),
+        ("mut_19_cod_invented", "cod_invented", mut_cod_invented),
+        ("mut_20_observation_bounds", "observation_bounds", mut_observation_bounds),
+    ]
+
+
+def check_verifier_imports(verifier_path: Path) -> list[str]:
+    """Static AST check ensuring zero forbidden network/media/subprocess imports."""
+    tree = ast.parse(verifier_path.read_text(encoding="utf-8"), filename=str(verifier_path))
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in FORBIDDEN_RUNTIME_IMPORTS:
+                    hits.append(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = node.module.split(".")[0]
+            if root in FORBIDDEN_RUNTIME_IMPORTS:
+                hits.append(node.module)
+    return sorted(set(hits))
+
+
+def check_fixture_dir_hygiene(fixture_dir: Path) -> list[str]:
+    """Ensure fixtures/m3 contains only regular .json files and zero bytecode/media/font artifacts."""
+    issues: list[str] = []
+    if not fixture_dir.is_dir():
+        return [f"missing fixture directory: {fixture_dir}"]
+    for entry in sorted(fixture_dir.rglob("*")):
+        rel = entry.relative_to(fixture_dir).as_posix()
+        if entry.is_symlink():
+            issues.append(f"symlink forbidden: {rel}")
+        elif entry.is_dir():
+            if entry.name == "__pycache__":
+                issues.append(f"__pycache__ forbidden: {rel}")
+        elif entry.suffix.lower() != ".json":
+            issues.append(f"non-json artifact forbidden in fixtures/m3: {rel}")
+    return issues
+
+
+def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+    before_sha = file_sha256(fixture_path)
+    upstream = load_upstream_context(repo_root)
+    clean_doc = load_strict_json(fixture_path)
+
+    import_hits = check_verifier_imports(Path(__file__).resolve())
+    hygiene_issues = check_fixture_dir_hygiene(fixture_path.parent)
+    clean_diags = validate_ph_fixture(clean_doc, upstream)
+
+    mutation_results: list[dict[str, Any]] = []
+    missed = 0
+    leaked = 0
+    for mut_name, expected_code, mut_fn in _build_seeded_mutations():
+        candidate = deepcopy(clean_doc)
+        mut_fn(candidate)
+        recompute_internal_digests(candidate)
+        diags = validate_ph_fixture(candidate, upstream)
+        actual_codes = sorted({d["code"] for d in diags})
+        exact_match = actual_codes == [expected_code]
+        if expected_code not in actual_codes:
+            missed += 1
+        if actual_codes != [expected_code]:
+            leaked += 1
+        mutation_results.append(
+            {
+                "mutation": mut_name,
+                "expected_code": expected_code,
+                "actual_codes": actual_codes,
+                "exact_isolated_match": exact_match,
+                "diagnostic_count": len(diags),
+            }
+        )
+
+    after_sha = file_sha256(fixture_path)
+    fixture_unchanged = before_sha == after_sha
+
+    v1 = clean_doc["packages"]["V1"]
+    v2 = clean_doc["packages"]["V2"]
+    v1_v2_diffs = _diff_json(_creative_core(v1), _creative_core(v2))
+
+    passed = (
+        not import_hits
+        and not hygiene_issues
+        and not clean_diags
+        and missed == 0
+        and leaked == 0
+        and fixture_unchanged
+        and len(mutation_results) >= 16
+    )
+
+    return {
+        "slice_id": "M3A-copy-ph",
+        "passed": passed,
+        "fixture_path": str(fixture_path.relative_to(repo_root).as_posix()),
+        "fixture_sha256": after_sha,
+        "fixture_unchanged_after_mutations": fixture_unchanged,
+        "forbidden_runtime_imports": import_hits,
+        "fixture_dir_hygiene_issues": hygiene_issues,
+        "clean_diagnostic_count": len(clean_diags),
+        "clean_diagnostics": clean_diags,
+        "v1_to_v2_creative_diff": v1_v2_diffs,
+        "mutation_total": len(mutation_results),
+        "mutation_missed": missed,
+        "mutation_leaked": leaked,
+        "mutations": mutation_results,
+        "signoff_attestation": {
+            "commercial_signoff": clean_doc.get("commercial_signoff"),
+            "native_language_hs08_signoff": clean_doc.get("native_language_hs08_signoff"),
+            "execution_authorized": clean_doc.get("execution_authorized"),
+            "simulated_only": clean_doc.get("simulated_only"),
+            "hs_open": clean_doc.get("governance_flags", {}).get("hs_open"),
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify M3A-copy-ph offline fixture and seeded mutations.")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE_PATH, help="Path to ph.json fixture.")
+    parser.add_argument("--json-out", type=Path, default=None, help="Optional path to write JSON report.")
+    args = parser.parse_args(argv)
+
+    report = run_verification(fixture_path=args.fixture.resolve(), repo_root=REPO_ROOT)
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    print(
+        f"M3A-copy-ph verification: {'PASS' if report['passed'] else 'FAIL'} | "
+        f"clean_errors={report['clean_diagnostic_count']} | "
+        f"mutations={report['mutation_total']} | "
+        f"missed={report['mutation_missed']} | "
+        f"leaked={report['mutation_leaked']} | "
+        f"v1_to_v2_diffs={len(report['v1_to_v2_creative_diff'])} | "
+        f"fixture_unchanged={report['fixture_unchanged_after_mutations']}"
+    )
+    if report["clean_diagnostics"]:
+        for item in report["clean_diagnostics"]:
+            print(f"  CLEAN_ERROR [{item['code']}] {item['path']}: {item['detail']}")
+    for m in report["mutations"]:
+        status = "OK" if m["exact_isolated_match"] else "FAIL"
+        print(
+            f"  [{status}] {m['mutation']}: expected={m['expected_code']} actual={m['actual_codes']}"
+        )
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
