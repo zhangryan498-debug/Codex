@@ -526,29 +526,57 @@ class VerifyCN(unittest.TestCase):
         self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
         self.assertTrue(self.read()["preparation_eligible"])
 
+    def assert_superseded_history(self, original, evidence_field):
+        history = self.blocked("historical_evidence_superseded", now=NEXT, cutoff=LATE)
+        self.assertEqual(history["state"], "BLOCKED")
+        self.assertEqual(history[evidence_field], original[evidence_field])
+        self.assertEqual(history["hit_gates"], original["hit_gates"])
+        self.assertEqual(history["source_graph"]["sources"], original["source_graph"]["sources"])
+        self.assertEqual(history["source_graph"]["cutoff"], LATE)
+        self.assertEqual(history["source_graph"]["source_checkpoint"], self.store.checkpoint)
+        self.assertNotIn("evidence_cutoff_repin_required", history["reason_codes"])
+
     def test_late_quote_successor_requires_repin(self):
         self.fixture(quote=False)
         original = self.quote()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.assertEqual(historical["supplier_quote"]["grade"], "A_SYNTHETIC_EXACT_SKU")
         near = {"grade": "B_NEAR"}
         late = self.quote(near, revision=2, previous=original, linked=(CUTOFF,),
                           observed=LATE, cutoff=LATE, received=NEXT, recorded=NEXT)
-        prior = self.read(now=NEXT, cutoff=LATE)
-        self.assertTrue(prior["preparation_eligible"])
-        self.assertEqual(prior["supplier_quote"]["grade"], "A_SYNTHETIC_EXACT_SKU")
+        self.assert_superseded_history(historical, "supplier_quote")
         pending = self.blocked("evidence_cutoff_repin_required", now=NEXT, cutoff=NEXT)
+        self.assertEqual(pending["state"], "BLOCKED")
         self.assertIsNone(pending["supplier_quote"])
         self.assertIn(late, {row["source_byte_sha256"] for row in pending["source_graph"]["sources"]})
         self.quote(near, revision=3, previous=late, linked=(LATE,),
                    observed=LATE, cutoff=NEXT, received=NEXT, recorded=NEXT)
         screened = self.blocked("quote_near", now=NEXT, cutoff=NEXT)
+        self.assertEqual(screened["state"], "BLOCKED")
         self.assertNotIn("evidence_cutoff_repin_required", screened["reason_codes"])
+        self.assert_superseded_history(historical, "supplier_quote")
+
+    def test_successor_recorded_after_historical_cutoff(self):
+        self.fixture(quote=False)
+        original = self.quote()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.quote({"grade": "B_NEAR"}, revision=2, previous=original, linked=(CUTOFF,),
+                   observed=LATE, received=LATE, cutoff=NEXT, recorded=NEXT)
+        self.assert_superseded_history(historical, "supplier_quote")
+        self.blocked("quote_near", now=NEXT, cutoff=NEXT)
 
     def test_late_gate_successor_requires_repin_then_eliminates(self):
         gate = "ad_eligibility"
         original = self.fixture()[gate]
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.assertFalse(historical["red_line_gates"][gate]["hit"])
         hit = {"gate": gate, "hit": True}
         late = self.add("gate", gate, hit, revision=2, previous=original, linked=(CUTOFF,),
                         observed=LATE, cutoff=LATE, received=NEXT, recorded=NEXT)
+        self.assert_superseded_history(historical, "red_line_gates")
         pending = self.blocked("evidence_cutoff_repin_required", now=NEXT, cutoff=NEXT)
         self.assertEqual(pending["state"], "BLOCKED")
         self.assertEqual(pending["hit_gates"], [])
@@ -558,9 +586,8 @@ class VerifyCN(unittest.TestCase):
         self.assertFalse(current["preparation_eligible"])
         self.assertEqual(current["state"], "ELIMINATE_RED_LINE")
         self.assertEqual(current["hit_gates"], [gate])
-        prior = self.read(now=NEXT, cutoff=LATE)
-        self.assertTrue(prior["preparation_eligible"])
-        self.assertFalse(prior["red_line_gates"][gate]["hit"])
+        self.assertNotIn("evidence_cutoff_repin_required", current["reason_codes"])
+        self.assert_superseded_history(historical, "red_line_gates")
 
     def test_mixed_currency_and_seller_alias_rejected_at_intake(self):
         for kind, data in (("quote", {"currency": "PHP"}),

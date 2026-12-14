@@ -117,6 +117,7 @@ def _inventory(store, identity, now, cutoff):
     selected = {}
     parents = {}
     late = []
+    superseded = False
     for pins, record in chain.records.values():
         kind = pins["source_type"]
         if kind not in FIELDS:
@@ -127,6 +128,12 @@ def _inventory(store, identity, now, cutoff):
         )
         if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
             late.append(record["source_byte_sha256"])
+        key = kind, pins["source_id"]
+        # Preflight verifies that each successor is linked and recorded by now.
+        # Keep the earlier revision when the successor entered custody after cutoff.
+        if key in selected and _time(record["recorded_at"]) > cutoff:
+            superseded = True
+            continue
         if max(observed, received) > cutoff:
             continue
         cutoff_valid = received <= source_cutoff <= cutoff
@@ -134,7 +141,7 @@ def _inventory(store, identity, now, cutoff):
             parents.setdefault(pins["decision_id"], set()).add(pins["parent_decision_id"])
         # Once visible, a successor supersedes its predecessor even while its
         # own cutoff is unusable. An earlier screening can still see the predecessor.
-        selected[kind, pins["source_id"]] = (fields, pins, record, cutoff_valid)
+        selected[key] = (fields, pins, record, cutoff_valid)
 
     result = {kind: [] for kind in FIELDS}
     repin_required = False
@@ -149,7 +156,7 @@ def _inventory(store, identity, now, cutoff):
                 raise
             active = False
         result[kind].append((fields, pins, record, active))
-    return result, late, parents, repin_required
+    return result, late, parents, repin_required, superseded
 
 
 def _matches_lineage(rows, rubric, parents):
@@ -290,7 +297,8 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
     The caller supplies the complete independently configured identity in context,
     integer SKU revisions, a screening cutoff and the current +08:00 clock.
     Checkpoints are trusted last-byte digests (None only at genesis). Results
-    carry both pins, the source graph and eligibility. Malformed inputs and
+    carry both pins, the source graph and eligibility. A superseded historical
+    view retains its evidence and cannot authorize preparation. Malformed inputs and
     failed custody raise CNResearchError.code. Ordinary opt-out returns None.
     No HTTP contract or profile migration is introduced.
     """
@@ -311,8 +319,10 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                                    gate=workbench.gate, clock=lambda: now)
             with journal._operation() as (history, _, _):
                 pending = history.pending is not None
-            rows, late, parents, repin_required = _inventory(store, identity, now, at)
+            rows, late, parents, repin_required, superseded = _inventory(store, identity, now, at)
             reasons = ["journal_unresolved"] if pending else []
+            if superseded:
+                reasons.append("historical_evidence_superseded")
             if repin_required:
                 reasons.append("evidence_cutoff_repin_required")
             rubric = _single(rows["cn_rubric"], "rubric", reasons)
