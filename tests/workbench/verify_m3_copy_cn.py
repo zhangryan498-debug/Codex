@@ -437,6 +437,7 @@ _ZH_PUB_PLATFORM_RE_PART = (
     r"(?:(?:在|于|至|到|上)[ \t]*)?"
     r"(?:抖音(?:小店|商城|橱窗|号|平台|端|App|APP)?|抖店|小红书|淘宝|天猫|京东|拼多多|快手|"
     r"微信小店|视频号|直播间|货架|电商平台|多平台|全网|线上|平台|商城|小店|店铺|商店|橱窗|首页|站内|境内|国内)"
+    r"(?:[ \t]*(?:上|中|内|里))?"
 )
 _ZH_PUB_ADV_RE_PART = r"(?:成功|顺利|正式|公开|对外|全面|完成)"
 _ZH_PUB_MID_RE_PART = (
@@ -459,6 +460,8 @@ _ZH_PUB_NEGATOR_RE_PART = (
 )
 _ZH_PUB_NEG_BRIDGE_RE_PART = (
     r"(?:[ \t]*(?:能|能够|可|可以|得|得以|曾|曾经|还|仍|仍然|暂|暂时|再|真正|实际|完全|彻底|直接|"
+    + _ZH_PUB_ADV_RE_PART
+    + r"|"
     + _ZH_PUB_PLATFORM_RE_PART
     + r")){0,4}"
 )
@@ -520,9 +523,10 @@ WEIGHT_CLAIM_RE = re.compile(
 WEIGHT_CLAIM_BOUNDARY_SPLIT_RE = re.compile(r"[。！？；;!?|\n]")
 _ZH_PACKAGING_EXCLUSION_VERB_RE_PART = (
     r"(?:"
-    r"不[ \t]*(?:包含|含|带|计算|算作|算|计(?:入|为)?|是)|"
-    r"未[ \t]*(?:包含|含|带|计算|算|计(?:入|为)?)|"
-    r"并非|无|非|去掉|去除|除去|去|除|排除|剔除|扣除|扣掉|减去|减掉|拆除|拆掉|拆去"
+    r"不[ \t]*(?:包含|包括|含|带|计算|算作|算|计(?:入|为)?|是)|"
+    r"未[ \t]*(?:包含|包括|含|带|计算|算作|算|计(?:入|为)?)|"
+    r"没(?:[ \t]*有)?[ \t]*(?:包含|包括|含|带|计算|算作|算|计(?:入|为)?)|"
+    r"并非|无|非|去掉|去除|除去|去|除外|除|排除|剔除|扣除|扣掉|减去|减掉|拆除|拆掉|拆去"
     r")"
 )
 _ZH_PACKAGING_NOUN_RE_PART = (
@@ -539,7 +543,13 @@ PACKAGING_EXCLUDED_WEIGHT_BEFORE_RE = re.compile(
     + _ZH_PACKAGING_EXCLUSION_VERB_RE_PART
     + r"[ \t]*"
     + _ZH_PACKAGING_NOUN_RE_PART
-    + r"(?:[ \t]*(?:后|外|以内|在内))?(?:[ \t]*[）)\]】])?(?:[ \t]*的)?(?:[ \t]*[,，、][ \t]*)?"
+    + r"(?:[ \t]*(?:后|外|以内|在内|入内))?(?:[ \t]*[）)\]】])?(?:[ \t]*的)?(?:[ \t]*[,，、][ \t]*)?"
+    + r"(?:[ \t]*包装)?(?:[ \t]*(?:总[ \t]*)?重量|[ \t]*重)?"
+    + r"|"
+    + _ZH_PACKAGING_NOUN_RE_PART
+    + r"[ \t]*"
+    + _ZH_PACKAGING_EXCLUSION_VERB_RE_PART
+    + r"(?:[ \t]*(?:在内|以内|入内))?(?:[ \t]*[）)\]】])?(?:[ \t]*的)?(?:[ \t]*[,，、][ \t]*)?"
     + r"(?:[ \t]*包装)?(?:[ \t]*(?:总[ \t]*)?重量|[ \t]*重)?"
     + r"|(?:without|excluding|excl\.?|no|non[-\s]?)[ \t]*(?:outer[ \t]*)?packag(?:e|ing)(?:[ \t]*(?:weight|wt\.?))?"
     + r")(?:[ \t]*(?:为|约|是|:|：|of|is))?(?:[ \t]*[（(\[【])?[ \t]*$",
@@ -552,7 +562,12 @@ PACKAGING_EXCLUDED_WEIGHT_AFTER_RE = re.compile(
     + _ZH_PACKAGING_EXCLUSION_VERB_RE_PART
     + r"[ \t]*"
     + _ZH_PACKAGING_NOUN_RE_PART
-    + r"(?:[ \t]*(?:后|外|以内|在内))?(?:[ \t]*(?:总[ \t]*)?重量|[ \t]*重)?"
+    + r"(?:[ \t]*(?:后|外|以内|在内|入内))?(?:[ \t]*(?:总[ \t]*)?重量|[ \t]*重)?"
+    + r"|"
+    + _ZH_PACKAGING_NOUN_RE_PART
+    + r"[ \t]*"
+    + _ZH_PACKAGING_EXCLUSION_VERB_RE_PART
+    + r"(?:[ \t]*(?:在内|以内|入内))?(?=[ \t]*(?:[）)\]】,，、。！？；;!?]|$))"
     + r"|(?:without|excluding|excl\.?|no|non[-\s]?)[ \t]*(?:outer[ \t]*)?packag(?:e|ing)"
     + r")",
     re.IGNORECASE,
@@ -2983,6 +2998,36 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本商品已成功在抖音发布。"
 
+    def mut_packaging_excluded_bubaokuo_visual_brief_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "visual_brief", "420 g包装重量")
+        assert vs is not None
+        vs["visual_brief"] = vs["visual_brief"].replace("420 g包装重量", "不包括包装重420 g", 1)
+
+    def mut_packaging_excluded_meisuan_visual_brief_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "visual_brief", "420 g包装重量")
+        assert vs is not None
+        vs["visual_brief"] = vs["visual_brief"].replace("420 g包装重量", "没算包装重420 g", 1)
+
+    def mut_packaging_excluded_post_bubaokuo_visual_brief_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "visual_brief", "420 g包装重量")
+        assert vs is not None
+        vs["visual_brief"] = vs["visual_brief"].replace("420 g包装重量", "420 g包装重量（不包括包装）", 1)
+
+    def mut_packaging_excluded_post_noun_verb_visual_brief_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "visual_brief", "420 g包装重量")
+        assert vs is not None
+        vs["visual_brief"] = vs["visual_brief"].replace("420 g包装重量", "420 g包装重量（包装不算）", 1)
+
+    def mut_packaging_excluded_post_noun_verb_zainei_visual_brief_sf_cn_05(d: dict[str, Any]) -> None:
+        vs = _find_visual_spec_with_text(d, "visual_brief", "420 g包装重量")
+        assert vs is not None
+        vs["visual_brief"] = vs["visual_brief"].replace("420 g包装重量", "420 g包装重量（包装不算在内）", 1)
+
+    def mut_successful_platform_locative_publication_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已成功在抖音上发布。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -3077,6 +3122,36 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "mut_78_successful_platform_publication_text",
             "publication",
             mut_successful_platform_publication_text,
+        ),
+        (
+            "mut_79_packaging_excluded_bubaokuo_visual_brief_sf_cn_05",
+            "fact_mismatch",
+            mut_packaging_excluded_bubaokuo_visual_brief_sf_cn_05,
+        ),
+        (
+            "mut_80_packaging_excluded_meisuan_visual_brief_sf_cn_05",
+            "fact_mismatch",
+            mut_packaging_excluded_meisuan_visual_brief_sf_cn_05,
+        ),
+        (
+            "mut_81_packaging_excluded_post_bubaokuo_visual_brief_sf_cn_05",
+            "fact_mismatch",
+            mut_packaging_excluded_post_bubaokuo_visual_brief_sf_cn_05,
+        ),
+        (
+            "mut_82_packaging_excluded_post_noun_verb_visual_brief_sf_cn_05",
+            "fact_mismatch",
+            mut_packaging_excluded_post_noun_verb_visual_brief_sf_cn_05,
+        ),
+        (
+            "mut_83_packaging_excluded_post_noun_verb_zainei_visual_brief_sf_cn_05",
+            "fact_mismatch",
+            mut_packaging_excluded_post_noun_verb_zainei_visual_brief_sf_cn_05,
+        ),
+        (
+            "mut_84_successful_platform_locative_publication_text",
+            "publication",
+            mut_successful_platform_locative_publication_text,
         ),
     ]
 
@@ -3316,7 +3391,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 78
+        and len(mutation_results) >= 84
     )
 
     return {
