@@ -294,9 +294,11 @@ COMPARTMENT_CLAIM_RE = re.compile(
 )
 PACK_COUNT_CLAIM_RE = re.compile(
     r"(?:"
-    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+pieces?\b|"
-    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pack\b|"
-    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch(?:es)?\b"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pieces?\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t-]*pack\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pack\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch(?:es)?\b|"
+    r"\b(per\s+pack)\b"
     r")",
     re.IGNORECASE,
 )
@@ -311,36 +313,11 @@ OBS_NOTE_POINT_RE = re.compile(
 )
 SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("SF-01", re.compile(r"\bdesk\s+organizer\s+pouch\b", re.IGNORECASE)),
-    (
-        "SF-02",
-        re.compile(
-            r"(?:"
-            r"\b(?:1|one)[ \t]+pieces?\b|"
-            r"\b(?:1|one)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch\b|"
-            r"\b1[ \t-]*pack\b|\bper\s+pack\b"
-            r")",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "SF-03",
-        re.compile(
-            r"\b(?:3|three)(?:[ \t]+[A-Za-z-]+){0,2}[ \t]+compartments?\b",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "SF-04",
-        re.compile(
-            r"\b24[ \t]*[×xX*][ \t]*16[ \t]*[×xX*][ \t]*9(?:[ \t]*cm)?\b",
-            re.IGNORECASE,
-        ),
-    ),
     ("SF-06", re.compile(r"\bunbranded\b", re.IGNORECASE)),
 )
 UNIT_DRIFT_TEXT_RE = re.compile(
     r"(?:"
-    r"\b\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)\d+(?:,\d+)*(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:,\d+)*(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:,\d+)*(?:\.\d+)?[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
     r"(?<![A-Za-z0-9._])(?<!\d,)\d+(?:,\d+)*(?:\.\d+)?[ \t]*(?:kg|kilograms?|lb|lbs|pounds?|oz|ounces?|mg)\b"
     r")",
     re.IGNORECASE,
@@ -710,7 +687,7 @@ def _parse_claim_number(token: str) -> int | float | None:
     if low in NUMBER_WORDS:
         return NUMBER_WORDS[low]
     if "," in low:
-        if not re.fullmatch(r"\d+(?:,\d+)*(?:\.\d+)?", low):
+        if not re.fullmatch(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?", low):
             return None
         low = low.replace(",", "")
     if low.isdigit():
@@ -735,6 +712,58 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
                 "value": _parse_claim_number(raw_num),
                 "unit": raw_unit,
                 "is_gram_unit": raw_unit in {"g", "gram", "grams"},
+            }
+        )
+    return claims
+
+
+def _extract_dim3d_claims(norm_text: str) -> list[dict[str, Any]]:
+    """Parse 3D dimension claims once for both value fidelity and SF-04 citation checks."""
+    claims: list[dict[str, Any]] = []
+    for m in DIM3D_CLAIM_RE.finditer(norm_text):
+        dims = [
+            _parse_claim_number(m.group(1)),
+            _parse_claim_number(m.group(2)),
+            _parse_claim_number(m.group(3)),
+        ]
+        raw_unit = m.group(4).casefold() if m.group(4) else None
+        claims.append(
+            {
+                "raw": m.group(0),
+                "dims": dims,
+                "unit": raw_unit,
+                "is_quarantined_competitor": dims == [28, 18, 10],
+            }
+        )
+    return claims
+
+
+def _extract_compartment_claims(norm_text: str) -> list[dict[str, Any]]:
+    """Parse compartment-count claims once for both value fidelity and SF-03 citation checks."""
+    claims: list[dict[str, Any]] = []
+    for m in COMPARTMENT_CLAIM_RE.finditer(norm_text):
+        raw_num = m.group(1)
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": raw_num,
+                "value": _parse_claim_number(raw_num),
+            }
+        )
+    return claims
+
+
+def _extract_pack_count_claims(norm_text: str) -> list[dict[str, Any]]:
+    """Parse pack-count claims once for both value fidelity and SF-02 citation checks."""
+    claims: list[dict[str, Any]] = []
+    for m in PACK_COUNT_CLAIM_RE.finditer(norm_text):
+        token = m.group(1) or m.group(2) or m.group(3) or m.group(4)
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": token,
+                "has_numeric": token is not None,
+                "value": _parse_claim_number(token) if token is not None else None,
             }
         )
     return claims
@@ -768,45 +797,41 @@ def _check_fact_value_fidelity(
             )
 
     exp_dims = approved_fact_values.get("SF-04")
-    for m in DIM3D_CLAIM_RE.finditer(norm):
-        dims = [_parse_claim_number(m.group(1)), _parse_claim_number(m.group(2)), _parse_claim_number(m.group(3))]
-        raw_unit = m.group(4).casefold() if m.group(4) else None
+    for dclaim in _extract_dim3d_claims(norm):
+        raw_unit = dclaim["unit"]
         if raw_unit is not None and raw_unit != "cm":
             _add_diag(
                 diags,
                 "unit",
                 path,
-                f"unapproved dimension unit {raw_unit!r} in {m.group(0)!r}; expected 'cm'",
+                f"unapproved dimension unit {raw_unit!r} in {dclaim['raw']!r}; expected 'cm'",
             )
-        if dims != [28, 18, 10] and isinstance(exp_dims, list) and dims != exp_dims:
+        if not dclaim["is_quarantined_competitor"] and isinstance(exp_dims, list) and dclaim["dims"] != exp_dims:
             _add_diag(
                 diags,
                 "fact_mismatch",
                 path,
-                f"dimensions claim {m.group(0)!r} does not match approved SF-04 value {exp_dims} cm",
+                f"dimensions claim {dclaim['raw']!r} does not match approved SF-04 value {exp_dims} cm",
             )
 
     exp_compartments = approved_fact_values.get("SF-03")
-    for m in COMPARTMENT_CLAIM_RE.finditer(norm):
-        num = _parse_claim_number(m.group(1))
-        if _is_exact_int(exp_compartments) and num != exp_compartments:
+    for cclaim in _extract_compartment_claims(norm):
+        if _is_exact_int(exp_compartments) and cclaim["value"] != exp_compartments:
             _add_diag(
                 diags,
                 "fact_mismatch",
                 path,
-                f"compartment count {m.group(0)!r} does not match approved SF-03 value {exp_compartments}",
+                f"compartment count {cclaim['raw']!r} does not match approved SF-03 value {exp_compartments}",
             )
 
     exp_pack = approved_fact_values.get("SF-02")
-    for m in PACK_COUNT_CLAIM_RE.finditer(norm):
-        token = m.group(1) or m.group(2) or m.group(3)
-        num = _parse_claim_number(token) if token else None
-        if _is_exact_int(exp_pack) and num != exp_pack:
+    for pclaim in _extract_pack_count_claims(norm):
+        if pclaim["has_numeric"] and _is_exact_int(exp_pack) and pclaim["value"] != exp_pack:
             _add_diag(
                 diags,
                 "fact_mismatch",
                 path,
-                f"pack count {m.group(0)!r} does not match approved SF-02 value {exp_pack} piece",
+                f"pack count {pclaim['raw']!r} does not match approved SF-02 value {exp_pack} piece",
             )
 
     if approved_fact_values.get("SF-06") == "unbranded" and BRANDED_CLAIM_RE.search(norm):
@@ -2039,6 +2064,12 @@ def _validate_fact_and_source_refs(
             for req_fid, pattern in SELLER_FACT_CLAIM_PATTERNS:
                 if pattern.search(norm_val):
                     triggered_fids.append(req_fid)
+            if _extract_pack_count_claims(norm_val):
+                triggered_fids.append("SF-02")
+            if _extract_compartment_claims(norm_val):
+                triggered_fids.append("SF-03")
+            if any(not dclaim["is_quarantined_competitor"] for dclaim in _extract_dim3d_claims(norm_val)):
+                triggered_fids.append("SF-04")
             if _extract_weight_claims(norm_val):
                 triggered_fids.append("SF-05")
             for req_fid in triggered_fids:
@@ -2069,7 +2100,7 @@ def _validate_fact_and_source_refs(
 
 
 def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
-    """Return 51 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
+    """Return 57 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
 
     def mut_missing_ref(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
@@ -2311,6 +2342,37 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             d["observation_sets"][oid]["points"][1]["offset_ms"] = 3100
         d["viral_factors"][0]["observation_note"] = "Opening shot retained 999 viewers at 3 seconds."
 
+    # Round 5 remediation mutations (Role 2 R4 P1 findings 1-2)
+    def mut_weight_malformed_comma_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("180 g", "1,80 g")
+
+    def mut_dim3d_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 24.0 × 16.0 × 9.0 cm"
+
+    def mut_compartments_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = f"{s3['caption']} · 3.0 compartments"
+
+    def mut_pack_count_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 1.0 piece"
+
+    def mut_pack_count_word_hyphen_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · one-pack"
+
+    def mut_dim3d_malformed_comma_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("24 × 16 × 9 cm", "2,4 × 1,6 × 9 cm")
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -2363,6 +2425,12 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_49_m2_desc_supplement_valid_until_expired", ("stale_source", "upstream_pin_mismatch"), mut_m2_desc_supplement_valid_until_expired),
         ("mut_50_m2_price_supplement_extra_validity_field", "upstream_pin_mismatch", mut_m2_price_supplement_extra_validity_field),
         ("mut_51_obs_opening_shot_sample_missing_and_note_drift", "hook_attribution", mut_obs_opening_shot_sample_missing_and_note_drift),
+        ("mut_52_weight_malformed_comma_mismatch", "fact_mismatch", mut_weight_malformed_comma_mismatch),
+        ("mut_53_dim3d_decimal_uncited", ("missing_ref", "unit"), mut_dim3d_decimal_uncited),
+        ("mut_54_compartments_decimal_uncited", ("missing_ref", "unit"), mut_compartments_decimal_uncited),
+        ("mut_55_pack_count_decimal_uncited", ("missing_ref", "unit"), mut_pack_count_decimal_uncited),
+        ("mut_56_pack_count_word_hyphen_uncited", ("missing_ref", "unit"), mut_pack_count_word_hyphen_uncited),
+        ("mut_57_dim3d_malformed_comma_mismatch", "fact_mismatch", mut_dim3d_malformed_comma_mismatch),
     ]
 
 
@@ -2544,7 +2612,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and missed == 0
         and leaked == 0
         and fixture_unchanged
-        and len(mutation_results) >= 51
+        and len(mutation_results) >= 57
     )
 
     return {
