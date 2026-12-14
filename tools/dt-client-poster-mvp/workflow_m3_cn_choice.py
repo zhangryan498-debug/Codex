@@ -220,8 +220,21 @@ class _Choice:
                     and _at(current["cutoff"]) > _at(prior["cutoff"]))
 
     def sourced_hit(self, prior):
+        current = self.screen()
         previous_refs = {self.source_data[d]["source_ref"] for d in prior["gate_sources"]}
-        for digest in self.screen()["gate_sources"]:
+        # A renewal can move the active rate to a new decision. Earlier
+        # rate revisions can still be the provenance of the reported loss.
+        scope_fields = ("decision_id", "parent_decision_id", "rule_version")
+        rate_scopes = {tuple(screen[k] for k in scope_fields) for screen in (prior, current)}
+        previous_refs.update(
+            self.source_data[digest]["source_ref"]
+            for digest, (pins, recorded) in self.source_pins.items()
+            if pins["source_type"] == "cn_choice_rate"
+            and tuple(pins[k] for k in scope_fields) in rate_scopes
+            and _at(recorded) <= _at(self.cutoff)
+            and _at(pins["received_at"]) <= _at(pins["cutoff"]) <= _at(self.cutoff)
+        )
+        for digest in current["gate_sources"]:
             gate = self.source_data[digest]
             pins, recorded = self.source_pins[digest]
             if (gate["hit"] is True and gate["gate"] in self.research["hit_gates"]
@@ -238,6 +251,11 @@ class _Choice:
             return "CN_SCREENING_REQUIRED"
         pins, _ = self.source_pins[self.rubric["source_byte_sha256"]]
         if not _active(pins, self.now):
+            return "CN_SCREENING_EXPIRED"
+        if choice == "defer" and any(
+            not _active(self.source_pins[row["source_byte_sha256"]][0], self.now)
+            for row in self.graph["sources"]
+        ):
             return "CN_SCREENING_EXPIRED"
         reasons = set(self.research["reason_codes"])
         if reasons & {"historical_evidence_superseded", "evidence_cutoff_repin_required",
@@ -401,16 +419,20 @@ class _Choice:
         attempt = self.history.attempts.get(attempt_id)
         _require(attempt and attempt["intent"]["domain"] == "cn_choice", "M3_UNKNOWN_ATTEMPT")
         proof = self.proofs.get(attempt_id)
-        journal = open_journal(self.root, **self.journal_args()) if proof else self.journal
+        pending_proof = proof is not None and attempt["receipt_bytes"] is None
+        journal = open_journal(self.root, **self.journal_args()) if pending_proof else self.journal
         result = journal.reconcile(attempt_id, lambda _reservation, _now: proof)
         if not proof:
             return {**result, "block": _PENDING}
-        self.read()
-        value = proof["receipt"]["data"]
-        block = self.inspect()["system_block"]
-        if block is None and value["actor_choice"] == "prepare":
-            block = self.block("prepare", False, value)
-            if block is None and not self.inspect()["reuse_allowed"]:
+        if pending_proof:
+            self.read()
+        if attempt_id != self.decisions[-1]["attempt_id"]:
+            return {**result, "block": "M3_BLOCKED_HISTORICAL"}
+        view = self.inspect()
+        block = view["system_block"]
+        if block is None and self.current["actor_choice"] == "prepare":
+            block = self.block("prepare", False, self.current)
+            if block is None and not view["reuse_allowed"]:
                 block = _STALE
         return {**result, "block": block}
 

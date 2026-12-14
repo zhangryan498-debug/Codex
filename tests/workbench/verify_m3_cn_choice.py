@@ -145,9 +145,10 @@ class VerifyChoice(unittest.TestCase):
         with traced():
             return method(self.fixture.workbench, *args, **kwargs)
 
-    def rate(self, n=50, comparator="gt", **pins):
-        self.fixture.add("choice_rate", "rate", {
+    def rate(self, n=50, comparator="gt", source_ref="rate", **pins):
+        return self.fixture.add("choice_rate", "rate", {
             "n": n, "d": 250, "rate_limit_bps": 10000, "comparator": comparator,
+            "source_ref": source_ref,
         }, **pins)
 
     def preview(self, choice="prepare", reason="reviewed", **changes):
@@ -172,7 +173,7 @@ class VerifyChoice(unittest.TestCase):
         self.assertEqual(result.exception.code, code)
         self.assertEqual((self.files(), self.checkpoint.load()), before)
 
-    def renew(self, hit):
+    def renew(self, hit, source_ref="new-independent-assessment"):
         f = self.fixture
         revised = dict(revision=2, decision_id="c" * 32, parent_decision_id="b" * 32,
                        observed=research.LATE, cutoff=research.LATE,
@@ -184,7 +185,7 @@ class VerifyChoice(unittest.TestCase):
 
         replace("rubric", "rubric", {"window_end": research.END.isoformat(), "score_floor": 20})
         replace("gate", "ad_eligibility", {"gate": "ad_eligibility", "hit": hit,
-                                           "source_ref": "new-independent-assessment"})
+                                           "source_ref": source_ref})
         return dict(cutoff=research.LATE, now=research.LATE)
 
     def test_rate_integer_comparison(self):
@@ -272,6 +273,40 @@ class VerifyChoice(unittest.TestCase):
         self.assertEqual(json.loads(prior["receipt_bytes"])["data"], view["history"][0]["data"])
         self.denied("CN_ACTIVE_SYSTEM_STOP", self.preview, "defer", **renewed)
 
+    def test_stop_rejects_predecessor_loss_reference_after_rate_renewal(self):
+        original = self.rate(source_ref="initial-rate")
+        self.commit(self.preview())
+        breach = self.rate(300, revision=2, previous=original)
+        renewed = self.renew(True, source_ref="rate")
+        f = self.fixture
+        self.rate(revision=3, previous=breach, source_ref="new-rate",
+                  decision_id="c" * 32, parent_decision_id="b" * 32,
+                  observed=research.LATE, received=research.LATE, recorded=research.LATE,
+                  cutoff=research.LATE)
+        self.denied("CN_SOURCED_STOP_REQUIRED", self.preview, None, **renewed)
+        # Construct the confirmation fields to exercise enforcement at commit.
+        with patch.object(cn._Choice, "sourced_hit", return_value=True):
+            stop = self.preview(None, "shared-source", **renewed)
+        self.denied("CN_SOURCED_STOP_REQUIRED", self.commit, stop, "stop", stop=True, **renewed)
+        self.assertEqual(len(self.inspect(**renewed)["history"]), 1)
+        self.assertEqual(len(list((f.profile / "m3-cn-choice").iterdir())), 1)
+
+    def test_defer_rechecks_supporting_gate_at_confirmation_and_replay(self):
+        f = self.fixture
+        gate = next(pins["source_byte_sha256"] for pins, _ in f.store._preflight(research.CUTOFF).records.values()
+                    if pins["source_id"] == "ad_eligibility")
+        f.add("gate", "ad_eligibility", {"gate": "ad_eligibility", "hit": False},
+              expiry=research.LATE, revision=2, previous=gate)
+        self.rate()
+        self.commit(self.preview())
+        preview = self.preview("defer")
+        self.denied("CN_SCREENING_EXPIRED", self.commit, preview, "defer-1", now=research.LATE)
+        self.assertEqual(len(self.inspect(now=research.LATE)["history"]), 1)
+        self.assertEqual(len(list((f.profile / "m3-cn-choice").iterdir())), 1)
+        self.assertTrue(self.commit(preview, "defer-1", now="2026-12-14T08:59:59+08:00")["created"])
+        self.denied("CN_SCREENING_EXPIRED", self.commit, preview, "defer-1", now=research.LATE)
+        self.assertEqual(len(self.inspect(now=research.LATE)["history"]), 2)
+
     def test_cost_driven_defer_and_expiry_at_equality(self):
         self.rate(300)
         preview = self.preview("defer", "erosion")
@@ -353,6 +388,34 @@ class VerifyChoice(unittest.TestCase):
                 ACTIVE = False
         self.assertCountEqual(results, [True, "M3_IDEMPOTENCY_CONFLICT"])
         self.assertEqual(len(self.inspect()["history"]), 1)
+
+    def assert_historical_reconciliation(self, first, second, **changes):
+        before = self.files(), self.checkpoint.load()
+        result = self.call(cn.reconcile_cn_choice, first["attempt_id"], **self.custody(**changes))
+        self.assertEqual(result["status"], "SETTLED")
+        self.assertFalse(result["created"])
+        self.assertEqual(result["block"], "M3_BLOCKED_HISTORICAL")
+        self.assertEqual(result["receipt_bytes"], first["receipt_bytes"])
+        self.assertEqual((self.files(), self.checkpoint.load()), before)
+        view = self.inspect(**changes)
+        self.assertTrue(view["reuse_allowed"])
+        self.assertEqual([row["state"] for row in view["history"]], ["HISTORICAL", "CURRENT"])
+        self.assertEqual(view["history"][-1]["attempt_id"], second["attempt_id"])
+
+    def test_reconcile_superseded_prepare_on_same_screening(self):
+        self.rate()
+        first = self.commit(self.preview())
+        second = self.commit(self.preview(reason="second-review"), "choice-2")
+        self.assert_historical_reconciliation(first, second)
+
+    def test_reconcile_superseded_defer_after_renewal(self):
+        first = self.commit(self.preview("defer"))
+        renewed = self.renew(False)
+        self.rate(decision_id="c" * 32, parent_decision_id="b" * 32,
+                  observed=research.LATE, received=research.LATE, recorded=research.LATE,
+                  cutoff=research.LATE)
+        second = self.commit(self.preview(**renewed), "choice-2", **renewed)
+        self.assert_historical_reconciliation(first, second, **renewed)
 
     def test_proven_effect_recovers_once_after_expiry(self):
         self.rate()
