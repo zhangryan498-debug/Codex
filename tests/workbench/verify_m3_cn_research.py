@@ -620,6 +620,55 @@ class VerifyCN(unittest.TestCase):
     def test_independent_counter_observed_after_historical_cutoff(self):
         self.assert_independent_counter_blocks_history(NEXT)
 
+    def test_ancestor_gate_hit_blocks_child_historical_preparation(self):
+        gate = "ad_eligibility"
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.assertFalse(historical["red_line_gates"][gate]["hit"])
+        self.add("gate", "ancestor-hit", {"gate": gate, "hit": True},
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.read(now=NEXT, cutoff=NEXT)
+        self.assertFalse(current["preparation_eligible"])
+        self.assertEqual(current["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(current["hit_gates"], [gate])
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_ancestor_counter_blocks_child_historical_preparation(self):
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("counter", "ancestor-counter", {"against": "ad_eligibility"},
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.blocked("counterevidence_unresolved", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_second_quote_blocks_historical_preparation(self):
+        self.fixture()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.assertEqual(historical["supplier_quote"]["amount_minor"], 1200)
+        self.quote({"amount_minor": 1300}, identifier="second",
+                   observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.blocked("quote_conflict", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_second_resolution_reopens_pre_cutoff_counter(self):
+        ratings = self.fixture()
+        counter = self.add("counter", "counter", {"against": "review_risk"})
+        data = dict(against="review_risk", counter_byte_sha256=counter,
+                    assessment_byte_sha256=ratings["review_risk"], cleared=True)
+        self.add("resolution", "resolution", data)
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("resolution", "second-resolution", data,
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.blocked("counterevidence_unresolved", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "dimension_ratings", "supplier_quote")
+
     def test_resolved_independent_counter_leaves_history_eligible(self):
         gate = "ad_eligibility"
         assessments = self.fixture()
@@ -632,10 +681,10 @@ class VerifyCN(unittest.TestCase):
         self.assertTrue(self.read(now=NEXT, cutoff=NEXT)["preparation_eligible"])
 
     def test_unrelated_gate_hits_leave_history_eligible(self):
-        self.fixture()
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
         hit = {"gate": "ad_eligibility", "hit": True}
         window = dict(observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
-        self.add("gate", "other-decision", hit, decision_id="c" * 32, **window)
+        self.add("gate", "other-decision", hit, decision_id="d" * 32, **window)
         self.add("gate", "other-rule", hit, rule_version="cn-r2", **window)
         self.assertTrue(self.read(now=NEXT, cutoff=LATE)["preparation_eligible"])
 

@@ -130,9 +130,9 @@ def _inventory(store, identity, now, cutoff):
         if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
             late.append(record["source_byte_sha256"])
         key = kind, pins["source_id"]
-        if kind in ("cn_rating", "cn_gate", "cn_counter", "cn_resolution"):
-            current[key] = (fields, pins, record, received <= source_cutoff)
-        # Preflight verifies that revisions are linked and already in custody at now.
+        # Preflight verifies each revision was in custody by now, with its
+        # observation, receipt and source cutoff no later than custody.
+        current[key] = (fields, pins, record, received <= source_cutoff)
         if _time(record["recorded_at"]) > cutoff:
             superseded |= key in selected
             continue
@@ -181,23 +181,19 @@ def _in_lineage(pins, lineage):
     return decision in lineage and lineage[decision] == pins["parent_decision_id"]
 
 
-def _independent_stop(current, rubric, lineage, now, cutoff):
-    decision = rubric[1]["decision_id"]
+def _current_stop(current, rubric, lineage, now, clock):
     rule = rubric[1]["rule_version"]
-
-    def is_new(row):
-        return row[1]["decision_id"] == decision and _time(row[2]["recorded_at"]) > cutoff
-
-    rows = {kind: [] for kind in ("cn_rating", "cn_gate", "cn_counter", "cn_resolution")}
+    rows = {kind: [] for kind in FIELDS}
     for (kind, _), (fields, pins, record, cutoff_valid) in current.items():
         if pins["rule_version"] == rule and _in_lineage(pins, lineage):
             rows[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
-    if any(is_new(row) and row[3] and row[0]["hit"] for row in rows["cn_gate"]):
-        return True
-    if any(is_new(row) for row in rows["cn_counter"]):
-        *_, unresolved = _screen(rows, rubric, [])
-        return any(is_new(row) for row in unresolved)
-    return False
+
+    reasons = []
+    current_rubric = _single(rows["cn_rubric"], "rubric", reasons)
+    _market(rows["cn_market"], current_rubric, clock, reasons)
+    _supplier(rows, reasons)
+    _, _, hits, _, _, _ = _screen(rows, current_rubric, reasons)
+    return bool(hits or reasons)
 
 
 def _single(rows, label, reasons):
@@ -360,8 +356,8 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                     for _, pins, _, _ in group
                 ):
                     reasons.append("decision_lineage_mismatch")
-                if not superseded and lineage is not None and at < clock and _independent_stop(
-                    current, rubric, lineage, now, at
+                if not superseded and lineage is not None and at < clock and _current_stop(
+                    current, rubric, lineage, now, clock
                 ):
                     reasons.append("historical_evidence_superseded")
             market_reasons = []
