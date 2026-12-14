@@ -471,6 +471,11 @@ ZH_PUB_NEGATION_BEFORE_RE = re.compile(
 ZH_PUB_NEGATION_AFTER_RE = re.compile(
     r"^[ \t]*(?:未成功|未完成|未生效|没有成功|没成功|不成功|未能成功|失败|未果|受阻|被拒)"
 )
+ZH_PUB_TEMPORAL_MODIFIER_AFTER_RE = re.compile(
+    r"^[ \t]*(?:(?:成功|完成|生效)[ \t]*)?"
+    r"(?:(?:之|以)前|前(?!(?:瞻|景|提|沿|排|台|列|线|卫|锋|途|程|辈|人|任|身|驱|门|厅|院|"
+    r"[0-9一二两三四五六七八九十百千]+[ \t]*(?:条|个|款|件|篇|支|期|名|位|批|套|组|张|页|屏|集|轮|次))))"
+)
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
         r"published\s+live|"
@@ -1054,6 +1059,8 @@ def _has_publication_or_playable_claim(norm_text: str) -> bool:
             if ZH_PUB_NEGATION_BEFORE_RE.search(before):
                 continue
             if ZH_PUB_NEGATION_AFTER_RE.search(after):
+                continue
+            if ZH_PUB_TEMPORAL_MODIFIER_AFTER_RE.search(after):
                 continue
             return True
         for m in EN_PUB_AFFIRM_RE.finditer(clause):
@@ -3071,6 +3078,11 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本商品已在抖音上完成了发布。"
 
+    def mut_prepub_review_then_completed_publication_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}仅完成了发布前的文案核对，随后已在抖音上完成了发布。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -3215,6 +3227,11 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "mut_88_completed_platform_locative_publication_text",
             "publication",
             mut_completed_platform_locative_publication_text,
+        ),
+        (
+            "mut_89_prepub_review_then_completed_publication_text",
+            "publication",
+            mut_prepub_review_then_completed_publication_text,
         ),
     ]
 
@@ -3454,7 +3471,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 88
+        and len(mutation_results) >= 89
     )
 
     return {
