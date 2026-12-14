@@ -685,6 +685,7 @@ _ZH_PUB_PROSPECTIVE_AGENT_AFTER_RE = re.compile(
     r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
     + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
 )
+_ZH_PUB_PAST_COMPLETED_PREFIX_RE = re.compile(r"^(?:已|已经|均已|都已)")
 _ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE = re.compile(
     r"^(?:已|已经|均已|都已|仅|只|暂|暂时|仍|仍然)[ \t]*"
     r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
@@ -734,9 +735,7 @@ _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART = (
     + r")"
 )
 _ZH_PUB_NOTICE_TITLE_FULL_RE = re.compile(r"^" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$")
-_ZH_PUB_NOTICE_OR_POSTER_SUFFIX_RE = re.compile(
-    r"(?:" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"|海报(?:图)?)$"
-)
+_ZH_PUB_NOTICE_TITLE_SUFFIX_RE = re.compile(_ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$")
 _ZH_PUB_STACKED_ENTITY_NOTICE_TAIL_RE = re.compile(
     r"\S+[ \t]*" + _ZH_PUB_NOTICE_TITLE_HEAD_RE_PART + r"$"
 )
@@ -1653,11 +1652,12 @@ def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
         return False
     past_m = _ZH_PUB_PAST_OR_LIMITED_ACTION_AFTER_RE.match(rest)
     if past_m:
-        after_past = rest[past_m.end() :].strip()
-        if "的" in after_past:
-            _, post_de = after_past.rsplit("的", 1)
-            if _ZH_PUB_NOTICE_OR_POSTER_SUFFIX_RE.search(post_de.strip()):
-                return False
+        if _ZH_PUB_PAST_COMPLETED_PREFIX_RE.match(rest):
+            after_past = rest[past_m.end() :].strip()
+            if "的" in after_past:
+                _, post_de = after_past.rsplit("的", 1)
+                if _ZH_PUB_NOTICE_TITLE_SUFFIX_RE.search(post_de.strip()):
+                    return False
         return True
     if _ZH_PUB_NEGATOR_STATE_AFTER_RE.match(rest):
         return True
