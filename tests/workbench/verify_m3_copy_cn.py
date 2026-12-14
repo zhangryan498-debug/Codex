@@ -471,10 +471,25 @@ ZH_PUB_NEGATION_BEFORE_RE = re.compile(
 ZH_PUB_NEGATION_AFTER_RE = re.compile(
     r"^[ \t]*(?:未成功|未完成|未生效|没有成功|没成功|不成功|未能成功|失败|未果|受阻|被拒)"
 )
+_ZH_PUB_DIRECT_AFFIRM_PREFIX_MARKER_RE = re.compile(r"(?:已|成功|顺利)")
+_ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE = re.compile(
+    r"完成(?:[ \t]*了)?" + _ZH_PUB_MID_RE_PART + r"[ \t]*" + _ZH_PUB_VERB_RE_PART + r"$"
+)
+_ZH_PUB_TEMPORAL_FORMAL_PREFIX_RE = re.compile(
+    r"^正式" + _ZH_PUB_MID_RE_PART + r"[ \t]*" + _ZH_PUB_VERB_RE_PART + r"$"
+)
+_ZH_PUB_TEMPORAL_POST_STATE_RE = re.compile(
+    r"^(?:" + _ZH_PUB_PLATFORM_RE_PART + r"[ \t]*)?" + _ZH_PUB_VERB_RE_PART
+    + r"(?:[ \t]*" + _ZH_PUB_PLATFORM_RE_PART + r")?[ \t]*(?:成功|完成|生效)$"
+)
 ZH_PUB_TEMPORAL_MODIFIER_AFTER_RE = re.compile(
-    r"^[ \t]*(?:(?:成功|完成|生效)[ \t]*)?"
-    r"(?:(?:之|以)前|前(?!(?:瞻|景|提|沿|排|台|列|线|卫|锋|途|程|辈|人|任|身|驱|门|厅|院|"
-    r"[0-9一二两三四五六七八九十百千]+[ \t]*(?:条|个|款|件|篇|支|期|名|位|批|套|组|张|页|屏|集|轮|次))))"
+    r"^[ \t]*(?:(?:成功|完成|生效)[ \t]*)?(?:(?:之|以)前|前)[ \t]*"
+    r"(?:"
+    r"(?:[）)\]】\"”'’]|$)"
+    r"|(?:的|之|所)"
+    r"|[0-9一二两三四五六七八九十百千]+[ \t]*(?:秒|分(?:钟)?|小时|时|天|日|周|星期|礼拜|个?月|季度|年)"
+    r"|(?:期|夕|阶段|环节|节点|步骤|流程|准备|筹备|核对|审核|审校|复核|检查|校验|自查|排查|确认|预览|预热|测试|规划|评审|验收|清单|文案|素材|工作|事项|任务|状态|边界|条件|已|尚未|还未|仍未|并未|暂未|未|不|无|严禁|禁止|仅|只|先|暂|仍|需|须|应|要|会|将|可|均|都|由|按|依|据)"
+    r")"
 )
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
@@ -1046,6 +1061,20 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
     return claims
 
 
+def _is_zh_pub_temporal_modifier(matched: str, after: str) -> bool:
+    is_eligible_prefix = bool(
+        _ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE.search(matched)
+        or (
+            _ZH_PUB_TEMPORAL_FORMAL_PREFIX_RE.match(matched)
+            and not _ZH_PUB_DIRECT_AFFIRM_PREFIX_MARKER_RE.search(matched)
+        )
+        or _ZH_PUB_TEMPORAL_POST_STATE_RE.match(matched)
+    )
+    if not is_eligible_prefix:
+        return False
+    return bool(ZH_PUB_TEMPORAL_MODIFIER_AFTER_RE.search(after))
+
+
 def _has_publication_or_playable_claim(norm_text: str) -> bool:
     if PUBLICATION_FIXED_TEXT_RE.search(norm_text):
         return True
@@ -1060,7 +1089,7 @@ def _has_publication_or_playable_claim(norm_text: str) -> bool:
                 continue
             if ZH_PUB_NEGATION_AFTER_RE.search(after):
                 continue
-            if ZH_PUB_TEMPORAL_MODIFIER_AFTER_RE.search(after):
+            if _is_zh_pub_temporal_modifier(m.group(0), after):
                 continue
             return True
         for m in EN_PUB_AFFIRM_RE.finditer(clause):
@@ -3083,6 +3112,36 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}仅完成了发布前的文案核对，随后已在抖音上完成了发布。"
 
+    def mut_affirmative_pub_zhiqian_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已在抖音发布之前的视频。"
+
+    def mut_affirmative_pub_qianhou_comparison_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已在抖音发布前后对比图。"
+
+    def mut_affirmative_pub_qianduan_page_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已上线前端展示页。"
+
+    def mut_affirmative_pub_qiandao_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已在抖音发布前导视频。"
+
+    def mut_affirmative_pub_qian500he_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已在抖音上架前500盒。"
+
+    def mut_completed_action_pub_qianhou_comparison_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本商品已完成发布前后对比图。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -3232,6 +3291,36 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "mut_89_prepub_review_then_completed_publication_text",
             "publication",
             mut_prepub_review_then_completed_publication_text,
+        ),
+        (
+            "mut_90_affirmative_pub_zhiqian_video_text",
+            "publication",
+            mut_affirmative_pub_zhiqian_video_text,
+        ),
+        (
+            "mut_91_affirmative_pub_qianhou_comparison_text",
+            "publication",
+            mut_affirmative_pub_qianhou_comparison_text,
+        ),
+        (
+            "mut_92_affirmative_pub_qianduan_page_text",
+            "publication",
+            mut_affirmative_pub_qianduan_page_text,
+        ),
+        (
+            "mut_93_affirmative_pub_qiandao_video_text",
+            "publication",
+            mut_affirmative_pub_qiandao_video_text,
+        ),
+        (
+            "mut_94_affirmative_pub_qian500he_text",
+            "publication",
+            mut_affirmative_pub_qian500he_text,
+        ),
+        (
+            "mut_95_completed_action_pub_qianhou_comparison_text",
+            "publication",
+            mut_completed_action_pub_qianhou_comparison_text,
         ),
     ]
 
@@ -3471,7 +3560,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 89
+        and len(mutation_results) >= 95
     )
 
     return {
