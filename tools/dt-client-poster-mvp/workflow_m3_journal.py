@@ -21,6 +21,8 @@ from workflow_m3_identity import (
 
 
 _QA_PREFIXES = ("bava-tokenplan-new-test-design-qa-", "bava-tokenplan-new-test-customer-qa-")
+_STAGE_PREFIX = ".m3-journal-"
+_PREPARED_PREFIX = _STAGE_PREFIX + "prepared_"
 _CORRUPT = "M3_CORRUPT_HISTORY"
 _CONFLICT = "M3_IDEMPOTENCY_CONFLICT"
 _UNCERTAIN = "M3_UNCERTAIN_RECONCILIATION_REQUIRED"
@@ -260,6 +262,8 @@ class JournalStore:
     An empty store returns (None, None, None). save(state) atomically and durably
     replaces that tuple for this exact identity, under the shared Workbench gate.
     A digest-only checkpoint remains usable for opening existing history read-only.
+    Startup and writers finish validated pending transitions. Inspection and a
+    reconciliation without proof only validate the history and checkpoint.
     """
 
     def __init__(self, root, *, identity, checkpoint, gate, clock, read_state, checkpoint_store=None):
@@ -277,7 +281,7 @@ class JournalStore:
         self._checkpoint = checkpoint
         self._checkpoint_store = checkpoint_store
         self._gate, self._clock, self._read_state = gate, clock, read_state
-        with self._operation():
+        with self._operation(recover=True):
             _require(checkpoint is None or checkpoint == self._checkpoint)
 
     @property
@@ -288,13 +292,23 @@ class JournalStore:
         for path in (*reversed(self._root.parents), self._root, self._profile):
             _path_info(path, stat.S_ISDIR)
 
-    def _preflight(self, now):
+    def _preflight(self, now, *, recover=False):
         history = _History(self._identity)
         try:
             self._parents()
             committed, pending, stage_name = self._load_checkpoint()
             stage = self._root / stage_name if stage_name is not None else None
             stage_info = _path_info(stage, stat.S_ISREG, absent=True, links=(1, 2)) if stage else None
+            prepared = stage_name is not None and stage_name.startswith(_PREPARED_PREFIX)
+            unpublished = stage_info is not None and (os.name == "nt" or prepared)
+            if prepared:
+                # A surviving hard link cannot distinguish an unpublished event
+                # from a published event whose directory entry was later lost.
+                publishing_stage = stage.with_name(stage.name + "_publishing")
+                publishing_info = _path_info(publishing_stage, stat.S_ISREG, absent=True, links=(1, 2))
+                if publishing_info is not None:
+                    _require(stage_info is None)
+                    stage, stage_info = publishing_stage, publishing_info
             directory = _path_info(self._directory, stat.S_ISDIR, absent=True)
             linked_stage = False
             previous = None
@@ -315,20 +329,29 @@ class JournalStore:
             _require(history.last_digest == committed or published)
             _require(stage_info is None or stage_info.st_nlink == 1 or (published and linked_stage))
             if pending is not None:
+                _require(published or unpublished)
                 if stage_info is not None:
                     _require(raw_sha256(_read_file(stage, links=stage_info.st_nlink)) == pending)
         except (OSError, ValueError, RuntimeError) as error:
             raise JournalError(_CORRUPT) from error
         _require(history.last_recorded is None or now >= history.last_recorded, "CLOCK_ROLLBACK")
-        if pending is not None:
-            try:
-                if stage_info is not None:
-                    stage.unlink()
-                self._checkpoint_store.save((history.last_digest, None, None))
-            except OSError as error:
-                raise JournalError("M3_JOURNAL_IO_ERROR") from error
-        self._checkpoint = history.last_digest
+        if recover:
+            if pending is not None:
+                self._finish_checkpoint(history.last_digest, stage if stage_info is not None else None,
+                                        published=published)
+            self._checkpoint = history.last_digest
         return history
+
+    def _finish_checkpoint(self, digest, stage, *, published):
+        try:
+            if published and stage is not None:
+                stage.unlink()
+            self._checkpoint_store.save((digest, None, None))
+            # Preserve the only proof of nonpublication until rollback is durable.
+            if not published and stage is not None:
+                stage.unlink()
+        except OSError as error:
+            raise JournalError("M3_JOURNAL_IO_ERROR") from error
 
     def _load_checkpoint(self):
         if self._checkpoint_store is None:
@@ -342,17 +365,17 @@ class JournalStore:
             _require(stage_name is None)
         else:
             _require(pending != committed and type(stage_name) is str
-                     and stage_name.startswith(".m3-journal-")
-                     and stage_name.removeprefix(".m3-journal-").replace("_", "").isalnum()
+                     and stage_name.startswith(_STAGE_PREFIX)
+                     and stage_name.removeprefix(_STAGE_PREFIX).replace("_", "").isalnum()
                      and stage_name.isascii())
         return committed, pending, stage_name
 
     @contextmanager
-    def _operation(self):
+    def _operation(self, *, recover=False):
         with self._gate:
             stamp = self._clock()
             now = site_timestamp(stamp, site_profile=self._identity["site_profile"])
-            yield self._preflight(now), now, stamp
+            yield self._preflight(now, recover=recover), now, stamp
 
     def _state(self, history, intent, now, stamp):
         state = self._read_state(intent, stamp)
@@ -377,29 +400,35 @@ class JournalStore:
         name = _name(event["sequence"])
         history.accept(content)
         try:
-            descriptor, filename = mkstemp(prefix=".m3-journal-", dir=self._root)
+            prefix = _STAGE_PREFIX if os.name == "nt" else _PREPARED_PREFIX
+            descriptor, filename = mkstemp(prefix=prefix, dir=self._root)
             stage = Path(filename)
+            checkpoint_started = False
             try:
                 with os.fdopen(descriptor, "wb") as stream:
                     stream.write(content)
                     stream.flush()
                     os.fsync(stream.fileno())
-                _require(self._preflight(now).last_digest == previous, _CONFLICT)
+                _require(self._preflight(now, recover=True).last_digest == previous, _CONFLICT)
                 self._directory.mkdir(exist_ok=True)
                 _path_info(self._directory, stat.S_ISDIR)
                 target = self._directory / name
+                checkpoint_started = True
                 self._checkpoint_store.save((previous, raw_sha256(content), stage.name))
                 if os.name == "nt":
                     os.rename(stage, target)
                 else:
-                    os.link(stage, target)
+                    publishing_stage = stage.with_name(stage.name + "_publishing")
+                    os.rename(stage, publishing_stage)
+                    os.link(publishing_stage, target)
             finally:
-                stage.unlink(missing_ok=True)
+                if not checkpoint_started:
+                    stage.unlink(missing_ok=True)
         except FileExistsError:
             raise JournalError(_CONFLICT) from None
         except OSError as error:
             raise JournalError("M3_JOURNAL_IO_ERROR") from error
-        return event["event_id"], self._preflight(now)
+        return event["event_id"], self._preflight(now, recover=True)
 
     def inspect(self, attempt_id):
         with self._operation() as (history, now, stamp):
@@ -412,7 +441,7 @@ class JournalStore:
         after trusted local work, or None for uncertainty. Exceptions leave
         the durable reservation or result visible to inspection.
         """
-        with self._operation() as (history, now, stamp):
+        with self._operation(recover=True) as (history, now, stamp):
             validate_key(key)
             intent = _object(semantic_json_bytes(intent))
             intent_digest = _intent(intent, history.site)

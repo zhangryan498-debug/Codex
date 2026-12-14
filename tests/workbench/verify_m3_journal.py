@@ -593,6 +593,21 @@ class VerifyJournal(unittest.TestCase):
 
         self.deny(CONFLICT, ws.store.reconcile, attempt, boolean_parent)
         locked()
+        before_link = {p: p.read_bytes() for p in ws.profile.rglob("*") if p.is_file()}
+
+        def wrong_intent(*args):
+            proof = ws.read_proof(*args)
+            replacement = "0" * 64 if proof["intent_sha256"] != "0" * 64 else "1" * 64
+            return dict(proof, intent_sha256=replacement)
+
+        def wrong_parent(*args):
+            proof = ws.read_proof(*args)
+            return dict(proof, effect_parent=dict(proof["effect_parent"], revision=revision + 1))
+
+        for wrong_proof in (wrong_intent, wrong_parent):
+            self.deny(CONFLICT, ws.store.reconcile, attempt, wrong_proof)
+            locked()
+            self.assertEqual({p: p.read_bytes() for p in ws.profile.rglob("*") if p.is_file()}, before_link)
         ws.block = "M3_BLOCKED_HISTORICAL"
         ws.clock_stamp = SUPERSEDED
         ws.parent = {"revision": 9, "decision_sha256": "9" * 64}
@@ -619,7 +634,7 @@ class VerifyJournal(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, (proc.stdout, proc.stderr))
         self.assertEqual(ws.bytes(), records)
         print(f"REPAIR site={site} revision={revision} altered_denied=1 rival_denied=1 "
-              "boolean_denied=1 links=1 restart_links_added=0")
+              "boolean_denied=1 wrong_intent_denied=1 wrong_parent_denied=1 links=1 restart_links_added=0")
 
     def test_fault_windows(self):
         for idx, site in enumerate(SITES):
@@ -651,10 +666,31 @@ class VerifyJournal(unittest.TestCase):
                     if window in ("reserved", "published-result"):
                         published = sorted((profile / "m3-journal").glob("*.event"))[-1]
                         raw = published.read_bytes()
-                        published.write_bytes(raw[:-1])
+                        published.unlink()
+                        if os.name != "nt":
+                            stage, = TEST_ROOT.glob(raw_checkpoint[2] + "*")
+                            self.deny(CORRUPT, Workspace, site, suffix, create=False)
+                            self.assertEqual(stage.read_bytes(), raw)
+                            self.assertEqual(checkpoint_path.read_bytes(), checkpoint_bytes)
+                            stage.unlink()
+                        self.assertFalse(list(TEST_ROOT.glob(".m3-journal-*")))
+                        self.deny(CORRUPT, Workspace, site, suffix, create=False)
+                        self.assertEqual(checkpoint_path.read_bytes(), checkpoint_bytes)
+                        self.assertEqual(sorted((profile / "m3-journal").glob("*.event")),
+                                         [] if window == "reserved" else
+                                         [published.with_name(journal._name(1))])
+                        self.assertEqual((profile / "effect").exists(), window != "reserved")
+                        write_synced(published, raw[:-1], "xb")
                         self.deny(CORRUPT, Workspace, site, suffix, create=False)
                         self.assertEqual(checkpoint_path.read_bytes(), checkpoint_bytes)
                         published.write_bytes(raw)
+                    if window == "before-result":
+                        stage = TEST_ROOT / raw_checkpoint[2]
+                        staged_bytes = stage.read_bytes()
+                        with patch.object(FileCheckpoint, "save", side_effect=OSError):
+                            self.deny("M3_JOURNAL_IO_ERROR", Workspace, site, suffix, create=False)
+                        self.assertEqual(stage.read_bytes(), staged_bytes)
+                        self.assertEqual(checkpoint_path.read_bytes(), checkpoint_bytes)
                     ws = Workspace(site, suffix, create=False)
                     events = ws.bytes()
                     first, *tail = events.values()
@@ -690,6 +726,61 @@ class VerifyJournal(unittest.TestCase):
                     self.assertFalse(list(TEST_ROOT.glob(".m3-journal-*")))
                     print(f"CRASH site={site} window={window} exit=73 status={inspection['status']} "
                           "repeated_effects=0 truncated_tail_denied=1 missing_tail_denied=1")
+                    if window in ("reserved", "published-result"):
+                        print(f"FIRST_RECOVERY site={site} window={window} missing_event_denied=1 "
+                              "pending_unchanged=1 event_restored=1")
+                    if window == "before-result":
+                        print(f"UNPUBLISHED_STAGE site={site} save_failure_retained_stage=1 "
+                              "pending_unchanged=1 explicit_recovery=1")
+
+    def test_pending_reservation_inspection_and_no_proof_are_read_only(self):
+        for idx, site in enumerate(SITES):
+            with self.subTest(site=site):
+                ws = Workspace(site, f"read-only-{idx}")
+                intent = ws.intent()
+                save = ws.checkpoints.save
+
+                failed = False
+
+                def fail_final(state):
+                    nonlocal failed
+                    if state[1] is None and not failed:
+                        failed = True
+                        raise OSError("final checkpoint save")
+                    save(state)
+
+                with patch.object(ws.checkpoints, "save", side_effect=fail_final):
+                    self.deny("M3_JOURNAL_IO_ERROR", ws.store.commit, "key", intent, self.fail)
+                self.assertTrue(failed)
+                pending = ws.checkpoints.load()
+                self.assertIsNotNone(pending[1])
+                event, = ws.bytes().values()
+                attempt = json.loads(event)["event"]["event_id"]
+
+                def inventory():
+                    paths = (*ws.profile.rglob("*"), *ws.root.glob(pending[2] + "*"))
+                    return {p: p.read_bytes() if p.is_file() else None for p in paths}
+
+                before = inventory()
+                with (patch.object(ws.checkpoints, "save", wraps=save) as writes,
+                      patch.object(Path, "unlink", autospec=True, side_effect=Path.unlink) as unlinks):
+                    view = ws.store.inspect(attempt)
+                    self.assertEqual(view["status"], "UNCERTAIN")
+                    with patch.object(ws, "read_proof", return_value=None) as absent:
+                        self.assertEqual(ws.store.reconcile(attempt, ws.read_proof), view)
+                        absent.assert_called_once()
+                    writes.assert_not_called()
+                    unlinks.assert_not_called()
+                self.assertEqual(inventory(), before)
+                recovered = ws.open()
+                self.assertEqual(ws.checkpoints.load(), (pending[1], None, None))
+                self.assertEqual(recovered.inspect(attempt), view)
+                for key in ("key", "fresh"):
+                    self.deny(UNCERTAIN, recovered.commit, key, intent, self.fail)
+                self.assertEqual(ws.called, [])
+                self.assertEqual(list(ws.bytes().values()), [event])
+                print(f"READ_ONLY site={site} status=UNCERTAIN saves=0 unlinks=0 "
+                      "inventory_unchanged=1 explicit_recovery=1 both_keys_locked=1")
 
     def test_unproved_valid_tail_denied(self):
         for idx, site in enumerate(SITES):
@@ -746,7 +837,7 @@ def crash_journal(root, site, suffix, window):
     with monitor(root):
         ws = Workspace(site, suffix)
         intent = ws.intent()
-        name = "rename" if os.name == "nt" else "link"
+        name = "rename" if os.name == "nt" or window == "before-result" else "link"
         publish = getattr(os, name)
 
         def terminate(stage, target):
