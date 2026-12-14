@@ -467,10 +467,12 @@
           "fact_ids": [
             "SF-01",
             "SF-02",
-            "SF-03"
+            "SF-03",
+            "SF-06"
           ],
           "seller_source_refs": [
-            "SYN-SELLER-CAT-PH-DESK-001"
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
           ],
           "units": [
             "en-PH_label",
@@ -488,6 +490,7 @@
           "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
           "fact_ids": [
             "SF-01",
+            "SF-02",
             "SF-03",
             "SF-04"
           ],
@@ -497,6 +500,7 @@
           ],
           "units": [
             "en-PH_label",
+            "piece",
             "compartments",
             "cm"
           ]
@@ -644,10 +648,12 @@
           "fact_ids": [
             "SF-01",
             "SF-02",
-            "SF-03"
+            "SF-03",
+            "SF-06"
           ],
           "seller_source_refs": [
-            "SYN-SELLER-CAT-PH-DESK-001"
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
           ],
           "units": [
             "en-PH_label",
@@ -668,10 +674,12 @@
             "fact_ids": [
               "SF-01",
               "SF-02",
-              "SF-03"
+              "SF-03",
+              "SF-06"
             ],
             "seller_source_refs": [
-              "SYN-SELLER-CAT-PH-DESK-001"
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
             ],
             "units": [
               "en-PH_label",
@@ -780,7 +788,7 @@
         "srt_exported": false,
         "playable_video_produced": false
       },
-      "package_sha256": "48accf70445516f6dcca5004435720da68495ebeb523f0279ef6745e61cb1109"
+      "package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb"
     },
     "V2": {
       "package_id": "PKG-PH-DESK-V2",
@@ -788,14 +796,14 @@
       "version_number": 2,
       "parent_version_id": "V1",
       "parent_package_id": "PKG-PH-DESK-V1",
-      "parent_package_sha256": "48accf70445516f6dcca5004435720da68495ebeb523f0279ef6745e61cb1109",
+      "parent_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
       "revision_lineage": {
         "change_id": "CHG-PH-V1-TO-V2-HOOK-01",
         "parent_version_id": "V1",
         "parent_package_id": "PKG-PH-DESK-V1",
-        "parent_package_sha256": "48accf70445516f6dcca5004435720da68495ebeb523f0279ef6745e61cb1109",
+        "parent_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
         "factor_id": "FAC-PH-HOOK-01",
-        "factor_sha256": "f13b82126d95f474efd601d1c3f36bbd696c663a6e67ae4eaa5c4aa13d628ab3",
+        "factor_sha256": "443385f591aa646a6bbbbbeabb21c5181861af01f78afbd923fe1e0bb3b8d50e",
         "shot_id": "S1",
         "field_path": "selected_hook_id",
         "before": "H-PH-01",
@@ -831,10 +839,12 @@
           "fact_ids": [
             "SF-01",
             "SF-02",
-            "SF-03"
+            "SF-03",
+            "SF-06"
           ],
           "seller_source_refs": [
-            "SYN-SELLER-CAT-PH-DESK-001"
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
           ],
           "units": [
             "en-PH_label",
@@ -852,6 +862,7 @@
           "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
           "fact_ids": [
             "SF-01",
+            "SF-02",
             "SF-03",
             "SF-04"
           ],
@@ -861,6 +872,7 @@
           ],
           "units": [
             "en-PH_label",
+            "piece",
             "compartments",
             "cm"
           ]
@@ -1007,6 +1019,7 @@
           "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
           "fact_ids": [
             "SF-01",
+            "SF-02",
             "SF-03",
             "SF-04"
           ],
@@ -1016,6 +1029,7 @@
           ],
           "units": [
             "en-PH_label",
+            "piece",
             "compartments",
             "cm"
           ]
@@ -1032,6 +1046,7 @@
             "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
             "fact_ids": [
               "SF-01",
+              "SF-02",
               "SF-03",
               "SF-04"
             ],
@@ -1041,6 +1056,7 @@
             ],
             "units": [
               "en-PH_label",
+              "piece",
               "compartments",
               "cm"
             ]
@@ -1146,7 +1162,7 @@
         "srt_exported": false,
         "playable_video_produced": false
       },
-      "package_sha256": "b39829faa4d1881b6c2ebd63ac4aa489a1ec954bc759ba4c5e09c25f2472ba2a"
+      "package_sha256": "9137d9c8c18f82a3eb1172efba4ba01336e6d2c060ce3790cb5571523a5955f6"
     }
   },
   "viral_factors": [
@@ -1155,12 +1171,12 @@
       "category": "hook",
       "source_version_id": "V1",
       "source_package_id": "PKG-PH-DESK-V1",
-      "source_package_sha256": "48accf70445516f6dcca5004435720da68495ebeb523f0279ef6745e61cb1109",
+      "source_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
       "shot_id": "S1",
       "from_ms": 0,
       "to_ms": 2500,
       "observation_id": "OBS-PH-V1-01",
-      "evidence_sha256": "fdc10a95e0b69066150226dc84a17c59da777a7fa8ca44aeb1d4b1b398b1d417",
+      "evidence_sha256": "d8298e79530132f24cda0278029fe6e47bee58606ece8a6a3560eeeee67c8b10",
       "observation_note": "Synthetic offline retention curve for V1 drops from 1000 viewers at 0 ms to 620 retained at 3000 ms across opening shot S1.",
       "signal": "Opening 0 to 2500 ms introduces Desk Organizer Pouch and 3 compartments without stating the 24 × 16 × 9 cm dimensions up front.",
       "limitation": "Synthetic offline planned fixture signal only; not live viewer telemetry, not frame-level visual observation, and does not prove causal lift.",
@@ -1168,7 +1184,7 @@
       "synthetic_material": true,
       "frame_claim_made": false,
       "causal_claim_made": false,
-      "factor_sha256": "f13b82126d95f474efd601d1c3f36bbd696c663a6e67ae4eaa5c4aa13d628ab3"
+      "factor_sha256": "443385f591aa646a6bbbbbeabb21c5181861af01f78afbd923fe1e0bb3b8d50e"
     }
   ],
   "observation_sets": {
@@ -1176,7 +1192,7 @@
       "observation_id": "OBS-PH-V1-01",
       "version_id": "V1",
       "package_id": "PKG-PH-DESK-V1",
-      "package_sha256": "48accf70445516f6dcca5004435720da68495ebeb523f0279ef6745e61cb1109",
+      "package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
       "sampling_basis": {
         "basis_id": "SYN-OBS-BASIS-PH-7D-01",
         "scope": "synthetic_offline",
@@ -1222,13 +1238,13 @@
       "frame_observation_claimed": false,
       "srt_exported": false,
       "playable_output_claimed": false,
-      "observation_sha256": "fdc10a95e0b69066150226dc84a17c59da777a7fa8ca44aeb1d4b1b398b1d417"
+      "observation_sha256": "d8298e79530132f24cda0278029fe6e47bee58606ece8a6a3560eeeee67c8b10"
     },
     "OBS-PH-V2-01": {
       "observation_id": "OBS-PH-V2-01",
       "version_id": "V2",
       "package_id": "PKG-PH-DESK-V2",
-      "package_sha256": "b39829faa4d1881b6c2ebd63ac4aa489a1ec954bc759ba4c5e09c25f2472ba2a",
+      "package_sha256": "9137d9c8c18f82a3eb1172efba4ba01336e6d2c060ce3790cb5571523a5955f6",
       "sampling_basis": {
         "basis_id": "SYN-OBS-BASIS-PH-7D-01",
         "scope": "synthetic_offline",
@@ -1274,8 +1290,8 @@
       "frame_observation_claimed": false,
       "srt_exported": false,
       "playable_output_claimed": false,
-      "observation_sha256": "6b6bbc298129a788c08630a18eb8ec224f5aebd3797a5d55a351ebcddaea044e"
+      "observation_sha256": "b57b32fdd28de68b1174dc7c76569ee018d77c08e5d187a96ec3514623d76b7f"
     }
   },
-  "canonical_payload_sha256": "ffcbe3b569da4aae664a02b1c1a8e6838bb12297ace918f5d72b205f32446018"
+  "canonical_payload_sha256": "739332259b9d78ad7a62046b0b6eccc3b2c2b14137c5cca6db56dd14175afdb4"
 }
