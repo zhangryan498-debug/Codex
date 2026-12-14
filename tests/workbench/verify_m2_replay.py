@@ -251,8 +251,11 @@ def fixture_server(root, audit):
 
 def verify_wording(snapshots, audit):
     # Invoke Mode A directly, in a child with the same audit guard as HTTP.
-    from verify_m2_wording import main
-    code = main(["--snapshots-dir", str(snapshots)])
+    import verify_m2_wording as wording
+
+    # The standalone temp picker can prefer a shorter path outside the replay.
+    with patch.object(wording, "_pick_short_temp_base", return_value=audit.root):
+        code = wording.main(["--snapshots-dir", str(snapshots)])
     assert audit.counts() == {"external_requests": 0, "outside_writes": 0}
     return code
 
