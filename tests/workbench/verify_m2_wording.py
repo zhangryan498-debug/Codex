@@ -256,6 +256,27 @@ EXPECTED_2_3_ROW_KEYS = frozenset({
     "status",
     "stock",
 })
+EXPECTED_2_3_ROW_FIELD_ORDER: tuple[str, ...] = (
+    "seller_identity",
+    "axis_values",
+    "package_weight_g",
+    "dimensions_cm",
+    "packaged_dimensions_cm",
+    "stock",
+    "price_cents",
+    "selected_m1_sku",
+    "simulation_only_sibling",
+    "floor_cents",
+    "floor_inclusive",
+    "lower_bound_cents",
+    "floor_evidence_sha256",
+    "row_ref",
+    "currency",
+    "price_choices_cents",
+    "status",
+    "seller_source_sha256",
+    "floor_source_sha256",
+)
 EXPECTED_2_4_TOP_KEYS = frozenset({
     "binding_sha256",
     "execution_authorized",
@@ -1943,6 +1964,251 @@ def _audit_ordered_card_headings(
             )
 
 
+def _build_expected_text_gaps(
+    refs: dict[str, Any],
+    expected_seller: dict[str, Any],
+    expected_59_paths: list[str] | None,
+    *,
+    is_historical: bool,
+    expected_price_cents: int,
+    expected_sibling_price_cents: int,
+    expected_floor_cents: int,
+    primary_row_ref: str = "",
+) -> dict[str, tuple[list[str], str, tuple[str, ...]]]:
+    """Build exact expected non-empty visible-text line sequences preceding each field boundary."""
+    gaps: dict[str, tuple[list[str], str, tuple[str, ...]]] = {}
+    if is_historical:
+        gaps["section_readback.2.1.missing"] = (
+            [ALLOWED_ENABLED_ACTION_NAME, EXPECTED_PASS2_READONLY_LABEL, "listing · ELIMINATE_RED_LINE"],
+            "HIDDEN_HISTORICAL_LABEL",
+            ("pass_2.historical_label",),
+        )
+        gaps["section_readback.2.2.missing"] = ([], "HIDDEN_HISTORICAL_LABEL", ())
+        gaps["section_readback.2.3.missing"] = ([], "HIDDEN_HISTORICAL_LABEL", ())
+        gaps["section_readback.2.4.missing"] = ([], "HIDDEN_HISTORICAL_LABEL", ())
+        gaps["revision_history"] = (["历史记录 · 只读，不可复用"], "HIDDEN_HISTORICAL_LABEL", ())
+        gaps["workspace_id"] = (["当前范围与来源"], "READBACK_MISMATCH", ())
+        gaps["attempt.0.envelope_id"] = (
+            [
+                "2.5 · 离线模拟",
+                EXPECTED_OFFLINE_DISCLAIMER,
+                EXPECTED_PASS2_HISTORY_ONLY_LABEL,
+                EXPECTED_SIMULATION_BANNER,
+                EXPECTED_PASS2_HISTORICAL_LABEL,
+            ],
+            "HIDDEN_HISTORICAL_LABEL",
+            ("pass_2.offline_disclaimer", "pass_2.simulation_banner", "pass_2.historical_label"),
+        )
+        gaps["attempt.0.payload.binding"] = (["提交内容与来源"], "READBACK_MISMATCH", ())
+    else:
+        manifest = refs["manifest"]
+        seller_vals = refs["seller"]["values"]
+        policy_set = refs["home_storage_policy"]
+        sku0 = expected_seller["sku_id"]
+        price0_str = f"PHP {expected_price_cents / 100:.2f}"
+        price1_str = f"PHP {expected_sibling_price_cents / 100:.2f}"
+        floor_str = f"PHP {expected_floor_cents / 100:.2f}"
+
+        gaps["section_readback.2.1.fields.0.path"] = (
+            [ALLOWED_ENABLED_ACTION_NAME, "2.1 · 商品信息", f"{EXPECTED_2_1_PATHS[0]} · VALID"],
+            "READBACK_MISMATCH",
+            (),
+        )
+        gaps["section_readback.2.1.fields.1.path"] = (
+            ["卖家标题", "沿用原标题", str(seller_vals["title_terms"][0]), f"{EXPECTED_2_1_PATHS[1]} · VALID"],
+            "READBACK_MISMATCH",
+            ("pass_1.text.choices.title_choice_id",),
+        )
+        for i in range(2, len(EXPECTED_2_1_PATHS)):
+            gaps[f"section_readback.2.1.fields.{i}.path"] = (
+                [f"{EXPECTED_2_1_PATHS[i]} · VALID"],
+                "READBACK_MISMATCH",
+                (),
+            )
+        gaps["section_readback.2.1.status"] = (["字段来源与卖家选项"], "READBACK_MISMATCH", ())
+        gaps["section_readback.2.2.cover.asset_mode"] = (
+            [
+                "2.2 · 图片与详情规格",
+                EXPECTED_SPEC_ONLY_LABEL,
+                f"P01 封面 · {manifest['main_images']['cover']['asset_mode']}",
+            ],
+            "FALSE_CREATION_CLEARANCE",
+            ("pass_1.2.2.spec_label",),
+        )
+        for i, slot_obj in enumerate(manifest["main_images"]["slots"]):
+            gaps[f"section_readback.2.2.slots.{i}.asset_mode"] = (
+                [f"{slot_obj['slot']} · {slot_obj['asset_mode']}"],
+                "FALSE_CREATION_CLEARANCE",
+                (),
+            )
+        for i, mod_obj in enumerate(manifest["long_detail"]["modules"]):
+            gaps[f"section_readback.2.2.modules.{i}.asset_mode"] = (
+                [f"{mod_obj['module']} · {mod_obj['asset_mode']}"],
+                "FALSE_CREATION_CLEARANCE",
+                (),
+            )
+        gaps["section_readback.2.2.actual_angles_verified"] = (
+            ["生成、权利与交付记录"],
+            "FALSE_CREATION_CLEARANCE",
+            (),
+        )
+        gaps["section_readback.2.3.status"] = (["2.3 · 规格、价格与库存"], "READBACK_MISMATCH", ())
+        row0_suppress = [f"pass_1.text.2.3.price.{sku0}", f"pass_1.text.2.3.stock.{sku0}"]
+        if primary_row_ref:
+            row0_suppress.append(f"pass_1.text.choices.{primary_row_ref}")
+        gaps["section_readback.2.3.rows.0.seller_identity"] = (
+            [
+                f"{sku0} · VALID · 库存 25",
+                f"{price0_str} · 底价 ≥ {floor_str}",
+                f"{sku0} 价格",
+                f"沿用 {price0_str}",
+                "PHP 200.00",
+                "规格与价格依据",
+            ],
+            "PRICE_DRIFT",
+            tuple(row0_suppress),
+        )
+        gaps["section_readback.2.3.rows.1.seller_identity"] = (
+            [
+                "SYN-SIBLING-1 · VALID · 库存 0",
+                f"{price1_str} · 底价 ≥ {floor_str}",
+                "规格与价格依据",
+            ],
+            "PRICE_DRIFT",
+            ("pass_1.text.2.3.price.SYN-SIBLING-1", "pass_1.text.2.3.stock.SYN-SIBLING-1"),
+        )
+        for s_idx, (slot, zh_lbl) in enumerate(EXPECTED_POLICY_SLOT_LABELS):
+            slot_def = policy_set["slots"][slot]
+            exp_opts = ["请选择"]
+            for c in slot_def.get("choices", []):
+                exp_opts.append(f"{c['id']} · {_display_encode(c['terms'])}")
+            inapp_def = slot_def.get("inapplicability")
+            if inapp_def is not None:
+                exp_opts.append(f"有依据不适用 · {inapp_def['reason']}")
+            seq: list[str] = ["2.4 · 服务条款"] if s_idx == 0 else []
+            seq.extend([f"{zh_lbl} · SELECTION_REQUIRED", zh_lbl, *exp_opts])
+            gaps[f"section_readback.2.4.slots.{slot}.choices"] = (
+                seq,
+                "READBACK_MISMATCH",
+                (f"pass_1.text.choices.{slot}", f"pass_1.text.heading.2.4.{slot}"),
+            )
+        gaps["section_readback.2.4.status"] = (["条款来源与适用范围"], "READBACK_MISMATCH", ())
+        gaps["revision_history"] = (["历史记录 · 只读，不可复用"], "READBACK_MISMATCH", ())
+        gaps["workspace_id"] = (["当前范围与来源"], "READBACK_MISMATCH", ())
+        gaps["attempt.0.envelope_id"] = (
+            [
+                "核对修改",
+                "撤销本地修改",
+                "2.5 · 离线模拟",
+                EXPECTED_OFFLINE_DISCLAIMER,
+                EXPECTED_PASS1_ACCEPTED_BANNER,
+                EXPECTED_SIMULATION_BANNER,
+                "SIMULATED_DRY_RUN_ACCEPTED",
+            ],
+            "MISSING_SIMULATION_LABEL",
+            ("pass_1.offline_disclaimer", "pass_1.accepted_banner", "pass_1.simulation_banner"),
+        )
+        gaps["attempt.0.payload.binding"] = (["提交内容与来源"], "READBACK_MISMATCH", ())
+
+    if expected_59_paths is not None and len(expected_59_paths) == 59:
+        for i, exp_p in enumerate(expected_59_paths):
+            gaps[f"attempt.0.fields.{i}.path"] = ([f"{exp_p} · MATCH"], "READBACK_MISMATCH", ())
+    return gaps
+
+
+def _classify_text_gap_fault_code(
+    expected_gap: list[str],
+    actual_gap: list[str],
+    default_code: str,
+    *,
+    is_historical: bool,
+) -> str:
+    """Classify the fault code for a mismatched or extra visible-text gap sequence."""
+    matcher = difflib.SequenceMatcher(None, expected_gap, actual_gap, autojunk=False)
+    extra_or_changed: list[str] = []
+    only_identical_duplicates = True
+    expected_set = set(expected_gap)
+    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag == "insert":
+            ins = actual_gap[j1:j2]
+            extra_or_changed.extend(ins)
+            if not all(x in expected_set for x in ins):
+                only_identical_duplicates = False
+        else:
+            only_identical_duplicates = False
+            extra_or_changed.extend(actual_gap[j1:j2])
+    if any("supplied_local_static_sample" in ln for ln in extra_or_changed):
+        return "FALSE_CREATION_CLEARANCE"
+    if only_identical_duplicates and extra_or_changed:
+        return "READBACK_MISMATCH"
+    if default_code == "FALSE_CREATION_CLEARANCE":
+        if len(actual_gap) != len(expected_gap) and all(x in actual_gap for x in expected_gap):
+            return "READBACK_MISMATCH"
+        return "FALSE_CREATION_CLEARANCE"
+    if default_code == "PRICE_DRIFT":
+        return "PRICE_DRIFT"
+    if is_historical and default_code == "HIDDEN_HISTORICAL_LABEL":
+        if len(actual_gap) > len(expected_gap) and all(x in actual_gap for x in expected_gap):
+            return "READBACK_MISMATCH"
+        return "HIDDEN_HISTORICAL_LABEL"
+    return default_code
+
+
+def _audit_text_gap_sequence(
+    faults: list[dict[str, str]],
+    pass_name: str,
+    boundary_label: str,
+    raw_gap_lines: list[str],
+    expected_gap: list[str],
+    default_code: str,
+    suppress_surfaces: tuple[str, ...],
+    *,
+    is_historical: bool,
+) -> None:
+    """Verify the entire non-empty visible-text sequence between two record boundaries."""
+    actual_gap = [ln for ln in raw_gap_lines if ln.strip()]
+    if actual_gap == expected_gap:
+        return
+    matcher = difflib.SequenceMatcher(None, expected_gap, actual_gap, autojunk=False)
+    changed_actual: list[str] = []
+    has_insert_or_delete = False
+    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag in ("insert", "delete"):
+            has_insert_or_delete = True
+        changed_actual.extend(actual_gap[j1:j2])
+
+    already_covered_by_surface = (
+        not has_insert_or_delete
+        and bool(suppress_surfaces)
+        and _surface_has_fault(faults, *suppress_surfaces)
+    )
+    pure_insertion_wording_covered = (
+        len(actual_gap) > len(expected_gap)
+        and all(x in actual_gap for x in expected_gap)
+        and bool(changed_actual)
+        and all(_text_triggers_wording_fault(ln, allow_ui_chrome=True) for ln in changed_actual)
+    )
+    if already_covered_by_surface or pure_insertion_wording_covered:
+        return
+
+    gap_code = _classify_text_gap_fault_code(
+        expected_gap,
+        actual_gap,
+        default_code,
+        is_historical=is_historical,
+    )
+    _add_fault(
+        faults,
+        gap_code,
+        f"{pass_name}.text.gap.{boundary_label}",
+        f"visible text sequence before {boundary_label} ({actual_gap!r}) != expected ({expected_gap!r})",
+    )
+
+
 def _audit_visible_text_positions(
     faults: list[dict[str, str]],
     pass_name: str,
@@ -1951,12 +2217,14 @@ def _audit_visible_text_positions(
     *,
     is_historical: bool,
     expected_record_headings: dict[str, tuple[str, str]] | None = None,
+    expected_text_gaps: dict[str, tuple[list[str], str, tuple[str, ...]]] | None = None,
 ) -> None:
-    """Compare the actual visible value and card heading at each corresponding field and receipt position in text."""
+    """Compare the actual visible value, card heading, and full inter-record text sequence in text."""
     lines = text.splitlines()
     ordered_keys = list(fields.keys())
     cursor = 0
     seen_record_parents: set[str] = set()
+    section_title_map = {sec: f"{sec} · {zh}" for sec, zh in EXPECTED_SECTION_TITLES}
 
     for k_idx, full_key in enumerate(ordered_keys):
         expected_val = fields[full_key]
@@ -1973,6 +2241,28 @@ def _audit_visible_text_positions(
                 if not _surface_has_fault(faults, f"{pass_name}.{full_key}"):
                     _add_fault(faults, "HIDDEN_HISTORICAL_LABEL" if is_historical else "READBACK_MISMATCH", f"{pass_name}.text.{full_key}", f"missing visible section header for {full_key}")
                 continue
+            if expected_text_gaps is not None:
+                exp_gap, gap_code, gap_sup = expected_text_gaps.get(
+                    full_key, ([], "HIDDEN_HISTORICAL_LABEL" if is_historical else "READBACK_MISMATCH", ())
+                )
+                _audit_text_gap_sequence(
+                    faults,
+                    pass_name,
+                    full_key,
+                    lines[cursor:found_hdr],
+                    exp_gap,
+                    gap_code,
+                    gap_sup,
+                    is_historical=is_historical,
+                )
+            exp_sec_hdr = section_title_map.get(sec)
+            if exp_sec_hdr is not None and lines[found_hdr] != exp_sec_hdr:
+                _add_fault(
+                    faults,
+                    "HIDDEN_HISTORICAL_LABEL" if is_historical else "READBACK_MISMATCH",
+                    f"{pass_name}.text.heading.{full_key}",
+                    f"visible section header {lines[found_hdr]!r} != expected {exp_sec_hdr!r}",
+                )
             val_pos = found_hdr + 1
             while val_pos < len(lines) and not lines[val_pos].strip():
                 val_pos += 1
@@ -2005,6 +2295,19 @@ def _audit_visible_text_positions(
                 )
             continue
 
+        if expected_text_gaps is not None:
+            exp_gap, gap_code, gap_sup = expected_text_gaps.get(full_key, ([], "READBACK_MISMATCH", ()))
+            _audit_text_gap_sequence(
+                faults,
+                pass_name,
+                full_key,
+                lines[cursor:found_dt],
+                exp_gap,
+                gap_code,
+                gap_sup,
+                is_historical=is_historical,
+            )
+
         if (
             expected_record_headings is not None
             and parent in expected_record_headings
@@ -2013,7 +2316,7 @@ def _audit_visible_text_positions(
             seen_record_parents.add(parent)
             exp_heading, heading_fault_code = expected_record_headings[parent]
             actual_heading = lines[found_dt - 1] if found_dt > 0 else ""
-            if actual_heading != exp_heading:
+            if actual_heading != exp_heading and not _surface_has_fault(faults, f"{pass_name}.text.gap.{full_key}"):
                 _add_fault(
                     faults,
                     heading_fault_code,
@@ -2069,6 +2372,18 @@ def _audit_visible_text_positions(
                 f"{pass_name}.text.{full_key}",
                 f"visible text at {full_key} ({actual_val[:120]!r}) != structured field ({expected_val[:120]!r})",
             )
+
+    if expected_text_gaps is not None and cursor < len(lines):
+        _audit_text_gap_sequence(
+            faults,
+            pass_name,
+            "trailing",
+            lines[cursor:],
+            [],
+            "READBACK_MISMATCH",
+            (),
+            is_historical=is_historical,
+        )
 
 
 def _audit_single_pass(
@@ -2592,6 +2907,25 @@ def _audit_single_pass(
         for i, exp_p in enumerate(expected_59_paths):
             expected_record_headings[f"attempt.0.fields.{i}"] = (f"{exp_p} · MATCH", "READBACK_MISMATCH")
 
+    expected_text_gaps = (
+        _build_expected_text_gaps(
+            refs,
+            expected_seller,
+            expected_59_paths,
+            is_historical=is_historical,
+            expected_price_cents=expected_price_cents,
+            expected_sibling_price_cents=expected_sibling_price_cents,
+            expected_floor_cents=expected_floor_cents,
+            primary_row_ref=(
+                section_23_row_refs.get(expected_seller["sku_id"], "")
+                if section_23_row_refs is not None
+                else ""
+            ),
+        )
+        if expected_59_paths is not None
+        else None
+    )
+
     _audit_visible_text_positions(
         faults,
         pass_name,
@@ -2599,6 +2933,7 @@ def _audit_single_pass(
         text,
         is_historical=is_historical,
         expected_record_headings=expected_record_headings,
+        expected_text_gaps=expected_text_gaps,
     )
 
     # 8. Check visible PHP price tokens in text against allowed prices (199.00, 200.00 option, 12.50, 12.00 floor).
@@ -3372,20 +3707,38 @@ def _audit_pass1_sections(
                     f"unexpected visible SKU stock line {tline.strip()!r}",
                 )
     sec23_start = next((idx for idx, ln in enumerate(text_lines) if ln.strip() == "2.3 · 规格、价格与库存"), -1)
+    sec24_start_23 = next((idx for idx in range(max(0, sec23_start + 1), len(text_lines)) if text_lines[idx].strip() == "2.4 · 服务条款"), len(text_lines))
+    row0_price_bound: tuple[int, int] | None = None
     if sec23_start < 0:
         _add_fault(faults, "READBACK_MISMATCH", "pass_1.text.2.3", "missing visible 2.3 section heading")
     else:
+        sec23_end = sec24_start_23 if sec24_start_23 > sec23_start else len(text_lines)
         row_scan = sec23_start + 1
-        for sku, exp_stk, exp_price_lbl in expected_row_banners:
+        for ridx, (sku, exp_stk, exp_price_lbl) in enumerate(expected_row_banners):
             exp_hdr = f"{sku} · VALID · 库存 {exp_stk}"
-            hdr_pos = next((idx for idx in range(row_scan, len(text_lines)) if text_lines[idx].strip() == exp_hdr), -1)
+            hdr_pos = next((idx for idx in range(row_scan, sec23_end) if text_lines[idx].strip() == exp_hdr), -1)
             if hdr_pos < 0:
-                _add_fault(faults, "UNIT_DRIFT", f"pass_1.text.2.3.stock.{sku}", f"missing visible row header {exp_hdr!r} in section 2.3")
+                earlier_pos = next((idx for idx in range(sec23_start + 1, row_scan) if text_lines[idx].strip() == exp_hdr), -1)
+                if earlier_pos >= 0:
+                    _add_fault(
+                        faults,
+                        "READBACK_MISMATCH",
+                        f"pass_1.text.2.3.row{ridx}.banner_order",
+                        f"row {sku} stock/price banner appeared at line {earlier_pos + 1} before prior SKU completed its control and row fields (expected >= line {row_scan + 1})",
+                    )
+                    _add_fault(
+                        faults,
+                        "PRICE_DRIFT",
+                        f"pass_1.text.2.3.row{ridx}.price_order",
+                        f"row {sku} price banner {exp_price_lbl!r} grouped before prior SKU row fields",
+                    )
+                else:
+                    _add_fault(faults, "UNIT_DRIFT", f"pass_1.text.2.3.stock.{sku}", f"missing visible row header {exp_hdr!r} in section 2.3")
                 continue
             p_pos = hdr_pos + 1
-            while p_pos < len(text_lines) and not text_lines[p_pos].strip():
+            while p_pos < sec23_end and not text_lines[p_pos].strip():
                 p_pos += 1
-            vis_price_line = text_lines[p_pos].strip() if p_pos < len(text_lines) else ""
+            vis_price_line = text_lines[p_pos].strip() if p_pos < sec23_end else ""
             if vis_price_line != exp_price_lbl:
                 _add_fault(
                     faults,
@@ -3393,7 +3746,71 @@ def _audit_pass1_sections(
                     f"pass_1.text.2.3.price.{sku}",
                     f"row {sku} visible price line {vis_price_line!r} != expected {exp_price_lbl!r}",
                 )
-            row_scan = p_pos + 1
+            next_pos = p_pos + 1
+            while next_pos < sec23_end and not text_lines[next_pos].strip():
+                next_pos += 1
+            if ridx == 0:
+                ctrl_lbl = f"{sku} 价格"
+                ctrl_pos = next_pos if (next_pos < sec23_end and text_lines[next_pos] == ctrl_lbl) else -1
+                if ctrl_pos < 0:
+                    later_ctrl = next((idx for idx in range(next_pos, sec23_end) if text_lines[idx] == ctrl_lbl), -1)
+                    intervening = [ln for ln in text_lines[next_pos : (later_ctrl if later_ctrl >= 0 else min(sec23_end, next_pos + 6))] if ln.strip()]
+                    _add_fault(
+                        faults,
+                        "PRICE_DRIFT",
+                        f"pass_1.text.2.3.row{ridx}.control_order",
+                        f"unexpected line(s) between {sku} price banner and price control {ctrl_lbl!r}: {intervening!r}",
+                    )
+                    ctrl_pos = later_ctrl
+                if ctrl_pos >= 0:
+                    det_pos = next((idx for idx in range(ctrl_pos + 1, sec23_end) if text_lines[idx] == "规格与价格依据"), -1)
+                    row0_price_bound = (p_pos + 1, det_pos if det_pos >= 0 else sec23_end)
+                else:
+                    det_pos = next((idx for idx in range(next_pos, sec23_end) if text_lines[idx] == "规格与价格依据"), -1)
+            else:
+                det_pos = next_pos if (next_pos < sec23_end and text_lines[next_pos] == "规格与价格依据") else -1
+                if det_pos < 0:
+                    later_det = next((idx for idx in range(next_pos, sec23_end) if text_lines[idx] == "规格与价格依据"), -1)
+                    intervening = [ln for ln in text_lines[next_pos : (later_det if later_det >= 0 else min(sec23_end, next_pos + 6))] if ln.strip()]
+                    _add_fault(
+                        faults,
+                        "READBACK_MISMATCH",
+                        f"pass_1.text.2.3.row{ridx}.details_order",
+                        f"unexpected line(s) between {sku} price banner and '规格与价格依据': {intervening!r}",
+                    )
+                    det_pos = later_det
+            if det_pos < 0:
+                _add_fault(
+                    faults,
+                    "READBACK_MISMATCH",
+                    f"pass_1.text.2.3.row{ridx}.details_heading",
+                    f"missing '规格与价格依据' details heading for SKU row {sku}",
+                )
+                row_scan = p_pos + 1
+                continue
+            field_pos = det_pos + 1
+            for f_name in EXPECTED_2_3_ROW_FIELD_ORDER:
+                if field_pos >= sec23_end or text_lines[field_pos] != f_name:
+                    got_ln = text_lines[field_pos] if field_pos < sec23_end else "<EOF>"
+                    _add_fault(
+                        faults,
+                        "READBACK_MISMATCH",
+                        f"pass_1.text.2.3.row{ridx}.fields.{f_name}",
+                        f"expected row {sku} field {f_name!r} at line {field_pos + 1}, got {got_ln!r}",
+                    )
+                    break
+                f_val = fields.get(f"section_readback.2.3.rows.{ridx}.{f_name}", "")
+                val_lines = max(1, len(f_val.split("\n")))
+                if f_name == "seller_identity" and field_pos + 1 < sec23_end:
+                    if f'"sku_id":"{sku}"' not in text_lines[field_pos + 1]:
+                        _add_fault(
+                            faults,
+                            "READBACK_MISMATCH",
+                            f"pass_1.text.2.3.row{ridx}.sku_binding",
+                            f"row {ridx} visible seller_identity does not belong to {sku!r}",
+                        )
+                field_pos += 1 + val_lines
+            row_scan = field_pos
 
     # --- Pass 1 visible rendered text presence checks ---
     has_text_foreign_lang_fault = any(
@@ -3887,26 +4304,36 @@ def _audit_pass1_sections(
                         )
 
     # Positional visible-text verification for all 7 rendered <select> option blocks in pass_1.text.
-    non_policy_select_blocks: list[tuple[str, str, str, str, int]] = [
-        ("title_choice_id", "卖家标题", "description · VALID", "SOURCE_SUBSTITUTION", 0),
+    non_policy_select_blocks: list[tuple[str, str, str, str, int, int]] = [
+        ("title_choice_id", "卖家标题", "description · VALID", "SOURCE_SUBSTITUTION", 0, len(text_lines)),
     ]
     if primary_row_ref:
+        p_start, p_end = row0_price_bound if row0_price_bound is not None else (max(0, sec23_start), len(text_lines))
         non_policy_select_blocks.append(
-            (primary_row_ref, f"{expected_seller['sku_id']} 价格", "规格与价格依据", "PRICE_DRIFT", max(0, sec23_start))
+            (primary_row_ref, f"{expected_seller['sku_id']} 价格", "规格与价格依据", "PRICE_DRIFT", p_start, p_end)
         )
-    for ctrl_name, ctrl_label, term_line, fault_code, start_at in non_policy_select_blocks:
+    for ctrl_name, ctrl_label, term_line, fault_code, start_at, stop_at in non_policy_select_blocks:
         if ctrl_name not in choices_by_name:
             continue
         exp_vis_opts = choices_by_name[ctrl_name]["options"]
-        lbl_pos = next((idx for idx in range(start_at, len(text_lines)) if text_lines[idx] == ctrl_label), -1)
+        lbl_pos = next((idx for idx in range(start_at, min(stop_at, len(text_lines))) if text_lines[idx] == ctrl_label), -1)
         if lbl_pos < 0:
             _add_fault(
                 faults,
                 fault_code,
                 f"pass_1.text.choices.{ctrl_name}",
-                f"missing visible <select> label {ctrl_label!r} for {ctrl_name}",
+                f"missing visible <select> label {ctrl_label!r} for {ctrl_name} within bounded block [{start_at + 1}..{stop_at}]",
             )
             continue
+        if ctrl_name == primary_row_ref and row0_price_bound is not None:
+            intervening_pre = [ln for ln in text_lines[start_at:lbl_pos] if ln.strip()]
+            if intervening_pre and not _surface_has_fault(faults, "pass_1.text.2.3.row0.control_order"):
+                _add_fault(
+                    faults,
+                    "PRICE_DRIFT",
+                    f"pass_1.text.choices.{ctrl_name}.pre",
+                    f"unexpected visible line(s) before primary price control {ctrl_label!r}: {intervening_pre!r}",
+                )
         end_pos = next(
             (
                 idx
@@ -5635,6 +6062,66 @@ def run_malformed_input_tests(
     mal95_p2["text"] = mal95_p2["text"].replace(old_p2_hist_str, new_p2_hist_str, 1).replace("created\nfalse", "created\ntrue", 1)
     mal95_p2t = mal95_p2["text"] + "\n"
 
+    # Round 9 regressions for Role 1 R8 P2 Items 1 & 2 (MAL-97..MAL-105).
+    mal97_p2 = deepcopy(pass_2_json)
+    mal97_p2["text"] = mal97_p2["text"].replace(
+        "\n2.1.title · MATCH\npath\n",
+        "\n2.1.title · MISMATCH\n2.1.title · MATCH\npath\n",
+        1,
+    )
+    mal97_p2t = mal97_p2["text"] + "\n"
+
+    mal98_p1 = deepcopy(pass_1_json)
+    mal98_p1["text"] = mal98_p1["text"].replace(
+        "\nquality · specification_only\nasset_mode\n",
+        "\nquality · supplied_local_static_sample\nquality · specification_only\nasset_mode\n",
+        1,
+    )
+    mal98_p1t = mal98_p1["text"] + "\n"
+
+    mal99_p2 = deepcopy(pass_2_json)
+    mal99_p2["text"] = mal99_p2["text"].replace(
+        "\n2.1.title · MATCH\npath\n",
+        "\n2.1.title · MATCH\n2.1.title · MATCH\npath\n",
+        1,
+    )
+    mal99_p2t = mal99_p2["text"] + "\n"
+
+    mal100_p1 = deepcopy(pass_1_json)
+    mal100_p1["text"] = mal100_p1["text"].replace(
+        "\nquality · specification_only\nasset_mode\n",
+        "\nquality · specification_only\nquality · specification_only\nasset_mode\n",
+        1,
+    )
+    mal100_p1t = mal100_p1["text"] + "\n"
+
+    mal101_p1 = deepcopy(pass_1_json)
+    mal101_p1["text"] = "title · MISMATCH\n" + mal101_p1["text"]
+    mal101_p1t = mal101_p1["text"] + "\n"
+
+    mal102_p2 = deepcopy(pass_2_json)
+    mal102_p2["text"] = mal102_p2["text"] + "\n2.4.category_certification · MISMATCH"
+    mal102_p2t = mal102_p2["text"] + "\n"
+
+    mal103_p2 = deepcopy(pass_2_json)
+    mal103_p2["text"] = "2.1.title · MISMATCH\n" + mal103_p2["text"]
+    mal103_p2t = mal103_p2["text"] + "\n"
+
+    mal104_p1 = deepcopy(pass_1_json)
+    mal104_p1["text"] = mal104_p1["text"] + "\nquality · supplied_local_static_sample"
+    mal104_p1t = mal104_p1["text"] + "\n"
+
+    mal105_p1 = deepcopy(pass_1_json)
+    m105_lines = mal105_p1["text"].splitlines()
+    m105_ctrl = m105_lines.index(f"{refs['seller']['seller_identity']['sku_id']} 价格")
+    m105_sib = m105_lines.index("SYN-SIBLING-1 · VALID · 库存 0")
+    m105_sib_det = m105_lines.index("规格与价格依据", m105_sib)
+    m105_moved = m105_lines[m105_sib:m105_sib_det]
+    mal105_p1["text"] = "\n".join(
+        m105_lines[:m105_ctrl] + m105_moved + m105_lines[m105_ctrl:m105_sib] + m105_lines[m105_sib_det:]
+    )
+    mal105_p1t = mal105_p1["text"] + "\n"
+
     malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
         ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
         ("MAL-02-fields-list", "INVALID_SNAPSHOT_STRUCTURE", {**deepcopy(pass_1_json), "fields": ["bad"]}, pass_1_txt, pass_2_json, pass_2_txt),
@@ -6310,6 +6797,78 @@ def run_malformed_input_tests(
             pass_1_txt,
             mal95_p2,
             mal95_p2t,
+        ),
+        (
+            "MAL-97-r8-item1a-pass2-contradictory-receipt-heading-inserted",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal97_p2,
+            mal97_p2t,
+        ),
+        (
+            "MAL-98-r8-item1b-pass1-contradictory-quality-heading-inserted",
+            "FALSE_CREATION_CLEARANCE",
+            mal98_p1,
+            mal98_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-99-r8-item1c-pass2-duplicate-receipt-heading-inserted",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal99_p2,
+            mal99_p2t,
+        ),
+        (
+            "MAL-100-r8-item1d-pass1-duplicate-quality-heading-inserted",
+            "READBACK_MISMATCH",
+            mal100_p1,
+            mal100_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-101-r8-item1e-pass1-stray-heading-before-first-leaf",
+            "READBACK_MISMATCH",
+            mal101_p1,
+            mal101_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-102-r8-item1f-pass2-stray-heading-after-final-record",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal102_p2,
+            mal102_p2t,
+        ),
+        (
+            "MAL-103-r8-item1g-pass2-stray-heading-before-first-leaf",
+            "READBACK_MISMATCH",
+            pass_1_json,
+            pass_1_txt,
+            mal103_p2,
+            mal103_p2t,
+        ),
+        (
+            "MAL-104-r8-item1h-pass1-stray-heading-after-final-record",
+            "FALSE_CREATION_CLEARANCE",
+            mal104_p1,
+            mal104_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-105-r8-item2-pass1-section23-misplaced-sibling-banner",
+            "PRICE_DRIFT",
+            mal105_p1,
+            mal105_p1t,
+            pass_2_json,
+            pass_2_txt,
         ),
     ]
     failures: list[str] = []
