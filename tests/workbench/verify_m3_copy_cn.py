@@ -486,9 +486,16 @@ _ZH_PUB_TEMPORAL_POST_STATE_RE = re.compile(
     + r"(?:[ \t]*" + _ZH_PUB_PLATFORM_RE_PART + r")?[ \t]*(?:成功|完成|生效)$"
 )
 _ZH_PUB_TEMPORAL_ANCHOR_RE_PART = r"^[ \t]*(?:(?:成功|完成|生效)[ \t]*)?(?:(?:之|以)前|前)[ \t]*"
+_ZH_PUB_TEMPORAL_ANCHOR_RE = re.compile(_ZH_PUB_TEMPORAL_ANCHOR_RE_PART)
 _ZH_PUB_TEMPORAL_TIME_OFFSET_RE_PART = (
     r"(?:约|近|大约|大概|提前)?[0-9一二两三四五六七八九十百千半几数]+[ \t]*"
     r"(?:秒|分(?:钟)?|小时|时|天|日|周|星期|礼拜|个?月|季度|年)(?:内|左右|之内|以内)?"
+)
+_ZH_PUB_TEMPORAL_TIME_OFFSET_PREFIX_RE = re.compile(
+    r"^" + _ZH_PUB_TEMPORAL_TIME_OFFSET_RE_PART + r"[ \t]*"
+)
+_ZH_PUB_TRAILING_WRAPPER_RE = re.compile(
+    r"(?:[ \t]*(?:（[^（）]*）|\([^()]*\)|[）)\]】\"”'’]))+[ \t]*$"
 )
 _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART = (
     r"(?:"
@@ -496,8 +503,9 @@ _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART = (
     + r"|最(?:后|终|新|近)(?:[ \t]*一[ \t]*(?:次|轮|遍|项|步|版|稿|条|份|个))?"
     r"|第[0-9一二两三四五六七八九十百千]+[ \t]*(?:次|轮|遍|步|阶段|项|批|版|稿)"
     r"|[0-9一二两三四五六七八九十百千几多首末单双每各]+[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
-    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|待办|前置|预置"
-    r"|平台|抖音|商详|商品卡|脚本|视频|页面|主图|详情页|卖点|规格|尺寸|重量|材质|价格|资质|文案|话术|标题|标签|字幕|素材|视觉|图文|图片|封面|信息|资料|内容|数据|口径|参数|边界|风险|合规性|质量|效果|排期|状态"
+    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|外部|离线|仿真|模拟|静态|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|待办|前置|预置|双人|交叉|多轮|前期"
+    r"|人工|母语|本地化|本地|运营|法务|专人|专员|团队|主管|负责人|美工|设计|视觉|编导|投手|选品|货盘|品控|品审|风控|内审|复审|商家|店铺|本店|审校"
+    r"|平台|抖音|商品|产品|单品|货品|样品|实拍|详情页|详情|商详页|商详|商品卡|脚本|分镜|口播|视频|短片|成片|页面|展示页|落地页|主图|卖点|规格|尺寸|重量|克重|材质|包装|价格|报价|资质|认证|售后|质保|退换|时效|履约|库存|文案|话术|标题|标签|字幕|素材|图文|图片|封面|信息|资料|内容|数据|口径|参数|边界|风险|合规性|质量|效果|排期|状态|文字|文本|语言|中文|对|关于"
     r")"
 )
 _ZH_PUB_PREPUB_TASK_HEAD_RE_PART = (
@@ -508,48 +516,128 @@ _ZH_PUB_PREPUB_TASK_HEAD_RE_PART = (
     r")(?:工作|任务|事项|清单|流程|步骤|环节|记录|台账|报告|结果|表|项|阶段|计划|方案|安排|说明)?"
 )
 _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART = (
-    r"(?:(?:" + _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART + r"|(?:的|之|所|与|及|和|、))[ \t]*){0,8}"
+    r"(?:(?:" + _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART + r"|(?:的|之|所|与|及|和|、))[ \t]*){0,10}"
     + _ZH_PUB_PREPUB_TASK_HEAD_RE_PART
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*(?:(?:" + _ZH_PUB_PREPUB_TASK_QUALIFIER_RE_PART + r")[ \t]*){0,4}"
     + _ZH_PUB_PREPUB_TASK_HEAD_RE_PART
     + r")?"
 )
-_ZH_PUB_PREPUB_TASK_END_RE_PART = (
-    r"(?:"
-    r"[ \t]*(?:[）)\]】\"”'’（(\[]|$)"
-    r"|[ \t]*等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?(?=[ \t]*(?:[）)\]】\"”'’]|$|后|但|而|并|且|随后|暂|仍|尚|未|不|无|待|仅|只))"
-    r"|[ \t]*(?:后|但|但是|不过|而|且|并|并且|随后|之后|目前|当前|现在|现|正|正在|暂|暂时|仍|仍然|尚|尚未|还未|仍未|并未|暂未|未|不|无|待|等待|仅|只|已|将|会|可|需|须|应|要|由|按|均|都|属于|处于|为|是)"
+_ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE = re.compile(r"^" + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART)
+_ZH_PUB_PREPUB_TASK_CHAIN_FULL_RE = re.compile(r"^" + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART + r"$")
+_ZH_PUB_PREPUB_TASK_CONTINUATION_RE = re.compile(
+    r"^(?:"
+    r"$"
+    r"|等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?(?:[ \t]*(?:$|后|但|但是|不过|而|且|并且|随后|之后|目前|当前|现在|暂时|仍然|尚未|还未|仍未|并未|暂未|暂不|仍待|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)|不构成|不得|不可|不能|严禁|禁止|仅(?:用于|供|作|限)|只(?:用于|供|作|限)|均|都|属于|处于))"
+    r"|后(?:[ \t]*(?:$|但|但是|不过|而|且|并且|再|才|方|即|即可|方可|才可|才能|随后|之后|目前|当前|现在|暂时|仍然|尚未能|尚未|还未|仍未|并未|暂未|暂不|仍待|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)|并没有|没有|还没|不构成|不得|不可|不能|不要|严禁|禁止|暂缓|停止|取消|仅(?:用于|供|作|限)|只(?:用于|供|作|限)|等待|待(?:人工|专人|母语|运营|法务|内部|合规|审核|核对|复核|确认|审批|定稿|通知|决定)|需|须|应|必须|请|烦请|敬请|务必|切勿|勿|别|均|都|仍处于|处于|属于))"
+    r"|(?:但|但是|不过|而|且|并且|随后|之后|目前|当前|现在|正在|暂时|仍然|尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|暂不|仍待|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)|并没有|没有|还没(?:有)?|没能|并非|绝非|不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|禁止|严禁|拒绝|暂缓|停止|取消|等待|仅(?:用于|供|作|限|停留在|处于)|只(?:用于|供|作|限|停留在|处于)|待(?:人工|专人|母语|运营|法务|内部|合规|审核|核对|复核|确认|审批|定稿|通知|决定)|均|都|属于|处于)"
     r")"
 )
-ZH_PUB_PREPUB_TASK_AFTER_RE = re.compile(
-    _ZH_PUB_TEMPORAL_ANCHOR_RE_PART
-    + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART
-    + _ZH_PUB_PREPUB_TASK_END_RE_PART
+_ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART = (
+    r"(?:"
+    r"(?:这|那|该|此|每|各|本|上述|前述|以上|以下|这些|那些|这一|那一)"
+    r"(?:[0-9一二两三四五六七八九十百千万几多]*[ \t]*(?:批|条|个|件|盒|套|组|张|版|款|支|部|段|篇|份|页|箱|袋|单|只|台))?"
+    r"|[0-9一二两三四五六七八九十百千万几多]+[ \t]*(?:批|条|个|件|盒|套|组|张|版|款|支|部|段|篇|份|页|箱|袋|单|只|台)"
+    r")"
+)
+_ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART = (
+    r"(?:"
+    r"商品|产品|货品|货物|现货|样品|样机|库存|批次|单品|爆品|爆款|礼盒|套装|赠品|物料|货盘|SKU|sku"
+    r"|收纳盒|抽屉收纳盒|桌面收纳盒|双层抽屉收纳盒|收纳箱|储物盒|整理盒"
+    r"|视频|短视频|成片|短片|片段|实拍视频|前导视频|宣传片|直播片段|对比图|链接|商品链接"
+    r")"
+)
+_ZH_PUB_RELATIVE_DIRECTIVE_BLOCKED_POST_DE_RE = re.compile(
+    r"^(?:"
+    + _ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART
+    + r"[ \t]*[^\s，,。！？；;!?]{1,12}$"
+    + r"|(?:[^\s，,。！？；;!?]{0,6})?"
+    + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
+    + r"$)"
+)
+_ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE = re.compile(
+    r"^" + _ZH_PUB_NON_TASK_DEMONSTRATIVE_RE_PART
+)
+_ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE = re.compile(
+    r"(?:"
+    + _ZH_PUB_NON_TASK_GOODS_MEDIA_HEAD_RE_PART
+    + r"|主图|详情页|商详页|商详|商品卡|展示页|落地页|活动页|页面|封面图|封面|图片|配图|海报|图文|素材|橱窗|卡片)$"
+)
+_ZH_PUB_POST_DE_MAIN_PREDICATE_RE = re.compile(
+    r"(?:"
+    r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*(?:处于|保持|维持|属于|停留(?:在)?|均为|仍为|暂为|为离线|是离线|为草稿|是草稿)"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未(?:发布|上架|上线|开售|投放|对外|公开|提交|确认|定稿|通过|完成|生效)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接))|并没有|没有|还没|没能|并非|绝非|不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|暂不|绝不|严禁|禁止|拒绝|暂缓|停止|取消)"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*(?:仅(?:用于|供|作|限|停留在|处于)|只(?:用于|供|作|限|停留在|处于)|待(?:人工|专人|母语|运营|法务|内部|合规|审核|核对|复核|确认|审批|定稿)(?![ \t]*(?:商品|产品|货品|货物|现货|样品|库存|批次|单品|收纳盒|视频|短视频|成片|短片|片段|主图|详情页|商详页|商品卡|页面|封面|图片|素材|链接)))"
+    r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*(?:必须|需|须|应|应当|应该|需要|务必|切勿|勿|别|请(?:先|人工|专人|运营|法务|母语|团队|务必))"
+    r")"
+)
+_ZH_PUB_PREPUB_AGENT_RE_PART = (
+    r"(?:"
+    r"人工|专人|母语(?:审校|团队|人员)?|运营(?:团队|人员|专员)?|法务(?:团队|人员)?|合规(?:团队|人员)?|"
+    r"团队|负责人|主管|专员|审校(?:人员)?|美工|设计(?:师)?|编导|品控|质检|风控|内审|相关人员|内部人员|指定人员|同事|老师"
+    r")"
 )
 _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART = (
     r"(?:"
     r"核对|审核|审校|复核|复审|初审|终审|检查|校验|自查|自检|排查|核验|核查|查验|确认|预览|预热|预演|演练|测试|验证|规划|策划|排期|评审|验收|准备|筹备|校对|比对|对照|梳理|整理|修订|修改|完善|补齐|定稿|锁定|留存|保留|保持|等待|报审|送审|审批|沟通|对齐|交底"
-    r")(?![ \t]*(?:好|完|过|通过|完毕|完成|后)?[ \t]*的)"
+    r")(?![ \t]*(?:好|完|过|通过|完毕|完成|无误|合格|后)?[ \t]*的)"
 )
 _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART = (
     r"(?:"
     + _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART
-    + r"|落实|执行|进行|开展|推进|完成|通过|提交"
+    + r"|(?:落实|执行|进行|开展|推进|完成|通过|提交)(?![ \t]*(?:好|完|过|通过|完毕|完成|无误|合格|后)?[ \t]*的)"
     r"|勿|别|不(?:要|得|可|能|予|再|对外|宣称|展示|修改|公开|发布|上架|上线|开售|投放)|严禁|禁止|暂缓|停止|暂停|取消|避免|防止"
     r")"
 )
-ZH_PUB_TEMPORAL_ADVERBIAL_AFTER_RE = re.compile(
-    _ZH_PUB_TEMPORAL_ANCHOR_RE_PART
-    + r"(?:" + _ZH_PUB_TEMPORAL_TIME_OFFSET_RE_PART + r"[ \t]*)?"
-    + r"(?:"
-    r"(?:[）)\]】\"”'’（(\[]|$)"
-    r"|(?:请|烦请|敬请|务必|切勿|勿|别|不要|记得|记住|建议|推荐|注意|先|首先|优先|尽快|及时|提前|必须|需|须|应|应当|应该|需要|要|可|可以|会|将|均|都|由|按|依|据|仅|只|暂|暂时|仍|仍然|已|已经)[ \t]*"
-    r"(?:(?:先|务必|切勿|勿|不要|再次|重新|逐项|逐条|全面|仔细|认真|严格|进一步|先行|提前|尽快|及时|按清单|按规范|由人工|内部|离线|继续|保持|等待|完成(?:了)?|进行|开展|(?:在|对|把|将|按|依|据|就|给|为|与|和)[ \t]*[^\s，,。！？；;!?]{1,10})[ \t]*){0,4}"
-    + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
-    + r"|" + _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART
-    + r"|完成(?:[ \t]*了)?[ \t]*" + _ZH_PUB_PREPUB_TASK_CHAIN_RE_PART + _ZH_PUB_PREPUB_TASK_END_RE_PART
-    + r"|(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未|并没有|没有|还没(?:有)?|没能|没|并非|绝非|非|不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|不|禁止|严禁|拒绝|无|暂缓|停止|取消|待|等待|仅|只|暂|仍)"
+_ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART = (
+    r"(?:"
+    r"先|务必|切勿|勿|不要|再次|重新|逐项|逐条|全面|仔细|认真|严格|进一步|先行|提前|尽快|及时|完整|彻底|统一|"
+    r"按清单|按规范|按标准|按流程|内部|离线|继续|保持|等待|完成(?:了)?|进行|开展|通过|落实|执行|"
+    r"经(?:过)?(?:[ \t]*" + _ZH_PUB_PREPUB_AGENT_RE_PART + r")?|"
+    r"(?:由|交由|交给)[ \t]*(?:" + _ZH_PUB_PREPUB_AGENT_RE_PART + r"|[^\s，,。！？；;!?的]{1,6})|"
+    + _ZH_PUB_PREPUB_AGENT_RE_PART
+    + r"|(?:在|对|把|将|按|依|据|就|给|为|与|和)[ \t]*[^\s，,。！？；;!?的]{1,10}"
     r")"
+)
+_ZH_PUB_STRICT_DIRECTIVE_AFTER_RE = re.compile(
+    r"^(?:请|烦请|敬请|务必|切勿|勿|别|不要|记得|记住|建议|推荐|注意|先|首先|优先|尽快|及时|提前|必须|需|须|应|应当|应该|需要|要)[ \t]*"
+    r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
+    + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
+)
+_ZH_PUB_NON_STRICT_ACTION_AFTER_RE = re.compile(
+    r"^(?:可|可以|会|将|均|都|由|经(?:过)?|按|依|据|仅|只|暂|暂时|仍|仍然|已|已经|均已|都已)[ \t]*"
+    r"(?:" + _ZH_PUB_PREPUB_BRIDGE_ITEM_RE_PART + r"[ \t]*){0,5}"
+    + _ZH_PUB_PREPUB_INSTRUCTION_ACTION_RE_PART
+)
+_ZH_PUB_DIRECT_ACTION_AFTER_RE = re.compile(
+    r"^" + _ZH_PUB_PREPUB_DIRECT_ACTION_RE_PART
+)
+_ZH_PUB_NEGATOR_STATE_AFTER_RE = re.compile(
+    r"^(?:"
+    r"尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|并没有|没有|还没(?:有)?|没能|并非|绝非|"
+    r"不能|不可|不得|无法|难以|无权|不予|不会|不要|不构成|不是|不算|不再|暂不|绝不|禁止|严禁|拒绝|暂缓|停止|取消|等待|暂时|仍然|"
+    r"未(?:发布|上架|上线|开售|投放|对外|公开|展示|提交|定稿|通过|完成|核对|审核|复核|确认|启动|生效|开放|开通|启用|授权|签核|批准|准入|进入|允许|包含|涉及|构成)|"
+    r"无(?:发布|上架|上线|开售|投放|对外|公开|商业|实拍|成片|授权|签核|效|法|权|需|须|任何|关|误)|"
+    r"不(?:发布|上架|上线|开售|投放|对外|公开|展示|宣称|承诺|涉及|包含|含|算|计|作|做|行|准|许|允许|接受|支持|提供|具备|属于|处于|进入|触发|发起|启动|生效|修改|变更)|"
+    r"待(?:" + _ZH_PUB_PREPUB_AGENT_RE_PART + r"|审核|核对|复核|审校|检查|确认|审批|签核|定稿|完善|补齐|梳理|整理|评审|验收|排期|定版|锁定|进一步|后续|通知|决定|启动)|"
+    r"(?:仅|只)(?:用于|供|作|作为|限|限于|在|停留在|处于|做|进行|开展|完成|保留|留存|面向|针对|支持|供内部|限内部|在离线|为离线|是离线|为草稿|是草稿)|"
+    r"(?:暂|仍)(?:不|未|无|缓|停|留|存|保持|维持|处于|属于|为|是|在|按|以|由|需|须|待|做|作|限|仅|只)"
+    r")"
+)
+_ZH_PUB_SUBJECT_NOUN_RE_PART = (
+    r"(?:文案|内容|页面|主图|详情页|商详页|商详|商品卡|脚本|视频|素材|图文|图片|封面|话术|标题|标签|字幕|资料|信息|数据|口径|参数|规格|卖点|卡片|稿件|草稿|底稿|样稿|方案|规划|物料|商品(?:信息|参数|资料|文案)?|货盘(?:信息|资料)?)"
+)
+_ZH_PUB_SUBJECT_NP_RE_PART = (
+    r"(?:"
+    r"(?:本(?:品|页|卡片|页面|文案|素材|稿|方案|商品|产品|内容))(?:[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r")?"
+    r"|(?:(?:所有|全部|全量|各(?:项|个|版|页|条)?|每(?:项|个|版|页|条)?|当前|目前|上述|该|此|相关|对应|其余|剩余|这些|以上)(?:[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r")?(?:[ \t]*的)?[ \t]*)?"
+    + _ZH_PUB_SUBJECT_NOUN_RE_PART
+    + r")"
+)
+_ZH_PUB_SUBJECT_LED_STATE_AFTER_RE = re.compile(
+    r"^"
+    + _ZH_PUB_SUBJECT_NP_RE_PART
+    + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
+    + _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.pattern
 )
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
@@ -1121,6 +1209,85 @@ def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
     return claims
 
 
+def _strip_zh_pub_trailing_wrapper(text: str) -> str:
+    return _ZH_PUB_TRAILING_WRAPPER_RE.sub("", text).strip()
+
+
+def _has_relative_clause_direct_object_tail(body: str, *, allow_directive_possessive: bool = False) -> bool:
+    """Return True if the full clause remainder after 前/之前 ends in a relative-clause non-task NP."""
+    core = _strip_zh_pub_trailing_wrapper(body)
+    if "的" not in core:
+        return False
+    _, post_de = core.rsplit("的", 1)
+    post_de = post_de.strip()
+    if not post_de:
+        return True
+    if (
+        _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE.match(post_de)
+        and _ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de)
+    ):
+        return True
+    if _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.search(post_de):
+        return False
+    if _ZH_PUB_PREPUB_TASK_CHAIN_FULL_RE.fullmatch(post_de):
+        return False
+    if allow_directive_possessive:
+        return bool(_ZH_PUB_RELATIVE_DIRECTIVE_BLOCKED_POST_DE_RE.match(post_de))
+    return True
+
+
+def _is_zh_pub_prepub_task_after(after: str) -> bool:
+    """Match a pre-publication task NP after 前/之前 while checking the full clause remainder."""
+    anchor_m = _ZH_PUB_TEMPORAL_ANCHOR_RE.match(after)
+    if not anchor_m:
+        return False
+    body = after[anchor_m.end() :]
+    core = _strip_zh_pub_trailing_wrapper(body)
+    if not core:
+        return False
+    if _has_relative_clause_direct_object_tail(core, allow_directive_possessive=False):
+        return False
+    task_m = _ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE.match(core)
+    if not task_m:
+        return False
+    tail = core[task_m.end() :].strip()
+    if not tail:
+        return True
+    if tail.startswith("的") or _has_relative_clause_direct_object_tail(tail, allow_directive_possessive=False):
+        return False
+    return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
+
+
+def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
+    """Match a hypothetical pre-publication directive/offline-state clause after 前/之前."""
+    anchor_m = _ZH_PUB_TEMPORAL_ANCHOR_RE.match(after)
+    if not anchor_m:
+        return False
+    body = after[anchor_m.end() :]
+    core = _strip_zh_pub_trailing_wrapper(body)
+    if not core:
+        return True
+    offset_m = _ZH_PUB_TEMPORAL_TIME_OFFSET_PREFIX_RE.match(core)
+    rest = core[offset_m.end() :].strip() if offset_m else core
+    if not rest:
+        return True
+    if _ZH_PUB_STRICT_DIRECTIVE_AFTER_RE.match(rest) or _ZH_PUB_DIRECT_ACTION_AFTER_RE.match(rest):
+        return not _has_relative_clause_direct_object_tail(core, allow_directive_possessive=True)
+    if _has_relative_clause_direct_object_tail(core, allow_directive_possessive=False):
+        return False
+    if _ZH_PUB_NON_STRICT_ACTION_AFTER_RE.match(rest):
+        return True
+    if _ZH_PUB_NEGATOR_STATE_AFTER_RE.match(rest):
+        return True
+    if _ZH_PUB_SUBJECT_LED_STATE_AFTER_RE.match(rest):
+        return True
+    if rest.startswith("完成"):
+        post_done = re.sub(r"^完成(?:[ \t]*了)?[ \t]*", "", rest)
+        if post_done and _is_zh_pub_prepub_task_after("前" + post_done):
+            return True
+    return False
+
+
 def _is_zh_pub_temporal_modifier(matched: str, after: str) -> bool:
     is_hypothetical_temporal_prefix = bool(
         (
@@ -1134,12 +1301,9 @@ def _is_zh_pub_temporal_modifier(matched: str, after: str) -> bool:
         or _ZH_PUB_TEMPORAL_POST_STATE_RE.match(matched)
     )
     if is_hypothetical_temporal_prefix:
-        return bool(
-            ZH_PUB_PREPUB_TASK_AFTER_RE.search(after)
-            or ZH_PUB_TEMPORAL_ADVERBIAL_AFTER_RE.search(after)
-        )
+        return _is_zh_pub_prepub_task_after(after) or _is_zh_pub_temporal_adverbial_after(after)
     if _ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE.search(matched):
-        return bool(ZH_PUB_PREPUB_TASK_AFTER_RE.search(after))
+        return _is_zh_pub_prepub_task_after(after)
     return False
 
 
@@ -3235,6 +3399,46 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本店已完成上架前两天准备好的这批商品。"
 
+    def mut_completed_pub_relative_clause_revised_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已完成发布前两天修改后的这条视频。"
+
+    def mut_completed_listing_relative_clause_qc_ok_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已完成上架前两天质检无误的这批商品。"
+
+    def mut_completed_listing_relative_clause_stocked_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店已完成上架前两天验收后入库的这批商品。"
+
+    def mut_formal_listing_relative_clause_qc_passed_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天已通过质检的这批商品。"
+
+    def mut_formal_pub_relative_clause_edited_video_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式发布前两天已完成剪辑的这条视频。"
+
+    def mut_formal_listing_relative_clause_unopened_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天未拆封的这批商品。"
+
+    def mut_formal_listing_relative_clause_unpackaged_goods_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天无包装的这批商品。"
+
+    def mut_human_prepub_review_then_completed_publication_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}仅完成了发布前的人工审核，随后已在抖音上完成了发布。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -3439,6 +3643,46 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "mut_100_completed_listing_prepared_goods_relative_clause_text",
             "publication",
             mut_completed_listing_prepared_goods_relative_clause_text,
+        ),
+        (
+            "mut_101_completed_pub_relative_clause_revised_video_text",
+            "publication",
+            mut_completed_pub_relative_clause_revised_video_text,
+        ),
+        (
+            "mut_102_completed_listing_relative_clause_qc_ok_goods_text",
+            "publication",
+            mut_completed_listing_relative_clause_qc_ok_goods_text,
+        ),
+        (
+            "mut_103_completed_listing_relative_clause_stocked_goods_text",
+            "publication",
+            mut_completed_listing_relative_clause_stocked_goods_text,
+        ),
+        (
+            "mut_104_formal_listing_relative_clause_qc_passed_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_qc_passed_goods_text,
+        ),
+        (
+            "mut_105_formal_pub_relative_clause_edited_video_text",
+            "publication",
+            mut_formal_pub_relative_clause_edited_video_text,
+        ),
+        (
+            "mut_106_formal_listing_relative_clause_unopened_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_unopened_goods_text,
+        ),
+        (
+            "mut_107_formal_listing_relative_clause_unpackaged_goods_text",
+            "publication",
+            mut_formal_listing_relative_clause_unpackaged_goods_text,
+        ),
+        (
+            "mut_108_human_prepub_review_then_completed_publication_text",
+            "publication",
+            mut_human_prepub_review_then_completed_publication_text,
         ),
     ]
 
@@ -3678,7 +3922,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 100
+        and len(mutation_results) >= 108
     )
 
     return {
