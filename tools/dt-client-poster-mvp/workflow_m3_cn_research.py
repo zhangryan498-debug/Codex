@@ -115,6 +115,7 @@ def _inventory(store, identity, now, cutoff):
     # competing match or select a retired revision using a hand-picked pin.
     chain = store._preflight(now)
     selected = {}
+    current = {}
     parents = {}
     late = []
     superseded = False
@@ -129,10 +130,11 @@ def _inventory(store, identity, now, cutoff):
         if kind == "cn_market" and max(observed, received) > min(cutoff, source_cutoff):
             late.append(record["source_byte_sha256"])
         key = kind, pins["source_id"]
-        # Preflight verifies that each successor is linked and recorded by now.
-        # Keep the earlier revision when the successor entered custody after cutoff.
-        if key in selected and _time(record["recorded_at"]) > cutoff:
-            superseded = True
+        if kind in ("cn_rating", "cn_gate", "cn_counter", "cn_resolution"):
+            current[key] = (fields, pins, record, received <= source_cutoff)
+        # Preflight verifies that revisions are linked and already in custody at now.
+        if _time(record["recorded_at"]) > cutoff:
+            superseded |= key in selected
             continue
         if max(observed, received) > cutoff:
             continue
@@ -147,33 +149,55 @@ def _inventory(store, identity, now, cutoff):
     repin_required = False
     for (kind, _), (fields, pins, record, cutoff_valid) in selected.items():
         repin_required |= not cutoff_valid
-        # Original record-time verification ran in source preflight.
-        active = cutoff_valid
-        try:
-            validate_active_evidence(**_window(pins), now=now)
-        except IdentityError as error:
-            if error.code != "invalid_evidence_window":
-                raise
-            active = False
-        result[kind].append((fields, pins, record, active))
-    return result, late, parents, repin_required, superseded
+        result[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
+    return result, late, parents, repin_required, superseded, current
 
 
-def _matches_lineage(rows, rubric, parents):
+def _active(pins, now):
+    try:
+        validate_active_evidence(**_window(pins), now=now)
+    except IdentityError as error:
+        if error.code != "invalid_evidence_window":
+            raise
+        return False
+    return True
+
+
+def _decision_lineage(rubric, parents):
     lineage = {}
     decision = rubric[1]["decision_id"]
     while decision is not None:
         candidates = parents.get(decision, ())
         if len(candidates) != 1 or decision in lineage:
-            return False
+            return None
         (parent,) = candidates
         lineage[decision] = parent
         decision = parent
-    return all(
-        pins["decision_id"] in lineage
-        and lineage[pins["decision_id"]] == pins["parent_decision_id"]
-        for group in rows.values() for _, pins, _, _ in group
-    )
+    return lineage
+
+
+def _in_lineage(pins, lineage):
+    decision = pins["decision_id"]
+    return decision in lineage and lineage[decision] == pins["parent_decision_id"]
+
+
+def _independent_stop(current, rubric, lineage, now, cutoff):
+    decision = rubric[1]["decision_id"]
+    rule = rubric[1]["rule_version"]
+
+    def is_new(row):
+        return row[1]["decision_id"] == decision and _time(row[2]["recorded_at"]) > cutoff
+
+    rows = {kind: [] for kind in ("cn_rating", "cn_gate", "cn_counter", "cn_resolution")}
+    for (kind, _), (fields, pins, record, cutoff_valid) in current.items():
+        if pins["rule_version"] == rule and _in_lineage(pins, lineage):
+            rows[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
+    if any(is_new(row) and row[3] and row[0]["hit"] for row in rows["cn_gate"]):
+        return True
+    if any(is_new(row) for row in rows["cn_counter"]):
+        *_, unresolved = _screen(rows, rubric, [])
+        return any(is_new(row) for row in unresolved)
+    return False
 
 
 def _single(rows, label, reasons):
@@ -266,7 +290,9 @@ def _screen(rows, rubric, reasons):
         if row is not None:
             gates[gate] = row
     assessments = ratings | gates
-    for fields, pins, record, active in rows["cn_counter"]:
+    unresolved = []
+    for counter in rows["cn_counter"]:
+        fields, pins, record, active = counter
         against = fields["against"]
         assessment = assessments.get(against)
         resolutions = [row for row in rows["cn_resolution"]
@@ -282,12 +308,13 @@ def _screen(rows, rubric, reasons):
                             _time(pins["observed_at"]), _time(assessment[1]["observed_at"])
                         ))
         if not resolved:
+            unresolved.append(counter)
             reasons.append("counterevidence_unresolved")
     score = sum(row[0]["rating"] for row in ratings.values()) if len(ratings) == len(DIMENSIONS) else None
     floor = rubric[0]["score_floor"] if rubric is not None else None
     if score is not None and floor is not None and score < floor:
         reasons.append("score_below_floor")
-    return score, floor, hits, ratings, gates
+    return score, floor, hits, ratings, gates, unresolved
 
 
 def read_cn_research(workbench, *, workspace_root=None, identity=None, context=None,
@@ -319,15 +346,24 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                                    gate=workbench.gate, clock=lambda: now)
             with journal._operation() as (history, _, _):
                 pending = history.pending is not None
-            rows, late, parents, repin_required, superseded = _inventory(store, identity, now, at)
+            rows, late, parents, repin_required, superseded, current = _inventory(store, identity, now, at)
             reasons = ["journal_unresolved"] if pending else []
             if superseded:
                 reasons.append("historical_evidence_superseded")
             if repin_required:
                 reasons.append("evidence_cutoff_repin_required")
             rubric = _single(rows["cn_rubric"], "rubric", reasons)
-            if rubric is not None and not _matches_lineage(rows, rubric, parents):
-                reasons.append("decision_lineage_mismatch")
+            if rubric is not None:
+                lineage = _decision_lineage(rubric, parents)
+                if lineage is None or any(
+                    not _in_lineage(pins, lineage) for group in rows.values()
+                    for _, pins, _, _ in group
+                ):
+                    reasons.append("decision_lineage_mismatch")
+                if not superseded and lineage is not None and at < clock and _independent_stop(
+                    current, rubric, lineage, now, at
+                ):
+                    reasons.append("historical_evidence_superseded")
             market_reasons = []
             deltas, ambiguous, weeks = _market(rows["cn_market"], rubric, at, market_reasons)
             reasons.extend(market_reasons)
@@ -337,7 +373,7 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                 for group in rows.values() for row in group
             ):
                 reasons.append("rule_version_mismatch")
-            score, floor, hits, ratings, gates = _screen(rows, rubric, reasons)
+            score, floor, hits, ratings, gates, _ = _screen(rows, rubric, reasons)
             ready = not (hits or reasons)
             graph = {
                 "identity": identity.copy(), "cutoff": cutoff,

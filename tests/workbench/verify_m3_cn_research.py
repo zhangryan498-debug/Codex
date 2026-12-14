@@ -526,10 +526,11 @@ class VerifyCN(unittest.TestCase):
         self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
         self.assertTrue(self.read()["preparation_eligible"])
 
-    def assert_superseded_history(self, original, evidence_field):
+    def assert_superseded_history(self, original, *evidence_fields):
         history = self.blocked("historical_evidence_superseded", now=NEXT, cutoff=LATE)
         self.assertEqual(history["state"], "BLOCKED")
-        self.assertEqual(history[evidence_field], original[evidence_field])
+        for field in evidence_fields:
+            self.assertEqual(history[field], original[field])
         self.assertEqual(history["hit_gates"], original["hit_gates"])
         self.assertEqual(history["source_graph"]["sources"], original["source_graph"]["sources"])
         self.assertEqual(history["source_graph"]["cutoff"], LATE)
@@ -588,6 +589,55 @@ class VerifyCN(unittest.TestCase):
         self.assertEqual(current["hit_gates"], [gate])
         self.assertNotIn("evidence_cutoff_repin_required", current["reason_codes"])
         self.assert_superseded_history(historical, "red_line_gates")
+
+    def test_independent_gate_hit_blocks_historical_preparation(self):
+        gate = "ad_eligibility"
+        self.fixture()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.assertFalse(historical["red_line_gates"][gate]["hit"])
+        self.add("gate", "independent", {"gate": gate, "hit": True}, revision=1,
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        current = self.read(now=NEXT, cutoff=NEXT)
+        self.assertFalse(current["preparation_eligible"])
+        self.assertEqual(current["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(current["hit_gates"], [gate])
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def assert_independent_counter_blocks_history(self, observed):
+        self.fixture()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("counter", "independent", {"against": "ad_eligibility"}, revision=1,
+                 observed=observed, received=observed, cutoff=observed, recorded=NEXT)
+        current = self.blocked("counterevidence_unresolved", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
+
+    def test_independent_counter_observed_before_historical_cutoff(self):
+        self.assert_independent_counter_blocks_history(CUTOFF)
+
+    def test_independent_counter_observed_after_historical_cutoff(self):
+        self.assert_independent_counter_blocks_history(NEXT)
+
+    def test_resolved_independent_counter_leaves_history_eligible(self):
+        gate = "ad_eligibility"
+        assessments = self.fixture()
+        counter = self.add("counter", "independent", {"against": gate}, recorded=NEXT)
+        self.add("resolution", "independent-resolution", {
+            "against": gate, "counter_byte_sha256": counter,
+            "assessment_byte_sha256": assessments[gate], "cleared": True,
+        }, observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        self.assertTrue(self.read(now=NEXT, cutoff=LATE)["preparation_eligible"])
+        self.assertTrue(self.read(now=NEXT, cutoff=NEXT)["preparation_eligible"])
+
+    def test_unrelated_gate_hits_leave_history_eligible(self):
+        self.fixture()
+        hit = {"gate": "ad_eligibility", "hit": True}
+        window = dict(observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        self.add("gate", "other-decision", hit, decision_id="c" * 32, **window)
+        self.add("gate", "other-rule", hit, rule_version="cn-r2", **window)
+        self.assertTrue(self.read(now=NEXT, cutoff=LATE)["preparation_eligible"])
 
     def test_mixed_currency_and_seller_alias_rejected_at_intake(self):
         for kind, data in (("quote", {"currency": "PHP"}),
