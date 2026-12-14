@@ -159,10 +159,17 @@ def _inventory(store, identity, now, cutoff):
 
     result = {kind: [] for kind in FIELDS}
     repin_required = False
+    rubric_scope = None
     for (kind, _), (fields, pins, record, cutoff_valid) in selected.items():
         repin_required |= not cutoff_valid
-        result[kind].append((fields, pins, record, cutoff_valid and _active(pins, now)))
-    return result, late, parents, repin_required, superseded, current, current_parents
+        row = (fields, pins, record, cutoff_valid and _active(pins, now))
+        result[kind].append(row)
+        if kind == "cn_rubric" and cutoff_valid:
+            rubric_scope = row
+    # A single cutoff-valid rubric can identify the lineage after expiry.
+    if len(result["cn_rubric"]) != 1:
+        rubric_scope = None
+    return result, late, parents, repin_required, superseded, current, current_parents, rubric_scope
 
 
 def _active(pins, now):
@@ -373,9 +380,8 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                                    gate=workbench.gate, clock=lambda: now)
             with journal._operation() as (history, _, _):
                 pending = history.pending is not None
-            rows, late, parents, repin_required, superseded, current, current_parents = _inventory(
-                store, identity, now, at
-            )
+            (rows, late, parents, repin_required, superseded, current, current_parents,
+             rubric_scope) = _inventory(store, identity, now, at)
             reasons = ["journal_unresolved"] if pending else []
             if superseded:
                 reasons.append("historical_evidence_superseded")
@@ -383,21 +389,21 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
                 reasons.append("evidence_cutoff_repin_required")
             rubric = _single(rows["cn_rubric"], "rubric", reasons)
             lineage = None
-            if rubric is not None:
-                lineage = _decision_lineage(rubric, parents)
+            if rubric_scope is not None:
+                lineage = _decision_lineage(rubric_scope, parents)
                 if lineage is None or any(
                     not _in_lineage(pins, lineage) for group in rows.values()
                     for _, pins, _, _ in group
                 ):
                     reasons.append("decision_lineage_mismatch")
-                if not superseded and lineage is not None and at < clock and _current_stop(
-                    current, current_parents, lineage, now, clock
-                ):
+                if (rubric is not None and not superseded and lineage is not None and at < clock
+                        and _current_stop(current, current_parents, lineage, now, clock)):
                     reasons.append("historical_evidence_superseded")
             if lineage is None:
                 # Invalid lineage blocks preparation. Hits on reachable decisions
                 # still take priority, including hits whose parent pins conflict.
-                reachable = _reachable_decisions(rubric, parents) if rubric is not None else set()
+                reachable = (_reachable_decisions(rubric_scope, parents)
+                             if rubric_scope is not None else set())
                 screen_rows = {
                     kind: [row for row in group if _decision_key(row[1]) in reachable]
                     for kind, group in rows.items()
@@ -411,8 +417,8 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
             deltas, ambiguous, weeks = _market(screen_rows["cn_market"], rubric, at, market_reasons)
             reasons.extend(market_reasons)
             quote, mapping = _supplier(screen_rows, reasons)
-            if rubric is not None and any(
-                pins["rule_version"] != rubric[1]["rule_version"]
+            if rubric_scope is not None and any(
+                pins["rule_version"] != rubric_scope[1]["rule_version"]
                 for group in rows.values() for _, pins, _, _ in group
             ):
                 reasons.append("rule_version_mismatch")

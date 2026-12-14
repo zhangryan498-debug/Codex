@@ -439,7 +439,33 @@ class VerifyCN(unittest.TestCase):
         self.invalid("clock_rollback", now=OLD, cutoff=OLD)
         self.invalid("invalid_site_timestamp", now="2026-12-14T08:00:00Z")
         self.assertTrue(self.read(now="2026-12-20T07:59:59.999999+08:00")["preparation_eligible"])
-        self.blocked("quote_stale", now=EXPIRY)
+        result = self.blocked("quote_stale", now=EXPIRY)
+        self.assertIn("rubric_stale", result["reason_codes"])
+        self.assertNotIn("quote_missing", result["reason_codes"])
+        self.assertEqual(result["state"], "BLOCKED")
+
+    def test_expired_rubric_scopes_conflicting_and_disconnected_bindings(self):
+        gate = "ad_eligibility"
+        child = "c" * 32
+        self.fixture(rubric_pins={"decision_id": child, "parent_decision_id": "b" * 32})
+        fresh = "2026-12-21T08:00:00+08:00"
+        self.quote(identifier="disconnected-quote", decision_id="e" * 32, expiry=fresh)
+        self.add("gate", "disconnected-hit", {"gate": gate, "hit": True},
+                 decision_id="e" * 32, expiry=fresh)
+        result = self.blocked("quote_stale", now=EXPIRY)
+        self.assertIn("decision_lineage_mismatch", result["reason_codes"])
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
+        self.assertIsNone(result["score_floor"])
+
+        self.add("gate", "connected-conflict", {"gate": gate, "hit": True},
+                 decision_id=child, expiry=fresh)
+        result = self.blocked("rubric_stale", now=EXPIRY)
+        self.assertIn("quote_stale", result["reason_codes"])
+        self.assertIn("decision_lineage_mismatch", result["reason_codes"])
+        self.assertNotIn("quote_conflict", result["reason_codes"])
+        self.assertEqual(result["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(result["hit_gates"], [gate])
 
     def test_missing_and_duplicate_weeks(self):
         self.fixture(weeks=(0, 2))
