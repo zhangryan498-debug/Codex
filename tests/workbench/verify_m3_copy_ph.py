@@ -244,11 +244,12 @@ CERTIFICATION_CLAIM_RE = re.compile(
 COD_INVENTED_RE = re.compile(
     r"(?:"
     r"\b(?:cod|cash[\s-]+on[\s-]+delivery)"
-    r"(?:\s+(?:payment|option|shipping|service|delivery))?"
-    r"(?:\s+(?:is|are|will\s+be|can\s+be|now|also|already|fully|widely|always))*"
-    r"\s+(?:available|supported|enabled|included|ready|free|accepted|allowed|offered|nationwide|ok|provided|confirmed|active|open|yes)\b|"
+    r"(?:\s+(?:payment|option|shipping|service|delivery|status|availability))?"
+    r"(?:\s*[:;=,/|·•–—(\[-]+\s*|\s+)"
+    r"(?:(?:is|are|will\s+be|can\s+be|now|also|already|fully|widely|always)\s+)*"
+    r"(?:available|supported|enabled|included|ready|free|accepted|allowed|offered|nationwide|ok|provided|confirmed|active|open|yes)\b|"
     r"\b(?:pay|paying|paid)\s+(?:via|by|with|through|on)?\s*(?:cod|cash[\s-]+on[\s-]+delivery)\b|"
-    r"\b(?:supports?|accepts?|offers?|includes?|enables?|provides?|allows?|has|have|with)\s+(?:cod|cash[\s-]+on[\s-]+delivery)\b|"
+    r"\b(?:supports?|accepts?|offers?|includes?|enables?|provides?|allows?|has|have|with)(?:\s*[:;=,/|·•–—(\[-]+\s*|\s+)(?:cod|cash[\s-]+on[\s-]+delivery)\b|"
     r"\b(?:cod|cash[\s-]+on[\s-]+delivery)\s*(?:&|and|\+|/)\s*(?:returns?|warranty)\b"
     r")",
     re.IGNORECASE,
@@ -280,22 +281,22 @@ NUMBER_WORDS: dict[str, int] = {
     "twelve": 12,
 }
 WEIGHT_CLAIM_RE = re.compile(
-    r"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)[ \t]*(g|grams?|kg|kilograms?|mg|lb|lbs|pounds?|oz|ounces?)\b",
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*(g|grams?|kg|kilograms?|mg|lb|lbs|pounds?|oz|ounces?)\b",
     re.IGNORECASE,
 )
 DIM3D_CLAIM_RE = re.compile(
-    r"(?<![A-Za-z0-9])(\d+(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:\.\d+)?)(?:[ \t]*(cm|mm|m|in|inch|inches|ft)\b)?",
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:,\d+)*(?:\.\d+)?)[ \t]*[×xX*][ \t]*(\d+(?:,\d+)*(?:\.\d+)?)(?:[ \t]*(cm|mm|m|in|inch|inches|ft)\b)?",
     re.IGNORECASE,
 )
 COMPARTMENT_CLAIM_RE = re.compile(
-    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:[ \t]+[A-Za-z-]+){0,2}[ \t]+compartments?\b",
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:[ \t]+[A-Za-z-]+){0,2}[ \t]+compartments?\b",
     re.IGNORECASE,
 )
 PACK_COUNT_CLAIM_RE = re.compile(
     r"(?:"
-    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+pieces?\b|"
-    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pack\b|"
-    r"\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch(?:es)?\b"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+pieces?\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t-]+pack\b|"
+    r"(?<![A-Za-z0-9._])(?<!\d,)(\d+(?:,\d+)*(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten)[ \t]+(?:unbranded[ \t]+)?desk\s+organizer\s+pouch(?:es)?\b"
     r")",
     re.IGNORECASE,
 )
@@ -305,7 +306,7 @@ BRANDED_CLAIM_RE = re.compile(
 )
 INLINE_PHP_PRICE_RE = re.compile(r"(?:\bPHP[ \t]*\d|₱[ \t]*\d)", re.IGNORECASE)
 OBS_NOTE_POINT_RE = re.compile(
-    r"\b(\d+)[ \t]+(viewers|retained)[ \t]+at[ \t]+(\d+)[ \t]*ms\b",
+    r"\b(\d+)[ \t]+(viewers|retained)[ \t]+at[ \t]+(\d+(?:\.\d+)?)[ \t]*(ms|s|sec|secs|seconds?)\b",
     re.IGNORECASE,
 )
 SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -335,13 +336,12 @@ SELLER_FACT_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
-    ("SF-05", re.compile(r"\b180[ \t]*(?:g|grams?)\b", re.IGNORECASE)),
     ("SF-06", re.compile(r"\bunbranded\b", re.IGNORECASE)),
 )
 UNIT_DRIFT_TEXT_RE = re.compile(
     r"(?:"
     r"\b\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*[×xX*][ \t]*\d+(?:\.\d+)?[ \t]*(?:mm|in|inch|inches|m|ft)\b|"
-    r"\b\d+(?:\.\d+)?[ \t]*(?:kg|kilograms?|lb|lbs|pounds?|oz|ounces?|mg)\b"
+    r"(?<![A-Za-z0-9._])(?<!\d,)\d+(?:,\d+)*(?:\.\d+)?[ \t]*(?:kg|kilograms?|lb|lbs|pounds?|oz|ounces?|mg)\b"
     r")",
     re.IGNORECASE,
 )
@@ -709,6 +709,10 @@ def _parse_claim_number(token: str) -> int | float | None:
     low = token.strip().casefold()
     if low in NUMBER_WORDS:
         return NUMBER_WORDS[low]
+    if "," in low:
+        if not re.fullmatch(r"\d+(?:,\d+)*(?:\.\d+)?", low):
+            return None
+        low = low.replace(",", "")
     if low.isdigit():
         return int(low)
     try:
@@ -716,6 +720,24 @@ def _parse_claim_number(token: str) -> int | float | None:
         return int(val) if val.is_integer() else val
     except ValueError:
         return None
+
+
+def _extract_weight_claims(norm_text: str) -> list[dict[str, Any]]:
+    """Parse complete weight tokens once for both value fidelity and SF-05 citation checks."""
+    claims: list[dict[str, Any]] = []
+    for m in WEIGHT_CLAIM_RE.finditer(norm_text):
+        raw_num = m.group(1)
+        raw_unit = m.group(2).casefold()
+        claims.append(
+            {
+                "raw": m.group(0),
+                "raw_num": raw_num,
+                "value": _parse_claim_number(raw_num),
+                "unit": raw_unit,
+                "is_gram_unit": raw_unit in {"g", "gram", "grams"},
+            }
+        )
+    return claims
 
 
 def _check_fact_value_fidelity(
@@ -729,22 +751,20 @@ def _check_fact_value_fidelity(
     norm = _normalize_claim_text(text)
 
     exp_weight = approved_fact_values.get("SF-05")
-    for m in WEIGHT_CLAIM_RE.finditer(norm):
-        raw_num, raw_unit = m.group(1), m.group(2).casefold()
-        num = _parse_claim_number(raw_num)
-        if raw_unit not in {"g", "gram", "grams"}:
+    for wclaim in _extract_weight_claims(norm):
+        if not wclaim["is_gram_unit"]:
             _add_diag(
                 diags,
                 "unit",
                 path,
-                f"unapproved weight unit {raw_unit!r} in {m.group(0)!r}; expected 'g'",
+                f"unapproved weight unit {wclaim['unit']!r} in {wclaim['raw']!r}; expected 'g'",
             )
-        if _is_exact_int(exp_weight) and num != exp_weight:
+        if _is_exact_int(exp_weight) and wclaim["value"] != exp_weight:
             _add_diag(
                 diags,
                 "fact_mismatch",
                 path,
-                f"weight claim {m.group(0)!r} does not match approved SF-05 value {exp_weight} g",
+                f"weight claim {wclaim['raw']!r} does not match approved SF-05 value {exp_weight} g",
             )
 
     exp_dims = approved_fact_values.get("SF-04")
@@ -1182,8 +1202,19 @@ def validate_ph_fixture(
 
             if sref in m1a_sources:
                 up_src = m1a_sources[sref]
+                expected_m1a_keys = {
+                    "source_kind",
+                    "origin",
+                    "owner_identity",
+                    "observed_at",
+                    "valid_until",
+                    "fields_covered",
+                }
+                if sref in m2_seller.get("m1_source_sha256", {}):
+                    expected_m1a_keys.add("m1_source_sha256")
                 if (
-                    meta.get("source_kind") != up_src.get("source_kind")
+                    set(meta.keys()) != expected_m1a_keys
+                    or meta.get("source_kind") != up_src.get("source_kind")
                     or meta.get("origin") != up_src.get("origin")
                     or meta.get("owner_identity") != up_src.get("owner_identity")
                     or meta.get("observed_at") != up_src.get("observed_at")
@@ -1195,8 +1226,17 @@ def validate_ph_fixture(
                     if meta.get("m1_source_sha256") != m2_seller["m1_source_sha256"][sref]:
                         _add_diag(diags, "upstream_pin_mismatch", f"{spath}.m1_source_sha256", "m1_source_sha256 mismatch")
             elif sref == "SYN-M2-SELLER-PH-DESK-001":
+                expected_m2_seller_keys = {
+                    "source_kind",
+                    "origin",
+                    "owner_identity",
+                    "observed_at",
+                    "valid_until",
+                    "fields_covered",
+                }
                 if (
-                    meta.get("source_kind") != m2_seller.get("source_kind")
+                    set(meta.keys()) != expected_m2_seller_keys
+                    or meta.get("source_kind") != m2_seller.get("source_kind")
                     or meta.get("origin") != "m2_seller_fixture"
                     or meta.get("observed_at") != m2_seller.get("observed_at")
                     or meta.get("valid_until") != m2_seller.get("valid_until")
@@ -1213,13 +1253,40 @@ def validate_ph_fixture(
                     )
             elif sref in m2_typed_refs:
                 up_ref = m2_typed_refs[sref]
-                if (
-                    meta.get("source_kind") != up_ref.get("source_kind")
-                    or meta.get("origin") != up_ref.get("origin")
-                    or meta.get("owner_identity") != up_ref.get("owner_identity")
-                    or not _exact_json_equal(meta.get("fields_covered"), up_ref.get("fields_covered"))
-                ):
-                    _add_diag(diags, "upstream_pin_mismatch", spath, f"{sref} metadata drifted from pinned M2 manifest")
+                if sref == "SYN-SELLER-M2-DESC-PH-DESK-001":
+                    expected_supp_meta = {
+                        "source_kind": up_ref.get("source_kind"),
+                        "origin": up_ref.get("origin"),
+                        "owner_identity": up_ref.get("owner_identity"),
+                        "fields_covered": up_ref.get("fields_covered"),
+                    }
+                elif sref == "SYN-SELLER-M2-PRICE-PH-DESK-001":
+                    exp_price_minor = m2_manifest["long_detail"]["typed_facts"]["price"]["amount_minor"]
+                    expected_supp_meta = {
+                        "source_kind": up_ref.get("source_kind"),
+                        "origin": up_ref.get("origin"),
+                        "owner_identity": up_ref.get("owner_identity"),
+                        "currency": "PHP",
+                        "unit": "PHP_centavos",
+                        "reference_amount_minor": exp_price_minor,
+                        "fields_covered": up_ref.get("fields_covered"),
+                    }
+                else:
+                    expected_supp_meta = {
+                        "source_kind": up_ref.get("source_kind"),
+                        "origin": up_ref.get("origin"),
+                        "owner_identity": up_ref.get("owner_identity"),
+                        "fields_covered": up_ref.get("fields_covered"),
+                    }
+                if not _exact_json_equal(meta, expected_supp_meta):
+                    extra_keys = sorted(set(meta.keys()) - set(expected_supp_meta.keys()))
+                    missing_keys = sorted(set(expected_supp_meta.keys()) - set(meta.keys()))
+                    _add_diag(
+                        diags,
+                        "upstream_pin_mismatch",
+                        spath,
+                        f"{sref} metadata drifted from approved M2 supplement shape (extra_keys={extra_keys}, missing_keys={missing_keys})",
+                    )
 
             # Synthetic validity window check (strictly against fixture cutoff_at and recorded_at, never wall clock).
             if sref in {"SYN-SELLER-CAT-PH-DESK-001", "SYN-SELLER-SPEC-PH-DESK-001", "SYN-M2-SELLER-PH-DESK-001"}:
@@ -1239,16 +1306,35 @@ def validate_ph_fixture(
                             f"{spath}.valid_until",
                             f"{sref} expired or not valid at fixture cutoff_at/recorded_at (observed={s_obs_raw}, valid_until={s_val_raw}, cutoff={doc.get('cutoff_at')}, recorded={doc.get('recorded_at')})",
                         )
+            elif "observed_at" in meta or "valid_until" in meta:
+                s_obs_raw = meta.get("observed_at")
+                s_val_raw = meta.get("valid_until")
+                invalid_or_expired = False
+                if "observed_at" in meta:
+                    if not _is_valid_offset_timestamp(s_obs_raw):
+                        invalid_or_expired = True
+                    elif t_cut is not None and t_rec is not None:
+                        s_obs = datetime.fromisoformat(s_obs_raw)
+                        if not (s_obs <= t_cut and s_obs <= t_rec):
+                            invalid_or_expired = True
+                if "valid_until" in meta:
+                    if not _is_valid_offset_timestamp(s_val_raw):
+                        invalid_or_expired = True
+                    elif t_cut is not None and t_rec is not None:
+                        s_val = datetime.fromisoformat(s_val_raw)
+                        if not (t_cut < s_val and t_rec < s_val):
+                            invalid_or_expired = True
+                if invalid_or_expired:
+                    stale_sources.add(sref)
+                    _add_diag(
+                        diags,
+                        "stale_source",
+                        f"{spath}.valid_until" if "valid_until" in meta else f"{spath}.observed_at",
+                        f"{sref} carries invalid or expired validity metadata at fixture cutoff_at/recorded_at",
+                    )
 
         price_src = seller_sources.get("SYN-SELLER-M2-PRICE-PH-DESK-001")
-        exp_price_minor = m2_manifest["long_detail"]["typed_facts"]["price"]["amount_minor"]
-        if (
-            not isinstance(price_src, dict)
-            or not _is_exact_int(price_src.get("reference_amount_minor"))
-            or price_src.get("reference_amount_minor") != exp_price_minor
-            or price_src.get("currency") != "PHP"
-            or price_src.get("unit") != "PHP_centavos"
-        ):
+        if not isinstance(price_src, dict):
             _add_diag(diags, "upstream_pin_mismatch", "$.seller_sources.SYN-SELLER-M2-PRICE-PH-DESK-001", "price source pin mismatch")
 
     m1a_facts_by_id = {f["fact_id"]: f for f in m1a["seller_facts"]}
@@ -1752,8 +1838,9 @@ def validate_ph_fixture(
                     )
             for tkey in ("observation_note", "signal", "limitation"):
                 _scan_en_ph_text(diags, f"{fpath}.{tkey}", fac.get(tkey), near_literals, approved_fact_values)
-            if isinstance(v1_obs, dict) and isinstance(v1_obs.get("points"), list) and isinstance(fac.get("observation_note"), str):
-                obs_points_by_off: dict[int, dict[str, Any]] = {
+            obs_points_by_off: dict[int, dict[str, Any]] = {}
+            if isinstance(v1_obs, dict) and isinstance(v1_obs.get("points"), list):
+                obs_points_by_off = {
                     pt["offset_ms"]: pt
                     for pt in v1_obs["points"]
                     if isinstance(pt, dict)
@@ -1761,25 +1848,34 @@ def validate_ph_fixture(
                     and _is_exact_int(pt.get("viewers"))
                     and _is_exact_int(pt.get("retained"))
                 }
-                obs_note = fac["observation_note"]
-                note_point_mismatch = False
+            obs_note = fac.get("observation_note")
+            if isinstance(obs_note, str):
                 for m_pt in OBS_NOTE_POINT_RE.finditer(obs_note):
                     claimed_val = int(m_pt.group(1))
                     claimed_field = m_pt.group(2).casefold()
-                    claimed_off = int(m_pt.group(3))
+                    raw_off = float(m_pt.group(3))
+                    off_unit = m_pt.group(4).casefold()
+                    claimed_off = int(round(raw_off)) if off_unit == "ms" else int(round(raw_off * 1000))
                     linked_pt = obs_points_by_off.get(claimed_off)
                     if linked_pt is None or linked_pt.get(claimed_field) != claimed_val:
-                        note_point_mismatch = True
                         _add_diag(
                             diags,
                             "hook_attribution",
                             f"{fpath}.observation_note",
                             f"observation_note claims {claimed_val} {claimed_field} at {claimed_off} ms but linked V1 point is {linked_pt!r}",
                         )
-                if shot is not None and not note_point_mismatch:
-                    s_fms = shot.get("from_ms")
-                    s_tms = shot.get("to_ms")
-                    if _is_exact_int(s_fms) and _is_exact_int(s_tms) and s_fms in obs_points_by_off and s_tms in obs_points_by_off:
+            if shot is not None:
+                s_fms = shot.get("from_ms")
+                s_tms = shot.get("to_ms")
+                if _is_exact_int(s_fms) and _is_exact_int(s_tms):
+                    if s_fms not in obs_points_by_off or s_tms not in obs_points_by_off:
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            f"{fpath}.observation_note",
+                            f"opening-shot {shot_id} interval [{s_fms}, {s_tms}] ms lacks supporting V1 observation sample(s) in {sorted(obs_points_by_off.keys())}",
+                        )
+                    else:
                         start_pt = obs_points_by_off[s_fms]
                         end_pt = obs_points_by_off[s_tms]
                         expected_note = (
@@ -1787,7 +1883,7 @@ def validate_ph_fixture(
                             f"{start_pt['viewers']} viewers at {start_pt['offset_ms']} ms to "
                             f"{end_pt['retained']} retained at {end_pt['offset_ms']} ms across opening shot {shot_id}."
                         )
-                        if obs_note != expected_note:
+                        if not isinstance(obs_note, str) or obs_note != expected_note:
                             _add_diag(
                                 diags,
                                 "hook_attribution",
@@ -1939,9 +2035,13 @@ def _validate_fact_and_source_refs(
             if not isinstance(tval, str):
                 continue
             norm_val = _normalize_claim_text(tval)
+            triggered_fids: list[str] = []
             for req_fid, pattern in SELLER_FACT_CLAIM_PATTERNS:
-                if not pattern.search(norm_val):
-                    continue
+                if pattern.search(norm_val):
+                    triggered_fids.append(req_fid)
+            if _extract_weight_claims(norm_val):
+                triggered_fids.append("SF-05")
+            for req_fid in triggered_fids:
                 if req_fid not in cited_facts:
                     _add_diag(
                         diags,
@@ -1969,7 +2069,7 @@ def _validate_fact_and_source_refs(
 
 
 def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
-    """Return 45 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
+    """Return 51 distinct isolated in-memory mutations: (name, expected_code_or_codes, mutator_fn)."""
 
     def mut_missing_ref(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
@@ -2048,7 +2148,7 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
 
     def mut_shot_contiguity(d: dict[str, Any]) -> None:
         for ver in ("V1", "V2"):
-            d["packages"][ver]["storyboard"]["shots"][0]["to_ms"] = 2900
+            d["packages"][ver]["storyboard"]["shots"][1]["to_ms"] = 7400
 
     def mut_extra_v2_edit(d: dict[str, Any]) -> None:
         d["packages"]["V2"]["storyboard"]["shots"][1]["caption"] = (
@@ -2184,6 +2284,33 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
     def mut_obs_note_retained_drift(d: dict[str, Any]) -> None:
         d["observation_sets"]["OBS-PH-V1-01"]["points"][1]["retained"] = 619
 
+    # Round 4 remediation mutations (Role 1 R3 P2 findings 1-4)
+    def mut_weight_comma_token_mismatch(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s3 = d["packages"][ver]["storyboard"]["shots"][2]
+            s3["caption"] = s3["caption"].replace("180 g", "1,180 g")
+
+    def mut_weight_decimal_uncited(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s2 = d["packages"][ver]["storyboard"]["shots"][1]
+            s2["caption"] = f"{s2['caption']} · 180.0 g"
+
+    def mut_cod_punctuation_separator(d: dict[str, Any]) -> None:
+        for ver in ("V1", "V2"):
+            s4 = d["packages"][ver]["storyboard"]["shots"][3]
+            s4["caption"] = f"{s4['caption']} · COD: available"
+
+    def mut_m2_desc_supplement_valid_until_expired(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-SELLER-M2-DESC-PH-DESK-001"]["valid_until"] = d["recorded_at"]
+
+    def mut_m2_price_supplement_extra_validity_field(d: dict[str, Any]) -> None:
+        d["seller_sources"]["SYN-SELLER-M2-PRICE-PH-DESK-001"]["valid_until"] = "2026-12-19T07:00:00+08:00"
+
+    def mut_obs_opening_shot_sample_missing_and_note_drift(d: dict[str, Any]) -> None:
+        for oid in ("OBS-PH-V1-01", "OBS-PH-V2-01"):
+            d["observation_sets"][oid]["points"][1]["offset_ms"] = 3100
+        d["viral_factors"][0]["observation_note"] = "Opening shot retained 999 viewers at 3 seconds."
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -2230,6 +2357,12 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         ("mut_43_delegation_int_one", "schema_error", mut_delegation_int_one),
         ("mut_44_obs_missing_metric", "observation_bounds", mut_obs_missing_metric),
         ("mut_45_obs_note_retained_drift", "hook_attribution", mut_obs_note_retained_drift),
+        ("mut_46_weight_comma_token_mismatch", "fact_mismatch", mut_weight_comma_token_mismatch),
+        ("mut_47_weight_decimal_uncited", ("missing_ref", "unit"), mut_weight_decimal_uncited),
+        ("mut_48_cod_punctuation_separator", "cod_invented", mut_cod_punctuation_separator),
+        ("mut_49_m2_desc_supplement_valid_until_expired", ("stale_source", "upstream_pin_mismatch"), mut_m2_desc_supplement_valid_until_expired),
+        ("mut_50_m2_price_supplement_extra_validity_field", "upstream_pin_mismatch", mut_m2_price_supplement_extra_validity_field),
+        ("mut_51_obs_opening_shot_sample_missing_and_note_drift", "hook_attribution", mut_obs_opening_shot_sample_missing_and_note_drift),
     ]
 
 
@@ -2411,7 +2544,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and missed == 0
         and leaked == 0
         and fixture_unchanged
-        and len(mutation_results) >= 45
+        and len(mutation_results) >= 51
     )
 
     return {
