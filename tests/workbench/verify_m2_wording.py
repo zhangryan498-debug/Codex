@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from copy import deepcopy
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -140,6 +141,15 @@ EXPECTED_2_1_UNITS = {
     "package_weight_g": "g",
     "policy_facts": "null",
 }
+EXPECTED_2_1_TYPED_UNITS: dict[str, str | None] = {
+    k: (None if v == "null" else v) for k, v in EXPECTED_2_1_UNITS.items()
+}
+EXPECTED_SECTION_SOURCE_KEYS: dict[str, tuple[tuple[str, str], ...]] = {
+    "2.1": (("seller_source", "seller"),),
+    "2.2": (("seller_source", "seller"), ("floor_source", "floor"), ("visual_source", "visual")),
+    "2.3": (("seller_source", "seller"), ("floor_source", "floor")),
+    "2.4": (("policy_source", "policy"),),
+}
 
 EXPECTED_SECTIONS = ("2.1", "2.2", "2.3", "2.4")
 EXPECTED_SOURCE_KINDS = frozenset({"seller", "floor", "visual", "policy"})
@@ -230,8 +240,8 @@ HISTORY_ITEM_KEYS = frozenset({
     "lifecycle_state",
     "reuse_allowed",
 })
-IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-SKU_STOCK_LABEL_RE = re.compile(r"^([A-Z0-9_-]+) · VALID · 库存 (\d+)$")
+IDEMPOTENCY_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+SKU_STOCK_LABEL_RE = re.compile(r"([A-Z0-9_-]+) · VALID · 库存 (\d+)")
 
 EXPECTED_SIMULATION_BANNER = "Simulated · Not Published"
 EXPECTED_OFFLINE_DISCLAIMER = (
@@ -295,8 +305,8 @@ ALLOWED_UI_CHROME_PATTERNS = (
 )
 
 HAN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+HEX64_RE = re.compile(r"[0-9a-f]{64}")
+HEX32_RE = re.compile(r"[0-9a-f]{32}")
 DESCRIPTION_WORDS_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 EXTERNAL_URL_RE = re.compile(
     r"(?:https?://|ftp://|wss?://|file://|data:[a-z0-9.+-]+/|//[^\s/]+\.[^\s/]+)",
@@ -542,6 +552,31 @@ def _backend_encode(data: Any) -> bytes:
 def _backend_hash(data: Any) -> str:
     """Match workflow_m2_simulation._hash / workflow_m2_journal._sha."""
     return hashlib.sha256(_backend_encode(data)).hexdigest()
+
+
+def _is_valid_backend_timestamp(value: Any) -> bool:
+    """Match workflow_m2_simulation.validate_envelope + workflow_live_rehearsal.stamp (+08:00 ISO-8601)."""
+    if type(value) is not str or len(value) > 40:
+        return False
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    if parsed.utcoffset() != timedelta(hours=8):
+        return False
+    return parsed.isoformat() == value
+
+
+def _is_valid_source_pin_entry(entry: Any, expected_kind: str) -> bool:
+    return (
+        isinstance(entry, dict)
+        and set(entry.keys()) == {"kind", "revision", "sha256"}
+        and entry.get("kind") == expected_kind
+        and type(entry.get("revision")) is int
+        and entry["revision"] >= 1
+        and type(entry.get("sha256")) is str
+        and HEX64_RE.fullmatch(entry["sha256"]) is not None
+    )
 
 
 def _display_encode(value: Any) -> str:
@@ -792,7 +827,7 @@ def _is_allowed_ui_chrome_line(line: str) -> bool:
         return True
     if stripped in ALLOWED_UI_CHROME_EXACT:
         return True
-    return any(pat.match(stripped) for pat in ALLOWED_UI_CHROME_PATTERNS)
+    return any(pat.fullmatch(stripped) for pat in ALLOWED_UI_CHROME_PATTERNS)
 
 
 def _strip_allowed_choice_chrome(text: str) -> str:
@@ -1126,15 +1161,7 @@ def _check_source_pins_obj(
         return {}
     for kind in sorted(EXPECTED_SOURCE_KINDS):
         s_pin = sources.get(kind)
-        if (
-            not isinstance(s_pin, dict)
-            or set(s_pin.keys()) != {"kind", "revision", "sha256"}
-            or s_pin.get("kind") != kind
-            or type(s_pin.get("revision")) is not int
-            or s_pin["revision"] < 1
-            or not isinstance(s_pin.get("sha256"), str)
-            or not HEX64_RE.match(s_pin["sha256"])
-        ):
+        if not _is_valid_source_pin_entry(s_pin, kind):
             _add_fault(
                 faults,
                 "INVALID_SNAPSHOT_STRUCTURE",
@@ -1152,12 +1179,12 @@ def _check_source_pins_obj(
         if (
             not isinstance(pin, dict)
             or set(pin.keys()) != {"kind", "revision", "sha256"}
-            or not isinstance(pin["kind"], str)
+            or type(pin["kind"]) is not str
             or pin["kind"] not in EXPECTED_SOURCE_KINDS
             or type(pin["revision"]) is not int
             or pin["revision"] < 1
-            or not isinstance(pin["sha256"], str)
-            or not HEX64_RE.match(pin["sha256"])
+            or type(pin["sha256"]) is not str
+            or HEX64_RE.fullmatch(pin["sha256"]) is None
         ):
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{surface}.revisions[{idx}]", f"invalid revision pin {pin!r}")
             return {}
@@ -1174,7 +1201,7 @@ def _check_source_pins_obj(
 
     b_sha = source_pins["binding_sha256"]
     fp_sha = source_pins["fingerprint_sha256"]
-    if not isinstance(b_sha, str) or not HEX64_RE.match(b_sha):
+    if type(b_sha) is not str or HEX64_RE.fullmatch(b_sha) is None:
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{surface}.binding_sha256", f"invalid binding_sha256 {b_sha!r}")
     elif isinstance(binding, dict):
         immutable = {k: v for k, v in binding.items() if k not in {"draft_state", "reuse_allowed"}}
@@ -1187,7 +1214,7 @@ def _check_source_pins_obj(
                 f"binding_sha256 {b_sha} != canonical {exp_b_sha}",
             )
 
-    if not isinstance(fp_sha, str) or not HEX64_RE.match(fp_sha):
+    if type(fp_sha) is not str or HEX64_RE.fullmatch(fp_sha) is None:
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{surface}.fingerprint_sha256", f"invalid fingerprint_sha256 {fp_sha!r}")
     else:
         exp_fp_sha = _backend_hash({k: v for k, v in source_pins.items() if k != "fingerprint_sha256"})
@@ -1217,7 +1244,7 @@ def _check_section_sha256_map(
         return None
     for sec in EXPECTED_SECTIONS:
         digest = val.get(sec)
-        if not isinstance(digest, str) or not HEX64_RE.match(digest):
+        if type(digest) is not str or HEX64_RE.fullmatch(digest) is None:
             _add_fault(
                 faults,
                 "INVALID_SNAPSHOT_STRUCTURE",
@@ -1305,10 +1332,10 @@ def _audit_history_and_pins(
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.history[0].payload.binding", "malformed payload binding")
     else:
         if (
-            not isinstance(hbind.get("screening"), str)
-            or not HEX32_RE.match(hbind["screening"])
-            or not isinstance(hbind.get("decision_id"), str)
-            or not HEX32_RE.match(hbind["decision_id"])
+            type(hbind.get("screening")) is not str
+            or HEX32_RE.fullmatch(hbind["screening"]) is None
+            or type(hbind.get("decision_id")) is not str
+            or HEX32_RE.fullmatch(hbind["decision_id"]) is None
             or hbind.get("draft_state") != "CURRENT"
             or hbind.get("state") != "LOCAL_SYNTHETIC_DRAFT"
             or hbind.get("reuse_allowed") is not True
@@ -1325,13 +1352,41 @@ def _audit_history_and_pins(
     hsec = _check_section_sha256_map(faults, f"{pass_name}.history[0].payload.section_sha256", hpay.get("section_sha256"))
 
     h_ikey = hpay.get("idempotency_key")
-    if not isinstance(h_ikey, str) or not IDEMPOTENCY_KEY_RE.match(h_ikey):
+    if type(h_ikey) is not str or IDEMPOTENCY_KEY_RE.fullmatch(h_ikey) is None:
         _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.history[0].payload.idempotency_key", f"invalid idempotency_key {h_ikey!r}")
     if h0.get("idempotency_key") != h_ikey:
         _add_fault(faults, "CROSS_PASS_RECEIPT_DRIFT", f"{pass_name}.history[0].idempotency_key", "history[0].idempotency_key diverges from payload.idempotency_key")
     h_rec_at = henv.get("recorded_at")
-    if not isinstance(h_rec_at, str) or not h_rec_at.strip() or h0.get("recorded_at") != h_rec_at:
+    if not _is_valid_backend_timestamp(h_rec_at):
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.history[0].receipt.envelope.recorded_at",
+            f"envelope.recorded_at must be canonical +08:00 ISO-8601 timestamp, got {h_rec_at!r}",
+        )
+    if not _is_valid_backend_timestamp(h0.get("recorded_at")):
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.history[0].recorded_at.format",
+            f"history[0].recorded_at must be canonical +08:00 ISO-8601 timestamp, got {h0.get('recorded_at')!r}",
+        )
+    elif h0.get("recorded_at") != h_rec_at:
         _add_fault(faults, "CROSS_PASS_RECEIPT_DRIFT", f"{pass_name}.history[0].recorded_at", "recorded_at mismatch between history[0] and envelope")
+    if type(henv.get("envelope_id")) is not str or HEX32_RE.fullmatch(henv["envelope_id"]) is None:
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.history[0].receipt.envelope.envelope_id.format",
+            f"envelope.envelope_id must be 32-char lowercase hex, got {henv.get('envelope_id')!r}",
+        )
+    if type(h0.get("envelope_id")) is not str or HEX32_RE.fullmatch(h0["envelope_id"]) is None:
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.history[0].envelope_id.format",
+            f"history[0].envelope_id must be 32-char lowercase hex, got {h0.get('envelope_id')!r}",
+        )
 
     try:
         exp_preview_sha = _backend_hash({"binding": hpay["binding"], "source_pins": hpay["source_pins"]})
@@ -1847,6 +1902,21 @@ def _audit_single_pass(
     )
 
     # 6. Pass-1 detailed section_readback 2.1, 2.2, 2.3, 2.4 & choices checks.
+    active_source_pins: dict[str, Any] | None = None
+    if isinstance(history_item, dict):
+        cand_sp = history_item.get("receipt", {}).get("envelope", {}).get("payload", {}).get("source_pins")
+        if (
+            isinstance(cand_sp, dict)
+            and type(cand_sp.get("binding_sha256")) is str
+            and HEX64_RE.fullmatch(cand_sp["binding_sha256"]) is not None
+            and type(cand_sp.get("fingerprint_sha256")) is str
+            and HEX64_RE.fullmatch(cand_sp["fingerprint_sha256"]) is not None
+            and isinstance(cand_sp.get("sources"), dict)
+            and set(cand_sp["sources"].keys()) == EXPECTED_SOURCE_KINDS
+            and all(_is_valid_source_pin_entry(cand_sp["sources"][k], k) for k in EXPECTED_SOURCE_KINDS)
+        ):
+            active_source_pins = cand_sp
+
     section_23_row_refs: dict[str, str] | None = None
     if not is_historical:
         section_23_row_refs = _audit_pass1_sections(
@@ -1856,6 +1926,7 @@ def _audit_single_pass(
             labels,
             choices,
             text,
+            active_source_pins=active_source_pins,
             expected_seller=expected_seller,
             expected_source_ref=expected_source_ref,
             expected_title=expected_title,
@@ -1925,10 +1996,10 @@ def _audit_single_pass(
         "revision_history": fields.get("revision_history"),
     }
 
-    # 9. Validate pin formats (HEX32, HEX64, non-empty strings) before cross-pass comparison.
+    # 9. Validate pin formats (HEX32, HEX64, idempotency_key, +08:00 timestamp, non-empty strings) before cross-pass comparison.
     for key in ("screening", "current_decision_id", "envelope_id"):
         val = meta.get(key)
-        if not isinstance(val, str) or not HEX32_RE.match(val):
+        if type(val) is not str or HEX32_RE.fullmatch(val) is None:
             _add_fault(
                 faults,
                 "INVALID_SNAPSHOT_STRUCTURE",
@@ -1944,14 +2015,30 @@ def _audit_single_pass(
         "source_fingerprint_sha256",
     ):
         val = meta.get(key)
-        if not isinstance(val, str) or not HEX64_RE.match(val):
+        if type(val) is not str or HEX64_RE.fullmatch(val) is None:
             _add_fault(
                 faults,
                 "INVALID_SNAPSHOT_STRUCTURE",
                 f"{pass_name}.pins.{key}",
                 f"{key} must be 64-char lowercase hex, got {val!r}",
             )
-    for key in ("idempotency_key", "recorded_at", "section_sha256", "payload_fields", "selected_terms"):
+    ikey_val = meta.get("idempotency_key")
+    if type(ikey_val) is not str or IDEMPOTENCY_KEY_RE.fullmatch(ikey_val) is None:
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.pins.idempotency_key",
+            f"idempotency_key must match [A-Za-z0-9_-]{{1,64}}, got {ikey_val!r}",
+        )
+    rec_at_val = meta.get("recorded_at")
+    if not _is_valid_backend_timestamp(rec_at_val):
+        _add_fault(
+            faults,
+            "INVALID_SNAPSHOT_STRUCTURE",
+            f"{pass_name}.pins.recorded_at",
+            f"recorded_at must be canonical +08:00 ISO-8601 timestamp, got {rec_at_val!r}",
+        )
+    for key in ("section_sha256", "payload_fields", "selected_terms"):
         val = meta.get(key)
         if not isinstance(val, str) or not val.strip():
             _add_fault(
@@ -1964,6 +2051,69 @@ def _audit_single_pass(
     return meta
 
 
+def _check_pass1_section_pins(
+    faults: list[dict[str, str]],
+    fields: dict[str, str],
+    active_source_pins: dict[str, Any] | None,
+) -> None:
+    """Bind Pass 1 displayed section 2.1-2.4 pins and source objects to validated active source_pins."""
+    for sec in EXPECTED_SECTIONS:
+        b_key = f"section_readback.{sec}.binding_sha256"
+        b_val = fields.get(b_key)
+        if type(b_val) is not str or HEX64_RE.fullmatch(b_val) is None:
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"pass_1.{b_key}",
+                f"missing or invalid {b_key}: {b_val!r}",
+            )
+        elif active_source_pins is not None and b_val != active_source_pins["binding_sha256"]:
+            _add_fault(
+                faults,
+                "CROSS_PASS_RECEIPT_DRIFT",
+                f"pass_1.{b_key}",
+                f"{b_key}={b_val!r} != active source_pins.binding_sha256 {active_source_pins['binding_sha256']!r}",
+            )
+
+        fp_key = f"section_readback.{sec}.source_fingerprint_sha256"
+        fp_val = fields.get(fp_key)
+        if type(fp_val) is not str or HEX64_RE.fullmatch(fp_val) is None:
+            _add_fault(
+                faults,
+                "INVALID_SNAPSHOT_STRUCTURE",
+                f"pass_1.{fp_key}",
+                f"missing or invalid {fp_key}: {fp_val!r}",
+            )
+        elif active_source_pins is not None and fp_val != active_source_pins["fingerprint_sha256"]:
+            _add_fault(
+                faults,
+                "CROSS_PASS_RECEIPT_DRIFT",
+                f"pass_1.{fp_key}",
+                f"{fp_key}={fp_val!r} != active source_pins.fingerprint_sha256 {active_source_pins['fingerprint_sha256']!r}",
+            )
+
+        for src_key, kind in EXPECTED_SECTION_SOURCE_KEYS[sec]:
+            full_src_key = f"section_readback.{sec}.{src_key}"
+            raw_src = fields.get(full_src_key)
+            ok_src, parsed_src = _try_parse_json_str(raw_src)
+            if not ok_src or not _is_valid_source_pin_entry(parsed_src, kind):
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    f"pass_1.{full_src_key}",
+                    f"missing or invalid section source pin {full_src_key}: {raw_src!r}",
+                )
+            elif active_source_pins is not None and not _strict_json_equal(
+                parsed_src, active_source_pins["sources"][kind]
+            ):
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"pass_1.{full_src_key}",
+                    f"{full_src_key}={parsed_src!r} != active source_pins.sources.{kind} {active_source_pins['sources'][kind]!r}",
+                )
+
+
 def _audit_pass1_sections(
     faults: list[dict[str, str]],
     refs: dict[str, Any],
@@ -1972,6 +2122,7 @@ def _audit_pass1_sections(
     choices: list[dict[str, Any]],
     text: str,
     *,
+    active_source_pins: dict[str, Any] | None = None,
     expected_seller: dict[str, Any],
     expected_source_ref: str,
     expected_title: str,
@@ -1986,6 +2137,8 @@ def _audit_pass1_sections(
     claims_doc = refs["claims"]
     policy_set = refs["home_storage_policy"]
     seller_vals = refs["seller"]["values"]
+
+    _check_pass1_section_pins(faults, fields, active_source_pins)
 
     # --- Section 2.1 ---
     for i, exp_path in enumerate(EXPECTED_2_1_PATHS):
@@ -2168,11 +2321,27 @@ def _audit_pass1_sections(
         else:
             _check_seller_identity_obj(faults, f"pass_1.{base}.seller_identity", rsi_obj, expected_seller, allow_sku_id=exp_sku)
         row_ref_val = fields.get(f"{base}.row_ref")
-        if not isinstance(row_ref_val, str) or not HEX64_RE.match(row_ref_val):
+        if type(row_ref_val) is not str or HEX64_RE.fullmatch(row_ref_val) is None:
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"pass_1.{base}.row_ref", f"invalid row_ref {row_ref_val!r}")
         else:
             section_row_refs.append(row_ref_val)
             section_23_row_refs[exp_sku] = row_ref_val
+        for row_hash_key, pin_kind in (("seller_source_sha256", "seller"), ("floor_source_sha256", "floor")):
+            rh_val = fields.get(f"{base}.{row_hash_key}")
+            if type(rh_val) is not str or HEX64_RE.fullmatch(rh_val) is None:
+                _add_fault(
+                    faults,
+                    "INVALID_SNAPSHOT_STRUCTURE",
+                    f"pass_1.{base}.{row_hash_key}",
+                    f"missing or invalid {row_hash_key}: {rh_val!r}",
+                )
+            elif active_source_pins is not None and rh_val != active_source_pins["sources"][pin_kind]["sha256"]:
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"pass_1.{base}.{row_hash_key}",
+                    f"{row_hash_key}={rh_val!r} != active {pin_kind} pin {active_source_pins['sources'][pin_kind]['sha256']!r}",
+                )
         ok_av, av_obj = _try_parse_json_str(fields.get(f"{base}.axis_values"))
         if not ok_av or not _strict_json_equal(av_obj, exp_axis_vals):
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.axis_values", f"row axis_values {fields.get(f'{base}.axis_values')!r} != {exp_axis_vals!r}")
@@ -2215,7 +2384,7 @@ def _audit_pass1_sections(
     ]
     expected_sku_stock_map = {sku: stk for sku, stk, _ in expected_row_banners}
     for lidx, lbl in enumerate(labels):
-        m_stk = SKU_STOCK_LABEL_RE.match(lbl.strip())
+        m_stk = SKU_STOCK_LABEL_RE.fullmatch(lbl.strip())
         if m_stk:
             sku_tok, stk_tok = m_stk.group(1), int(m_stk.group(2))
             if sku_tok not in expected_sku_stock_map or expected_sku_stock_map[sku_tok] != stk_tok:
@@ -2242,7 +2411,7 @@ def _audit_pass1_sections(
 
     text_lines = text.splitlines()
     for tidx, tline in enumerate(text_lines):
-        m_stk = SKU_STOCK_LABEL_RE.match(tline.strip())
+        m_stk = SKU_STOCK_LABEL_RE.fullmatch(tline.strip())
         if m_stk:
             sku_tok, stk_tok = m_stk.group(1), int(m_stk.group(2))
             if sku_tok not in expected_sku_stock_map or expected_sku_stock_map[sku_tok] != stk_tok:
@@ -2442,23 +2611,23 @@ def _audit_pass1_sections(
     else:
         if "title_choice_id" in edits_obj:
             raw_tc_edit = edits_obj["title_choice_id"]
-            if raw_tc_edit is not None and not isinstance(raw_tc_edit, str):
+            if raw_tc_edit is not None and (type(raw_tc_edit) is not str or IDEMPOTENCY_KEY_RE.fullmatch(raw_tc_edit) is None):
                 _add_fault(
                     faults,
                     "INVALID_SNAPSHOT_STRUCTURE",
                     "pass_1.attempt.0.payload.edits.title_choice_id",
-                    f"edits.title_choice_id must be str or null, got {type(raw_tc_edit).__name__}",
+                    f"edits.title_choice_id must be valid key str or null, got {raw_tc_edit!r}",
                 )
                 tc_edit_valid = False
             else:
                 tc_edit = raw_tc_edit
         for pe_k, pe_v in edits_obj["price_edits"].items():
-            if not isinstance(pe_k, str) or not HEX64_RE.match(pe_k) or type(pe_v) is not int:
+            if type(pe_k) is not str or HEX64_RE.fullmatch(pe_k) is None or type(pe_v) is not int or pe_v <= 0:
                 _add_fault(
                     faults,
                     "INVALID_SNAPSHOT_STRUCTURE",
                     "pass_1.attempt.0.payload.edits.price_edits",
-                    f"invalid price_edits entry {pe_k!r}: {pe_v!r} (expected 64-hex key and exact int value)",
+                    f"invalid price_edits entry {pe_k!r}: {pe_v!r} (expected 64-hex key and positive int value)",
                 )
                 p_edits_valid = False
             else:
@@ -2775,20 +2944,24 @@ def _audit_attempt_fields(
         )
 
     payload_paths: list[str] = []
+    valid_row_indices: set[int] = set()
+    has_malformed_row = False
     for i, prow in enumerate(payload_fields):
         if (
             not isinstance(prow, dict)
             or set(prow.keys()) != {"path", "source", "unit", "proposed"}
-            or not isinstance(prow.get("path"), str)
-            or not isinstance(prow.get("source"), str)
+            or type(prow.get("path")) is not str
+            or type(prow.get("source")) is not str
             or not prow["source"]
-            or (prow.get("unit") is not None and not isinstance(prow.get("unit"), str))
+            or (prow.get("unit") is not None and type(prow.get("unit")) is not str)
             or (prow.get("proposed") is None and not prow["path"].endswith((".dimensions_cm", ".packaged_dimensions_cm")))
         ):
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.attempt.0.payload.fields[{i}]", f"invalid payload field row shape: {prow!r}")
             payload_paths.append("")
+            has_malformed_row = True
         else:
             payload_paths.append(prow["path"])
+            valid_row_indices.add(i)
 
     variant_slice = payload_paths[len(prefix_paths) : len(payload_paths) - len(suffix_paths)] if len(payload_paths) >= len(prefix_paths) + len(suffix_paths) else []
     extracted_refs: list[str] = []
@@ -2805,7 +2978,7 @@ def _audit_attempt_fields(
         or payload_paths[: len(prefix_paths)] != prefix_paths
         or payload_paths[-len(suffix_paths) :] != suffix_paths
         or len(extracted_refs) != 2
-        or not all(HEX64_RE.match(ref) for ref in extracted_refs)
+        or not all(HEX64_RE.fullmatch(ref) is not None for ref in extracted_refs)
         or variant_slice != expected_variant_paths
     ):
         _add_fault(
@@ -2814,6 +2987,9 @@ def _audit_attempt_fields(
             f"{pass_name}.attempt.0.payload.fields.order",
             "payload.fields paths do not match exact ordered 11+20+1+22+5 two-SKU proposal",
         )
+
+    if has_malformed_row:
+        return
 
     # Require every rendered attempt.0.fields.<i>.<subkey> key and reject extra/missing keys.
     actual_attempt_field_keys = {k for k in fields if k.startswith("attempt.0.fields.")}
@@ -2836,7 +3012,7 @@ def _audit_attempt_fields(
     if ok_sp and isinstance(source_pins, dict) and isinstance(source_pins.get("sources"), dict):
         for kind in EXPECTED_SOURCE_KINDS:
             info = source_pins["sources"].get(kind)
-            if isinstance(info, dict) and isinstance(info.get("sha256"), str) and HEX64_RE.match(info["sha256"]):
+            if _is_valid_source_pin_entry(info, kind):
                 pin_by_kind[kind] = info["sha256"]
     if set(pin_by_kind.keys()) != EXPECTED_SOURCE_KINDS:
         if not _surface_has_fault(faults, f"{pass_name}.attempt.0.payload.source_pins"):
@@ -2868,11 +3044,14 @@ def _audit_attempt_fields(
     row_weight_map: dict[str, int] = {}
     row_sku_map: dict[str, str] = {}
     row_axis_map: dict[str, Any] = {}
+    typed_row_sku_map: dict[str, str] = {}
+    typed_row_attrs: dict[str, dict[str, Any]] = {}
     variant_unit_map = {attr: ("null" if u is None else u) for attr, u, _ in EXPECTED_VARIANT_ATTRS}
+    variant_typed_unit_map = {attr: u for attr, u, _ in EXPECTED_VARIANT_ATTRS}
     variant_source_kind_map = {attr: kind for attr, _, kind in EXPECTED_VARIANT_ATTRS}
 
     for i, prow in enumerate(payload_fields):
-        if not isinstance(prow, dict) or not isinstance(prow.get("path"), str):
+        if i not in valid_row_indices:
             continue
         base = f"attempt.0.fields.{i}"
         path = fields.get(f"{base}.path")
@@ -2894,70 +3073,122 @@ def _audit_attempt_fields(
                 f"path={path}: status={status!r}, reason={reason!r}, proposed!=returned",
             )
 
+        p_unit = prow["unit"]
+        p_prop = prow["proposed"]
+        p_src = prow["source"]
+
         # 2.1 fields inside attempt (all 11 typed values, units, and source_ref).
         if path.startswith("2.1."):
             sub = path[4:]
             if source != expected_source_ref:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.source", f"{source!r} != {expected_source_ref!r}")
+            if p_src != expected_source_ref:
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].source", f"{p_src!r} != {expected_source_ref!r}")
             if sub in EXPECTED_2_1_UNITS and unit != EXPECTED_2_1_UNITS[sub]:
                 _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"{unit!r} != {EXPECTED_2_1_UNITS[sub]!r}")
-            if sub == "title" and proposed != expected_title:
-                if not (isinstance(proposed, str) and (HAN_RE.search(proposed) or FOREIGN_MARKET_RE.search(proposed))):
-                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "attempt title mismatch")
-            elif sub == "description" and proposed != expected_desc:
-                if not (isinstance(proposed, str) and (HAN_RE.search(proposed) or FOREIGN_MARKET_RE.search(proposed))):
-                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "attempt description mismatch")
+            if sub in EXPECTED_2_1_TYPED_UNITS and not _strict_json_equal(p_unit, EXPECTED_2_1_TYPED_UNITS[sub]):
+                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].unit", f"typed unit {p_unit!r} != {EXPECTED_2_1_TYPED_UNITS[sub]!r}")
+            if sub == "title":
+                if proposed != expected_title:
+                    if not (isinstance(proposed, str) and (HAN_RE.search(proposed) or FOREIGN_MARKET_RE.search(proposed))):
+                        _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "attempt title mismatch")
+                if not _strict_json_equal(p_prop, expected_title):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", "typed proposal title mismatch")
+            elif sub == "description":
+                if proposed != expected_desc:
+                    if not (isinstance(proposed, str) and (HAN_RE.search(proposed) or FOREIGN_MARKET_RE.search(proposed))):
+                        _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "attempt description mismatch")
+                if not _strict_json_equal(p_prop, expected_desc):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", "typed proposal description mismatch")
             elif sub == "search_terms":
                 ok_v, v_obj = _try_parse_json_str(proposed)
                 if not ok_v or not _strict_json_equal(v_obj, seller_vals["search_terms"]):
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt search_terms {proposed!r} mismatch")
+                if not _strict_json_equal(p_prop, seller_vals["search_terms"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal search_terms {p_prop!r} mismatch")
             elif sub == "hashtags":
                 ok_v, v_obj = _try_parse_json_str(proposed)
                 if not ok_v or not _strict_json_equal(v_obj, seller_vals["hashtags"]):
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt hashtags {proposed!r} mismatch")
-            elif sub == "brand_status" and proposed != seller_vals["brand_status"]:
-                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt brand_status {proposed!r} mismatch")
-            elif sub == "category_id" and proposed != seller_vals["category_id"]:
-                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt category_id {proposed!r} mismatch")
+                if not _strict_json_equal(p_prop, seller_vals["hashtags"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal hashtags {p_prop!r} mismatch")
+            elif sub == "brand_status":
+                if proposed != seller_vals["brand_status"]:
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt brand_status {proposed!r} mismatch")
+                if not _strict_json_equal(p_prop, seller_vals["brand_status"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal brand_status {p_prop!r} mismatch")
+            elif sub == "category_id":
+                if proposed != seller_vals["category_id"]:
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt category_id {proposed!r} mismatch")
+                if not _strict_json_equal(p_prop, seller_vals["category_id"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal category_id {p_prop!r} mismatch")
             elif sub == "required_attributes":
                 ok_v, v_obj = _try_parse_json_str(proposed)
                 if not ok_v or not _strict_json_equal(v_obj, seller_vals["required_attributes"]):
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt required_attributes {proposed!r} != {seller_vals['required_attributes']!r}")
+                if not _strict_json_equal(p_prop, seller_vals["required_attributes"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal required_attributes {p_prop!r} mismatch")
             elif sub == "dimensions_cm":
                 ok_d, d_obj = _try_parse_json_str(proposed)
                 if not ok_d or not _strict_json_equal(d_obj, expected_dims):
                     _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}.proposed", f"attempt dimensions {proposed!r} != {expected_dims!r}")
-            elif sub == "packaged_dimensions_cm" and proposed != "null":
-                _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}.proposed", "packaged_dimensions_cm must be null")
-            elif sub == "package_weight_g" and proposed != str(expected_weight):
-                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.proposed", f"attempt weight {proposed!r} != {expected_weight}")
+                if not _strict_json_equal(p_prop, expected_dims):
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed proposal dimensions {p_prop!r} != {expected_dims!r}")
+            elif sub == "packaged_dimensions_cm":
+                if proposed != "null":
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}.proposed", "packaged_dimensions_cm must be null")
+                if p_prop is not None:
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed packaged_dimensions_cm must be None, got {p_prop!r}")
+            elif sub == "package_weight_g":
+                if proposed != str(expected_weight):
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.proposed", f"attempt weight {proposed!r} != {expected_weight}")
+                if not _strict_json_equal(p_prop, expected_weight):
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed package_weight_g {p_prop!r} != {expected_weight!r}")
             elif sub == "policy_facts":
+                exp_pf = {"certification": None, "cod": None, "delivery": None, "returns": None}
                 ok_v, v_obj = _try_parse_json_str(proposed)
-                if not ok_v or not _strict_json_equal(v_obj, {"certification": None, "cod": None, "delivery": None, "returns": None}):
+                if not ok_v or not _strict_json_equal(v_obj, exp_pf):
                     _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"attempt policy_facts {proposed!r} must remain null map")
+                if not _strict_json_equal(p_prop, exp_pf):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed policy_facts {p_prop!r} must remain null map")
 
         # 2.2 digests inside attempt (all 20 entries).
         elif path.startswith("2.2."):
             if unit != "sha256":
                 _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"2.2 field unit {unit!r} != 'sha256'")
+            if not _strict_json_equal(p_unit, "sha256"):
+                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].unit", f"typed 2.2 unit {p_unit!r} != 'sha256'")
             vis_pin = pin_by_kind.get("visual")
             if not vis_pin or source != vis_pin:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.source", f"2.2 source pin mismatch: {source!r} != {vis_pin!r}")
-            if not isinstance(proposed, str) or not HEX64_RE.match(proposed):
+            if not vis_pin or p_src != vis_pin:
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].source", f"typed 2.2 source pin mismatch: {p_src!r} != {vis_pin!r}")
+            if type(proposed) is not str or HEX64_RE.fullmatch(proposed) is None:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"2.2 digest must be 64-hex, got {proposed!r}")
-            if path == "2.2.claims" and proposed != claims_doc["canonical_payload_sha256"]:
-                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "2.2.claims digest mismatch")
+            if type(p_prop) is not str or HEX64_RE.fullmatch(p_prop) is None:
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed 2.2 digest must be 64-hex str, got {p_prop!r}")
+            if path == "2.2.claims":
+                if proposed != claims_doc["canonical_payload_sha256"]:
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "2.2.claims digest mismatch")
+                if not _strict_json_equal(p_prop, claims_doc["canonical_payload_sha256"]):
+                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", "typed 2.2.claims digest mismatch")
 
         # 2.3.axes inside attempt (1 entry).
         elif path == "2.3.axes":
             if unit != "null":
                 _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"2.3.axes unit {unit!r} != 'null'")
+            if p_unit is not None:
+                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].unit", f"typed 2.3.axes unit {p_unit!r} must be None")
             sel_pin = pin_by_kind.get("seller")
             if not sel_pin or source != sel_pin:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.source", f"2.3.axes source pin mismatch: {source!r} != {sel_pin!r}")
+            if not sel_pin or p_src != sel_pin:
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].source", f"typed 2.3.axes source pin mismatch: {p_src!r} != {sel_pin!r}")
             ok_ax, ax_obj = _try_parse_json_str(proposed)
             if not ok_ax or not _strict_json_equal(ax_obj, EXPECTED_AXES):
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"2.3.axes {proposed!r} != {EXPECTED_AXES!r}")
+            if not _strict_json_equal(p_prop, EXPECTED_AXES):
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed 2.3.axes {p_prop!r} != {EXPECTED_AXES!r}")
 
         # 2.3 row fields inside attempt (5 segments: 2.3.rows.<row_ref>.<attr>).
         elif path.startswith("2.3.rows."):
@@ -2974,6 +3205,9 @@ def _audit_attempt_fields(
             exp_u = variant_unit_map[attr]
             if unit != exp_u:
                 _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"expected {exp_u!r}, got {unit!r}")
+            exp_typed_u = variant_typed_unit_map[attr]
+            if not _strict_json_equal(p_unit, exp_typed_u):
+                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].unit", f"typed unit {p_unit!r} != {exp_typed_u!r}")
             exp_src_kind = variant_source_kind_map[attr]
             exp_pin = pin_by_kind.get(exp_src_kind)
             if not exp_pin or source != exp_pin:
@@ -2983,8 +3217,21 @@ def _audit_attempt_fields(
                     f"{pass_name}.{base}.source",
                     f"2.3 row attr {attr} source {source!r} != {exp_src_kind} pin {exp_pin!r}",
                 )
+            if not exp_pin or p_src != exp_pin:
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"{pass_name}.attempt.0.payload.fields[{i}].source",
+                    f"typed 2.3 row attr {attr} source {p_src!r} != {exp_src_kind} pin {exp_pin!r}",
+                )
 
+            typed_row_attrs.setdefault(row_ref, {})[attr] = p_prop
             if attr == "seller_identity":
+                if isinstance(p_prop, dict) and isinstance(p_prop.get("sku_id"), str) and p_prop["sku_id"] in (expected_seller["sku_id"], "SYN-SIBLING-1"):
+                    typed_row_sku_map[row_ref] = p_prop["sku_id"]
+                    _check_seller_identity_obj(faults, f"{pass_name}.attempt.0.payload.fields[{i}]", p_prop, expected_seller, allow_sku_id=p_prop["sku_id"])
+                else:
+                    _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed 2.3 row seller_identity must be dict, got {p_prop!r}")
                 ok_ri, ri_obj = _try_parse_json_str(proposed)
                 if ok_ri and isinstance(ri_obj, dict):
                     sku_id = ri_obj.get("sku_id")
@@ -3010,39 +3257,57 @@ def _audit_attempt_fields(
                 ok_d, d_obj = _try_parse_json_str(proposed)
                 if not ok_d or not _strict_json_equal(d_obj, expected_dims):
                     _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", f"row dimensions {proposed!r} != {expected_dims!r}")
+                if not _strict_json_equal(p_prop, expected_dims):
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed row dimensions {p_prop!r} != {expected_dims!r}")
             elif attr == "packaged_dimensions_cm":
                 if proposed != "null":
                     _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.{base}", "packaged_dimensions_cm must be null")
+                if p_prop is not None:
+                    _add_fault(faults, "COMPETITOR_DIMENSIONS", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed packaged_dimensions_cm must be None, got {p_prop!r}")
             elif attr == "package_weight_g":
                 try:
                     row_weight_map[row_ref] = int(proposed or "")
                 except ValueError:
                     _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}", f"non-integer row weight {proposed!r}")
+                if type(p_prop) is not int:
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed package_weight_g must be int, got {p_prop!r}")
             elif attr == "currency":
                 if proposed != "PHP":
                     _add_fault(faults, "FOREIGN_MARKET_LANGUAGE", f"{pass_name}.{base}", f"non-PHP currency {proposed!r}")
+                if not _strict_json_equal(p_prop, "PHP"):
+                    _add_fault(faults, "FOREIGN_MARKET_LANGUAGE", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed currency {p_prop!r} != 'PHP'")
             elif attr == "price_cents":
                 try:
                     row_price_map[row_ref] = int(proposed or "")
                 except ValueError:
                     _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"non-integer price_cents {proposed!r}")
+                if type(p_prop) is not int:
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed price_cents must be int, got {p_prop!r}")
             elif attr == "floor_cents":
                 if proposed != str(expected_floor_cents):
                     _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"floor_cents {proposed!r} != {expected_floor_cents}")
+                if not _strict_json_equal(p_prop, expected_floor_cents):
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed floor_cents {p_prop!r} != {expected_floor_cents!r}")
             elif attr == "lower_bound_cents":
                 try:
                     row_lower_bound_map[row_ref] = int(proposed or "")
                 except ValueError:
                     _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"non-integer lower_bound_cents {proposed!r}")
+                if type(p_prop) is not int:
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed lower_bound_cents must be int, got {p_prop!r}")
             elif attr == "floor_inclusive":
                 row_floor_inclusive_map[row_ref] = proposed or ""
                 if proposed != "true":
                     _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.{base}", f"floor_inclusive {proposed!r} != 'true'")
+                if p_prop is not True:
+                    _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed floor_inclusive must be True, got {p_prop!r}")
             elif attr == "stock":
                 try:
                     row_stock_map[row_ref] = int(proposed or "")
                 except ValueError:
                     _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}", f"non-integer stock {proposed!r}")
+                if type(p_prop) is not int:
+                    _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}]", f"typed stock must be int, got {p_prop!r}")
 
         # 2.4 policy slots inside attempt (5 entries).
         elif path.startswith("2.4."):
@@ -3052,9 +3317,17 @@ def _audit_attempt_fields(
                 continue
             if unit != "null":
                 _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.{base}.unit", f"2.4 field unit {unit!r} != 'null'")
+            if p_unit is not None:
+                _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.fields[{i}].unit", f"typed 2.4 unit {p_unit!r} must be None")
             pol_pin = pin_by_kind.get("policy")
             if not pol_pin or source != pol_pin:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.source", f"2.4 source pin mismatch: {source!r} != {pol_pin!r}")
+            if not pol_pin or p_src != pol_pin:
+                _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].source", f"typed 2.4 source pin mismatch: {p_src!r} != {pol_pin!r}")
+            if not isinstance(p_prop, dict):
+                _add_fault(faults, _policy_slot_fault_code(slot_name), f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed 2.4.{slot_name} proposal must be object, got {type(p_prop).__name__}")
+            else:
+                _check_policy_slot_entry(faults, f"{pass_name}.attempt.0.payload.fields[{i}]", slot_name, p_prop, policy_set)
             ok_pol, pol_obj = _try_parse_json_str(proposed)
             if not ok_pol:
                 _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.{base}", "invalid JSON in policy slot")
@@ -3158,6 +3431,25 @@ def _audit_attempt_fields(
                 f"package_weight_g={actual_wt!r} != expected {exp_wt}",
             )
 
+    for row_ref, sku_id in typed_row_sku_map.items():
+        is_primary = sku_id == expected_seller["sku_id"]
+        exp_price = expected_price_cents if is_primary else expected_sibling_price_cents
+        exp_lb = expected_price_cents if is_primary else expected_floor_cents
+        exp_stock = 25 if is_primary else 0
+        exp_wt = expected_weight if is_primary else expected_weight + 1
+        exp_axis = ["Color 0", "Small"] if is_primary else ["Color 1", "Large"]
+        attrs = typed_row_attrs.get(row_ref, {})
+        if not _strict_json_equal(attrs.get("axis_values"), exp_axis):
+            _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.rows.{sku_id}.axis_values", f"typed axis_values {attrs.get('axis_values')!r} != {exp_axis!r}")
+        if not _strict_json_equal(attrs.get("price_cents"), exp_price):
+            _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.rows.{sku_id}.price_cents", f"typed price_cents {attrs.get('price_cents')!r} != {exp_price!r}")
+        if not _strict_json_equal(attrs.get("lower_bound_cents"), exp_lb):
+            _add_fault(faults, "PRICE_DRIFT", f"{pass_name}.attempt.0.payload.rows.{sku_id}.lower_bound_cents", f"typed lower_bound_cents {attrs.get('lower_bound_cents')!r} != {exp_lb!r}")
+        if not _strict_json_equal(attrs.get("stock"), exp_stock):
+            _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.rows.{sku_id}.stock", f"typed stock {attrs.get('stock')!r} != {exp_stock!r}")
+        if not _strict_json_equal(attrs.get("package_weight_g"), exp_wt):
+            _add_fault(faults, "UNIT_DRIFT", f"{pass_name}.attempt.0.payload.rows.{sku_id}.package_weight_g", f"typed package_weight_g {attrs.get('package_weight_g')!r} != {exp_wt!r}")
+
     # Ensure all 5 policy slots are present separately and respect exclusions.
     missing_slots = [s for s in EXPECTED_POLICY_SLOTS if s not in seen_policy_slots]
     if missing_slots:
@@ -3203,22 +3495,13 @@ def _audit_attempt_fields(
                     )
             _check_policy_exclusions(faults, f"{pass_name}.attempt.0.payload.selected_terms", st_obj, policy_set)
 
-    # Compare display encoding of every rendered attempt.0.fields.<i>.<subkey> against payload.fields[i] AND history[0].receipt.fields[i] (verify-m2-recovery.cjs L226-233).
-    # Run after per-row and policy checks so a single injected domain fault preserves its primary code without hiding isolated parity discrepancies.
+    # Compare every typed receipt row directly against expected_from_payload BEFORE display encoding,
+    # then compare display encoding of rendered attempt.0.fields.<i>.<subkey> against payload.fields[i] and history[0].receipt.fields[i].
     for i, prow in enumerate(payload_fields):
-        if not isinstance(prow, dict) or not isinstance(prow.get("path"), str):
+        if i not in valid_row_indices:
             continue
         base = f"attempt.0.fields.{i}"
         path = prow["path"]
-        prefixes = [f"{pass_name}.{base}", f"{pass_name}.fields.{base}"]
-        if path.startswith("2.3.rows."):
-            rp = path.split(".")
-            if len(rp) == 5 and rp[3] in row_sku_map:
-                prefixes.append(f"{pass_name}.attempt.0.rows.{row_sku_map[rp[3]]}.{rp[4]}")
-        elif path.startswith("2.4."):
-            prefixes.append(f"{pass_name}.attempt.0.policies.{path[4:]}")
-        if _surface_has_fault(faults, *prefixes):
-            continue
         expected_from_payload = {
             "path": prow["path"],
             "source": prow["source"],
@@ -3228,6 +3511,36 @@ def _audit_attempt_fields(
             "status": "MATCH",
             "reason": None,
         }
+
+        hrow: Any = None
+        hrow_shape_ok = False
+        if history_receipt_fields is not None:
+            hrow = history_receipt_fields[i]
+            if not isinstance(hrow, dict) or set(hrow.keys()) != set(ATTEMPT_FIELD_SUBKEYS):
+                _add_fault(faults, "READBACK_MISMATCH", f"{pass_name}.{base}.history_row", "malformed history receipt field row")
+            else:
+                hrow_shape_ok = True
+                if not _strict_json_equal(hrow, expected_from_payload):
+                    _add_fault(
+                        faults,
+                        "READBACK_MISMATCH",
+                        f"{pass_name}.{base}.history_typed_parity",
+                        f"typed history[0].receipt.fields[{i}] diverges from expected proposal row",
+                    )
+
+        prefixes = [
+            f"{pass_name}.{base}",
+            f"{pass_name}.fields.{base}",
+            f"{pass_name}.attempt.0.payload.fields[{i}]",
+        ]
+        if path.startswith("2.3.rows."):
+            rp = path.split(".")
+            if len(rp) == 5 and rp[3] in row_sku_map:
+                prefixes.append(f"{pass_name}.attempt.0.rows.{row_sku_map[rp[3]]}.{rp[4]}")
+        elif path.startswith("2.4."):
+            prefixes.append(f"{pass_name}.attempt.0.policies.{path[4:]}")
+        if _surface_has_fault(faults, *prefixes):
+            continue
         for subkey, exp_val in expected_from_payload.items():
             exp_disp = _display_encode(exp_val)
             act_disp = fields.get(f"{base}.{subkey}")
@@ -3238,20 +3551,16 @@ def _audit_attempt_fields(
                     f"{pass_name}.{base}.{subkey}.payload_parity",
                     f"rendered {base}.{subkey}={act_disp!r} != payload display encoding {exp_disp!r}",
                 )
-        if history_receipt_fields is not None:
-            hrow = history_receipt_fields[i]
-            if not isinstance(hrow, dict) or set(hrow.keys()) != set(ATTEMPT_FIELD_SUBKEYS):
-                _add_fault(faults, "READBACK_MISMATCH", f"{pass_name}.{base}.history_row", "malformed history receipt field row")
-            else:
-                for subkey in ATTEMPT_FIELD_SUBKEYS:
-                    exp_h_disp = _display_encode(hrow[subkey])
-                    if fields.get(f"{base}.{subkey}") != exp_h_disp:
-                        _add_fault(
-                            faults,
-                            "READBACK_MISMATCH",
-                            f"{pass_name}.{base}.{subkey}.history_parity",
-                            f"rendered {base}.{subkey} diverges from history[0].receipt.fields[{i}].{subkey}",
-                        )
+        if hrow_shape_ok:
+            for subkey in ATTEMPT_FIELD_SUBKEYS:
+                exp_h_disp = _display_encode(hrow[subkey])
+                if fields.get(f"{base}.{subkey}") != exp_h_disp:
+                    _add_fault(
+                        faults,
+                        "READBACK_MISMATCH",
+                        f"{pass_name}.{base}.{subkey}.history_parity",
+                        f"rendered {base}.{subkey} diverges from history[0].receipt.fields[{i}].{subkey}",
+                    )
 
 
 def audit_two_pass_snapshots(
@@ -3635,8 +3944,180 @@ def run_malformed_input_tests(
         out["fields"]["attempt.0.payload.source_pins"] = json.dumps(sp, ensure_ascii=False, separators=(",", ":"))
         return out
 
+    def _with_proposal_row_key_removed(snap: dict[str, Any], row_idx: int, missing_key: str) -> dict[str, Any]:
+        out = deepcopy(snap)
+        pf = json.loads(out["fields"]["attempt.0.payload.fields"])
+        pf[row_idx].pop(missing_key, None)
+        out["fields"]["attempt.0.payload.fields"] = json.dumps(pf, ensure_ascii=False, separators=(",", ":"))
+        return out
+
+    def _with_rehashed_receipt_row(
+        p1: dict[str, Any], p2: dict[str, Any], row_idx: int, updates: dict[str, Any]
+    ) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+        outs: list[tuple[dict[str, Any], str]] = []
+        for snap in (p1, p2):
+            out = deepcopy(snap)
+            old_hist_str = out["fields"]["history"]
+            old_rsha = out["fields"]["attempt.0.receipt.receipt_sha256"]
+            hist = json.loads(old_hist_str)
+            hrec = hist[0]["receipt"]
+            hrec["fields"][row_idx].update(updates)
+            new_rsha = _backend_hash({k: v for k, v in hrec.items() if k != "receipt_sha256"})
+            hrec["receipt_sha256"] = new_rsha
+            new_hist_str = json.dumps(hist, ensure_ascii=False, separators=(",", ":"))
+            out["fields"]["history"] = new_hist_str
+            out["fields"]["attempt.0.receipt.receipt_sha256"] = new_rsha
+            out["text"] = out["text"].replace(old_hist_str, new_hist_str).replace(old_rsha, new_rsha)
+            outs.append((out, out["text"] + "\n"))
+        return outs[0][0], outs[0][1], outs[1][0], outs[1][1]
+
+    def _with_rehashed_proposal_unit_str_null(
+        p1: dict[str, Any], p2: dict[str, Any], row_idx: int
+    ) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+        outs: list[tuple[dict[str, Any], str]] = []
+        for snap in (p1, p2):
+            out = deepcopy(snap)
+            old_hist_str = out["fields"]["history"]
+            old_pf_str = out["fields"]["attempt.0.payload.fields"]
+            old_env_id = out["fields"]["attempt.0.envelope_id"]
+            old_jsha = out["fields"]["attempt.0.payload_sha256"]
+            old_csha = out["fields"]["attempt.0.receipt.canonical_payload_sha256"]
+            old_rsha = out["fields"]["attempt.0.receipt.receipt_sha256"]
+            hist = json.loads(old_hist_str)
+            h0 = hist[0]
+            hrec = h0["receipt"]
+            henv = hrec["envelope"]
+            hpay = henv["payload"]
+            hpay["fields"][row_idx]["unit"] = "null"
+            hrec["fields"][row_idx]["unit"] = "null"
+            new_csha = _backend_hash(hpay)
+            henv["payload_sha256"] = new_csha
+            new_env_id = _backend_hash([new_csha, henv["recorded_at"]])[:32]
+            henv["envelope_id"] = new_env_id
+            h0["envelope_id"] = new_env_id
+            new_jsha = _backend_hash([
+                hpay["binding"],
+                hpay["preview_sha256"],
+                hpay["source_pins"],
+                hpay["edits"],
+                hpay["policy_selections"],
+                hpay["selected_terms"],
+                [hpay["section_sha256"][sec] for sec in EXPECTED_SECTIONS],
+                hpay["fields"],
+            ])
+            h0["payload_sha256"] = new_jsha
+            new_rsha = _backend_hash({k: v for k, v in hrec.items() if k != "receipt_sha256"})
+            hrec["receipt_sha256"] = new_rsha
+            new_hist_str = json.dumps(hist, ensure_ascii=False, separators=(",", ":"))
+            new_pf_str = json.dumps(hpay["fields"], ensure_ascii=False, separators=(",", ":"))
+            out["fields"]["history"] = new_hist_str
+            out["fields"]["attempt.0.payload.fields"] = new_pf_str
+            out["fields"]["attempt.0.envelope_id"] = new_env_id
+            out["fields"]["attempt.0.payload_sha256"] = new_jsha
+            out["fields"]["attempt.0.receipt.canonical_payload_sha256"] = new_csha
+            out["fields"]["attempt.0.receipt.receipt_sha256"] = new_rsha
+            txt = out["text"]
+            for old_s, new_s in (
+                (old_hist_str, new_hist_str),
+                (old_pf_str, new_pf_str),
+                (old_env_id, new_env_id),
+                (old_jsha, new_jsha),
+                (old_csha, new_csha),
+                (old_rsha, new_rsha),
+            ):
+                txt = txt.replace(old_s, new_s)
+            out["text"] = txt
+            outs.append((out, out["text"] + "\n"))
+        return outs[0][0], outs[0][1], outs[1][0], outs[1][1]
+
+    def _with_sibling_floor_source_sha_tampered(snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        old_sha = out["fields"]["section_readback.2.3.rows.1.floor_source_sha256"]
+        fake_sha = "f" * 64
+        out["fields"]["section_readback.2.3.rows.1.floor_source_sha256"] = fake_sha
+        marker = "SYN-SIBLING-1"
+        m_pos = out["text"].find(marker)
+        assert m_pos >= 0
+        head = out["text"][:m_pos]
+        tail = out["text"][m_pos:].replace(f"floor_source_sha256\n{old_sha}", f"floor_source_sha256\n{fake_sha}", 1)
+        out["text"] = head + tail
+        return out, out["text"] + "\n"
+
+    def _with_section22_fingerprint_tampered(snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        old_fp = out["fields"]["section_readback.2.2.source_fingerprint_sha256"]
+        fake_fp = "e" * 64
+        out["fields"]["section_readback.2.2.source_fingerprint_sha256"] = fake_fp
+        marker = "2.2 · 图片与详情规格"
+        m_pos = out["text"].find(marker)
+        assert m_pos >= 0
+        head = out["text"][:m_pos]
+        tail = out["text"][m_pos:].replace(f"source_fingerprint_sha256\n{old_fp}", f"source_fingerprint_sha256\n{fake_fp}", 1)
+        out["text"] = head + tail
+        return out, out["text"] + "\n"
+
+    def _with_section24_policy_source_missing(snap: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        old_ps = out["fields"].pop("section_readback.2.4.policy_source")
+        out["text"] = out["text"].replace(f"\npolicy_source\n{old_ps}", "", 1)
+        return out, out["text"] + "\n"
+
+    def _with_rehashed_timestamp(
+        p1: dict[str, Any], p2: dict[str, Any], new_ts: str
+    ) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+        outs: list[tuple[dict[str, Any], str]] = []
+        for snap in (p1, p2):
+            out = deepcopy(snap)
+            old_hist_str = out["fields"]["history"]
+            old_ts = out["fields"]["attempt.0.recorded_at"]
+            old_env_id = out["fields"]["attempt.0.envelope_id"]
+            old_rsha = out["fields"]["attempt.0.receipt.receipt_sha256"]
+            hist = json.loads(old_hist_str)
+            h0 = hist[0]
+            hrec = h0["receipt"]
+            henv = hrec["envelope"]
+            h0["recorded_at"] = new_ts
+            henv["recorded_at"] = new_ts
+            new_env_id = _backend_hash([henv["payload_sha256"], new_ts])[:32]
+            henv["envelope_id"] = new_env_id
+            h0["envelope_id"] = new_env_id
+            new_rsha = _backend_hash({k: v for k, v in hrec.items() if k != "receipt_sha256"})
+            hrec["receipt_sha256"] = new_rsha
+            new_hist_str = json.dumps(hist, ensure_ascii=False, separators=(",", ":"))
+            out["fields"]["history"] = new_hist_str
+            out["fields"]["attempt.0.recorded_at"] = new_ts
+            out["fields"]["attempt.0.envelope_id"] = new_env_id
+            out["fields"]["attempt.0.receipt.receipt_sha256"] = new_rsha
+            txt = out["text"]
+            txt = txt.replace(old_hist_str, new_hist_str)
+            txt = txt.replace(old_env_id, new_env_id)
+            txt = txt.replace(old_rsha, new_rsha)
+            txt = txt.replace(f"recorded_at\n{old_ts}", f"recorded_at\n{new_ts}")
+            out["text"] = txt
+            outs.append((out, out["text"] + "\n"))
+        return outs[0][0], outs[0][1], outs[1][0], outs[1][1]
+
+    def _with_embedded_source_digest_trailing_newline(snap: dict[str, Any]) -> dict[str, Any]:
+        out = deepcopy(snap)
+        sp = json.loads(out["fields"]["attempt.0.payload.source_pins"])
+        sp["sources"]["seller"]["sha256"] = sp["sources"]["seller"]["sha256"] + "\n"
+        for rev in sp["revisions"]:
+            if rev["kind"] == "seller":
+                rev["sha256"] = sp["sources"]["seller"]["sha256"]
+        sp["fingerprint_sha256"] = _backend_hash({k: v for k, v in sp.items() if k != "fingerprint_sha256"})
+        out["fields"]["attempt.0.payload.source_pins"] = json.dumps(sp, ensure_ascii=False, separators=(",", ":"))
+        return out
+
     mal33_p1, mal33_p1t = _with_title_choices_null_and_tampered_control(pass_1_json)
     mal37_p1, mal37_p1t = _with_sibling_row_ref_tampered(pass_1_json)
+    mal48_p1, mal48_p1t, mal48_p2, mal48_p2t = _with_rehashed_receipt_row(pass_1_json, pass_2_json, 9, {"returned": "180"})
+    mal49_p1, mal49_p1t, mal49_p2, mal49_p2t = _with_rehashed_receipt_row(pass_1_json, pass_2_json, 9, {"reason": "null"})
+    mal50_p1, mal50_p1t, mal50_p2, mal50_p2t = _with_rehashed_receipt_row(pass_1_json, pass_2_json, 9, {"reason": ""})
+    mal51_p1, mal51_p1t, mal51_p2, mal51_p2t = _with_rehashed_proposal_unit_str_null(pass_1_json, pass_2_json, 0)
+    mal52_p1, mal52_p1t = _with_sibling_floor_source_sha_tampered(pass_1_json)
+    mal53_p1, mal53_p1t = _with_section22_fingerprint_tampered(pass_1_json)
+    mal54_p1, mal54_p1t = _with_section24_policy_source_missing(pass_1_json)
+    mal55_p1, mal55_p1t, mal55_p2, mal55_p2t = _with_rehashed_timestamp(pass_1_json, pass_2_json, "2026-12-12T00:00:00+00:00")
 
     malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
         ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
@@ -3903,6 +4384,103 @@ def run_malformed_input_tests(
             pass_2_json,
             pass_2_txt,
         ),
+        # Round 5 regressions (Items 1, 2, 3, 4):
+        (
+            "MAL-42-pass2-proposal-row-missing-unit",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            _with_proposal_row_key_removed(pass_2_json, 9, "unit"),
+            pass_2_txt,
+        ),
+        (
+            "MAL-43-pass2-proposal-row-missing-source",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            _with_proposal_row_key_removed(pass_2_json, 9, "source"),
+            pass_2_txt,
+        ),
+        (
+            "MAL-44-pass2-proposal-row-missing-proposed",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            pass_1_json,
+            pass_1_txt,
+            _with_proposal_row_key_removed(pass_2_json, 9, "proposed"),
+            pass_2_txt,
+        ),
+        (
+            "MAL-48-receipt-rehashed-int-to-str-returned",
+            "READBACK_MISMATCH",
+            mal48_p1,
+            mal48_p1t,
+            mal48_p2,
+            mal48_p2t,
+        ),
+        (
+            "MAL-49-receipt-rehashed-null-to-str-reason",
+            "READBACK_MISMATCH",
+            mal49_p1,
+            mal49_p1t,
+            mal49_p2,
+            mal49_p2t,
+        ),
+        (
+            "MAL-50-receipt-rehashed-null-to-empty-reason",
+            "READBACK_MISMATCH",
+            mal50_p1,
+            mal50_p1t,
+            mal50_p2,
+            mal50_p2t,
+        ),
+        (
+            "MAL-51-proposal-rehashed-null-to-str-unit",
+            "UNIT_DRIFT",
+            mal51_p1,
+            mal51_p1t,
+            mal51_p2,
+            mal51_p2t,
+        ),
+        (
+            "MAL-52-section-23-sibling-floor-sha-substituted",
+            "SOURCE_SUBSTITUTION",
+            mal52_p1,
+            mal52_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-53-section-22-fingerprint-changed",
+            "CROSS_PASS_RECEIPT_DRIFT",
+            mal53_p1,
+            mal53_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-54-section-24-policy-source-missing",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            mal54_p1,
+            mal54_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-55-timestamp-utc00-rehashed-synced",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            mal55_p1,
+            mal55_p1t,
+            mal55_p2,
+            mal55_p2t,
+        ),
+        (
+            "MAL-56-embedded-source-digest-trailing-newline",
+            "INVALID_SNAPSHOT_STRUCTURE",
+            _with_embedded_source_digest_trailing_newline(pass_1_json),
+            pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
     ]
     failures: list[str] = []
     passed = 0
@@ -3918,24 +4496,49 @@ def run_malformed_input_tests(
         else:
             failures.append(f"{cid}: expected {exp_code}, got {sorted(codes)}")
 
-    # CLI/Mode-A malformed structure checks: list root, empty-dict snapshot, and invalid JSON syntax.
+    # CLI/Mode-A malformed structure checks: list root, empty-dict snapshot, invalid JSON syntax, and missing proposal keys.
+    p1_valid_raw = json.dumps(pass_1_json, ensure_ascii=False)
+    p2_valid_raw = json.dumps(pass_2_json, ensure_ascii=False)
     cli_negative_specs = [
-        ("MAL-28-cli-list-root-fails-closed", "[]\n", pass_1_txt),
+        ("MAL-28-cli-list-root-fails-closed", "[]\n", pass_1_txt, p2_valid_raw, pass_2_txt),
         (
             "MAL-40-cli-empty-dict-snapshot-fails-closed",
             '{"text":"","fields":{},"labels":[],"actions":[],"choices":[]}\n',
             "\n",
+            p2_valid_raw,
+            pass_2_txt,
         ),
-        ("MAL-41-cli-invalid-json-syntax-fails-closed", "{not-json\n", "\n"),
+        ("MAL-41-cli-invalid-json-syntax-fails-closed", "{not-json\n", "\n", p2_valid_raw, pass_2_txt),
+        (
+            "MAL-45-cli-missing-proposal-source-fails-closed",
+            p1_valid_raw,
+            pass_1_txt,
+            json.dumps(_with_proposal_row_key_removed(pass_2_json, 9, "source"), ensure_ascii=False),
+            pass_2_txt,
+        ),
+        (
+            "MAL-46-cli-missing-proposal-unit-fails-closed",
+            p1_valid_raw,
+            pass_1_txt,
+            json.dumps(_with_proposal_row_key_removed(pass_2_json, 9, "unit"), ensure_ascii=False),
+            pass_2_txt,
+        ),
+        (
+            "MAL-47-cli-missing-proposal-proposed-fails-closed",
+            p1_valid_raw,
+            pass_1_txt,
+            json.dumps(_with_proposal_row_key_removed(pass_2_json, 9, "proposed"), ensure_ascii=False),
+            pass_2_txt,
+        ),
     ]
     total_cases = len(malformed_cases) + len(cli_negative_specs)
-    for cli_cid, p1_json_raw, p1_txt_raw in cli_negative_specs:
+    for cli_cid, p1_json_raw, p1_txt_raw, p2_json_raw, p2_txt_raw in cli_negative_specs:
         cli_tmp = Path(tempfile.mkdtemp(prefix="m2q-mal-", dir=str(_pick_short_temp_base())))
         try:
             (cli_tmp / "pass-1.json").write_text(p1_json_raw, encoding="utf-8")
             (cli_tmp / "pass-1.txt").write_text(p1_txt_raw, encoding="utf-8")
-            (cli_tmp / "pass-2.json").write_text(json.dumps(pass_2_json, ensure_ascii=False), encoding="utf-8")
-            (cli_tmp / "pass-2.txt").write_text(pass_2_txt, encoding="utf-8")
+            (cli_tmp / "pass-2.json").write_text(p2_json_raw, encoding="utf-8")
+            (cli_tmp / "pass-2.txt").write_text(p2_txt_raw, encoding="utf-8")
             cli_summary = run_verification(snapshots_dir=cli_tmp)
             cli_codes = {f["code"] for f in cli_summary.get("intact_audit", {}).get("faults", [])}
             if (
