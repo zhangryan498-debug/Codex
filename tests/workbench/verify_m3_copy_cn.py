@@ -666,6 +666,36 @@ _ZH_PUB_SUBJECT_LED_STATE_AFTER_RE = re.compile(
     + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
     + _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.pattern
 )
+_ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART = (
+    r"(?:"
+    r"(?:均|都|仍|仍然|目前|当前|暂|暂时|始终|一直|全部|依然)?[ \t]*"
+    r"(?:为离线|是离线|为草稿|是草稿|"
+    r"(?:处于|属于|停留(?:在)?|均为|仍为|暂为|保持|维持)[ \t]*(?:离线|草稿|未发布|未上架|待审核|待定稿|内部|仿真|模拟|预览|测试))"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:不构成|(?:并非|绝非|不是|不算)[ \t]*(?:正式|上架|发布|上线|开售|实拍|线上|对外|商用|在售|真实|现货))"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:不得|不可|不能|严禁|禁止|不要|切勿|暂不|绝不|无权|不予|不会|不再|无法|拒绝|暂缓|停止|取消)[ \t]*"
+    r"(?:作为|视作|视为|用作|用于|替代|代替|等同于|构成|充当|对外(?:发布|公开|展示)|发布|上架|上线|开售|投放|公开|展示|提交|使用|复用)"
+    r"|(?:均|都|仍|仍然|目前|当前|暂|暂时)?[ \t]*"
+    r"(?:仅(?:用于|供|作|作为|限|停留在|处于)|只(?:用于|供|作|作为|限|停留在|处于))"
+    r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*"
+    r"(?:必须|应当|应该|需要|务必|请)[ \t]*"
+    r"(?:先|由|经(?:过)?|按|依|据|通过|完成|核对|审核|审校|复核|检查|确认|验收|保持|留存|等待|人工|专人|运营|法务|母语|团队)"
+    r"|(?:均|都|仍|仍然|目前|当前)?[ \t]*"
+    r"(?:需|须|应)(?:先|由|经(?:过)?|按|依|据|通过|完成|核对|审核|审校|复核|检查|确认|验收|保持|留存|等待)"
+    r")"
+)
+_ZH_PUB_POST_DE_ENTITY_SUBJECT_LED_RE = re.compile(
+    r"^"
+    + _ZH_PUB_SUBJECT_NP_RE_PART
+    + r"(?:[ \t]*(?:与|及|和|、|以及)[ \t]*" + _ZH_PUB_SUBJECT_NOUN_RE_PART + r"){0,2}[ \t]*"
+    + _ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART
+)
+_ZH_PUB_POST_DE_ENTITY_TASK_CONTINUATION_RE = re.compile(
+    r"^(?:等(?:工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+    r"(?:(?:后|但|但是|不过|而|且|并且|随后|之后)[ \t]*){0,2}"
+    + _ZH_PUB_POST_DE_ENTITY_MAIN_PREDICATE_RE_PART
+)
 EN_PUB_AFFIRM_RE = re.compile(
     _aw(
         r"published\s+live|"
@@ -1245,12 +1275,20 @@ def _post_de_has_valid_main_predicate(post_de: str) -> bool:
     has_entity_suffix = bool(_ZH_PUB_NON_TASK_ENTITY_SUFFIX_RE.search(post_de))
     if has_entity_suffix and _ZH_PUB_NON_TASK_DEMONSTRATIVE_PREFIX_RE.match(post_de):
         return False
-    pm = _ZH_PUB_POST_DE_MAIN_PREDICATE_RE.search(post_de)
-    if not pm:
-        return False
     if not has_entity_suffix:
+        return bool(_ZH_PUB_POST_DE_MAIN_PREDICATE_RE.search(post_de))
+    if _ZH_PUB_POST_DE_ENTITY_SUBJECT_LED_RE.match(post_de):
         return True
-    return pm.start() > 0 and not pm.group(0).lstrip().startswith(("未", "待"))
+    task_m = _ZH_PUB_PREPUB_TASK_CHAIN_PREFIX_RE.match(post_de)
+    if task_m:
+        task_tail = post_de[task_m.end() :].strip()
+        if (
+            task_tail
+            and _ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(task_tail)
+            and _ZH_PUB_POST_DE_ENTITY_TASK_CONTINUATION_RE.match(task_tail)
+        ):
+            return True
+    return False
 
 
 def _has_relative_clause_direct_object_tail(body: str) -> bool:
@@ -3678,6 +3716,21 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
         assert card is not None
         card["body"] = f"{card['body']}本店正式上架前两天需由专人核对参数的现货商品。"
 
+    def mut_formal_listing_offset_qc_nonfoldable_box_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天已通过质检的不可折叠收纳盒。"
+
+    def mut_formal_listing_offset_qc_new_nonfoldable_box_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前两天已通过质检的新款不可折叠收纳盒。"
+
+    def mut_formal_listing_agent_all_qc_new_nonfoldable_box_text(d: dict[str, Any]) -> None:
+        card = _find_detail_card(d, prefer_id="CN-DET-04")
+        assert card is not None
+        card["body"] = f"{card['body']}本店正式上架前均通过质检的新款不可折叠收纳盒。"
+
     return [
         ("mut_01_missing_ref", "missing_ref", mut_missing_ref),
         ("mut_02_identity", "identity", mut_identity),
@@ -4028,6 +4081,21 @@ def _build_seeded_mutations() -> list[tuple[str, str | tuple[str, ...], Any]]:
             "publication",
             mut_formal_listing_offset_modal_params_goods_text,
         ),
+        (
+            "mut_130_formal_listing_offset_qc_nonfoldable_box_text",
+            "publication",
+            mut_formal_listing_offset_qc_nonfoldable_box_text,
+        ),
+        (
+            "mut_131_formal_listing_offset_qc_new_nonfoldable_box_text",
+            "publication",
+            mut_formal_listing_offset_qc_new_nonfoldable_box_text,
+        ),
+        (
+            "mut_132_formal_listing_agent_all_qc_new_nonfoldable_box_text",
+            "publication",
+            mut_formal_listing_agent_all_qc_new_nonfoldable_box_text,
+        ),
     ]
 
 
@@ -4266,7 +4334,7 @@ def run_verification(fixture_path: Path = FIXTURE_PATH, repo_root: Path = REPO_R
         and leaked == 0
         and fixture_unchanged
         and len(mutation_results) == len(seeded_mutations)
-        and len(mutation_results) >= 129
+        and len(mutation_results) >= 132
     )
 
     return {
