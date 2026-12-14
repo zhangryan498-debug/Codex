@@ -2155,6 +2155,20 @@ def _audit_pass1_sections(
             _add_fault(faults, "UNIT_DRIFT", f"pass_1.{base}.unit", f"{unit_val!r} != {EXPECTED_2_1_UNITS[exp_path]!r}")
         if fields.get(f"{base}.status") != "VALID":
             _add_fault(faults, "READBACK_MISMATCH", f"pass_1.{base}.status", f"expected VALID, got {fields.get(f'{base}.status')!r}")
+        if fields.get(f"{base}.returned") != "null":
+            _add_fault(
+                faults,
+                "READBACK_MISMATCH",
+                f"pass_1.{base}.returned",
+                f"2.1 VALID row returned must be literal 'null', got {fields.get(f'{base}.returned')!r}",
+            )
+        if fields.get(f"{base}.reason") != "null":
+            _add_fault(
+                faults,
+                "READBACK_MISMATCH",
+                f"pass_1.{base}.reason",
+                f"2.1 VALID row reason must be literal 'null', got {fields.get(f'{base}.reason')!r}",
+            )
 
         prop = fields.get(f"{base}.proposed")
         if exp_path == "title" and prop != expected_title:
@@ -2253,6 +2267,44 @@ def _audit_pass1_sections(
         _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.section_readback.2.2.manifest_sha256", "manifest_sha256 mismatch")
     if fields.get("section_readback.2.2.claims_sha256") != claims_doc["canonical_payload_sha256"]:
         _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.section_readback.2.2.claims_sha256", "claims_sha256 mismatch")
+
+    ok_s22_si, s22_si_obj = _try_parse_json_str(fields.get("section_readback.2.2.seller_identity"))
+    if not ok_s22_si:
+        _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", "pass_1.section_readback.2.2.seller_identity", "invalid JSON")
+    else:
+        _check_seller_identity_obj(faults, "pass_1.section_readback.2.2.seller_identity", s22_si_obj, expected_seller)
+
+    vis_title = fields.get("section_readback.2.2.title")
+    if vis_title != expected_title:
+        if not (isinstance(vis_title, str) and (HAN_RE.search(vis_title) or FOREIGN_MARKET_RE.search(vis_title))):
+            _add_fault(
+                faults,
+                "SOURCE_SUBSTITUTION",
+                "pass_1.section_readback.2.2.title",
+                f"2.2 title {vis_title!r} != expected {expected_title!r}",
+            )
+
+    ok_pd, pd_obj = _try_parse_json_str(fields.get("section_readback.2.2.product_description"))
+    exp_pd = manifest["long_detail"]["product_description"]
+    if not ok_pd or not _strict_json_equal(pd_obj, exp_pd):
+        pd_text_foreign = (
+            ok_pd
+            and isinstance(pd_obj, dict)
+            and isinstance(pd_obj.get("text"), str)
+            and (HAN_RE.search(pd_obj["text"]) or FOREIGN_MARKET_RE.search(pd_obj["text"]))
+            and _strict_json_equal(
+                {k: v for k, v in pd_obj.items() if k != "text"},
+                {k: v for k, v in exp_pd.items() if k != "text"},
+            )
+        )
+        if not pd_text_foreign:
+            _add_fault(
+                faults,
+                "SOURCE_SUBSTITUTION",
+                "pass_1.section_readback.2.2.product_description",
+                "2.2 product_description diverged from pinned manifest long_detail.product_description",
+            )
+
     if fields.get("section_readback.2.2.cover.fixture_use_evidence_ref") != "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001":
         _add_fault(faults, "SOURCE_SUBSTITUTION", "pass_1.section_readback.2.2.cover.fixture_use_evidence_ref", "unexpected fixture ref")
     if fields.get("section_readback.2.2.cover.background") != "#FFFFFF" or fields.get("section_readback.2.2.cover.delivery_position") != "P01":
@@ -2274,10 +2326,59 @@ def _audit_pass1_sections(
         if fields.get(f"{base}.slot") != exp_slot:
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"pass_1.{base}.slot", f"expected {exp_slot!r}")
             continue
+        exp_slot_obj = manifest_slots[idx]
+        if fields.get(f"{base}.rights_cleared") != "false":
+            _add_fault(
+                faults,
+                "FALSE_CREATION_CLEARANCE",
+                f"pass_1.{base}.rights_cleared",
+                f"slot {exp_slot} rights_cleared must be 'false', got {fields.get(f'{base}.rights_cleared')!r}",
+            )
+        if fields.get(f"{base}.verified_front_photograph") != "false":
+            _add_fault(
+                faults,
+                "FALSE_CREATION_CLEARANCE",
+                f"pass_1.{base}.verified_front_photograph",
+                f"slot {exp_slot} verified_front_photograph must be 'false', got {fields.get(f'{base}.verified_front_photograph')!r}",
+            )
         ok_cp, cp_obj = _try_parse_json_str(fields.get(f"{base}.copy"))
-        exp_copy = manifest_slots[idx]["copy"]
+        exp_copy = exp_slot_obj["copy"]
         if not ok_cp or not _strict_json_equal(cp_obj, exp_copy):
             _add_fault(faults, "SOURCE_SUBSTITUTION", f"pass_1.{base}.copy", f"slot {exp_slot} copy drift")
+        raw_tfb = fields.get(f"{base}.typed_fact_binding")
+        ok_tfb, tfb_obj = _try_parse_json_str(raw_tfb)
+        exp_tfb = exp_slot_obj["typed_fact_binding"]
+        if not ok_tfb or not _strict_json_equal(tfb_obj, exp_tfb):
+            if (
+                ok_tfb
+                and isinstance(exp_tfb, dict)
+                and isinstance(tfb_obj, dict)
+                and "unit" in exp_tfb
+                and not _strict_json_equal(tfb_obj.get("unit"), exp_tfb["unit"])
+            ):
+                _add_fault(
+                    faults,
+                    "UNIT_DRIFT",
+                    f"pass_1.{base}.typed_fact_binding",
+                    f"slot {exp_slot} typed_fact_binding unit {tfb_obj.get('unit')!r} != expected {exp_tfb['unit']!r}",
+                )
+                if not _strict_json_equal(
+                    {k: v for k, v in tfb_obj.items() if k != "unit"},
+                    {k: v for k, v in exp_tfb.items() if k != "unit"},
+                ):
+                    _add_fault(
+                        faults,
+                        "SOURCE_SUBSTITUTION",
+                        f"pass_1.{base}.typed_fact_binding",
+                        f"slot {exp_slot} typed_fact_binding non-unit drift: {raw_tfb!r}",
+                    )
+            else:
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"pass_1.{base}.typed_fact_binding",
+                    f"slot {exp_slot} typed_fact_binding {raw_tfb!r} != expected {exp_tfb!r}",
+                )
 
     # 13 long-detail modules in exact order, including unknown boundaries.
     manifest_modules = manifest["long_detail"]["modules"]
@@ -2288,6 +2389,22 @@ def _audit_pass1_sections(
             _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"pass_1.{base}.module", f"expected {exp_mod!r}")
             continue
         exp_mod_obj = manifest_modules[idx]
+        if fields.get(f"{base}.rights_cleared") != "false":
+            _add_fault(
+                faults,
+                "FALSE_CREATION_CLEARANCE",
+                f"pass_1.{base}.rights_cleared",
+                f"module {exp_mod} rights_cleared must be 'false', got {fields.get(f'{base}.rights_cleared')!r}",
+            )
+        exp_fact_ref = "null" if exp_mod_obj["fact_ref"] is None else exp_mod_obj["fact_ref"]
+        act_fact_ref = fields.get(f"{base}.fact_ref")
+        if act_fact_ref != exp_fact_ref:
+            _add_fault(
+                faults,
+                "SOURCE_SUBSTITUTION",
+                f"pass_1.{base}.fact_ref",
+                f"module {exp_mod} fact_ref {act_fact_ref!r} != expected {exp_fact_ref!r}",
+            )
         act_body = fields.get(f"{base}.body")
         act_title = fields.get(f"{base}.title")
         if act_title != exp_mod_obj["title"]:
@@ -2916,9 +3033,22 @@ def _audit_attempt_fields(
     expected_sibling_price_cents: int,
     expected_floor_cents: int,
 ) -> None:
+    manifest = refs["manifest"]
     policy_set = refs["home_storage_policy"]
     claims_doc = refs["claims"]
     seller_vals = refs["seller"]["values"]
+    expected_2_2_digests: dict[str, str] = {
+        "2.2.cover": _backend_hash(manifest["main_images"]["cover"]),
+        **{
+            f"2.2.slots.{slot_obj['slot']}": _backend_hash(slot_obj)
+            for slot_obj in manifest["main_images"]["slots"]
+        },
+        **{
+            f"2.2.modules.{mod_obj['module']}": _backend_hash(mod_obj)
+            for mod_obj in manifest["long_detail"]["modules"]
+        },
+        "2.2.claims": claims_doc["canonical_payload_sha256"],
+    }
 
     ok_pf, payload_fields = _try_parse_json_str(fields.get("attempt.0.payload.fields"))
     if not ok_pf or not isinstance(payload_fields, list):
@@ -3163,15 +3293,27 @@ def _audit_attempt_fields(
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.source", f"2.2 source pin mismatch: {source!r} != {vis_pin!r}")
             if not vis_pin or p_src != vis_pin:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].source", f"typed 2.2 source pin mismatch: {p_src!r} != {vis_pin!r}")
+            exp_22_digest = expected_2_2_digests.get(path)
             if type(proposed) is not str or HEX64_RE.fullmatch(proposed) is None:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", f"2.2 digest must be 64-hex, got {proposed!r}")
+            elif exp_22_digest is not None and proposed != exp_22_digest:
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"{pass_name}.{base}.proposed",
+                    f"{path} digest {proposed!r} != expected pinned digest {exp_22_digest!r}",
+                )
             if type(p_prop) is not str or HEX64_RE.fullmatch(p_prop) is None:
                 _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", f"typed 2.2 digest must be 64-hex str, got {p_prop!r}")
-            if path == "2.2.claims":
-                if proposed != claims_doc["canonical_payload_sha256"]:
-                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.{base}.proposed", "2.2.claims digest mismatch")
-                if not _strict_json_equal(p_prop, claims_doc["canonical_payload_sha256"]):
-                    _add_fault(faults, "SOURCE_SUBSTITUTION", f"{pass_name}.attempt.0.payload.fields[{i}].proposed", "typed 2.2.claims digest mismatch")
+            elif exp_22_digest is not None and not _strict_json_equal(p_prop, exp_22_digest):
+                _add_fault(
+                    faults,
+                    "SOURCE_SUBSTITUTION",
+                    f"{pass_name}.attempt.0.payload.fields[{i}].proposed",
+                    f"typed {path} digest {p_prop!r} != expected pinned digest {exp_22_digest!r}",
+                )
+            if exp_22_digest is None:
+                _add_fault(faults, "INVALID_SNAPSHOT_STRUCTURE", f"{pass_name}.{base}.path", f"unexpected 2.2 path {path!r}")
 
         # 2.3.axes inside attempt (1 entry).
         elif path == "2.3.axes":
@@ -4108,6 +4250,95 @@ def run_malformed_input_tests(
         out["fields"]["attempt.0.payload.source_pins"] = json.dumps(sp, ensure_ascii=False, separators=(",", ":"))
         return out
 
+    def _with_marker_field_mutation(
+        snap: dict[str, Any], field_key: str, new_val: str, marker: str, label: str
+    ) -> tuple[dict[str, Any], str]:
+        out = deepcopy(snap)
+        old_val = out["fields"][field_key]
+        out["fields"][field_key] = new_val
+        m_pos = out["text"].find(marker)
+        assert m_pos >= 0, f"missing marker {marker!r}"
+        head = out["text"][:m_pos]
+        tail = out["text"][m_pos:]
+        needle = f"\n{label}\n{old_val}\n"
+        repl = f"\n{label}\n{new_val}\n"
+        assert needle in tail, f"missing {needle!r} after {marker!r}"
+        out["text"] = head + tail.replace(needle, repl, 1)
+        return out, out["text"] + "\n"
+
+    def _with_rehashed_22_digests(
+        p1: dict[str, Any], p2: dict[str, Any], row_digest_map: dict[int, str]
+    ) -> tuple[dict[str, Any], str, dict[str, Any], str]:
+        outs: list[tuple[dict[str, Any], str]] = []
+        for snap in (p1, p2):
+            out = deepcopy(snap)
+            old_hist_str = out["fields"]["history"]
+            old_pf_str = out["fields"]["attempt.0.payload.fields"]
+            old_env_id = out["fields"]["attempt.0.envelope_id"]
+            old_jsha = out["fields"]["attempt.0.payload_sha256"]
+            old_csha = out["fields"]["attempt.0.receipt.canonical_payload_sha256"]
+            old_rsha = out["fields"]["attempt.0.receipt.receipt_sha256"]
+            hist = json.loads(old_hist_str)
+            h0 = hist[0]
+            hrec = h0["receipt"]
+            henv = hrec["envelope"]
+            hpay = henv["payload"]
+            digest_swaps: list[tuple[str, str]] = []
+            for row_idx, new_d in row_digest_map.items():
+                old_d = hpay["fields"][row_idx]["proposed"]
+                digest_swaps.append((old_d, new_d))
+                hpay["fields"][row_idx]["proposed"] = new_d
+                hrec["fields"][row_idx]["proposed"] = new_d
+                hrec["fields"][row_idx]["returned"] = new_d
+                out["fields"][f"attempt.0.fields.{row_idx}.proposed"] = new_d
+                out["fields"][f"attempt.0.fields.{row_idx}.returned"] = new_d
+            new_csha = _backend_hash(hpay)
+            henv["payload_sha256"] = new_csha
+            new_env_id = _backend_hash([new_csha, henv["recorded_at"]])[:32]
+            henv["envelope_id"] = new_env_id
+            h0["envelope_id"] = new_env_id
+            new_jsha = _backend_hash([
+                hpay["binding"],
+                hpay["preview_sha256"],
+                hpay["source_pins"],
+                hpay["edits"],
+                hpay["policy_selections"],
+                hpay["selected_terms"],
+                [hpay["section_sha256"][sec] for sec in EXPECTED_SECTIONS],
+                hpay["fields"],
+            ])
+            h0["payload_sha256"] = new_jsha
+            new_rsha = _backend_hash({k: v for k, v in hrec.items() if k != "receipt_sha256"})
+            hrec["receipt_sha256"] = new_rsha
+            new_hist_str = json.dumps(hist, ensure_ascii=False, separators=(",", ":"))
+            new_pf_str = json.dumps(hpay["fields"], ensure_ascii=False, separators=(",", ":"))
+            out["fields"]["history"] = new_hist_str
+            out["fields"]["attempt.0.payload.fields"] = new_pf_str
+            out["fields"]["attempt.0.envelope_id"] = new_env_id
+            out["fields"]["attempt.0.payload_sha256"] = new_jsha
+            out["fields"]["attempt.0.receipt.canonical_payload_sha256"] = new_csha
+            out["fields"]["attempt.0.receipt.receipt_sha256"] = new_rsha
+            txt = out["text"]
+            hist_tok = "__M2Q_REHASH_HIST_TOK__"
+            pf_tok = "__M2Q_REHASH_PF_TOK__"
+            txt = txt.replace(old_hist_str, hist_tok).replace(old_pf_str, pf_tok)
+            for s_idx, (old_d, _new_d) in enumerate(digest_swaps):
+                txt = txt.replace(old_d, f"__M2Q_REHASH_DIGEST_{s_idx}__")
+            for s_idx, (_old_d, new_d) in enumerate(digest_swaps):
+                txt = txt.replace(f"__M2Q_REHASH_DIGEST_{s_idx}__", new_d)
+            for old_s, new_s in (
+                (hist_tok, new_hist_str),
+                (pf_tok, new_pf_str),
+                (old_env_id, new_env_id),
+                (old_jsha, new_jsha),
+                (old_csha, new_csha),
+                (old_rsha, new_rsha),
+            ):
+                txt = txt.replace(old_s, new_s)
+            out["text"] = txt
+            outs.append((out, out["text"] + "\n"))
+        return outs[0][0], outs[0][1], outs[1][0], outs[1][1]
+
     mal33_p1, mal33_p1t = _with_title_choices_null_and_tampered_control(pass_1_json)
     mal37_p1, mal37_p1t = _with_sibling_row_ref_tampered(pass_1_json)
     mal48_p1, mal48_p1t, mal48_p2, mal48_p2t = _with_rehashed_receipt_row(pass_1_json, pass_2_json, 9, {"returned": "180"})
@@ -4118,6 +4349,90 @@ def run_malformed_input_tests(
     mal53_p1, mal53_p1t = _with_section22_fingerprint_tampered(pass_1_json)
     mal54_p1, mal54_p1t = _with_section24_policy_source_missing(pass_1_json)
     mal55_p1, mal55_p1t, mal55_p2, mal55_p2t = _with_rehashed_timestamp(pass_1_json, pass_2_json, "2026-12-12T00:00:00+00:00")
+    mal57_p1, mal57_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.title",
+        "Leather Desk Organizer Pouch | 3 Compartments | 1 Piece",
+        "\nselected_sku_price\n",
+        "title",
+    )
+    pd_mut_obj = json.loads(pass_1_json["fields"]["section_readback.2.2.product_description"])
+    pd_mut_obj["source_ref"] = "SYN-SELLER-OTHER-DESC-999"
+    mal58_p1, mal58_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.product_description",
+        json.dumps(pd_mut_obj, ensure_ascii=False, separators=(",", ":")),
+        "\nselected_sku_price\n",
+        "product_description",
+    )
+    si22_mut_obj = json.loads(pass_1_json["fields"]["section_readback.2.2.seller_identity"])
+    si22_mut_obj["sku_id"] = "PH-SYN-SKU-OTHER"
+    mal59_p1, mal59_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.seller_identity",
+        json.dumps(si22_mut_obj, ensure_ascii=False, separators=(",", ":")),
+        "2.2 · 图片与详情规格",
+        "seller_identity",
+    )
+    tfb3_mut_obj = json.loads(pass_1_json["fields"]["section_readback.2.2.slots.3.typed_fact_binding"])
+    tfb3_mut_obj["unit"] = "mm"
+    mal60_p1, mal60_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.slots.3.typed_fact_binding",
+        json.dumps(tfb3_mut_obj, ensure_ascii=False, separators=(",", ":")),
+        "proof · specification_only",
+        "typed_fact_binding",
+    )
+    mal61_p1, mal61_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.modules.0.fact_ref",
+        "SYN-SELLER-SPEC-PH-DESK-001",
+        "fit · supplied_local_static_sample",
+        "fact_ref",
+    )
+    mal62_p1, mal62_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.slots.0.verified_front_photograph",
+        "true",
+        "feature · supplied_local_static_sample",
+        "verified_front_photograph",
+    )
+    mal63_p1, mal63_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.slots.0.rights_cleared",
+        "true",
+        "feature · supplied_local_static_sample",
+        "rights_cleared",
+    )
+    mal64_p1, mal64_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.2.modules.0.rights_cleared",
+        "true",
+        "fit · supplied_local_static_sample",
+        "rights_cleared",
+    )
+    feat_digest = pass_1_json["fields"]["attempt.0.fields.12.proposed"]
+    fit_mod_digest = pass_1_json["fields"]["attempt.0.fields.17.proposed"]
+    mal65_p1, mal65_p1t, mal65_p2, mal65_p2t = _with_rehashed_22_digests(
+        pass_1_json, pass_2_json, {11: feat_digest}
+    )
+    mal66_p1, mal66_p1t, mal66_p2, mal66_p2t = _with_rehashed_22_digests(
+        pass_1_json, pass_2_json, {12: fit_mod_digest, 17: feat_digest}
+    )
+    mal67_p1, mal67_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.1.fields.9.returned",
+        "999",
+        "package_weight_g · VALID",
+        "returned",
+    )
+    mal68_p1, mal68_p1t = _with_marker_field_mutation(
+        pass_1_json,
+        "section_readback.2.1.fields.9.reason",
+        "BLOCKED",
+        "package_weight_g · VALID",
+        "reason",
+    )
 
     malformed_cases: list[tuple[str, str, Any, Any, Any, Any]] = [
         ("MAL-01-root-list", "INVALID_SNAPSHOT_STRUCTURE", [], pass_1_txt, pass_2_json, pass_2_txt),
@@ -4478,6 +4793,103 @@ def run_malformed_input_tests(
             "INVALID_SNAPSHOT_STRUCTURE",
             _with_embedded_source_digest_trailing_newline(pass_1_json),
             pass_1_txt,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        # Round 6 regressions (Role 1 R5 P2 Items 1-4):
+        (
+            "MAL-57-section-22-visual-title-substituted",
+            "SOURCE_SUBSTITUTION",
+            mal57_p1,
+            mal57_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-58-section-22-description-source-ref-substituted",
+            "SOURCE_SUBSTITUTION",
+            mal58_p1,
+            mal58_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-59-section-22-seller-identity-substituted",
+            "SOURCE_SUBSTITUTION",
+            mal59_p1,
+            mal59_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-60-section-22-slot3-typed-fact-unit-mm",
+            "UNIT_DRIFT",
+            mal60_p1,
+            mal60_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-61-section-22-module0-fact-ref-substituted",
+            "SOURCE_SUBSTITUTION",
+            mal61_p1,
+            mal61_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-62-section-22-slot0-verified-front-photo-true",
+            "FALSE_CREATION_CLEARANCE",
+            mal62_p1,
+            mal62_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-63-section-22-slot0-rights-cleared-true",
+            "FALSE_CREATION_CLEARANCE",
+            mal63_p1,
+            mal63_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-64-section-22-module0-rights-cleared-true",
+            "FALSE_CREATION_CLEARANCE",
+            mal64_p1,
+            mal64_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-65-attempt-22-cover-digest-substituted-rehashed",
+            "SOURCE_SUBSTITUTION",
+            mal65_p1,
+            mal65_p1t,
+            mal65_p2,
+            mal65_p2t,
+        ),
+        (
+            "MAL-66-attempt-22-slot-module-digest-swapped-rehashed",
+            "SOURCE_SUBSTITUTION",
+            mal66_p1,
+            mal66_p1t,
+            mal66_p2,
+            mal66_p2t,
+        ),
+        (
+            "MAL-67-section-21-field9-returned-999",
+            "READBACK_MISMATCH",
+            mal67_p1,
+            mal67_p1t,
+            pass_2_json,
+            pass_2_txt,
+        ),
+        (
+            "MAL-68-section-21-field9-reason-blocked",
+            "READBACK_MISMATCH",
+            mal68_p1,
+            mal68_p1t,
             pass_2_json,
             pass_2_txt,
         ),
