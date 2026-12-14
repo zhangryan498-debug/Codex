@@ -716,6 +716,43 @@ _ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART = (
 _ZH_PUB_COMPLETED_DE_TASK_CHAIN_PREFIX_RE = re.compile(
     r"^" + _ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART
 )
+_ZH_PUB_TRAILING_VERB_RE = re.compile(r"(" + _ZH_PUB_VERB_RE_PART + r")$")
+_ZH_PUB_COMPLETED_DE_ENTITY_OR_AGENT_QUALIFIER_RE_PART = (
+    r"(?:"
+    r"商品卡|商品|产品|单品|货品|样品|库存|实拍|"
+    r"详情页|详情|商详页|商详|脚本|分镜|口播|视频|短片|成片|"
+    r"页面|展示页|落地页|主图|文案|话术|标题|标签|字幕|素材|图文|图片|封面|"
+    r"商家|店铺|本店|团队|主管|负责人|专人|专员|编导|投手|美工"
+    r")"
+)
+_ZH_PUB_COMPLETED_DE_ENTITY_BARE_PLAN_RE = re.compile(
+    _ZH_PUB_COMPLETED_DE_ENTITY_OR_AGENT_QUALIFIER_RE_PART + r"[ \t]*计划$"
+)
+_ZH_PUB_COMPLETED_DE_ENTITY_VERBAL_HEAD_RE = re.compile(
+    _ZH_PUB_COMPLETED_DE_ENTITY_OR_AGENT_QUALIFIER_RE_PART
+    + r"[ \t]*(?:计划|准备|预备|规划|策划|排期|核对|审核|审校|复核|检查|排查|评审|校对|质检|修订|修改|润色|打磨|优化|完善|定稿|配置|调试|起草|拟定|编写|撰写|预览|演示|试看)$"
+)
+_ZH_PUB_COMPLETED_DE_TASK_DENG_TAIL_FULL_RE = re.compile(
+    r"^等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容|预览|方案|计划|安排)?$"
+)
+_ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE = re.compile(
+    r"^(?:等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+    r"(?:后|但|但是|不过|而|且|并且)[ \t]*"
+    r"(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*"
+    r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未|并没有|没有|还没(?:有)?|没能|暂不|绝不|不得|不可|不能|严禁|禁止)[ \t]*"
+    r"(?:对外|公开|正式|实际|真正|直接)?[ \t]*"
+    r"(?P<neg_verb>发布|上架|上线|开售|投放)$"
+)
+_ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE = re.compile(
+    r"^(?:等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+    r"(?:后|但|但是|不过|而|且|并且)[ \t]*"
+    r"(?:"
+    r"(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*(?:仅|只)(?:用于|供|作|限)(?:内部|离线|仿真|模拟|测试|核对|审核|审校|复核|预览|演示|参考|留存|存档|确认)(?:使用|核对|审核|审校|复核|参考|预览|演示|留存|存档)?"
+    r"|(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*(?:处于|属于|停留在)(?:离线|内部|仿真|模拟|草稿|草案|预览|准备|筹备|待审|待核对|未发布|未上架)(?:阶段|状态|环节)?"
+    r"|(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*(?:待|等待)(?:人工|专人|母语|运营|法务|内部|合规)(?:审核|核对|审校|复核|检查|确认|审批|定稿|验收|把关)?"
+    r"|(?:再|才|方)?[ \t]*(?:需|须|应|必须|请|务必)[ \t]*(?:先)?[ \t]*(?:由|经(?:过)?)?[ \t]*(?:人工|专人|母语|运营|法务|内部|合规|团队)?[ \t]*(?:审核|核对|审校|复核|检查|确认|审批|定稿|验收|把关)(?:文案|素材|参数|口径|内容|资料|信息|页面|脚本|主图|详情页)?"
+    r")$"
+)
 _ZH_PUB_PREPUB_TASK_CONTINUATION_RE = re.compile(
     r"^(?:"
     r"$"
@@ -1706,7 +1743,11 @@ def _is_zh_pub_prepub_task_after(after: str) -> bool:
     return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
 
 
-def _is_zh_pub_completed_task_de_after(after: str, before: str = "") -> bool:
+def _is_zh_pub_completed_task_de_after(
+    after: str,
+    before: str = "",
+    matched: str = "",
+) -> bool:
     """Match a completed-task nominal complement after 的 when 完成 is the clause's main predicate."""
     if not _ZH_PUB_COMPLETED_DE_BEFORE_ALLOWED_RE.match(before):
         return False
@@ -1722,12 +1763,23 @@ def _is_zh_pub_completed_task_de_after(after: str, before: str = "") -> bool:
     task_m = _ZH_PUB_COMPLETED_DE_TASK_CHAIN_PREFIX_RE.match(core)
     if not task_m:
         return False
+    task_text = task_m.group(0).strip()
+    if _ZH_PUB_COMPLETED_DE_ENTITY_BARE_PLAN_RE.search(task_text):
+        return False
     tail = core[task_m.end() :].strip()
     if not tail:
         return True
     if tail.startswith("的") or _has_relative_clause_direct_object_tail(tail):
         return False
-    return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
+    if _ZH_PUB_COMPLETED_DE_TASK_DENG_TAIL_FULL_RE.fullmatch(tail):
+        return True
+    neg_m = _ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE.fullmatch(tail)
+    if neg_m:
+        verb_m = _ZH_PUB_TRAILING_VERB_RE.search(matched)
+        return bool(verb_m and neg_m.group("neg_verb") == verb_m.group(1))
+    if _ZH_PUB_COMPLETED_DE_ENTITY_VERBAL_HEAD_RE.search(task_text):
+        return False
+    return bool(_ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE.fullmatch(tail))
 
 
 def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
@@ -1859,7 +1911,9 @@ def _is_zh_pub_temporal_modifier(matched: str, after: str, before: str = "") -> 
         if _is_zh_pub_prepub_task_after(after) or _is_zh_pub_temporal_adverbial_after(after):
             return True
     if _ZH_PUB_TEMPORAL_COMPLETED_PREFIX_RE.search(matched):
-        return _is_zh_pub_prepub_task_after(after) or _is_zh_pub_completed_task_de_after(after, before)
+        return _is_zh_pub_prepub_task_after(after) or _is_zh_pub_completed_task_de_after(
+            after, before, matched
+        )
     return False
 
 
