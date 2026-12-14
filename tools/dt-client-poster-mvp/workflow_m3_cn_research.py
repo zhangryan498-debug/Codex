@@ -159,16 +159,16 @@ def _inventory(store, identity, now, cutoff):
 
     result = {kind: [] for kind in FIELDS}
     repin_required = False
-    rubric_scope = None
+    rubric_scopes = set()
     for (kind, _), (fields, pins, record, cutoff_valid) in selected.items():
         repin_required |= not cutoff_valid
         row = (fields, pins, record, cutoff_valid and _active(pins, now))
         result[kind].append(row)
         if kind == "cn_rubric" and cutoff_valid:
-            rubric_scope = row
-    # A single cutoff-valid rubric can identify the lineage after expiry.
-    if len(result["cn_rubric"]) != 1:
-        rubric_scope = None
+            rubric_scopes.add((*_decision_key(pins), pins["parent_decision_id"]))
+    # Cutoff-valid rubrics can agree on diagnostic scope even after expiry.
+    # Scoring still requires a single active rubric.
+    rubric_scope = next(iter(rubric_scopes)) if len(rubric_scopes) == 1 else None
     return result, late, parents, repin_required, superseded, current, current_parents, rubric_scope
 
 
@@ -182,9 +182,9 @@ def _active(pins, now):
     return True
 
 
-def _decision_lineage(rubric, parents):
+def _decision_lineage(scope, parents):
     lineage = {}
-    rule, decision = _decision_key(rubric[1])
+    rule, decision, _ = scope
     while decision is not None:
         key = rule, decision
         candidates = parents.get(key, ())
@@ -196,9 +196,9 @@ def _decision_lineage(rubric, parents):
     return lineage
 
 
-def _reachable_decisions(rubric, parents):
-    rule, decision = _decision_key(rubric[1])
-    pending = {decision, rubric[1]["parent_decision_id"]} - {None}
+def _reachable_decisions(scope, parents):
+    rule, decision, parent = scope
+    pending = {decision, parent} - {None}
     reachable = set()
     while pending:
         decision = pending.pop()
@@ -418,7 +418,7 @@ def read_cn_research(workbench, *, workspace_root=None, identity=None, context=N
             reasons.extend(market_reasons)
             quote, mapping = _supplier(screen_rows, reasons)
             if rubric_scope is not None and any(
-                pins["rule_version"] != rubric_scope[1]["rule_version"]
+                pins["rule_version"] != rubric_scope[0]
                 for group in rows.values() for _, pins, _, _ in group
             ):
                 reasons.append("rule_version_mismatch")

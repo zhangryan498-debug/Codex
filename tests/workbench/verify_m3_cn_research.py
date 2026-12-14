@@ -809,6 +809,92 @@ class VerifyCN(unittest.TestCase):
         self.assertEqual(result["hit_gates"], ["ad_eligibility"])
         self.assertIn("counterevidence_unresolved", result["reason_codes"])
 
+    def test_same_scope_rubrics_keep_red_line_and_unresolved_evidence(self):
+        self.fixture(skip_rating="hook", hit="ad_eligibility")
+        self.add("counter", "counter", {"against": "ad_eligibility"})
+        self.add("rubric", "second-rubric", {"score_floor": 20, "window_end": END.isoformat()})
+
+        result = self.blocked("rubric_conflict")
+        self.assertIn("hook_missing", result["reason_codes"])
+        self.assertIn("counterevidence_unresolved", result["reason_codes"])
+        self.assertEqual(result["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(result["hit_gates"], ["ad_eligibility"])
+        self.assertIsNone(result["score_floor"])
+
+    def test_same_scope_rubrics_block_preparation_without_connected_hit(self):
+        gate = "ad_eligibility"
+        assessments = self.fixture()
+        self.add("rubric", "second-rubric", {"score_floor": 20, "window_end": END.isoformat()})
+        result = self.blocked("rubric_conflict")
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
+        self.assertEqual(result["score"], 20)
+        self.assertIsNone(result["score_floor"])
+
+        counter = self.add("counter", "counter", {"against": gate})
+        self.add("gate", "other-decision-hit", {"gate": gate, "hit": True}, decision_id="e" * 32)
+        self.add("resolution", "other-decision-clearance", {
+            "against": gate, "counter_byte_sha256": counter,
+            "assessment_byte_sha256": assessments[gate], "cleared": True,
+        }, decision_id="e" * 32)
+        result = self.blocked("rubric_conflict")
+        self.assertIn("counterevidence_unresolved", result["reason_codes"])
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
+        self.assertIsNone(result["score_floor"])
+
+    def assert_same_scope_rubrics_at_expiry(self, second_expiry):
+        gate = "ad_eligibility"
+        fresh_expiry = "2026-12-21T08:00:00+08:00"
+        self.fixture(skip_gate=gate)
+        self.add("rubric", "second-rubric", {"score_floor": 20, "window_end": END.isoformat()},
+                 expiry=second_expiry)
+        self.add("gate", "connected-hit", {"gate": gate, "hit": True}, expiry=fresh_expiry)
+        self.add("gate", "disconnected-hit", {"gate": "unstable_supply", "hit": True},
+                 decision_id="e" * 32, expiry=fresh_expiry)
+
+        result = self.blocked("rubric_conflict", now=EXPIRY)
+        self.assertEqual(result["state"], "ELIMINATE_RED_LINE")
+        self.assertEqual(result["hit_gates"], [gate])
+        self.assertIn("quote_stale", result["reason_codes"])
+        self.assertNotIn("quote_missing", result["reason_codes"])
+        self.assertIsNone(result["score_floor"])
+
+    def test_expired_same_scope_rubrics_keep_diagnostics(self):
+        self.assert_same_scope_rubrics_at_expiry(EXPIRY)
+
+    def test_active_and_expired_same_scope_rubrics_keep_diagnostics(self):
+        self.assert_same_scope_rubrics_at_expiry("2026-12-21T08:00:00+08:00")
+
+    def assert_divergent_rubrics_block_diagnostics(self, other_scope):
+        gate = "ad_eligibility"
+        assessments = self.fixture(hit=gate)
+        counter = self.add("counter", "counter", {"against": gate})
+        self.add("rubric", "second-rubric", {"score_floor": 20, "window_end": END.isoformat()},
+                 **other_scope)
+        self.add("gate", "other-scope-hit", {"gate": "unstable_supply", "hit": True}, **other_scope)
+        self.add("resolution", "other-scope-clearance", {
+            "against": gate, "counter_byte_sha256": counter,
+            "assessment_byte_sha256": assessments[gate], "cleared": True,
+        }, **other_scope)
+
+        result = self.blocked("rubric_conflict")
+        self.assertEqual(result["state"], "BLOCKED")
+        self.assertEqual(result["hit_gates"], [])
+        self.assertEqual(result["red_line_gates"], {})
+        self.assertEqual(result["dimension_ratings"], {})
+        self.assertIsNone(result["supplier_quote"])
+        self.assertIsNone(result["score_floor"])
+
+    def test_duplicate_rubrics_with_different_rules_have_no_common_scope(self):
+        self.assert_divergent_rubrics_block_diagnostics({"rule_version": "cn-r2"})
+
+    def test_duplicate_rubrics_with_different_decisions_have_no_common_scope(self):
+        self.assert_divergent_rubrics_block_diagnostics({"decision_id": "e" * 32})
+
+    def test_duplicate_rubrics_with_different_parents_have_no_common_scope(self):
+        self.assert_divergent_rubrics_block_diagnostics({"parent_decision_id": "e" * 32})
+
     def test_score_below_floor_and_missing_gate(self):
         self.fixture(score_floor=21, skip_gate="unstable_supply")
         result = self.blocked("score_below_floor")
