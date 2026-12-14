@@ -218,9 +218,19 @@ def _in_lineage(pins, lineage):
 def _current_stop(current, current_parents, lineage, now, clock):
     if any(current_parents.get(key) != {parent} for key, parent in lineage.items()):
         return True
+    # A recorded successor still supersedes history after its source is revised.
+    if any(key not in lineage and any((key[0], parent) in lineage for parent in parents)
+           for key, parents in current_parents.items()):
+        return True
+    if sum(kind == "cn_rubric" for kind, _ in current) != 1:
+        return True
+
     rows = {kind: [] for kind in FIELDS}
     for (kind, _), (fields, pins, record, cutoff_valid) in current.items():
         if _decision_key(pins) not in lineage:
+            # An unrepinned successor may appear only in the latest source rows.
+            if kind == "cn_rubric" or (pins["rule_version"], pins["parent_decision_id"]) in lineage:
+                return True
             continue
         if not _in_lineage(pins, lineage) or not cutoff_valid:
             return True

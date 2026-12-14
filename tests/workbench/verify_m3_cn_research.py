@@ -691,6 +691,57 @@ class VerifyCN(unittest.TestCase):
         self.assertEqual(current["hit_gates"], [gate])
         self.assert_superseded_history(historical, "red_line_gates", "supplier_quote")
 
+    def assert_linked_decision_blocks_history(self, decision, parent, *, rubric_pins=None,
+                                              competing_rubric=False, unrepinned=False,
+                                              revise_parent=False):
+        self.fixture(rubric_pins=rubric_pins)
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        gate_pins = dict(decision_id=decision * 32, parent_decision_id=parent * 32)
+        window = dict(observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        gate_window = window | (dict(observed=LATE, cutoff=LATE) if unrepinned else {})
+        hit = {"gate": "ad_eligibility", "hit": True}
+        previous = self.add("gate", "linked-hit", hit, **gate_pins, **gate_window)
+        if competing_rubric:
+            self.add("rubric", "linked-rubric", {"score_floor": 20, "window_end": END.isoformat()},
+                     **gate_pins, **window)
+        reason = ("rubric_conflict" if competing_rubric else
+                  "evidence_cutoff_repin_required" if unrepinned else "decision_lineage_mismatch")
+        current = self.blocked(reason, now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        if revise_parent:
+            self.add("gate", "linked-hit", hit, revision=2, previous=previous, linked=(NEXT,),
+                     decision_id=decision * 32, **window)
+            current = self.blocked("decision_lineage_mismatch", now=NEXT, cutoff=NEXT)
+            self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "market_windows", "settled_unit_deltas",
+                                       "supplier_quote", "seller_mapping", "dimension_ratings",
+                                       "red_line_gates", "score", "score_floor")
+
+    def test_linked_successor_gate_blocks_historical_preparation(self):
+        self.assert_linked_decision_blocks_history("c", "b")
+
+    def test_linked_successor_rubric_and_gate_block_historical_preparation(self):
+        self.assert_linked_decision_blocks_history("c", "b", competing_rubric=True)
+
+    def test_linked_child_gate_blocks_historical_preparation(self):
+        self.assert_linked_decision_blocks_history(
+            "d", "c", rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+
+    def test_unrepinned_child_gate_blocks_historical_preparation(self):
+        self.assert_linked_decision_blocks_history(
+            "d", "c", rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32},
+            unrepinned=True)
+
+    def test_revised_child_parent_still_blocks_historical_preparation(self):
+        self.assert_linked_decision_blocks_history(
+            "d", "c", rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32},
+            revise_parent=True)
+
+    def test_ancestor_branch_gate_blocks_historical_preparation(self):
+        self.assert_linked_decision_blocks_history(
+            "d", "b", rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+
     def assert_conflicting_parent_hit(self, decision_id, parent_decision_id):
         gate = "ad_eligibility"
         self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
@@ -793,6 +844,15 @@ class VerifyCN(unittest.TestCase):
         self.add("gate", "other-rule", hit, rule_version="cn-r2", decision_id="c" * 32, **window)
         self.assertTrue(self.read(now=NEXT, cutoff=LATE)["preparation_eligible"])
 
+    def test_foreign_rule_child_with_same_parent_id_leaves_history_eligible(self):
+        self.fixture(rubric_pins={"decision_id": "c" * 32, "parent_decision_id": "b" * 32})
+        self.add("gate", "foreign-child", {"gate": "ad_eligibility", "hit": True},
+                 rule_version="cn-r2", decision_id="d" * 32, parent_decision_id="c" * 32,
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT)
+        history = self.read(now=NEXT, cutoff=LATE)
+        self.assertTrue(history["preparation_eligible"])
+        self.assertEqual(history["hit_gates"], [])
+
     def test_mixed_currency_and_seller_alias_rejected_at_intake(self):
         for kind, data in (("quote", {"currency": "PHP"}),
                            ("mapping", {"seller_product_id": "invented"}),
@@ -894,6 +954,27 @@ class VerifyCN(unittest.TestCase):
 
     def test_duplicate_rubrics_with_different_parents_have_no_common_scope(self):
         self.assert_divergent_rubrics_block_diagnostics({"parent_decision_id": "e" * 32})
+
+    def assert_late_rubric_conflict_blocks_history(self, **scope):
+        self.fixture()
+        historical = self.read(now=LATE, cutoff=LATE)
+        self.assertTrue(historical["preparation_eligible"])
+        self.add("rubric", "late-rubric", {"score_floor": 20, "window_end": END.isoformat()},
+                 observed=NEXT, received=NEXT, cutoff=NEXT, recorded=NEXT, **scope)
+        current = self.blocked("rubric_conflict", now=NEXT, cutoff=NEXT)
+        self.assertEqual(current["state"], "BLOCKED")
+        self.assert_superseded_history(historical, "market_windows", "settled_unit_deltas",
+                                       "supplier_quote", "seller_mapping", "dimension_ratings",
+                                       "red_line_gates", "score", "score_floor")
+
+    def test_late_same_scope_rubric_blocks_historical_preparation(self):
+        self.assert_late_rubric_conflict_blocks_history()
+
+    def test_late_divergent_decision_rubric_blocks_historical_preparation(self):
+        self.assert_late_rubric_conflict_blocks_history(decision_id="e" * 32)
+
+    def test_late_divergent_rule_rubric_blocks_historical_preparation(self):
+        self.assert_late_rubric_conflict_blocks_history(rule_version="cn-r2")
 
     def test_score_below_floor_and_missing_gate(self):
         self.fixture(score_floor=21, skip_gate="unstable_supply")
