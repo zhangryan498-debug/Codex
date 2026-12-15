@@ -106,6 +106,7 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
   page.on("response", r => {if (r.status() >= 400 && !fault) console.log("http",r.url(),r.status());});
   const calls = [];
   let fault;
+  let switchProfile = false;
   let latest;
   page.on("pageerror", error => problems.push(error.message));
   await page.route("**/*", async route => {
@@ -113,6 +114,10 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
     try { allow(origin, req.url(), req.resourceType()); }
     catch (error) { problems.push(error.message); return route.abort(); }
     const url = new URL(req.url());
+    if (switchProfile && url.pathname === "/api/session") {
+      const session = await (await route.fetch()).json();
+      return route.fulfill({json: {...session, profile: "different-profile"}});
+    }
     if (/^\/(api\/)?m3[./]/.test(url.pathname)) calls.push(url.pathname);
     if (!url.pathname.startsWith("/api/m3/")) return route.continue();
     assert(["/api/m3/case", "/api/m3/validate"].includes(url.pathname));
@@ -214,6 +219,56 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
         }
       }
     }
+    if (index === 8) {
+      for (const change of ["case", "profile", "stop"]) {
+        for (const method of ["GET", "POST"]) {
+          for (const success of [true, false]) {
+            const started = Promise.withResolvers();
+            const release = Promise.withResolvers();
+            fault = async route => {
+              const response = await route.fetch();
+              started.resolve([route.request(), response.ok()]);
+              await release.promise;
+              return success ? route.fulfill({response}) : route.fulfill({status: 422, json: {field_errors: ["choices"]}});
+            };
+            await act(method === "GET" ? refresh : check);
+            const [request, ok] = await started.promise;
+            assert.equal(request.method(), method);
+            assert(ok);
+            if (change === "stop") {
+              fault = route => route.fulfill({json: {...latest, status: "HISTORICAL", reuse_allowed: false}});
+              await act(refresh);
+              await wait("HISTORICAL");
+            } else {
+              fault = route => route.fulfill({status: 409, json: {}});
+              if (change === "profile") {
+                switchProfile = true;
+                await act(refresh);
+                await page.waitForFunction(() => context.session.profile === "different-profile");
+              } else await selector.selectOption({index: 0});
+              assert.equal(await panel.count(), 0);
+              await selector.selectOption({index: 1});
+              await wait("409");
+            }
+            await refresh.focus();
+            const before = await panel.innerHTML();
+            const done = page.waitForEvent("requestfinished", candidate => candidate === request);
+            release.resolve();
+            await done;
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            assert.equal(await panel.innerHTML(), before);
+            assert.equal(await check.count(), 0);
+            assert(await refresh.evaluate(el => document.activeElement === el));
+            console.log("race PASS", change, method, success ? "success" : "error");
+            switchProfile = false;
+            fault = null;
+            await page.reload();
+            await enter();
+            assert.equal(await last.inputValue(), value);
+          }
+        }
+      }
+    }
     await act(check);
     await wait("validated");
     await act(panel.getByRole("button", {name: "撤销本地修改"}));
@@ -234,7 +289,44 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       assert.equal(await fields.count(), 0);
       await geometry(panel, touch, reduced);
     }
-    assert.equal(calls.filter(c => c.endsWith("validate")).length, index % 8 === 0 ? 3 : 1);
+    if (ph) {
+      await page.locator(".m2-listing").evaluate(root => window.m3Workspace.detach(root));
+      await selector.selectOption({index: 1});
+      const history = page.locator('#m3-ph-history[data-state="HISTORICAL"]');
+      await history.waitFor();
+      assert.equal(await panel.count(), 0);
+      assert.equal(await history.locator("input,select").count(), 0);
+      await geometry(history, touch, reduced);
+    }
+    if (index === 8) {
+      const explicit = {...latest, workspace_id: "cn-workspace", loop_product_id: "cn-product"};
+      fault = route => route.fulfill({json: explicit});
+      await page.reload();
+      await enter();
+      assert.equal(await last.inputValue(), "");
+      await last.fill("pinned");
+      const key = await page.evaluate(view => JSON.stringify([context.session.profile, view.workspace_id,
+        view.case_id, view.line, view.decision_id, view.preview_sha256]), explicit);
+      const saved = await page.evaluate(name => JSON.parse(sessionStorage.getItem(name)), key);
+      assert.equal(saved.loop_product_id, explicit.loop_product_id);
+      await selector.selectOption({index: 0});
+      await enter();
+      assert.equal(await last.inputValue(), "pinned");
+      for (const name of ["workspace_id", "loop_product_id", "screening"]) {
+        fault = route => route.fulfill({json: {...explicit, [name]: "swapped"}});
+        await act(refresh);
+        await wait("409");
+      }
+      fault = route => route.fulfill({json: {...explicit, revision: explicit.revision + 1}});
+      await page.reload();
+      await enter();
+      assert.equal(await last.inputValue(), "");
+      fault = route => route.fulfill({json: explicit});
+      await act(refresh);
+      await wait("409");
+      console.log("explicit binding, navigation, reload, revision fence PASS");
+    }
+    assert.equal(calls.filter(c => c.endsWith("validate")).length, index === 8 ? 9 : index === 0 ? 3 : 1);
     assert.deepEqual(problems, []);
     console.log("PASS", index, line, width, input, colorScheme, motion);
   } catch (error) {

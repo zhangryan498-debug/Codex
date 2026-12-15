@@ -28,7 +28,21 @@
   const same = (a, b) => ["case_id", "screening", "line"].every(k => a[k] === b[k]);
   const digest = value => /^[a-f0-9]{64}$/.test(value);
   const pins = new Map();
+  const bindings = new Map();
   let active;
+
+  function binding(scope, token, body, previous) {
+    const current = body.history?.find(row => row.status === "CURRENT")?.decision;
+    const sources = [scope, token, body, body.listing?.seller_identity,
+      body.listing?.receipt?.envelope?.payload?.binding, current, previous];
+    const result = {};
+    for (const name of ["workspace_id", "loop_product_id"]) {
+      const values = sources.filter(source => source && Object.hasOwn(source, name)).map(source => source[name]);
+      if (values.some(value => typeof value !== "string" || !value.trim() || value !== values[0])) throw {status: 409};
+      if (values.length) result[name] = values[0];
+    }
+    return result;
+  }
 
   async function read(path, payload) {
     const options = {cache: "no-store"};
@@ -73,7 +87,7 @@
     return result;
   }
 
-  function editor(view, key, id, validate, cancel) {
+  function editor(view, key, product, id, validate, cancel) {
     const first = view.line === cn && view.decision_id === null;
     const names = first ? {choice: "当前选择", reason_id: "理由编号"} : {package_id: "内容包编号", hook_id: "开场编号"};
     const fields = n("div", {class: "m3-fields"});
@@ -112,14 +126,15 @@
     }
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
-      if (saved?.revision === view.revision) {
+      if (saved?.revision === view.revision && saved.screening === view.screening && saved.loop_product_id === product) {
         for (const {input} of controls) input.value = saved.choices[input.name] || "";
       }
     } catch { /* storage may be disabled */ }
     fields.oninput = () => {
       cancel();
       highlight([]);
-      try { sessionStorage.setItem(key, JSON.stringify({revision: view.revision, choices: values()})); } catch {}
+      try { sessionStorage.setItem(key, JSON.stringify({revision: view.revision, screening: view.screening,
+        loop_product_id: product, choices: values()})); } catch {}
     };
     undo.onclick = () => {
       for (const {input} of controls) input.value = "";
@@ -139,6 +154,7 @@
   }
 
   function mount(root, scope, current, token) {
+    scope = {...scope};
     const profile = context.session.profile;
     const status = n("p", {role: "status", "aria-live": "polite"});
     const inspect = button("重新检查");
@@ -149,8 +165,10 @@
     let epoch = 0;
     let view;
     let locked = true;
+    const matches = item => same(scope, item) && ["workspace_id", "loop_product_id", "decision_id", "preview_sha256"]
+      .every(name => item[name] === scope[name]);
     const live = stamp => root.isConnected && stamp === epoch && current() &&
-      context.session.profile === profile && context.session.m3_cases?.some(item => same(scope, item));
+      context.session.profile === profile && context.session.m3_cases?.some(matches);
     function report(state, message) {
       root.dataset.state = state;
       status.textContent = message;
@@ -163,13 +181,15 @@
       form.querySelector("button:last-child")?.setAttribute("aria-disabled", String(locked));
     }
     async function validate(payload, highlight) {
-      if (locked || !live(epoch)) return;
+      if (locked || !live(epoch) || stopped.has(identity) || marks.get(identity) !== view.revision) return;
       const stamp = ++epoch;
       report("checking", "正在验证…");
       try {
         const result = await read("/api/m3/validate", payload);
         if (!live(stamp) || stopped.has(identity) || marks.get(identity) !== view.revision) return;
-        if (!verified(result, scope) || result.revision !== view.revision || result.status !== "READY" ||
+        binding(scope, token, result, bindings.get(identity));
+        if (!verified(result, scope) || (result.profile != null && result.profile !== profile) ||
+            result.revision !== view.revision || result.status !== "READY" ||
             result.preview_sha256 !== view.preview_sha256 || result.decision_id !== view.decision_id ||
             result.request?.operation !== payload.operation ||
             Object.keys(payload.choices).some(k => result.request.choices[k] !== payload.choices[k])) throw {status: 409};
@@ -180,14 +200,17 @@
     }
     async function refresh(manual) {
       const stamp = ++epoch;
+      const revision = marks.get(identity);
+      const wasStopped = stopped.has(identity);
+      const fresh = () => live(stamp) && marks.get(identity) === revision && stopped.has(identity) === wasStopped;
       locked = true;
       form.querySelector("button:last-child")?.setAttribute("aria-disabled", "true");
       report("loading", "正在检查案例…");
       try {
         if (manual) {
           const session = await read("/api/session");
-          if (!live(stamp)) return;
-          if (session.profile !== profile || !session.m3_cases?.some(item => same(scope, item))) {
+          if (!fresh()) return;
+          if (session.profile !== profile || !session.m3_cases?.some(matches)) {
             form.replaceChildren();
             content.replaceChildren();
             update(session);
@@ -195,20 +218,22 @@
           }
         }
         const next = await read("/api/m3/case?case_id=" + encodeURIComponent(scope.case_id));
-        if (!live(stamp)) return;
-        if (next.loop_product_id != null && next.loop_product_id !== (token?.loop_product_id ?? view?.loop_product_id ?? next.loop_product_id))
-          throw {status: 409};
+        if (!fresh()) return;
         if (!verified(next, scope, token) || next.revision < (marks.get(identity) ?? 0) ||
+            (next.profile != null && next.profile !== profile) ||
+            ["decision_id", "preview_sha256"].some(name => Object.hasOwn(scope, name) && scope[name] !== next[name]) ||
             (stopped.has(identity) && next.status !== "HISTORICAL")) throw {status: 409};
-        marks.set(identity, next.revision);
-        view = next;
-        const pin = view.listing?.receipt_raw_sha256;
+        const bound = binding(scope, token, next, bindings.get(identity));
+        const pin = next.listing?.receipt_raw_sha256;
         if (token && pin) {
-          const ref = JSON.stringify([identity, view.decision_id, view.preview_sha256]);
+          const ref = JSON.stringify([identity, next.decision_id, next.preview_sha256]);
           if (pins.has(ref) && pins.get(ref) !== pin) throw {status: 409};
           pins.set(ref, pin);
           root.dataset.receipt = pin;
         }
+        bindings.set(identity, bound);
+        marks.set(identity, next.revision);
+        view = next;
         const historyOnly = !token && scope.line === ph;
         locked = historyOnly || view.status !== "READY" || !!view.blockers?.length;
         report(view.status, view.status + " · " + (historyOnly ? "只读历史 · " : "") + states[view.status]);
@@ -221,16 +246,14 @@
           if (historyOnly && active?.scope.case_id === scope.case_id) active.panel.remove();
         }
         if (!locked) {
-          // Initial CN has no seller fields. The server scopes its opaque handle to
-          // the full identity (including workspace and loop product) and screening.
-          const workspace = view.workspace_id ?? view.listing?.seller_identity?.workspace_id ?? scope.case_id;
+          const workspace = bound.workspace_id ?? {case_handle: scope.case_id};
           const key = JSON.stringify([profile, workspace, scope.case_id, scope.line, view.decision_id, view.preview_sha256]);
-          form.append(editor(view, key, root.id, validate, () => {
+          form.append(editor(view, key, bound.loop_product_id ?? null, root.id, validate, () => {
             if (!locked) { epoch++; report("editing", "仅修改本地选择 · 尚未验证"); }
           }));
         }
       } catch (error) {
-        if (live(stamp)) fail(error);
+        if (fresh()) fail(error);
       }
     }
     inspect.onclick = () => refresh(true);
