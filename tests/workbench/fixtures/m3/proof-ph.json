@@ -226,8 +226,7 @@
       "^obs-2-sample · same-window$",
       "^obs-missing-sample · 口径未知$",
       "^开场变更 · change$",
-      "^selected_hook_id · h-1 → h-2 · compare_planned_hook_variants$",
-      "^Independent synthetic retention counts · retention_sample · synthetic_noncausal$"
+      "^selected_hook_id · h-1 → h-2 · compare_planned_hook_variants$"
     ]
   },
   "upstream_matrices": {
@@ -350,6 +349,7 @@
       "Color 0",
       "Small"
     ],
+    "expected_2_3_row_count": 2,
     "selected_sku_2_3_expectations": {
       "currency": "PHP",
       "price_cents": 19900,
@@ -367,7 +367,40 @@
         9
       ],
       "dimensions_unit": "cm",
-      "packaged_dimensions_cm": null
+      "packaged_dimensions_cm": null,
+      "packaged_dimensions_unit": "cm"
+    },
+    "sibling_sku_2_3_expectations": {
+      "seller_identity": {
+        "workspace_id": "WS-PH-SYN-001",
+        "site": "PH",
+        "seller_shop": "PH-SELLER-SHOP-SYN-01",
+        "product_id": "PH-SYN-PRODUCT",
+        "sku_id": "SYN-SIBLING-1",
+        "sku_revision": 1
+      },
+      "axis_values": [
+        "Color 1",
+        "Large"
+      ],
+      "currency": "PHP",
+      "price_cents": 1250,
+      "price_unit": "PHP_centavos",
+      "floor_cents": 1200,
+      "floor_inclusive": true,
+      "lower_bound_cents": 1200,
+      "stock": 0,
+      "stock_unit": "units",
+      "package_weight_g": 181,
+      "weight_unit": "g",
+      "dimensions_cm": [
+        24,
+        16,
+        9
+      ],
+      "dimensions_unit": "cm",
+      "packaged_dimensions_cm": null,
+      "packaged_dimensions_unit": "cm"
     },
     "expected_2_4_slots": [
       "2.4.cod_fulfilment",
@@ -632,6 +665,66 @@
       "category": "matrix_2_1_2_2_2_3_audit",
       "expected_code": "identity",
       "description": "Drift selected SKU 2.3 seller_identity.seller_shop while keeping sku_id unchanged"
+    },
+    {
+      "id": "M29_visible_swap_obs_counts",
+      "category": "visible_block_binding",
+      "expected_code": "stale_export",
+      "description": "Swap PH.txt:1081 (obs-1 counts) and PH.txt:1091 (obs-2 counts) in final steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M30_visible_omit_second_shot_spoken",
+      "category": "visible_block_binding",
+      "expected_code": "stale_export",
+      "description": "Omit PH.txt:1020 (second shot spoken line in V1 card) in final steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M31_factor_note_drift",
+      "category": "citation_observation_parity",
+      "expected_code": "hook_attribution",
+      "description": "Drift obs-1.observation.note to a different benign note while v2.citation.factor.note remains unchanged"
+    },
+    {
+      "id": "M32_factor_window_without_sample",
+      "category": "citation_observation_parity",
+      "expected_code": "timing",
+      "description": "Narrow v2.citation.factor window to [2000, 3000) inside shot first without any observed offset"
+    },
+    {
+      "id": "M33_visible_stale_shot_timing",
+      "category": "citation_observation_parity",
+      "expected_code": "timing",
+      "description": "Mutate displayed shot interval in final steps[].visible and PH.txt away from validated JSON"
+    },
+    {
+      "id": "M34_visible_stale_factor_timing",
+      "category": "citation_observation_parity",
+      "expected_code": "timing",
+      "description": "Mutate displayed factor window in final steps[].visible and PH.txt away from validated JSON"
+    },
+    {
+      "id": "M35_missing_binding_draft_sha",
+      "category": "seller_envelope_receipt_join",
+      "expected_code": "missing_ref",
+      "description": "Omit seller.receipt.envelope.payload.binding.draft_sha256 after refreshing dependent hashes"
+    },
+    {
+      "id": "M36_omit_sibling_sku_row",
+      "category": "seller_envelope_receipt_join",
+      "expected_code": "missing_ref",
+      "description": "Omit sibling SKU SYN-SIBLING-1 row from both envelope.payload.fields and receipt.fields after refreshing dependent hashes"
+    },
+    {
+      "id": "M37_packaged_dims_unit_cm_to_mm",
+      "category": "seller_envelope_receipt_join",
+      "expected_code": "unit",
+      "description": "Change 2.3 selected SKU packaged_dimensions_cm unit from cm to mm in both field lists after refreshing dependent hashes"
+    },
+    {
+      "id": "M38_policy_slot_null_to_unit",
+      "category": "seller_envelope_receipt_join",
+      "expected_code": "unit",
+      "description": "Change 2.4.cod_fulfilment unit from null to a non-null unit in both field lists after refreshing dependent hashes"
     }
   ],
   "negative_export_controls": [
@@ -659,6 +752,26 @@
       "id": "NEG05_stale_txt_vs_json",
       "expected_code": "stale_export",
       "description": "Stale PH.txt body diverging from PH.json steps[].visible fails closed"
+    },
+    {
+      "id": "NEG06_non_object_ph_root",
+      "expected_code": "format",
+      "description": "Non-object PH.json root fails closed with structured format diagnostic and no traceback"
+    },
+    {
+      "id": "NEG07_null_observation_body",
+      "expected_code": "format",
+      "description": "Null observation body in PH.json fails closed with structured format diagnostic and no traceback"
+    },
+    {
+      "id": "NEG08_null_storyboard_shot",
+      "expected_code": "timing",
+      "description": "Null storyboard shot in PH.json fails closed with structured timing diagnostic and no traceback"
+    },
+    {
+      "id": "NEG09_unavailable_tmp_root",
+      "expected_code": "isolation",
+      "description": "Unavailable C:\\tmp root substitute fails explicitly before creating any control directory with zero fallback to system temp"
     }
   ]
 }

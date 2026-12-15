@@ -41,6 +41,10 @@ REPO_ROOT = WORKBENCH_TESTS_DIR.parents[1]
 DEFAULT_SPEC_PATH = WORKBENCH_TESTS_DIR / "fixtures" / "m3" / "proof-ph.json"
 
 PLAN_SHA256 = "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4"
+REQUIRED_TMP_ROOT = Path(r"C:\tmp")
+MAX_TMP_ROOT_LEN = 25
+TEMP_DIR_PREFIX = "pph-"
+TEMP_RANDOM_LEN = 8
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -622,7 +626,16 @@ def _load_export_bundle_from_dir(
                             f"manifest SHA-256 {sums_map[fname]} != actual {actual_sha}",
                         )
 
-    if not isinstance(ph_doc, dict) or ph_txt is None:
+    if not isinstance(ph_doc, dict):
+        if not json_fmt_diags:
+            _add_diag(
+                diags,
+                "format",
+                json_name,
+                f"{json_name} root must be a JSON object, got {type(ph_doc).__name__}",
+            )
+        return None, ph_txt, diags, meta
+    if ph_txt is None:
         return None, ph_txt, diags, meta
 
     return ph_doc, ph_txt, diags, meta
@@ -957,6 +970,8 @@ def audit_ph_export(
 
             env = receipt.get("envelope")
             source_pins_by_kind: dict[str, str] = {}
+            env_field_by_path: dict[str, dict[str, Any]] = {}
+            env_fields_present = False
             if not isinstance(env, dict):
                 _add_diag(diags, "missing_ref", "$.seller.receipt.envelope", "missing receipt envelope")
             else:
@@ -978,12 +993,35 @@ def audit_ph_export(
                         _add_diag(diags, code, f"$.seller.receipt.envelope.{rf}", "expected False")
 
                 payload = env.get("payload")
-                if isinstance(payload, dict):
+                if not isinstance(payload, dict):
+                    _add_diag(
+                        diags,
+                        "missing_ref",
+                        "$.seller.receipt.envelope.payload",
+                        "missing receipt envelope payload",
+                    )
+                else:
                     if env.get("payload_sha256") != backend_hash(payload):
                         _add_diag(diags, "stale_export", "$.seller.receipt.envelope.payload_sha256", "payload_sha256 mismatch")
                     binding = payload.get("binding")
-                    if isinstance(binding, dict):
-                        draft_sha_from_binding = binding.get("draft_sha256")
+                    if not isinstance(binding, dict):
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            "$.seller.receipt.envelope.payload.binding",
+                            "missing receipt envelope payload binding",
+                        )
+                    else:
+                        raw_draft_sha = binding.get("draft_sha256")
+                        if not isinstance(raw_draft_sha, str) or not HEX64_RE.fullmatch(raw_draft_sha):
+                            _add_diag(
+                                diags,
+                                "missing_ref",
+                                "$.seller.receipt.envelope.payload.binding.draft_sha256",
+                                f"missing/invalid binding draft_sha256: {raw_draft_sha!r}",
+                            )
+                        else:
+                            draft_sha_from_binding = raw_draft_sha
                         if binding.get("loop_product_id") != sc["loop_product_id"]:
                             _add_diag(diags, "identity", "$.seller.receipt.envelope.payload.binding.loop_product_id", "loop_product_id mismatch")
                         if binding.get("reuse_allowed") is not True or binding.get("draft_state") != re_exp["draft_state"]:
@@ -1007,7 +1045,30 @@ def audit_ph_export(
                             else:
                                 source_pins_by_kind[skind] = ssha
 
-            # Audit seller.receipt.fields (2.1, 2.2, 2.3, 2.4)
+                    env_fields = payload.get("fields")
+                    if not isinstance(env_fields, list) or not env_fields:
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            "$.seller.receipt.envelope.payload.fields",
+                            "envelope payload fields missing",
+                        )
+                    else:
+                        env_fields_present = True
+                        for eidx, eitem in enumerate(env_fields):
+                            if not isinstance(eitem, dict):
+                                _add_diag(diags, "format", f"$.seller.receipt.envelope.payload.fields[{eidx}]", "envelope field entry must be object")
+                                continue
+                            efp = eitem.get("path")
+                            if not _is_non_empty_str(efp):
+                                _add_diag(diags, "format", f"$.seller.receipt.envelope.payload.fields[{eidx}].path", "missing envelope field path")
+                                continue
+                            if efp in env_field_by_path:
+                                _add_diag(diags, "duplicate_export", f"$.seller.receipt.envelope.payload.fields[{eidx}].path", f"duplicate envelope field path {efp!r}")
+                                continue
+                            env_field_by_path[efp] = eitem
+
+            # Audit seller.receipt.fields (2.1, 2.2, 2.3, 2.4) joined with envelope.payload.fields
             fields = receipt.get("fields")
             if not isinstance(fields, list) or not fields:
                 _add_diag(diags, "missing_ref", "$.seller.receipt.fields", "seller receipt fields missing")
@@ -1015,12 +1076,14 @@ def audit_ph_export(
                 seen_fpaths: set[str] = set()
                 field_by_path: dict[str, dict[str, Any]] = {}
                 expected_2_1_source = m2_seller["source_ref"]
+                all_source_pins_present = all(k in source_pins_by_kind for k in ("visual", "seller", "floor", "policy"))
                 visual_pin = source_pins_by_kind.get("visual")
                 seller_pin = source_pins_by_kind.get("seller")
                 floor_pin = source_pins_by_kind.get("floor")
                 policy_pin = source_pins_by_kind.get("policy")
                 floor_2_3_suffixes = (".currency", ".price_cents", ".floor_cents", ".floor_inclusive", ".lower_bound_cents")
                 seller_2_3_suffixes = (".seller_identity", ".axis_values", ".package_weight_g", ".dimensions_cm", ".packaged_dimensions_cm", ".stock")
+                all_2_3_suffixes = seller_2_3_suffixes + floor_2_3_suffixes
 
                 for idx, item in enumerate(fields):
                     if not isinstance(item, dict):
@@ -1041,6 +1104,7 @@ def audit_ph_export(
                         _add_diag(diags, "missing_ref", f"$.seller.receipt.fields[{fp}].source", "missing source reference")
                     else:
                         exp_src: str | None = None
+                        known_cat = True
                         if fp.startswith("2.1."):
                             exp_src = expected_2_1_source
                         elif fp.startswith("2.2."):
@@ -1051,7 +1115,14 @@ def audit_ph_export(
                             exp_src = floor_pin
                         elif fp.startswith("2.4."):
                             exp_src = policy_pin
-                        if exp_src is not None and src != exp_src:
+                        else:
+                            known_cat = False
+                        if not known_cat:
+                            _add_diag(diags, "format", f"$.seller.receipt.fields[{fp}]", f"unexpected field path {fp!r}")
+                        elif exp_src is None:
+                            if all_source_pins_present:
+                                _add_diag(diags, "missing_ref", f"$.seller.receipt.fields[{fp}].source", f"no pinned source for {fp!r}")
+                        elif src != exp_src:
                             _add_diag(
                                 diags,
                                 "missing_ref",
@@ -1062,6 +1133,49 @@ def audit_ph_export(
                         _add_diag(diags, "seller_mismatch", f"$.seller.receipt.fields[{fp}].status", f"expected MATCH, got {item.get('status')!r}")
                     if not _exact_json_equal(item.get("proposed"), item.get("returned")):
                         _add_diag(diags, "seller_mismatch", f"$.seller.receipt.fields[{fp}]", "proposed != returned")
+
+                # Join envelope.payload.fields and receipt.fields by unique path with exact type/proposal/source/unit parity
+                if env_fields_present:
+                    env_paths = set(env_field_by_path.keys())
+                    rec_paths = set(field_by_path.keys())
+                    for missing_rec_fp in sorted(env_paths - rec_paths):
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            f"$.seller.receipt.fields[{missing_rec_fp}]",
+                            "envelope.payload.fields path missing from receipt.fields",
+                        )
+                    for extra_rec_fp in sorted(rec_paths - env_paths):
+                        _add_diag(
+                            diags,
+                            "missing_ref",
+                            f"$.seller.receipt.envelope.payload.fields[{extra_rec_fp}]",
+                            "receipt.fields path missing from envelope.payload.fields",
+                        )
+                    for joined_fp in sorted(env_paths & rec_paths):
+                        ef = env_field_by_path[joined_fp]
+                        rf = field_by_path[joined_fp]
+                        if not _exact_json_equal(ef.get("proposed"), rf.get("proposed")):
+                            _add_diag(
+                                diags,
+                                "seller_mismatch",
+                                f"$.seller.receipt.fields[{joined_fp}].proposed",
+                                "envelope proposed != receipt proposed (value or type mismatch)",
+                            )
+                        if not _exact_json_equal(ef.get("source"), rf.get("source")):
+                            _add_diag(
+                                diags,
+                                "missing_ref",
+                                f"$.seller.receipt.fields[{joined_fp}].source",
+                                "envelope source != receipt source",
+                            )
+                        if not _exact_json_equal(ef.get("unit"), rf.get("unit")):
+                            _add_diag(
+                                diags,
+                                "unit",
+                                f"$.seller.receipt.fields[{joined_fp}].unit",
+                                "envelope unit != receipt unit",
+                            )
 
                 # 2.1 checks against M2 seller + M2 manifest + M1A + M3 copy PH
                 for fp, exp_unit in sc["expected_2_1_units"].items():
@@ -1177,7 +1291,7 @@ def audit_ph_export(
                             f"2.2 digest mismatch: expected {exp_dig!r}, got {ret_dig!r}",
                         )
 
-                # 2.3 axes & selected SKU row check
+                # 2.3 axes & both SKU rows (selected PH-SYN-SKU + sibling SYN-SIBLING-1)
                 axes_obj = field_by_path.get("2.3.axes")
                 if axes_obj is None:
                     _add_diag(diags, "missing_ref", "$.seller.receipt.fields[2.3.axes]", "missing 2.3.axes field")
@@ -1188,69 +1302,126 @@ def audit_ph_export(
                         _add_diag(diags, "seller_mismatch", "$.seller.receipt.fields[2.3.axes]", f"2.3.axes mismatch: got {axes_obj.get('returned')!r}")
 
                 sku_exp = sc["selected_sku_2_3_expectations"]
-                sel_row_prefix = None
-                sel_row_sid: dict[str, Any] | None = None
-                for fp, fobj in field_by_path.items():
-                    if fp.startswith("2.3.rows.") and fp.endswith(".seller_identity"):
-                        ret_sid = fobj.get("returned")
-                        if isinstance(ret_sid, dict) and ret_sid.get("sku_id") == expected_seller_id["sku_id"]:
-                            sel_row_prefix = fp[: -len(".seller_identity")]
-                            sel_row_sid = ret_sid
-                            break
-                if sel_row_prefix is None or sel_row_sid is None:
-                    _add_diag(diags, "identity", "$.seller.receipt.fields[2.3.rows]", "selected PH seller SKU row not found")
-                else:
-                    if sel_row_sid.get("site") != expected_seller_id["site"]:
+                sib_exp = sc["sibling_sku_2_3_expectations"]
+                sib_sid_exp = sib_exp["seller_identity"]
+                matched_row_prefixes: set[str] = set()
+
+                def _audit_sku_row(
+                    target_sid: dict[str, Any],
+                    target_axes: list[str],
+                    target_exp: dict[str, Any],
+                    missing_code: str,
+                    label: str,
+                ) -> None:
+                    row_prefix = None
+                    row_sid_obj: dict[str, Any] | None = None
+                    row_sid_val: dict[str, Any] | None = None
+                    for fp, fobj in field_by_path.items():
+                        if fp.startswith("2.3.rows.") and fp.endswith(".seller_identity"):
+                            ret_sid = fobj.get("returned")
+                            if isinstance(ret_sid, dict) and ret_sid.get("sku_id") == target_sid["sku_id"]:
+                                row_prefix = fp[: -len(".seller_identity")]
+                                row_sid_obj = fobj
+                                row_sid_val = ret_sid
+                                break
+                    if row_prefix is None or row_sid_val is None or row_sid_obj is None:
+                        _add_diag(diags, missing_code, "$.seller.receipt.fields[2.3.rows]", f"{label} SKU row {target_sid['sku_id']!r} not found")
+                        return
+                    matched_row_prefixes.add(row_prefix)
+                    if row_sid_obj.get("unit") is not None:
+                        _add_diag(
+                            diags,
+                            "unit",
+                            f"$.seller.receipt.fields[{row_prefix}.seller_identity].unit",
+                            f"expected None, got {row_sid_obj.get('unit')!r}",
+                        )
+                    if row_sid_val.get("site") != target_sid["site"]:
                         _add_diag(
                             diags,
                             "site",
-                            f"$.seller.receipt.fields[{sel_row_prefix}.seller_identity].site",
-                            f"expected {expected_seller_id['site']!r}, got {sel_row_sid.get('site')!r}",
+                            f"$.seller.receipt.fields[{row_prefix}.seller_identity].site",
+                            f"expected {target_sid['site']!r}, got {row_sid_val.get('site')!r}",
                         )
                     for sid_k in ("workspace_id", "seller_shop", "product_id", "sku_id", "sku_revision"):
-                        if sel_row_sid.get(sid_k) != expected_seller_id[sid_k]:
+                        if not _exact_json_equal(row_sid_val.get(sid_k), target_sid[sid_k]):
                             _add_diag(
                                 diags,
                                 "identity",
-                                f"$.seller.receipt.fields[{sel_row_prefix}.seller_identity].{sid_k}",
-                                f"expected {expected_seller_id[sid_k]!r}, got {sel_row_sid.get(sid_k)!r}",
+                                f"$.seller.receipt.fields[{row_prefix}.seller_identity].{sid_k}",
+                                f"expected {target_sid[sid_k]!r}, got {row_sid_val.get(sid_k)!r}",
                             )
-                    if set(sel_row_sid.keys()) != set(expected_seller_id.keys()):
+                    if set(row_sid_val.keys()) != set(target_sid.keys()):
                         _add_diag(
                             diags,
                             "identity",
-                            f"$.seller.receipt.fields[{sel_row_prefix}.seller_identity]",
-                            f"unexpected seller_identity keys: {sorted(sel_row_sid.keys())}",
+                            f"$.seller.receipt.fields[{row_prefix}.seller_identity]",
+                            f"unexpected seller_identity keys: {sorted(row_sid_val.keys())}",
                         )
 
                     row_checks = [
-                        (".axis_values", sc["expected_2_3_selected_axis_values"], None, "seller_mismatch"),
-                        (".currency", sku_exp["currency"], None, "unit"),
-                        (".price_cents", sku_exp["price_cents"], sku_exp["price_unit"], "unit"),
-                        (".floor_cents", sku_exp["floor_cents"], sku_exp["price_unit"], "unit"),
-                        (".floor_inclusive", sku_exp["floor_inclusive"], None, "seller_mismatch"),
-                        (".lower_bound_cents", sku_exp["lower_bound_cents"], sku_exp["price_unit"], "unit"),
-                        (".stock", sku_exp["stock"], sku_exp["stock_unit"], "unit"),
-                        (".package_weight_g", sku_exp["package_weight_g"], sku_exp["weight_unit"], "unit"),
-                        (".dimensions_cm", sku_exp["dimensions_cm"], sku_exp["dimensions_unit"], "unit"),
+                        (".axis_values", target_axes, None, "seller_mismatch"),
+                        (".currency", target_exp["currency"], None, "unit"),
+                        (".price_cents", target_exp["price_cents"], target_exp["price_unit"], "unit"),
+                        (".floor_cents", target_exp["floor_cents"], target_exp["price_unit"], "unit"),
+                        (".floor_inclusive", target_exp["floor_inclusive"], None, "seller_mismatch"),
+                        (".lower_bound_cents", target_exp["lower_bound_cents"], target_exp["price_unit"], "unit"),
+                        (".stock", target_exp["stock"], target_exp["stock_unit"], "unit"),
+                        (".package_weight_g", target_exp["package_weight_g"], target_exp["weight_unit"], "unit"),
+                        (".dimensions_cm", target_exp["dimensions_cm"], target_exp["dimensions_unit"], "unit"),
                     ]
                     for suffix, exp_v, exp_u, code in row_checks:
-                        rfobj = field_by_path.get(sel_row_prefix + suffix)
+                        rfobj = field_by_path.get(row_prefix + suffix)
                         if rfobj is None:
-                            _add_diag(diags, "missing_ref", f"$.seller.receipt.fields[{sel_row_prefix + suffix}]", "missing 2.3 field")
+                            _add_diag(diags, "missing_ref", f"$.seller.receipt.fields[{row_prefix + suffix}]", "missing 2.3 field")
                         else:
                             if rfobj.get("unit") != exp_u:
-                                _add_diag(diags, "unit", f"$.seller.receipt.fields[{sel_row_prefix + suffix}].unit", f"expected {exp_u!r}, got {rfobj.get('unit')!r}")
+                                _add_diag(diags, "unit", f"$.seller.receipt.fields[{row_prefix + suffix}].unit", f"expected {exp_u!r}, got {rfobj.get('unit')!r}")
                             if not _exact_json_equal(rfobj.get("returned"), exp_v):
-                                _add_diag(diags, code, f"$.seller.receipt.fields[{sel_row_prefix + suffix}]", f"expected {exp_v!r}, got {rfobj.get('returned')!r}")
-                    row_pdims = field_by_path.get(sel_row_prefix + ".packaged_dimensions_cm")
-                    if row_pdims is None or row_pdims.get("returned") is not None:
+                                _add_diag(diags, code, f"$.seller.receipt.fields[{row_prefix + suffix}]", f"expected {exp_v!r}, got {rfobj.get('returned')!r}")
+                    row_pdims = field_by_path.get(row_prefix + ".packaged_dimensions_cm")
+                    if row_pdims is None:
                         _add_diag(
                             diags,
-                            "unknown",
-                            f"$.seller.receipt.fields[{sel_row_prefix}.packaged_dimensions_cm]",
-                            "selected SKU packaged_dimensions_cm must remain null",
+                            "missing_ref",
+                            f"$.seller.receipt.fields[{row_prefix}.packaged_dimensions_cm]",
+                            "missing 2.3 packaged_dimensions_cm field",
                         )
+                    else:
+                        exp_pdims_unit = target_exp["packaged_dimensions_unit"]
+                        if row_pdims.get("unit") != exp_pdims_unit:
+                            _add_diag(
+                                diags,
+                                "unit",
+                                f"$.seller.receipt.fields[{row_prefix}.packaged_dimensions_cm].unit",
+                                f"expected {exp_pdims_unit!r}, got {row_pdims.get('unit')!r}",
+                            )
+                        if row_pdims.get("returned") is not None:
+                            _add_diag(
+                                diags,
+                                "unknown",
+                                f"$.seller.receipt.fields[{row_prefix}.packaged_dimensions_cm]",
+                                f"{label} SKU packaged_dimensions_cm must remain null",
+                            )
+
+                _audit_sku_row(expected_seller_id, sc["expected_2_3_selected_axis_values"], sku_exp, "identity", "selected")
+                _audit_sku_row(sib_sid_exp, sib_exp["axis_values"], sib_exp, "missing_ref", "sibling")
+
+                # Reject missing or extra rows across 2.1, 2.2, 2.3, and 2.4
+                expected_all_field_paths: set[str] = (
+                    set(sc["expected_2_1_units"].keys())
+                    | set(expected_2_2_digests.keys())
+                    | {"2.3.axes"}
+                    | {prefix + suffix for prefix in matched_row_prefixes for suffix in all_2_3_suffixes}
+                    | set(sc["expected_2_4_slots"])
+                )
+                extra_field_paths = sorted(set(field_by_path.keys()) - expected_all_field_paths)
+                if extra_field_paths:
+                    _add_diag(
+                        diags,
+                        "format",
+                        "$.seller.receipt.fields",
+                        f"unexpected extra seller receipt field paths: {extra_field_paths}",
+                    )
 
                 # 2.4 policy slots verified strictly against tests/workbench/fixtures/m2/ph-policies.json
                 expected_sku_rev = {
@@ -1283,6 +1454,13 @@ def audit_ph_export(
                     if fobj is None:
                         _add_diag(diags, "missing_ref", f"$.seller.receipt.fields[{pfp}]", "missing 2.4 policy slot")
                         continue
+                    if fobj.get("unit") is not None:
+                        _add_diag(
+                            diags,
+                            "unit",
+                            f"$.seller.receipt.fields[{pfp}].unit",
+                            f"expected None for 2.4 policy slot unit, got {fobj.get('unit')!r}",
+                        )
                     ret_val = fobj.get("returned")
                     slot_def = policy_slots_map.get(slot_name, {})
                     if not isinstance(ret_val, dict):
@@ -1361,10 +1539,20 @@ def audit_ph_export(
             if pkg.get("sha256") != exp_pkg_sha:
                 _add_diag(diags, "stale_export", f"{ppath}.sha256", f"package sha256 mismatch: {pkg.get('sha256')} != {exp_pkg_sha}")
 
-            if receipt_raw_sha and pkg.get("listing_sha256") != receipt_raw_sha:
-                _add_diag(diags, "missing_ref", f"{ppath}.listing_sha256", "package listing_sha256 does not pin accepted listing receipt")
-            if draft_sha_from_binding and pkg.get("draft_sha256") != draft_sha_from_binding:
-                _add_diag(diags, "missing_ref", f"{ppath}.draft_sha256", "package draft_sha256 does not pin binding draft")
+            pkg_lsha = pkg.get("listing_sha256")
+            if (
+                not isinstance(pkg_lsha, str)
+                or not HEX64_RE.fullmatch(pkg_lsha)
+                or (receipt_raw_sha is not None and pkg_lsha != receipt_raw_sha)
+            ):
+                _add_diag(diags, "missing_ref", f"{ppath}.listing_sha256", "package listing_sha256 missing/invalid or does not pin accepted listing receipt")
+            pkg_dsha = pkg.get("draft_sha256")
+            if (
+                not isinstance(pkg_dsha, str)
+                or not HEX64_RE.fullmatch(pkg_dsha)
+                or (draft_sha_from_binding is not None and pkg_dsha != draft_sha_from_binding)
+            ):
+                _add_diag(diags, "missing_ref", f"{ppath}.draft_sha256", "package draft_sha256 missing/invalid or does not pin binding draft")
             if not isinstance(pkg.get("scope_pin"), str) or not HEX64_RE.fullmatch(pkg["scope_pin"]):
                 _add_diag(diags, "missing_ref", f"{ppath}.scope_pin", "invalid scope_pin")
 
@@ -1448,6 +1636,21 @@ def audit_ph_export(
                             _scan_content_text(diags, f"{spath}.{tkey}", tval)
                 if _is_exact_int(dur) and prev_end != dur:
                     _add_diag(diags, "timing", f"{ppath}.creative.storyboard", f"storyboard ends at {prev_end} != duration_ms {dur}")
+                actual_shot_specs = [
+                    (s.get("shot_id"), s.get("from_ms"), s.get("to_ms"))
+                    for s in sb
+                    if isinstance(s, dict)
+                ]
+                expected_shot_specs = [
+                    (es["shot_id"], es["from_ms"], es["to_ms"]) for es in cc["expected_shots"]
+                ]
+                if len(actual_shot_specs) == len(sb) and actual_shot_specs != expected_shot_specs:
+                    _add_diag(
+                        diags,
+                        "timing",
+                        f"{ppath}.creative.storyboard",
+                        f"storyboard shot specs {actual_shot_specs!r} != expected {expected_shot_specs!r}",
+                    )
 
             # Script aligned with storyboard
             script = creative.get("script")
@@ -1459,6 +1662,8 @@ def audit_ph_export(
                     if not isinstance(sc_row, dict):
                         _add_diag(diags, "format", scpath, "script row must be object")
                         continue
+                    if not isinstance(sb_row, dict):
+                        continue
                     for k in ("shot_id", "fact_ref", "spoken_line", "caption"):
                         if sc_row.get(k) != sb_row.get(k):
                             code = "missing_ref" if k == "fact_ref" else "format"
@@ -1469,7 +1674,9 @@ def audit_ph_export(
 
     # 7. Observations (independent obs-1 & obs-2, bounds, comparable basis, comparison)
     observations = ph_doc.get("observations")
-    obs_by_id: dict[str, dict[str, Any]] = {}
+    obs_wrap_by_id: dict[str, dict[str, Any]] = {}
+    obs_body_by_id: dict[str, dict[str, Any]] = {}
+    obs_offsets_by_id: dict[str, list[int]] = {}
     oc = cc["observation_contract"]
     if not isinstance(observations, list) or len(observations) != oc["count"]:
         _add_diag(diags, "missing_ref", "$.observations", f"expected {oc['count']} observations")
@@ -1483,10 +1690,10 @@ def audit_ph_export(
             if not _is_non_empty_str(oid):
                 _add_diag(diags, "missing_ref", f"{opath}.observation_id", "missing observation_id")
                 continue
-            if oid in obs_by_id:
+            if oid in obs_wrap_by_id:
                 _add_diag(diags, "duplicate_export", f"{opath}.observation_id", f"duplicate observation_id {oid!r}")
                 continue
-            obs_by_id[oid] = owrap
+            obs_wrap_by_id[oid] = owrap
 
             if not isinstance(owrap.get("evidence_sha256"), str) or not HEX64_RE.fullmatch(owrap["evidence_sha256"]):
                 _add_diag(diags, "missing_ref", f"{opath}.evidence_sha256", "missing/invalid evidence_sha256")
@@ -1506,15 +1713,26 @@ def audit_ph_export(
                     _add_diag(diags, "stale_export", f"{opath}.anchor.rule", f"unexpected rule {anchor.get('rule')!r}")
                 if anchor.get("cutoff") != oc["expected_cutoff"]:
                     _add_diag(diags, "stale_export", f"{opath}.anchor.cutoff", f"unexpected cutoff {anchor.get('cutoff')!r}")
-                if receipt_raw_sha and anchor.get("listing_sha256") != receipt_raw_sha:
-                    _add_diag(diags, "missing_ref", f"{opath}.anchor.listing_sha256", "observation anchor listing_sha256 mismatch")
-                if draft_sha_from_binding and anchor.get("draft_sha256") != draft_sha_from_binding:
-                    _add_diag(diags, "missing_ref", f"{opath}.anchor.draft_sha256", "observation anchor draft_sha256 mismatch")
+                anc_lsha = anchor.get("listing_sha256")
+                if (
+                    not isinstance(anc_lsha, str)
+                    or not HEX64_RE.fullmatch(anc_lsha)
+                    or (receipt_raw_sha is not None and anc_lsha != receipt_raw_sha)
+                ):
+                    _add_diag(diags, "missing_ref", f"{opath}.anchor.listing_sha256", "observation anchor listing_sha256 missing/invalid or mismatch")
+                anc_dsha = anchor.get("draft_sha256")
+                if (
+                    not isinstance(anc_dsha, str)
+                    or not HEX64_RE.fullmatch(anc_dsha)
+                    or (draft_sha_from_binding is not None and anc_dsha != draft_sha_from_binding)
+                ):
+                    _add_diag(diags, "missing_ref", f"{opath}.anchor.draft_sha256", "observation anchor draft_sha256 missing/invalid or mismatch")
 
             obs = owrap.get("observation")
             if not isinstance(obs, dict):
                 _add_diag(diags, "format", f"{opath}.observation", "missing observation body")
                 continue
+            obs_body_by_id[oid] = obs
             exp_ver = oc["expected_versions"].get(oid)
             if obs.get("version_id") != exp_ver:
                 _add_diag(diags, "hook_attribution", f"{opath}.observation.version_id", f"expected {exp_ver!r}, got {obs.get('version_id')!r}")
@@ -1549,14 +1767,17 @@ def audit_ph_export(
                     if not (vws > 0 and 0 <= ret <= vws):
                         _add_diag(diags, "unknown", ptpath, f"invalid retention bounds retained={ret} viewers={vws}")
                     offsets.append(off)
+                obs_offsets_by_id[oid] = offsets
                 if offsets != oc["expected_offsets_ms"]:
                     _add_diag(diags, "timing", f"{opath}.observation.points", f"expected offsets {oc['expected_offsets_ms']}, got {offsets}")
 
-        # Independent sample IDs & comparison parity
-        if "obs-1" in obs_by_id and "obs-2" in obs_by_id:
-            o1 = obs_by_id["obs-1"]
-            o2 = obs_by_id["obs-2"]
-            if o1.get("observation", {}).get("sample_id") == o2.get("observation", {}).get("sample_id"):
+        # Independent sample IDs & comparison parity (only over validated observation bodies)
+        if "obs-1" in obs_body_by_id and "obs-2" in obs_body_by_id:
+            o1 = obs_wrap_by_id["obs-1"]
+            o2 = obs_wrap_by_id["obs-2"]
+            o1_body = obs_body_by_id["obs-1"]
+            o2_body = obs_body_by_id["obs-2"]
+            if o1_body.get("sample_id") == o2_body.get("sample_id"):
                 _add_diag(diags, "duplicate_export", "$.observations", "obs-1 and obs-2 must have distinct independent sample_ids")
             if o1.get("comparison") is not None:
                 _add_diag(diags, "unknown", "$.observations[obs-1].comparison", "first observation comparison must be null")
@@ -1564,8 +1785,8 @@ def audit_ph_export(
             if not isinstance(comp, dict) or comp.get("status") != oc["final_comparison_status"] or comp.get("basis") != oc["expected_basis"]:
                 _add_diag(diags, "unknown", "$.observations[obs-2].comparison", "second observation must have COMPARED same-window comparison")
             else:
-                p1 = o1.get("observation", {}).get("points", [])
-                p2 = o2.get("observation", {}).get("points", [])
+                p1 = o1_body.get("points")
+                p2 = o2_body.get("points")
                 if (
                     isinstance(p1, list)
                     and isinstance(p2, list)
@@ -1638,18 +1859,29 @@ def audit_ph_export(
                     _add_diag(diags, "hook_attribution", "$.packages[v2].citation.factor.shot_id", "factor shot_id mismatch")
                 if factor.get("observation_id") != cit_exp["observation_id"]:
                     _add_diag(diags, "hook_attribution", "$.packages[v2].citation.factor.observation_id", "factor observation_id mismatch")
-                o1_sha = obs_by_id.get("obs-1", {}).get("evidence_sha256")
+                o1_wrap = obs_wrap_by_id.get("obs-1")
+                o1_sha = o1_wrap.get("evidence_sha256") if isinstance(o1_wrap, dict) else None
                 if not o1_sha or factor.get("evidence_sha256") != o1_sha:
                     _add_diag(diags, "hook_attribution", "$.packages[v2].citation.factor.evidence_sha256", "factor evidence_sha256 must match obs-1")
                 if factor.get("signal") != cit_exp["signal"] or factor.get("limitation") != cit_exp["limitation"]:
                     _add_diag(diags, "hook_attribution", "$.packages[v2].citation.factor", "factor signal/limitation mismatch")
-                if isinstance(factor.get("note"), str):
-                    _scan_content_text(diags, "$.packages[v2].citation.factor.note", factor["note"])
+                factor_note = factor.get("note")
+                o1_body = obs_body_by_id.get("obs-1")
+                if _is_non_empty_str(factor_note):
+                    _scan_content_text(diags, "$.packages[v2].citation.factor.note", factor_note)
+                    if isinstance(o1_body, dict) and _is_non_empty_str(o1_body.get("note")) and factor_note != o1_body["note"]:
+                        _add_diag(
+                            diags,
+                            "hook_attribution",
+                            "$.packages[v2].citation.factor.note",
+                            f"factor note {factor_note!r} != cited observation note {o1_body['note']!r}",
+                        )
                 else:
                     _add_diag(diags, "format", "$.packages[v2].citation.factor.note", "factor note missing")
 
-                # Factor [from_ms, to_ms) must be nonempty and inside bound shot
-                v1_shots = {s.get("shot_id"): s for s in v1.get("creative", {}).get("storyboard", []) if isinstance(s, dict)}
+                # Factor [from_ms, to_ms) must be nonempty, inside bound shot, and include an observed offset
+                v1_sb = v1.get("creative", {}).get("storyboard")
+                v1_shots = {s.get("shot_id"): s for s in v1_sb if isinstance(s, dict)} if isinstance(v1_sb, list) else {}
                 bound_shot = v1_shots.get(factor.get("shot_id"))
                 ffm, ftm = factor.get("from_ms"), factor.get("to_ms")
                 if (
@@ -1664,6 +1896,15 @@ def audit_ph_export(
                         "$.packages[v2].citation.factor",
                         f"factor interval [{ffm!r}, {ftm!r}) must be nonempty inside bound shot {bound_shot!r}",
                     )
+                elif isinstance(o1_body, dict):
+                    cited_offsets = obs_offsets_by_id.get("obs-1", [])
+                    if not any(ffm <= off < ftm for off in cited_offsets):
+                        _add_diag(
+                            diags,
+                            "timing",
+                            "$.packages[v2].citation.factor",
+                            f"factor interval [{ffm}, {ftm}) does not include any observed offset from obs-1: {cited_offsets!r}",
+                        )
 
                 cit_fsha = cit.get("factor_sha256")
                 cit_csha = cit.get("change_sha256")
@@ -1720,8 +1961,8 @@ def audit_ph_export(
             if ("content_change", "change") in sr_map and sr_map[("content_change", "change")] != cit.get("change_sha256"):
                 _add_diag(diags, "hook_attribution", "$.source_refs[content_change:change]", "change_sha256 mismatch")
         for oid in ("obs-1", "obs-2"):
-            if oid in obs_by_id and ("content_observation", oid) in sr_map:
-                if sr_map[("content_observation", oid)] != obs_by_id[oid].get("evidence_sha256"):
+            if oid in obs_wrap_by_id and ("content_observation", oid) in sr_map:
+                if sr_map[("content_observation", oid)] != obs_wrap_by_id[oid].get("evidence_sha256"):
                     _add_diag(diags, "missing_ref", f"$.source_refs[content_observation:{oid}]", "observation evidence_sha256 mismatch")
 
     # 10. Visible text parity (PH.txt vs PH.json steps[].visible + commit_head) & chrome/content line audit
@@ -1767,7 +2008,7 @@ def audit_ph_export(
         chrome_exact = set(cp["allowed_visible_chrome_exact"])
         chrome_regexes = [re.compile(pat) for pat in cp["allowed_visible_chrome_patterns"]]
 
-        # Derive exact verified expected visible lines from approved spec/matrices + canonical digests/observations
+        # Derive exact verified expected visible lines from approved spec/matrices + validated JSON
         expected_seller_line = (
             f"{expected_seller_id['seller_shop']} · {expected_seller_id['product_id']} · "
             f"{expected_seller_id['sku_id']} · 修订 {expected_seller_id['sku_revision']}"
@@ -1781,45 +2022,13 @@ def audit_ph_export(
 
         v1_canonical_sha = semantic_sha256(pkg_by_id["v1"], exclude_key="sha256") if "v1" in pkg_by_id else ""
         v2_canonical_sha = semantic_sha256(pkg_by_id["v2"], exclude_key="sha256") if "v2" in pkg_by_id else ""
-        expected_pkg_sha_lines = {
-            ln
-            for ln in (
-                f"SHA-256 {v1_canonical_sha}" if v1_canonical_sha else "",
-                f"SHA-256 {v2_canonical_sha}" if v2_canonical_sha else "",
-                v1_canonical_sha,
-                v2_canonical_sha,
-            )
-            if ln
-        }
-
-        obs1_ev_sha = obs_by_id.get("obs-1", {}).get("evidence_sha256")
-        expected_evidence_line = (
-            f"证据 {obs1_ev_sha}"
-            if isinstance(obs1_ev_sha, str) and HEX64_RE.fullmatch(obs1_ev_sha)
-            else ""
-        )
         cit_exp = cc["v2_citation_contract"]
-        expected_factor_line = (
-            f"{cit_exp['factor_id']} · {cit_exp['factor_category']} · "
-            f"{cit_exp['source_version_id']} · {v1_canonical_sha}"
-            if v1_canonical_sha
-            else ""
-        )
-        expected_shot_interval_lines = {
-            f"{s['shot_id']} · [{s['from_ms']}, {s['to_ms']}) ms" for s in cc["expected_shots"]
-        }
-        first_shot = cc["expected_shots"][0]
-        expected_factor_window_line = (
-            f"{cit_exp['shot_id']} · [{first_shot['from_ms']}, {first_shot['to_ms']}) ms · "
-            f"{cit_exp['observation_id']}"
-        )
         expected_fact_lines = {f"{fk} · {fv}" for fk, fv in derived_seller_facts.items()}
 
-        def _fmt_obs_line(obs_wrap: dict[str, Any] | None) -> str:
-            if not isinstance(obs_wrap, dict):
+        def _fmt_obs_line(obs_body: dict[str, Any] | None) -> str:
+            if not isinstance(obs_body, dict):
                 return ""
-            obs_body = obs_wrap.get("observation")
-            pts_list = obs_body.get("points") if isinstance(obs_body, dict) else None
+            pts_list = obs_body.get("points")
             if not isinstance(pts_list, list) or len(pts_list) != 2:
                 return ""
             if not all(
@@ -1832,11 +2041,13 @@ def audit_ph_export(
                 return ""
             return " ｜ ".join(f"{p['offset_ms']} ms · {p['retained']}/{p['viewers']}" for p in pts_list)
 
-        expected_obs1_counts = _fmt_obs_line(obs_by_id.get("obs-1"))
-        expected_obs2_counts = _fmt_obs_line(obs_by_id.get("obs-2"))
+        expected_obs1_counts = _fmt_obs_line(obs_body_by_id.get("obs-1"))
+        expected_obs2_counts = _fmt_obs_line(obs_body_by_id.get("obs-2"))
         expected_comp_lines: list[str] = []
-        o1_pts = obs_by_id.get("obs-1", {}).get("observation", {}).get("points", [])
-        o2_pts = obs_by_id.get("obs-2", {}).get("observation", {}).get("points", [])
+        o1_body_vis = obs_body_by_id.get("obs-1")
+        o2_body_vis = obs_body_by_id.get("obs-2")
+        o1_pts = o1_body_vis.get("points") if isinstance(o1_body_vis, dict) else None
+        o2_pts = o2_body_vis.get("points") if isinstance(o2_body_vis, dict) else None
         if (
             isinstance(o1_pts, list)
             and isinstance(o2_pts, list)
@@ -1857,43 +2068,140 @@ def audit_ph_export(
                 for a, b in zip(o1_pts, o2_pts)
             ]
 
-        exact_verified_lines: set[str] = {
-            ln
-            for ln in (
-                expected_seller_line,
-                expected_price_line,
-                expected_receipt_line,
-                expected_evidence_line,
-                expected_factor_line,
-                expected_factor_window_line,
-                expected_obs1_counts,
-                expected_obs2_counts,
-            )
-            if ln
-        } | expected_pkg_sha_lines | expected_shot_interval_lines | expected_fact_lines | set(expected_comp_lines)
+        # Build exact ordered block expectations from validated JSON (bound per version, observation, citation, and shot)
+        def _build_expected_pkg_card(pid_k: str, pkg_sha: str) -> tuple[list[str], list[str]] | None:
+            pkg_obj = pkg_by_id.get(pid_k)
+            if not isinstance(pkg_obj, dict) or not pkg_sha:
+                return None
+            cr = pkg_obj.get("creative")
+            if not isinstance(cr, dict):
+                return None
+            dur_val = cr.get("duration_ms")
+            hooks_obj = cr.get("hooks")
+            sb_obj = cr.get("storyboard")
+            if not _is_exact_int(dur_val) or not isinstance(hooks_obj, dict) or not isinstance(sb_obj, list):
+                return None
+            exp_lines: list[str] = [
+                f"{pid_k} · {cc['basis']}",
+                f"SHA-256 {pkg_sha}",
+                f"synthetic_material=true · {dur_val} ms",
+            ]
+            slot_kinds: list[str] = ["header", "sha", "timing"]
+            sel_h = cr.get("selected_hook_id")
+            for hid in cc["hook_ids"]:
+                hobj = hooks_obj.get(hid)
+                if not isinstance(hobj, dict) or not isinstance(hobj.get("text"), str) or not isinstance(hobj.get("fact_ref"), str):
+                    return None
+                prefix = "已选 " if hid == sel_h else ""
+                exp_lines.append(f"{prefix}{hid} {hobj['text']} · {hobj['fact_ref']}")
+                slot_kinds.append("hook")
+            for shot in sb_obj:
+                if not isinstance(shot, dict):
+                    return None
+                sid_v = shot.get("shot_id")
+                fms_v, tms_v = shot.get("from_ms"), shot.get("to_ms")
+                vd_v = shot.get("visual_direction")
+                sp_v = shot.get("spoken_line")
+                cap_v = shot.get("caption")
+                fref_v = shot.get("fact_ref")
+                if not (
+                    isinstance(sid_v, str)
+                    and _is_exact_int(fms_v)
+                    and _is_exact_int(tms_v)
+                    and isinstance(vd_v, str)
+                    and isinstance(sp_v, str)
+                    and isinstance(cap_v, str)
+                    and isinstance(fref_v, str)
+                    and fref_v in derived_seller_facts
+                ):
+                    return None
+                exp_lines.extend(
+                    [
+                        f"{sid_v} · [{fms_v}, {tms_v}) ms",
+                        vd_v,
+                        f"口播 · {sp_v}",
+                        f"字幕 · {cap_v}",
+                        f"{fref_v} · {derived_seller_facts[fref_v]}",
+                    ]
+                )
+                slot_kinds.extend(["timing", "visual", "spoken", "caption", "fact"])
+            return exp_lines, slot_kinds
 
-        # Build JSON package content sets strictly for visible-vs-JSON parity (all content still scanned by _scan_content_text)
-        pkg_hook_lines: set[str] = set()
-        pkg_spoken_lines: set[str] = set()
-        pkg_caption_lines: set[str] = set()
-        pkg_visual_dirs: set[str] = set()
-        for pid_k, pkg_obj in pkg_by_id.items():
-            cr = pkg_obj.get("creative", {})
-            if isinstance(cr.get("hooks"), dict):
-                sel_h = cr.get("selected_hook_id")
-                for hid, hobj in cr["hooks"].items():
-                    if isinstance(hobj, dict) and isinstance(hobj.get("text"), str) and isinstance(hobj.get("fact_ref"), str):
-                        prefix = "已选 " if hid == sel_h else ""
-                        pkg_hook_lines.add(f"{prefix}{hid} {hobj['text']} · {hobj['fact_ref']}")
-            if isinstance(cr.get("storyboard"), list):
-                for shot in cr["storyboard"]:
-                    if isinstance(shot, dict):
-                        if isinstance(shot.get("visual_direction"), str):
-                            pkg_visual_dirs.add(shot["visual_direction"])
-                        if isinstance(shot.get("spoken_line"), str):
-                            pkg_spoken_lines.add(f"口播 · {shot['spoken_line']}")
-                        if isinstance(shot.get("caption"), str):
-                            pkg_caption_lines.add(f"字幕 · {shot['caption']}")
+        expected_pkg_cards: dict[str, tuple[list[str], list[str]]] = {}
+        for pid_k, pkg_sha in (("v1", v1_canonical_sha), ("v2", v2_canonical_sha)):
+            built_card = _build_expected_pkg_card(pid_k, pkg_sha)
+            if built_card is not None:
+                expected_pkg_cards[pid_k] = built_card
+
+        expected_citation_block: tuple[list[str], list[str]] | None = None
+        if "v2" in pkg_by_id and isinstance(pkg_by_id["v2"].get("citation"), dict):
+            v2_cit = pkg_by_id["v2"]["citation"]
+            v2_fac = v2_cit.get("factor")
+            v2_chg = v2_cit.get("change")
+            if (
+                isinstance(v2_fac, dict)
+                and isinstance(v2_chg, dict)
+                and isinstance(v2_cit.get("change_id"), str)
+                and isinstance(v2_cit.get("factor_id"), str)
+                and isinstance(v2_chg.get("field_path"), str)
+                and isinstance(v2_chg.get("before"), str)
+                and isinstance(v2_chg.get("after"), str)
+                and isinstance(v2_chg.get("rationale"), str)
+                and isinstance(v2_fac.get("category"), str)
+                and isinstance(v2_fac.get("version_id"), str)
+                and isinstance(v2_fac.get("version_sha256"), str)
+                and isinstance(v2_fac.get("shot_id"), str)
+                and _is_exact_int(v2_fac.get("from_ms"))
+                and _is_exact_int(v2_fac.get("to_ms"))
+                and isinstance(v2_fac.get("observation_id"), str)
+                and isinstance(v2_fac.get("note"), str)
+                and isinstance(v2_fac.get("signal"), str)
+                and isinstance(v2_fac.get("limitation"), str)
+                and isinstance(v2_fac.get("evidence_sha256"), str)
+            ):
+                expected_citation_block = (
+                    [
+                        f"开场变更 · {v2_cit['change_id']}",
+                        f"{v2_chg['field_path']} · {v2_chg['before']} → {v2_chg['after']} · {v2_chg['rationale']}",
+                        "其他创意字段与商家事实保持不变",
+                        f"{v2_cit['factor_id']} · {v2_fac['category']} · {v2_fac['version_id']} · {v2_fac['version_sha256']}",
+                        f"{v2_fac['shot_id']} · [{v2_fac['from_ms']}, {v2_fac['to_ms']}) ms · {v2_fac['observation_id']}",
+                        f"{v2_fac['note']} · {v2_fac['signal']} · {v2_fac['limitation']}",
+                        f"证据 {v2_fac['evidence_sha256']}",
+                    ],
+                    ["citation", "citation", "citation", "citation", "timing", "factor_note", "evidence"],
+                )
+
+        expected_obs1_block: list[str] | None = (
+            [
+                "v1 · obs-1",
+                v1_canonical_sha,
+                f"{oc['expected_samples']['obs-1']} · {oc['expected_basis']}",
+                expected_obs1_counts,
+                "暂停对比 · 等待同口径证据",
+            ]
+            if v1_canonical_sha and expected_obs1_counts
+            else None
+        )
+        expected_obs2_block: list[str] | None = (
+            [
+                "v2 · obs-2",
+                v2_canonical_sha,
+                f"{oc['expected_samples']['obs-2']} · {oc['expected_basis']}",
+                expected_obs2_counts,
+                "同口径独立样本 · 留存人数 / 观看人数",
+                *expected_comp_lines,
+            ]
+            if v2_canonical_sha and expected_obs2_counts and len(expected_comp_lines) == 2
+            else None
+        )
+
+        # Only step-level seller/receipt lines are allowed outside bound package/citation/observation blocks
+        step_header_verified_lines: set[str] = {
+            ln
+            for ln in (expected_seller_line, expected_price_line, expected_receipt_line)
+            if ln
+        }
 
         hook_line_re = re.compile(r"^(?:已选 )?(h-[123]) (.+) · (title-[123])$")
         spoken_line_re = re.compile(r"^口播 · (.+)$")
@@ -1907,10 +2215,44 @@ def audit_ph_export(
         counts_line_re = re.compile(r"^(?:\d+ ms · \d+/\d+ ｜ \d+ ms · \d+/\d+|\d+ ms · V1 \d+/\d+ · V2 \d+/\d+)$")
 
         has_partial_stage = False
-        step_had_visible_content_fault: dict[int, bool] = {}
+        last_idx = len(steps) - 1
         content_fault_codes = frozenset(
             {"locale", "medical", "warranty", "certification", "publication", "commercial", "native", "release"}
         )
+
+        def _scan_card_content_line(lpath: str, ln: str, kind: str) -> bool:
+            before = len(diags)
+            if kind == "hook":
+                hm = hook_line_re.fullmatch(ln)
+                _scan_content_text(diags, lpath, hm.group(2) if hm else ln)
+            elif kind == "spoken":
+                sm = spoken_line_re.fullmatch(ln)
+                _scan_content_text(diags, lpath, sm.group(1) if sm else ln)
+            elif kind == "caption":
+                cm = caption_line_re.fullmatch(ln)
+                _scan_content_text(diags, lpath, cm.group(1) if cm else ln)
+            elif kind == "fact":
+                fm = fact_line_re.fullmatch(ln)
+                _scan_content_text(diags, lpath, fm.group(2) if fm else ln)
+            elif kind == "visual":
+                _scan_content_text(diags, lpath, ln)
+            return any(d["code"] in content_fault_codes for d in diags[before:])
+
+        def _find_block_starts(lines: list[str], header: str) -> list[int]:
+            """Find card starts for header, skipping an immediately preceding preview title duplicate."""
+            starts: list[int] = []
+            for idx_i, line_v in enumerate(lines):
+                if line_v != header:
+                    continue
+                if (
+                    idx_i > 0
+                    and lines[idx_i - 1] in ("模拟提交前核对", "证据不完整 · 暂不可提交")
+                    and idx_i + 1 < len(lines)
+                    and lines[idx_i + 1] == header
+                ):
+                    continue
+                starts.append(idx_i)
+            return starts
 
         for sidx, step in enumerate(steps):
             if not isinstance(step, dict) or not isinstance(step.get("visible"), str):
@@ -1979,68 +2321,265 @@ def audit_ph_export(
                     f"pinned receipt SHA-256 line missing: {expected_receipt_line!r}",
                 )
 
+            bound_indices: set[int] = set()
+
+            # A. Package card blocks (v1 / v2): bind every row to its version & shot with exact order and multiplicity
+            for pid_k in ("v1", "v2"):
+                card_header = f"{pid_k} · {cc['basis']}"
+                card_starts = [i for i, ln in enumerate(vlines) if ln == card_header]
+                if len(card_starts) > 1:
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[{pid_k}]",
+                        f"duplicate {card_header!r} card in step {sidx} (count={len(card_starts)})",
+                    )
+                if sidx == last_idx and len(card_starts) != 1:
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[{pid_k}]",
+                        f"expected exactly 1 {card_header!r} card in final step, found {len(card_starts)}",
+                    )
+                exp_card_pair = expected_pkg_cards.get(pid_k)
+                for c_start in card_starts:
+                    try:
+                        c_end = vlines.index("脚本与商家事实", c_start + 1)
+                    except ValueError:
+                        _add_diag(
+                            diags,
+                            "stale_export",
+                            f"$.steps[{sidx}].visible[{pid_k}]",
+                            f"unterminated {card_header!r} card (missing '脚本与商家事实')",
+                        )
+                        continue
+                    bound_indices.update(range(c_start, c_end + 1))
+                    actual_card = vlines[c_start:c_end]
+                    if exp_card_pair is None:
+                        for offset_k, act_ln in enumerate(actual_card):
+                            _scan_card_content_line(f"$.steps[{sidx}].visible[{c_start + offset_k}]", act_ln, "visual")
+                        continue
+                    exp_lines, slot_kinds = exp_card_pair
+                    if len(actual_card) != len(exp_lines):
+                        for offset_k, act_ln in enumerate(actual_card):
+                            if hook_line_re.fullmatch(act_ln):
+                                _scan_card_content_line(f"$.steps[{sidx}].visible[{c_start + offset_k}]", act_ln, "hook")
+                            elif spoken_line_re.fullmatch(act_ln):
+                                _scan_card_content_line(f"$.steps[{sidx}].visible[{c_start + offset_k}]", act_ln, "spoken")
+                            elif caption_line_re.fullmatch(act_ln):
+                                _scan_card_content_line(f"$.steps[{sidx}].visible[{c_start + offset_k}]", act_ln, "caption")
+                        _add_diag(
+                            diags,
+                            "stale_export",
+                            f"$.steps[{sidx}].visible[{pid_k}]",
+                            f"package card {pid_k} row count/multiplicity mismatch: got {len(actual_card)}, expected {len(exp_lines)}",
+                        )
+                        continue
+                    for offset_k, (act_ln, exp_ln, skind) in enumerate(zip(actual_card, exp_lines, slot_kinds)):
+                        lpath = f"$.steps[{sidx}].visible[{c_start + offset_k}]"
+                        had_content_fault = False
+                        if skind in ("hook", "visual", "spoken", "caption", "fact"):
+                            had_content_fault = _scan_card_content_line(lpath, act_ln, skind)
+                        if act_ln != exp_ln:
+                            if had_content_fault:
+                                continue
+                            if skind == "timing":
+                                _add_diag(
+                                    diags,
+                                    "timing",
+                                    lpath,
+                                    f"displayed {pid_k} timing {act_ln!r} != validated JSON {exp_ln!r}",
+                                )
+                            elif skind == "fact":
+                                _add_diag(
+                                    diags,
+                                    "seller_mismatch",
+                                    lpath,
+                                    f"displayed {pid_k} seller fact {act_ln!r} != approved {exp_ln!r}",
+                                )
+                            else:
+                                _add_diag(
+                                    diags,
+                                    "stale_export",
+                                    lpath,
+                                    f"displayed {pid_k} row[{offset_k}] {act_ln!r} != validated JSON {exp_ln!r}",
+                                )
+
+            # B. V2 citation & change block (bound in exact order to validated JSON v2.citation)
+            cit_header = f"开场变更 · {cit_exp['change_id']}"
+            cit_starts = [i for i, ln in enumerate(vlines) if ln == cit_header]
+            if len(cit_starts) > 1:
+                _add_diag(
+                    diags,
+                    "stale_export",
+                    f"$.steps[{sidx}].visible[citation]",
+                    f"duplicate citation block in step {sidx} (count={len(cit_starts)})",
+                )
+            if sidx == last_idx and len(cit_starts) != 1:
+                _add_diag(
+                    diags,
+                    "hook_attribution",
+                    f"$.steps[{sidx}].visible[citation]",
+                    f"expected exactly 1 citation block in final step, found {len(cit_starts)}",
+                )
+            for cit_start in cit_starts:
+                try:
+                    cit_end = vlines.index("引用与变更记录", cit_start + 1)
+                except ValueError:
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[citation]",
+                        "unterminated citation block (missing '引用与变更记录')",
+                    )
+                    continue
+                bound_indices.update(range(cit_start, cit_end + 1))
+                actual_cit = vlines[cit_start:cit_end]
+                if expected_citation_block is None:
+                    continue
+                exp_cit_lines, cit_kinds = expected_citation_block
+                if len(actual_cit) != len(exp_cit_lines):
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[citation]",
+                        f"citation block row count mismatch: got {len(actual_cit)}, expected {len(exp_cit_lines)}",
+                    )
+                    continue
+                for offset_k, (act_ln, exp_ln, ckind) in enumerate(zip(actual_cit, exp_cit_lines, cit_kinds)):
+                    lpath = f"$.steps[{sidx}].visible[{cit_start + offset_k}]"
+                    if ckind == "factor_note":
+                        b_note = len(diags)
+                        note_part = act_ln.split(" · ", 1)[0]
+                        _scan_content_text(diags, lpath, note_part)
+                        if act_ln != exp_ln and not any(d["code"] in content_fault_codes for d in diags[b_note:]):
+                            _add_diag(
+                                diags,
+                                "hook_attribution",
+                                lpath,
+                                f"displayed factor note/signal {act_ln!r} != validated JSON {exp_ln!r}",
+                            )
+                    elif act_ln != exp_ln:
+                        if ckind == "timing":
+                            _add_diag(
+                                diags,
+                                "timing",
+                                lpath,
+                                f"displayed factor window {act_ln!r} != validated JSON {exp_ln!r}",
+                            )
+                        elif ckind == "evidence":
+                            _add_diag(
+                                diags,
+                                "stale_export",
+                                lpath,
+                                f"displayed factor evidence {act_ln!r} != validated JSON {exp_ln!r}",
+                            )
+                        else:
+                            _add_diag(
+                                diags,
+                                "hook_attribution",
+                                lpath,
+                                f"displayed citation row[{offset_k}] {act_ln!r} != validated JSON {exp_ln!r}",
+                            )
+
+            # C. Observation blocks bound to their exact version & observation (v1·obs-1, v2·obs-2+comparison, partial)
+            obs1_starts = _find_block_starts(vlines, "v1 · obs-1")
+            if len(obs1_starts) > 1:
+                _add_diag(
+                    diags,
+                    "stale_export",
+                    f"$.steps[{sidx}].visible[obs-1]",
+                    f"duplicate v1 · obs-1 block in step {sidx}",
+                )
+            if sidx == last_idx and len(obs1_starts) != 1:
+                _add_diag(
+                    diags,
+                    "stale_export",
+                    f"$.steps[{sidx}].visible[obs-1]",
+                    f"expected exactly 1 v1 · obs-1 block in final step, found {len(obs1_starts)}",
+                )
+            for o1_start in obs1_starts:
+                if expected_obs1_block is None:
+                    bound_indices.update(range(o1_start, min(o1_start + 5, len(vlines))))
+                    continue
+                actual_o1 = vlines[o1_start : o1_start + len(expected_obs1_block)]
+                bound_indices.update(range(o1_start, o1_start + len(actual_o1)))
+                if actual_o1 != expected_obs1_block:
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[obs-1]",
+                        f"v1 · obs-1 block mismatch: got {actual_o1!r}, expected {expected_obs1_block!r}",
+                    )
+
+            obs2_starts = _find_block_starts(vlines, "v2 · obs-2")
+            if len(obs2_starts) > 1:
+                _add_diag(
+                    diags,
+                    "stale_export",
+                    f"$.steps[{sidx}].visible[obs-2]",
+                    f"duplicate v2 · obs-2 block in step {sidx}",
+                )
+            if sidx == last_idx and len(obs2_starts) != 1:
+                _add_diag(
+                    diags,
+                    "stale_export",
+                    f"$.steps[{sidx}].visible[obs-2]",
+                    f"expected exactly 1 v2 · obs-2 block in final step, found {len(obs2_starts)}",
+                )
+            for o2_start in obs2_starts:
+                if expected_obs2_block is None:
+                    bound_indices.update(range(o2_start, min(o2_start + 7, len(vlines))))
+                    continue
+                actual_o2 = vlines[o2_start : o2_start + len(expected_obs2_block)]
+                bound_indices.update(range(o2_start, o2_start + len(actual_o2)))
+                if actual_o2 != expected_obs2_block:
+                    _add_diag(
+                        diags,
+                        "stale_export",
+                        f"$.steps[{sidx}].visible[obs-2]",
+                        f"v2 · obs-2 comparison block mismatch: got {actual_o2!r}, expected {expected_obs2_block!r}",
+                    )
+
             if stage == oc["partial_stage_name"]:
                 has_partial_stage = True
-                for req_partial in (
-                    "v2 · obs-missing",
-                    v2_canonical_sha,
-                    "obs-missing-sample · 口径未知",
-                    f"暂停对比 · {oc['partial_blocker_code']}",
-                ):
-                    if req_partial and req_partial not in vset:
+                om_starts = _find_block_starts(vlines, "v2 · obs-missing")
+                if len(om_starts) != 1:
+                    _add_diag(
+                        diags,
+                        "unknown",
+                        f"$.steps[{sidx}].visible[partial]",
+                        f"expected exactly 1 v2 · obs-missing block in partial stage, found {len(om_starts)}",
+                    )
+                else:
+                    om_start = om_starts[0]
+                    actual_om = vlines[om_start : om_start + 5]
+                    bound_indices.update(range(om_start, om_start + len(actual_om)))
+                    if (
+                        len(actual_om) != 5
+                        or actual_om[0] != "v2 · obs-missing"
+                        or (v2_canonical_sha and actual_om[1] != v2_canonical_sha)
+                        or actual_om[2] != "obs-missing-sample · 口径未知"
+                        or not counts_line_re.fullmatch(actual_om[3])
+                        or actual_om[4] != f"暂停对比 · {oc['partial_blocker_code']}"
+                    ):
                         _add_diag(
                             diags,
                             "unknown",
-                            f"$.steps[{sidx}].visible",
-                            f"partial missing-basis line missing: {req_partial!r}",
+                            f"$.steps[{sidx}].visible[partial]",
+                            f"partial v2 · obs-missing block mismatch: got {actual_om!r}",
                         )
 
-            step_fault_before = len(diags)
+            # D. Audit all remaining lines outside bound blocks (zero orphaned digests/counts/intervals/content allowed)
             for lidx, ln in enumerate(vlines):
+                if lidx in bound_indices:
+                    continue
                 lpath = f"$.steps[{sidx}].visible[{lidx}]"
-                if ln in chrome_exact or ln in exact_verified_lines:
+                if ln in chrome_exact or ln in step_header_verified_lines:
                     continue
                 if any(rx.fullmatch(ln) for rx in chrome_regexes):
                     continue
 
-                # Structured content lines: ALWAYS scan inner en-PH text with _scan_content_text
-                hm = hook_line_re.fullmatch(ln)
-                if hm:
-                    b = len(diags)
-                    _scan_content_text(diags, lpath, hm.group(2))
-                    if len(diags) == b and ln not in pkg_hook_lines:
-                        _add_diag(diags, "stale_export", lpath, f"visible hook line diverges from PH.json: {ln!r}")
-                    continue
-
-                sm = spoken_line_re.fullmatch(ln)
-                if sm:
-                    b = len(diags)
-                    _scan_content_text(diags, lpath, sm.group(1))
-                    if len(diags) == b and ln not in pkg_spoken_lines:
-                        _add_diag(diags, "stale_export", lpath, f"visible spoken line diverges from PH.json: {ln!r}")
-                    continue
-
-                cm = caption_line_re.fullmatch(ln)
-                if cm:
-                    b = len(diags)
-                    _scan_content_text(diags, lpath, cm.group(1))
-                    if len(diags) == b and ln not in pkg_caption_lines:
-                        _add_diag(diags, "stale_export", lpath, f"visible caption line diverges from PH.json: {ln!r}")
-                    continue
-
-                fm = fact_line_re.fullmatch(ln)
-                if fm:
-                    b = len(diags)
-                    _scan_content_text(diags, lpath, fm.group(2))
-                    if len(diags) == b and ln not in expected_fact_lines:
-                        _add_diag(diags, "seller_mismatch", lpath, f"visible seller fact line diverges from approved facts: {ln!r}")
-                    continue
-
-                if ln in pkg_visual_dirs:
-                    _scan_content_text(diags, lpath, ln)
-                    continue
-
-                # Forged/mutated structured metadata lines emit their exact semantic fault code
                 if seller_line_re.fullmatch(ln):
                     _add_diag(diags, "identity", lpath, f"visible seller identity mismatch: {ln!r}")
                     continue
@@ -2048,32 +2587,26 @@ def audit_ph_export(
                     _add_diag(diags, "unit", lpath, f"visible price/unit/stock mismatch: {ln!r}")
                     continue
                 if digest_line_re.fullmatch(ln):
-                    _add_diag(diags, "stale_export", lpath, f"forged or mismatched visible digest: {ln!r}")
+                    _add_diag(diags, "stale_export", lpath, f"forged or unbound visible digest: {ln!r}")
                     continue
                 if factor_line_re.match(ln):
-                    _add_diag(diags, "hook_attribution", lpath, f"visible factor attribution mismatch: {ln!r}")
+                    _add_diag(diags, "hook_attribution", lpath, f"unbound or mismatched visible factor line: {ln!r}")
                     continue
                 if interval_line_re.fullmatch(ln):
-                    _add_diag(diags, "timing", lpath, f"visible shot/factor timing mismatch: {ln!r}")
+                    _add_diag(diags, "timing", lpath, f"unbound or mismatched visible timing line: {ln!r}")
                     continue
                 if counts_line_re.fullmatch(ln):
-                    _add_diag(diags, "stale_export", lpath, f"forged or mismatched visible retention count: {ln!r}")
+                    _add_diag(diags, "stale_export", lpath, f"forged or unbound visible retention count: {ln!r}")
                     continue
 
-                # Unrecognized line: scan for forbidden claims/locale, else chrome_separation
                 b = len(diags)
                 _scan_content_text(diags, lpath, ln)
                 if len(diags) == b:
                     _add_diag(diags, "chrome_separation", lpath, f"unrecognized visible line: {ln!r}")
 
-            step_had_visible_content_fault[sidx] = any(
-                d["code"] in content_fault_codes for d in diags[step_fault_before:]
-            )
-
         if not has_partial_stage:
             _add_diag(diags, "unknown", "$.steps", "missing partial missing-basis observation step")
 
-        last_idx = len(steps) - 1
         last_step = steps[-1]
         if not isinstance(last_step, dict) or not isinstance(last_step.get("visible"), str):
             _add_diag(diags, "format", "$.steps[-1].visible", "final step missing string visible text")
@@ -2086,87 +2619,6 @@ def audit_ph_export(
                 _add_diag(diags, "simulation", "$.steps[-1].visible", "final offline review footer missing")
             if tp["required_noncausal_line"] not in final_set:
                 _add_diag(diags, "simulation", "$.steps[-1].visible", "final step missing required non-causal disclaimer line")
-
-            # Positive per-card JSON<->visible parity checks on final step for V1 and V2 packages
-            def _extract_card(lines: list[str], header: str) -> list[str]:
-                try:
-                    start = lines.index(header)
-                except ValueError:
-                    return []
-                try:
-                    end = lines.index("脚本与商家事实", start + 1)
-                except ValueError:
-                    end = len(lines)
-                return lines[start:end]
-
-            final_has_content_fault = step_had_visible_content_fault.get(last_idx, False)
-            for pid_k, pkg_sha in (("v1", v1_canonical_sha), ("v2", v2_canonical_sha)):
-                if pid_k not in pkg_by_id:
-                    continue
-                card_header = f"{pid_k} · {cc['basis']}"
-                card_lines = _extract_card(final_lines, card_header)
-                card_set = set(card_lines)
-                if not card_lines:
-                    _add_diag(diags, "stale_export", f"$.steps[-1].visible[{pid_k}]", f"missing {card_header!r} card in final visible text")
-                    continue
-                if pkg_sha and f"SHA-256 {pkg_sha}" not in card_set:
-                    _add_diag(diags, "stale_export", f"$.steps[-1].visible[{pid_k}]", f"missing package digest SHA-256 {pkg_sha}")
-                dur_line = f"synthetic_material=true · {cc['duration_ms']} ms"
-                if dur_line not in card_set:
-                    _add_diag(diags, "timing", f"$.steps[-1].visible[{pid_k}]", f"missing duration line {dur_line!r}")
-                cr = pkg_by_id[pid_k].get("creative", {})
-                if not final_has_content_fault and isinstance(cr.get("hooks"), dict):
-                    sel_h = cr.get("selected_hook_id")
-                    for hid in cc["hook_ids"]:
-                        hobj = cr["hooks"].get(hid)
-                        if isinstance(hobj, dict) and isinstance(hobj.get("text"), str) and isinstance(hobj.get("fact_ref"), str):
-                            prefix = "已选 " if hid == sel_h else ""
-                            exp_h_ln = f"{prefix}{hid} {hobj['text']} · {hobj['fact_ref']}"
-                            if exp_h_ln not in card_set:
-                                _add_diag(diags, "stale_export", f"$.steps[-1].visible[{pid_k}].hooks.{hid}", f"missing visible hook line {exp_h_ln!r}")
-                for exp_shot in cc["expected_shots"]:
-                    exp_iv = f"{exp_shot['shot_id']} · [{exp_shot['from_ms']}, {exp_shot['to_ms']}) ms"
-                    if exp_iv not in card_set:
-                        _add_diag(diags, "timing", f"$.steps[-1].visible[{pid_k}].storyboard", f"missing visible shot interval {exp_iv!r}")
-                if not final_has_content_fault and isinstance(cr.get("storyboard"), list):
-                    for shot in cr["storyboard"]:
-                        if not isinstance(shot, dict):
-                            continue
-                        for req_shot_ln in (
-                            shot.get("visual_direction"),
-                            f"口播 · {shot.get('spoken_line')}" if isinstance(shot.get("spoken_line"), str) else None,
-                            f"字幕 · {shot.get('caption')}" if isinstance(shot.get("caption"), str) else None,
-                            f"{shot.get('fact_ref')} · {derived_seller_facts.get(shot.get('fact_ref', ''), '')}"
-                            if isinstance(shot.get("fact_ref"), str) and shot.get("fact_ref") in derived_seller_facts
-                            else None,
-                        ):
-                            if req_shot_ln and req_shot_ln not in card_set:
-                                _add_diag(diags, "stale_export", f"$.steps[-1].visible[{pid_k}].storyboard", f"missing visible storyboard line {req_shot_ln!r}")
-
-            # Positive V2 citation, change, evidence, observation, and comparison lines in final step
-            for req_line, fault_code, label in (
-                (f"开场变更 · {cit_exp['change_id']}", "hook_attribution", "change header"),
-                (f"{cit_exp['field_path']} · {cit_exp['before']} → {cit_exp['after']} · {cit_exp['rationale']}", "hook_attribution", "change diff line"),
-                ("其他创意字段与商家事实保持不变", "hook_attribution", "single-edit invariant line"),
-                (expected_factor_line, "hook_attribution", "factor attribution line"),
-                (expected_factor_window_line, "timing", "factor window line"),
-                (f"Independent synthetic retention counts · {cit_exp['signal']} · {cit_exp['limitation']}", "hook_attribution", "factor signal/limitation line"),
-                (expected_evidence_line, "stale_export", "evidence digest line"),
-                ("v1 · obs-1", "stale_export", "obs-1 header"),
-                (v1_canonical_sha, "stale_export", "obs-1 version digest"),
-                (f"{oc['expected_samples']['obs-1']} · {oc['expected_basis']}", "stale_export", "obs-1 sample basis"),
-                (expected_obs1_counts, "stale_export", "obs-1 retention counts"),
-                ("v2 · obs-2", "stale_export", "obs-2 header"),
-                (v2_canonical_sha, "stale_export", "obs-2 version digest"),
-                (f"{oc['expected_samples']['obs-2']} · {oc['expected_basis']}", "stale_export", "obs-2 sample basis"),
-                (expected_obs2_counts, "stale_export", "obs-2 retention counts"),
-                ("同口径独立样本 · 留存人数 / 观看人数", "stale_export", "comparison header"),
-            ):
-                if req_line and req_line not in final_set:
-                    _add_diag(diags, fault_code, "$.steps[-1].visible", f"missing {label}: {req_line!r}")
-            for comp_ln in expected_comp_lines:
-                if comp_ln not in final_set:
-                    _add_diag(diags, "stale_export", "$.steps[-1].visible", f"missing comparison line: {comp_ln!r}")
 
     # 11. API trace confirms non-comparable partial observation was held & never claimed live execution
     api_rows = ph_doc.get("api")
@@ -2195,8 +2647,12 @@ def _replace_in_steps(doc: dict[str, Any], old: str, new: str) -> None:
 
 
 def _sync_receipt_hashes(doc: dict[str, Any]) -> None:
-    """Recompute internal receipt/package/observation hashes after an isolated mutation so only the target fault fires."""
+    """Recompute internal envelope/receipt/package/observation hashes after an isolated mutation so only the target fault fires."""
     rec = doc["seller"]["receipt"]
+    env = rec.get("envelope")
+    if isinstance(env, dict) and isinstance(env.get("payload"), dict):
+        env["payload_sha256"] = backend_hash(env["payload"])
+        doc["seller"]["envelope_raw_sha256"] = hashlib.sha256(backend_encode(env)).hexdigest()
     old_rec_raw = doc["seller"]["receipt_raw_sha256"]
     rec["receipt_sha256"] = backend_hash(rec, exclude_key="receipt_sha256")
     new_rec_raw = hashlib.sha256(backend_encode(rec)).hexdigest()
@@ -2208,6 +2664,48 @@ def _sync_receipt_hashes(doc: dict[str, Any]) -> None:
             obs["anchor"]["listing_sha256"] = new_rec_raw
         _replace_in_steps(doc, old_rec_raw, new_rec_raw)
     _sync_package_hashes(doc)
+
+
+def _sync_seller_field_lists(
+    doc: dict[str, Any],
+    field_path: str,
+    *,
+    set_proposed: Any = ...,
+    set_source: Any = ...,
+    set_unit: Any = ...,
+) -> None:
+    """Keep envelope.payload.fields and receipt.fields synchronized for isolated seller field mutations."""
+    env_fields = doc["seller"]["receipt"]["envelope"]["payload"]["fields"]
+    rec_fields = doc["seller"]["receipt"]["fields"]
+    for ef in env_fields:
+        if ef.get("path") == field_path:
+            if set_proposed is not ...:
+                ef["proposed"] = deepcopy(set_proposed)
+            if set_source is not ...:
+                ef["source"] = set_source
+            if set_unit is not ...:
+                ef["unit"] = set_unit
+            break
+    for rf in rec_fields:
+        if rf.get("path") == field_path:
+            if set_proposed is not ...:
+                rf["proposed"] = deepcopy(set_proposed)
+                rf["returned"] = deepcopy(set_proposed)
+            if set_source is not ...:
+                rf["source"] = set_source
+            if set_unit is not ...:
+                rf["unit"] = set_unit
+            break
+
+
+def _find_sku_row_prefix(doc: dict[str, Any], sku_id: str) -> str:
+    for fobj in doc["seller"]["receipt"]["fields"]:
+        fp = fobj.get("path", "")
+        if fp.startswith("2.3.rows.") and fp.endswith(".seller_identity"):
+            ret_sid = fobj.get("returned")
+            if isinstance(ret_sid, dict) and ret_sid.get("sku_id") == sku_id:
+                return fp[: -len(".seller_identity")]
+    raise ValueError(f"SKU row not found for {sku_id!r}")
 
 
 def _sync_package_hashes(doc: dict[str, Any]) -> None:
@@ -2247,7 +2745,8 @@ def _apply_isolated_mutation(
     txt = base_txt
 
     if mutation_id == "M01_omit_source":
-        doc["seller"]["receipt"]["fields"][0]["source"] = None
+        first_path = doc["seller"]["receipt"]["fields"][0]["path"]
+        _sync_seller_field_lists(doc, first_path, set_source=None)
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M02_swap_seller":
@@ -2305,11 +2804,7 @@ def _apply_isolated_mutation(
         _replace_in_steps(doc, old_h3, new_h3)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M09_null_to_zero":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"] == "2.1.packaged_dimensions_cm":
-                fobj["proposed"] = 0
-                fobj["returned"] = 0
-                break
+        _sync_seller_field_lists(doc, "2.1.packaged_dimensions_cm", set_proposed=0)
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M10_remove_simulation_badge":
@@ -2386,49 +2881,95 @@ def _apply_isolated_mutation(
         )
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M24_2_1_search_terms_forbidden":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"] == "2.1.search_terms":
-                fobj["proposed"] = "desk organizer pouch FDA approved"
-                fobj["returned"] = "desk organizer pouch FDA approved"
-                break
+        _sync_seller_field_lists(doc, "2.1.search_terms", set_proposed="desk organizer pouch FDA approved")
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M25_2_1_hashtags_foreign_locale":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"] == "2.1.hashtags":
-                fobj["proposed"] = ["#DeskOrganizerPouch", "#DouyinCNY"]
-                fobj["returned"] = ["#DeskOrganizerPouch", "#DouyinCNY"]
-                break
+        _sync_seller_field_lists(doc, "2.1.hashtags", set_proposed=["#DeskOrganizerPouch", "#DouyinCNY"])
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M26_2_2_claims_digest_tamper":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"] == "2.2.claims":
-                fobj["proposed"] = "f" * 64
-                fobj["returned"] = "f" * 64
-                break
+        _sync_seller_field_lists(doc, "2.2.claims", set_proposed="f" * 64)
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M27_2_3_floor_inclusive_drift":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"].startswith("2.3.rows.") and fobj["path"].endswith(".seller_identity"):
-                if isinstance(fobj.get("returned"), dict) and fobj["returned"].get("sku_id") == "PH-SYN-SKU":
-                    row_prefix = fobj["path"][: -len(".seller_identity")]
-                    for rf in doc["seller"]["receipt"]["fields"]:
-                        if rf["path"] == row_prefix + ".floor_inclusive":
-                            rf["proposed"] = False
-                            rf["returned"] = False
-                            break
-                    break
+        row_prefix = _find_sku_row_prefix(doc, "PH-SYN-SKU")
+        _sync_seller_field_lists(doc, row_prefix + ".floor_inclusive", set_proposed=False)
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     elif mutation_id == "M28_2_3_seller_identity_drift":
-        for fobj in doc["seller"]["receipt"]["fields"]:
-            if fobj["path"].startswith("2.3.rows.") and fobj["path"].endswith(".seller_identity"):
-                if isinstance(fobj.get("returned"), dict) and fobj["returned"].get("sku_id") == "PH-SYN-SKU":
-                    fobj["proposed"]["seller_shop"] = "PH-SELLER-SHOP-OTHER-99"
-                    fobj["returned"]["seller_shop"] = "PH-SELLER-SHOP-OTHER-99"
-                    break
+        row_prefix = _find_sku_row_prefix(doc, "PH-SYN-SKU")
+        sid_fp = row_prefix + ".seller_identity"
+        drifted_sid = next(
+            deepcopy(fobj["returned"])
+            for fobj in doc["seller"]["receipt"]["fields"]
+            if fobj["path"] == sid_fp
+        )
+        drifted_sid["seller_shop"] = "PH-SELLER-SHOP-OTHER-99"
+        _sync_seller_field_lists(doc, sid_fp, set_proposed=drifted_sid)
+        _sync_receipt_hashes(doc)
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M29_visible_swap_obs_counts":
+        # Swap PH.txt:1081 (obs-1 counts) and PH.txt:1091 (obs-2 counts) in final steps[].visible + PH.txt
+        obs1_ln = "1000 ms · 8/10 ｜ 7000 ms · 4/10"
+        obs2_ln = "1000 ms · 3/12 ｜ 7000 ms · 2/11"
+        placeholder = "__SWAP_OBS_COUNTS_PLACEHOLDER__"
+        vis = doc["steps"][-1]["visible"]
+        vis = vis.replace(obs1_ln, placeholder, 1).replace(obs2_ln, obs1_ln, 1).replace(placeholder, obs2_ln, 1)
+        doc["steps"][-1]["visible"] = vis
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M30_visible_omit_second_shot_spoken":
+        # Omit PH.txt:1020 (second shot spoken line in V1 card) in final steps[].visible + PH.txt
+        vis_lines = doc["steps"][-1]["visible"].splitlines()
+        marker_idx = vis_lines.index("Show the sourced detail")
+        omit_idx = next(i for i in range(marker_idx + 1, len(vis_lines)) if vis_lines[i].strip() == "口播 · Desk Organizer Pouch")
+        del vis_lines[omit_idx]
+        doc["steps"][-1]["visible"] = "\n".join(vis_lines)
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M31_factor_note_drift":
+        doc["observations"][0]["observation"]["note"] = "Independent synthetic retention log"
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M32_factor_window_without_sample":
+        doc["packages"][1]["citation"]["factor"]["from_ms"] = 2000
+        doc["packages"][1]["citation"]["factor"]["to_ms"] = 3000
+        _sync_package_hashes(doc)
+        _replace_in_steps(doc, "first · [0, 5000) ms · obs-1", "first · [2000, 3000) ms · obs-1")
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M33_visible_stale_shot_timing":
+        doc["steps"][-1]["visible"] = doc["steps"][-1]["visible"].replace(
+            "first · [0, 5000) ms\n",
+            "first · [0, 4500) ms\n",
+            1,
+        )
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M34_visible_stale_factor_timing":
+        doc["steps"][-1]["visible"] = doc["steps"][-1]["visible"].replace(
+            "first · [0, 5000) ms · obs-1",
+            "first · [0, 4500) ms · obs-1",
+            1,
+        )
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M35_missing_binding_draft_sha":
+        del doc["seller"]["receipt"]["envelope"]["payload"]["binding"]["draft_sha256"]
+        _sync_receipt_hashes(doc)
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M36_omit_sibling_sku_row":
+        sib_prefix = _find_sku_row_prefix(doc, "SYN-SIBLING-1") + "."
+        doc["seller"]["receipt"]["envelope"]["payload"]["fields"] = [
+            f for f in doc["seller"]["receipt"]["envelope"]["payload"]["fields"] if not f["path"].startswith(sib_prefix)
+        ]
+        doc["seller"]["receipt"]["fields"] = [
+            f for f in doc["seller"]["receipt"]["fields"] if not f["path"].startswith(sib_prefix)
+        ]
+        _sync_receipt_hashes(doc)
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M37_packaged_dims_unit_cm_to_mm":
+        row_prefix = _find_sku_row_prefix(doc, "PH-SYN-SKU")
+        _sync_seller_field_lists(doc, row_prefix + ".packaged_dimensions_cm", set_unit="mm")
+        _sync_receipt_hashes(doc)
+        txt = _rebuild_ph_txt(doc)
+    elif mutation_id == "M38_policy_slot_null_to_unit":
+        _sync_seller_field_lists(doc, "2.4.cod_fulfilment", set_unit="days")
         _sync_receipt_hashes(doc)
         txt = _rebuild_ph_txt(doc)
     else:
@@ -2437,14 +2978,34 @@ def _apply_isolated_mutation(
     return doc, txt
 
 
+def _ensure_disposable_tmp_root(tmp_root: Path, *, prefix: str = TEMP_DIR_PREFIX) -> Path:
+    """Enforce final-plan-r1.md:246 before creating any disposable control directory (zero system-temp fallback)."""
+    if not tmp_root.exists() or not tmp_root.is_dir() or _is_reparse_or_link(tmp_root):
+        raise RuntimeError(
+            f"required disposable root unavailable (fallback to system temp forbidden): {tmp_root}"
+        )
+    if tmp_root != REQUIRED_TMP_ROOT:
+        raise RuntimeError(
+            f"disposable root must be {REQUIRED_TMP_ROOT} per final-plan-r1.md:246 (no fallback), got {tmp_root}"
+        )
+    predicted_len = len(str(tmp_root / (prefix + ("x" * TEMP_RANDOM_LEN))))
+    if predicted_len > MAX_TMP_ROOT_LEN:
+        raise RuntimeError(
+            f"predicted disposable root length {predicted_len} exceeds {MAX_TMP_ROOT_LEN} chars under {tmp_root}"
+        )
+    return tmp_root
+
+
 def _run_negative_export_controls(
     snapshots_dir: Path,
     spec: dict[str, Any],
     matrices: dict[str, dict[str, Any]],
     expected_head: str,
+    *,
+    tmp_root: Path = REQUIRED_TMP_ROOT,
 ) -> list[dict[str, Any]]:
-    """Verify missing, stale, duplicate, and wrong-head export controls in disposable C:\\tmp dirs."""
-    tmp_base = Path(r"C:\tmp") if Path(r"C:\tmp").is_dir() else None
+    """Verify missing, stale, duplicate, wrong-head, malformed, and isolation controls under C:\\tmp (<=25 chars)."""
+    validated_root = _ensure_disposable_tmp_root(tmp_root)
     results: list[dict[str, Any]] = []
 
     ph_json_bytes = (snapshots_dir / spec["export_contract"]["json_filename"]).read_bytes()
@@ -2456,11 +3017,64 @@ def _run_negative_export_controls(
     for ctrl in spec["negative_export_controls"]:
         cid = ctrl["id"]
         exp_code = ctrl["expected_code"]
-        with tempfile.TemporaryDirectory(prefix="pph-", dir=tmp_base) as td:
+
+        if cid == "NEG09_unavailable_tmp_root":
+            substitute = Path(r"C:\nonexistent-pph-tmp")
+            sys_tmp = Path(tempfile.gettempdir())
+            before_sys_pph = {p.name for p in sys_tmp.glob(f"{TEMP_DIR_PREFIX}*")} if sys_tmp.is_dir() else set()
+            before_c_pph = {p.name for p in validated_root.glob(f"{TEMP_DIR_PREFIX}*")}
+            unavailable_rejected = False
+            sys_tmp_rejected = False
+            long_prefix_rejected = False
+            try:
+                _ensure_disposable_tmp_root(substitute)
+            except RuntimeError as exc:
+                unavailable_rejected = "unavailable" in str(exc)
+            try:
+                _ensure_disposable_tmp_root(sys_tmp)
+            except RuntimeError as exc:
+                sys_tmp_rejected = str(REQUIRED_TMP_ROOT) in str(exc)
+            try:
+                _ensure_disposable_tmp_root(validated_root, prefix="pph-too-long-prefix-")
+            except RuntimeError as exc:
+                long_prefix_rejected = str(MAX_TMP_ROOT_LEN) in str(exc)
+            after_sys_pph = {p.name for p in sys_tmp.glob(f"{TEMP_DIR_PREFIX}*")} if sys_tmp.is_dir() else set()
+            after_c_pph = {p.name for p in validated_root.glob(f"{TEMP_DIR_PREFIX}*")}
+            no_fallback = (
+                unavailable_rejected
+                and sys_tmp_rejected
+                and long_prefix_rejected
+                and not substitute.exists()
+                and after_sys_pph == before_sys_pph
+                and after_c_pph == before_c_pph
+            )
+            observed_codes = ["isolation"] if no_fallback else []
+            results.append(
+                {
+                    "id": cid,
+                    "expected_code": exp_code,
+                    "observed_codes": observed_codes,
+                    "diagnostic_count": 1 if no_fallback else 0,
+                    "unavailable_rejected": unavailable_rejected,
+                    "sys_tmp_rejected": sys_tmp_rejected,
+                    "long_prefix_rejected": long_prefix_rejected,
+                    "passed": observed_codes == [exp_code],
+                }
+            )
+            continue
+
+        created_path: Path | None = None
+        dir_len = 0
+        under_allowed_root = False
+        with tempfile.TemporaryDirectory(prefix=TEMP_DIR_PREFIX, dir=validated_root) as td:
             tpath = Path(td)
-            if tmp_base is not None and len(str(tpath)) > 25:
-                raise RuntimeError(f"temp root exceeds 25 chars: {tpath}")
+            created_path = tpath
+            dir_len = len(str(tpath))
+            under_allowed_root = tpath.parent == validated_root and dir_len <= MAX_TMP_ROOT_LEN
+            if not under_allowed_root:
+                raise RuntimeError(f"disposable control root violates C:\\tmp <= {MAX_TMP_ROOT_LEN} chars: {tpath}")
             check_head = expected_head
+            exact_match = True
             if cid == "NEG01_missing_export":
                 (tpath / "PH.json").write_bytes(ph_json_bytes)
                 # Intentionally omit PH.txt
@@ -2492,6 +3106,21 @@ def _run_negative_export_controls(
                 (tpath / "PH.json").write_bytes(ph_json_bytes)
                 stale_txt = ph_txt_bytes + b"stale trailing line\n"
                 (tpath / "PH.txt").write_bytes(stale_txt)
+            elif cid == "NEG06_non_object_ph_root":
+                (tpath / "PH.json").write_bytes(b"[]\n")
+                (tpath / "PH.txt").write_bytes(ph_txt_bytes)
+            elif cid == "NEG07_null_observation_body":
+                mal_doc = deepcopy(ph_doc_ref)
+                mal_doc["observations"][0]["observation"] = None
+                (tpath / "PH.json").write_bytes(backend_encode(mal_doc))
+                (tpath / "PH.txt").write_bytes(ph_txt_bytes)
+                exact_match = False
+            elif cid == "NEG08_null_storyboard_shot":
+                mal_doc = deepcopy(ph_doc_ref)
+                mal_doc["packages"][0]["creative"]["storyboard"][0] = None
+                (tpath / "PH.json").write_bytes(backend_encode(mal_doc))
+                (tpath / "PH.txt").write_bytes(ph_txt_bytes)
+                exact_match = False
             else:
                 raise ValueError(f"unknown negative control {cid}")
 
@@ -2500,16 +3129,22 @@ def _run_negative_export_controls(
             if pdoc is not None and ptxt is not None:
                 all_diags.extend(audit_ph_export(pdoc, ptxt, spec, matrices, check_head))
             observed_codes = sorted({d["code"] for d in all_diags})
-            passed = observed_codes == [exp_code]
-            results.append(
-                {
-                    "id": cid,
-                    "expected_code": exp_code,
-                    "observed_codes": observed_codes,
-                    "diagnostic_count": len(all_diags),
-                    "passed": passed,
-                }
-            )
+
+        leftover_absent = created_path is not None and not created_path.exists()
+        code_ok = observed_codes == [exp_code] if exact_match else (exp_code in observed_codes)
+        passed = code_ok and under_allowed_root and leftover_absent
+        results.append(
+            {
+                "id": cid,
+                "expected_code": exp_code,
+                "observed_codes": observed_codes,
+                "diagnostic_count": len(all_diags),
+                "dir_under_allowed_root": under_allowed_root,
+                "dir_len": dir_len,
+                "leftover_absent": leftover_absent,
+                "passed": passed,
+            }
+        )
     return results
 
 
@@ -2537,6 +3172,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional output path for structured JSON verification report.",
     )
+    parser.add_argument(
+        "--tmp-root",
+        default=str(REQUIRED_TMP_ROOT),
+        help="Disposable temp root for negative controls (must be C:\\tmp per final-plan-r1.md:246; fails explicitly if unavailable).",
+    )
     args = parser.parse_args(argv)
 
     spec_path = Path(args.spec).resolve()
@@ -2563,7 +3203,7 @@ def main(argv: list[str] | None = None) -> int:
     if ph_doc is not None and ph_txt is not None:
         clean_diags.extend(audit_ph_export(ph_doc, ph_txt, spec, matrices, expected_head))
 
-    clean_passed = len(clean_diags) == 0 and len(ast_hits) == 0
+    clean_passed = len(clean_diags) == 0 and len(ast_hits) == 0 and ph_doc is not None and ph_txt is not None
 
     mutation_results: list[dict[str, Any]] = []
     negative_controls: list[dict[str, Any]] = []
@@ -2591,10 +3231,15 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
 
-        negative_controls = _run_negative_export_controls(
-            snapshots_dir, spec, matrices, expected_head
-        )
-        missed_negatives = sum(1 for r in negative_controls if not r["passed"])
+        try:
+            negative_controls = _run_negative_export_controls(
+                snapshots_dir, spec, matrices, expected_head, tmp_root=Path(args.tmp_root)
+            )
+            missed_negatives = sum(1 for r in negative_controls if not r["passed"])
+        except RuntimeError as exc:
+            _add_diag(clean_diags, "isolation", str(args.tmp_root), str(exc))
+            clean_passed = False
+            missed_negatives = len(spec["negative_export_controls"])
 
     overall_passed = (
         clean_passed
