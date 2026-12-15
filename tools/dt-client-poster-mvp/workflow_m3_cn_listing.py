@@ -9,14 +9,12 @@ the effect directory. It starts with an empty dict and retains every attempt's
 pin across restarts. The shared journal owns reservation, replay and resolution.
 """
 
-from datetime import timedelta
 import json
 import os
 from pathlib import Path
 import re
 import stat
 from tempfile import mkstemp
-from time import monotonic_ns
 
 from workflow_m3_cn_choice import _Choice, _FLAGS, _at
 from workflow_m3_identity import (
@@ -254,7 +252,7 @@ class _Listing:
             except IdentityError as error:
                 raise CNListingError(_CORRUPT) from error
 
-    def lifecycle(self, decision_id, *, pending_id=None):
+    def eligible_choice(self, decision_id):
         current = self.case.current
         _require(current is not None, "CN_PREPARED_CHOICE_REQUIRED")
         if decision_id != current["decision_id"]:
@@ -262,6 +260,10 @@ class _Listing:
             raise CNListingError(_HISTORICAL if known else "m1_conflict")
         _require(current["actor_choice"] == "prepare" and not self.case.inspect()["system_block"],
                  _INELIGIBLE)
+        return current
+
+    def lifecycle(self, decision_id, *, pending_id=None):
+        current = self.eligible_choice(decision_id)
         _require(self.history.pending is None or self.history.pending == pending_id, _PENDING)
         if self.history.pending is None:
             _require(self.case.inspect()["reuse_allowed"], _STALE)
@@ -353,7 +355,7 @@ class _Listing:
                 _require(raw_sha256(raw) == digest, _CONFLICT)
                 effect = json.loads(raw)
                 stamp = effect["effect_recorded_at"]
-                _require(_at(attempt["reserved_at"]) <= _at(stamp), _CONFLICT)
+                _require(_at(stamp) == _at(attempt["reserved_at"]), _CONFLICT)
                 intent, external = attempt["intent"], attempt["external_pins"]
                 snapshot = self.snapshot(external["snapshot"], decisions[intent["decision_id"]],
                                          stamp, active=False)
@@ -428,7 +430,10 @@ class _Listing:
         validate_preview_sha256(payload["preview_sha256"])
         _require(payload["case_id"] == self.identity["case_id"], "m1_conflict")
         validate_decision_id(payload["decision_id"], site_profile=self.case.scope["site_profile"])
-        self.lifecycle(payload["decision_id"])
+        if self.history.pending is None:
+            self.lifecycle(payload["decision_id"])
+        else:
+            self.eligible_choice(payload["decision_id"])
         saved = self.history.attempts.get(self.history.keys.get(key))
         if saved is not None:
             intent = saved["intent"]
@@ -436,7 +441,8 @@ class _Listing:
                      and intent["decision_id"] == payload["decision_id"]
                      and intent["parent"]["revision"] == payload["expected_revision"]
                      and intent["preview_sha256"] == payload["preview_sha256"], _CONFLICT)
-        elif payload["decision_id"] in self.listings:
+        _require(self.history.pending is None, _PENDING)
+        if saved is None and payload["decision_id"] in self.listings:
             raise CNListingError(_CONFLICT)
         preview = self.preview(payload["choice"], payload["decision_id"])
         _require(_same(payload, preview["request"]), _STALE)
@@ -444,17 +450,13 @@ class _Listing:
         parent = self.case.parent
         _, intent, external = self.binding(snapshot, parent, self.case.current)
         current = json.loads(saved["receipt_bytes"])["parent_after"] if saved else parent
-        started = monotonic_ns()
 
-        def complete(attempt_id, _stamp):
+        def complete(attempt_id, stamp):
             nonlocal current
-            # Advance the trusted synthetic clock by elapsed execution time.
-            elapsed = timedelta(microseconds=(monotonic_ns() - started) // 1000)
-            effect_at = (_at(self.now) + elapsed).isoformat()
-            completed = self.snapshot(external["snapshot"], self.case.current, effect_at, active=True)
+            completed = self.snapshot(external["snapshot"], self.case.current, stamp, active=True)
             receipt = self.receipt(completed, parent)
             if receipt is not None:
-                self.publish_effect(self.effect(attempt_id, key, intent, external, receipt, effect_at))
+                self.publish_effect(self.effect(attempt_id, key, intent, external, receipt, stamp))
                 current = receipt["parent_after"]
             return receipt
 

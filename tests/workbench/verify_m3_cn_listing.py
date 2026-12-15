@@ -29,9 +29,7 @@ FIXTURE = option.ROOT / "tests/workbench/fixtures/m3/cn.json"
 CUTOFF = "2026-12-13T08:00:00+08:00"
 EXPIRY = "2026-12-19T07:00:00+08:00"
 RESERVED_AT = "2026-12-13T08:01:00+08:00"
-EFFECT_AT = "2026-12-13T08:02:00+08:00"
 RECOVER_AT = "2026-12-13T08:03:00+08:00"
-BEFORE_EFFECT = "2026-12-13T08:01:30+08:00"
 FLAGS = {
     "scope": "synthetic_offline", "simulated_only": True,
     **dict.fromkeys((
@@ -197,12 +195,16 @@ class ListingCase(unittest.TestCase):
         self.checkpoint = checkpoint
         self.effects_checkpoint = EffectCheckpoint(self.case.root)
 
+    def custody_state(self):
+        return (self.files(), self.checkpoint.load(), self.effects_checkpoint.load(),
+                self.case.store.checkpoint)
+
     def deny(self, code, operation, *args, **kwargs):
-        before = self.files(), self.checkpoint.load()
+        before = self.custody_state()
         with self.assertRaises(listing.CNListingError) as caught:
             operation(*args, **kwargs)
         self.assertEqual(caught.exception.code, code)
-        self.assertEqual((self.files(), self.checkpoint.load()), before)
+        self.assertEqual(self.custody_state(), before)
         print(f"DENIED {code}")
 
     def test_five_sections_exact_retry_and_restart(self):
@@ -212,8 +214,7 @@ class ListingCase(unittest.TestCase):
         self.assertEqual(preview["snapshot"]["sections"], self.expected)
         self.assertEqual(preview["request"]["choice"], SNAPSHOT)
         self.assertTrue(preview["simulated_only"])
-        with patch.object(listing, "monotonic_ns", side_effect=(0, 60_000_000_000)):
-            accepted = self.record(preview["request"], now=RESERVED_AT)
+        accepted = self.record(preview["request"], now=RESERVED_AT)
         original = accepted["receipt_bytes"]
         content = json.loads(original)
         self.assertEqual(content["data"], preview["snapshot"])
@@ -221,24 +222,26 @@ class ListingCase(unittest.TestCase):
         self.assertEqual(content["flags"], self.expected["2.5"]["flags"])
         self.assertNotEqual(content["data"]["source_pins"]["copy"]["source_byte_sha256"],
                             content["data"]["source_pins"]["copy"]["source_semantic_sha256"])
-        before = self.files()
-        self.restart()
+        before = self.custody_state()
         attempt = accepted["attempt_id"]
         path, = (self.case.profile / "m3-cn-listing-effects").iterdir()
-        self.assertEqual(json.loads(path.read_bytes())["effect_recorded_at"], EFFECT_AT)
+        self.assertEqual(json.loads(path.read_bytes())["effect_recorded_at"], RESERVED_AT)
         event = json.loads(sorted((self.case.profile / "m3-journal").iterdir())[-1].read_bytes())["event"]
         self.assertEqual((event["kind"], event["recorded_at"]), ("RESULT", RESERVED_AT))
-        self.deny_operations("CLOCK_ROLLBACK", preview["request"], attempt, now=BEFORE_EFFECT)
-        read = self.call(listing.read_cn_listing, attempt, now=EFFECT_AT)
-        self.assertEqual(read["receipt_bytes"], original)
-        self.assertTrue(read["reuse_allowed"])
-        retry = self.record(preview["request"], now=EFFECT_AT)
-        self.assertEqual(retry["receipt_bytes"], original)
-        self.assertFalse(retry["created"])
-        reconciled = self.call(listing.reconcile_cn_listing, attempt, now=RECOVER_AT)
-        self.assertEqual(reconciled["receipt_bytes"], original)
-        self.assertFalse(reconciled["created"])
-        self.assertEqual(before, self.files())
+        for now in (RESERVED_AT, RECOVER_AT):
+            if now == RECOVER_AT:
+                self.restart()
+            read = self.call(listing.read_cn_listing, attempt, now=now)
+            self.assertEqual(read["receipt_bytes"], original)
+            self.assertTrue(read["reuse_allowed"])
+            retry = self.record(preview["request"], now=now)
+            self.assertEqual(retry["receipt_bytes"], original)
+            self.assertFalse(retry["created"])
+            reconciled = self.call(listing.reconcile_cn_listing, attempt, now=now)
+            self.assertEqual(reconciled["receipt_bytes"], original)
+            self.assertFalse(reconciled["created"])
+            self.assertEqual(self.custody_state(), before)
+        self.deny_operations("CLOCK_ROLLBACK", preview["request"], attempt, now=CUTOFF)
         self.reject_missing_and_changed_proof(preview["request"], attempt, path)
         self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, preview["request"], key="new-key", now=RECOVER_AT)
         self.deny("M3_IDEMPOTENCY_CONFLICT", self.record,
@@ -284,6 +287,7 @@ class ListingCase(unittest.TestCase):
         self.case.add("listing", SNAPSHOT["snapshot_id"], {"snapshot_id": "other"},
                       revision=2, previous=original)
         self.deny("M3_STALE_PREVIEW", self.record, req)
+        self.deny("M3_STALE_PREVIEW", self.record, req, key="prepared")
 
     def test_sourced_screening_stop(self):
         self.intake()
@@ -305,18 +309,24 @@ class ListingCase(unittest.TestCase):
         self.intake(readback={"status": "UNCERTAIN", "returned_fields": None})
         self.parent()
         request = self.preview()["request"]
-        result = self.record(request)
+        result = self.record(request, now=RESERVED_AT)
         self.assertEqual(result["status"], "UNCERTAIN")
         before = self.files()
         for operation in (listing.read_cn_listing, listing.reconcile_cn_listing):
-            view = self.call(operation, result["attempt_id"])
+            view = self.call(operation, result["attempt_id"], now=RESERVED_AT)
             self.assertEqual(view["status"], "UNCERTAIN")
             self.assertEqual(view["block"], "M3_UNCERTAIN_RECONCILIATION_REQUIRED")
             self.assertIsNone(view["receipt_bytes"])
             self.assertFalse(view["created"])
         self.assertEqual(self.files(), before)
-        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request, key="new-key")
-        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request)
+        self.deny_pending_retries(request, now=RESERVED_AT)
+
+    def deny_pending_retries(self, request, *, now):
+        changed = request | {"choice": {"snapshot_id": "changed"}}
+        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, changed, now=now)
+        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, request, key="prepared", now=now)
+        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request, now=now)
+        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request, key="new-key", now=now)
 
     def interrupt(self, request, *, after):
         from workflow_m3_journal import JournalStore
@@ -330,9 +340,7 @@ class ListingCase(unittest.TestCase):
                 raise RuntimeError("lost process after reservation")
             return result
 
-        with patch.object(JournalStore, "_append", interrupted), patch.object(
-            listing, "monotonic_ns", side_effect=(0, 60_000_000_000)
-        ):
+        with patch.object(JournalStore, "_append", interrupted):
             with self.assertRaisesRegex(RuntimeError, "lost process"):
                 self.record(request, now=RESERVED_AT)
         self.restart()
@@ -357,8 +365,7 @@ class ListingCase(unittest.TestCase):
             self.assertEqual(view["block"], "M3_UNCERTAIN_RECONCILIATION_REQUIRED")
             self.assertIsNone(view["receipt_bytes"])
             self.assertFalse(view["created"])
-        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request,
-                  key="new-key", now=RECOVER_AT)
+        self.deny_pending_retries(request, now=RECOVER_AT)
         self.assertEqual((self.files(), self.checkpoint.load()), before)
 
     def test_prepared_effect_stays_uncertain_before_publication(self):
@@ -372,9 +379,7 @@ class ListingCase(unittest.TestCase):
                 raise RuntimeError("lost process before effect publication")
             return rename(source, destination, *args, **kwargs)
 
-        with patch.object(os, "rename", interrupted), patch.object(
-            listing, "monotonic_ns", side_effect=(0, 60_000_000_000)
-        ):
+        with patch.object(os, "rename", interrupted):
             with self.assertRaisesRegex(RuntimeError, "lost process before effect publication"):
                 self.record(request, now=RESERVED_AT)
         self.restart()
@@ -387,7 +392,7 @@ class ListingCase(unittest.TestCase):
             self.assertEqual(view["status"], "UNCERTAIN")
             self.assertIsNone(view["receipt_bytes"])
             self.assertFalse(view["created"])
-        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request, now=RECOVER_AT)
+        self.deny_pending_retries(request, now=RECOVER_AT)
         self.assertEqual((self.files(), self.checkpoint.load()), before)
 
     def test_interrupted_effect_reconciles_once(self):
@@ -398,7 +403,7 @@ class ListingCase(unittest.TestCase):
         path, = (self.case.profile / "m3-cn-listing-effects").iterdir()
         original_proof = path.read_bytes()
         effect = json.loads(original_proof)
-        self.assertEqual(effect["effect_recorded_at"], EFFECT_AT)
+        self.assertEqual(effect["effect_recorded_at"], RESERVED_AT)
         self.assertEqual(effect["receipt"]["data"]["source_pins"]["readback"]["recorded_at"], CUTOFF)
         self.assertEqual(effect["readback_sha256"], effect["external_pins"]["readback"])
 
@@ -421,9 +426,10 @@ class ListingCase(unittest.TestCase):
         appended, = after.keys() - before.keys()
         self.assertEqual({key: after[key] for key in before}, before)
         event = json.loads(after[appended])["event"]
-        self.assertEqual(event["kind"], "RESOLUTION")
+        self.assertEqual((event["kind"], event["recorded_at"]), ("RESOLUTION", RECOVER_AT))
+        self.deny_operations("CLOCK_ROLLBACK", request, attempt, now=RESERVED_AT)
         proof = event["payload"]["proof"]
-        self.assertEqual(proof["effect_recorded_at"], EFFECT_AT)
+        self.assertEqual(proof["effect_recorded_at"], RESERVED_AT)
         self.assertEqual(proof["effect_byte_sha256"], identity.raw_sha256(original_proof))
 
         self.restart()
@@ -439,6 +445,7 @@ class ListingCase(unittest.TestCase):
         self.reject_missing_and_changed_proof(request, attempt, path)
 
     def deny_operations(self, code, request, attempt, *, now):
+        self.deny(code, self.preview, request["choice"], decision_id=request["decision_id"], now=now)
         self.deny(code, self.record, request, now=now)
         self.deny(code, self.record, request, key="new-key", now=now)
         for operation in (listing.read_cn_listing, listing.reconcile_cn_listing):
