@@ -270,7 +270,7 @@ async function main() {
     const caught = [];
     await negative.route("**/*", route => {
       try { allow(base, route.request().url(), route.request().resourceType()); }
-      catch (error) { caught.push(error.message.split("\\n")[0]); }
+      catch (error) { caught.push(error.message.split("\n")[0]); }
       return route.abort();
     });
     for (const url of ["https://invalid.example/", base + "/publish"]) await negative.goto(url).catch(() => {});
