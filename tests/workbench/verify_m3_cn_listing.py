@@ -198,6 +198,7 @@ class ListingCase(unittest.TestCase):
         self.deny("identity_mismatch", self.preview, context=self.case.context | {"workspace_id": "foreign"})
         self.deny("CLOCK_ROLLBACK", self.preview, now="2026-12-13T07:59:59+08:00")
         self.deny("CN_COPY_EXPIRED", self.preview, now="2026-12-14T08:00:00+08:00")
+        self.deny("M3_STALE_PREVIEW", self.preview, now=EXPIRY)
         for choice in ({}, SNAPSHOT | {"price_fen": 2990}):
             self.deny("M3_INVALID_EVIDENCE", self.preview, choice)
         for value in ("", "a" * 65, "not ascii/", "\u6d4b\u8bd5", True):
@@ -305,6 +306,13 @@ negative("unavailable_terms", "CN_TERMS_INELIGIBLE", terms={"available": False})
 negative("ineligible_terms", "CN_TERMS_INELIGIBLE", terms={"eligible": False})
 negative("expired_terms", "invalid_evidence_window", now="2026-12-13T08:00:01+08:00",
          windows={"terms": {"expiry": "2026-12-13T08:00:01+08:00"}})
+negative("stale_readback", "invalid_evidence_window", now="2026-12-13T08:00:01+08:00",
+         windows={"readback": {"expiry": "2026-12-13T08:00:01+08:00"}})
+negative("foreign_readback_lineage", "CN_LISTING_SOURCE_LINEAGE",
+         windows={"readback": {"decision_id": "d" * 32}})
+negative("medical_warranty_certification_and_playable_claims", "CN_COPY_NOT_APPROVED",
+         copy_edit=lambda c: c["detail_and_visual_specs"]["detail_cards"][0].update(
+             body="Medical device, certified, lifetime warranty. Published with playable video."))
 negative("zero_selected_stock", "CN_STOCK_INELIGIBLE", sku={"stock": 0})
 negative("negative_stock", "CN_STOCK_INELIGIBLE", sku={"stock": -1})
 negative("below_floor", "CN_PRICE_INELIGIBLE", sku={"price_fen": 2199})
