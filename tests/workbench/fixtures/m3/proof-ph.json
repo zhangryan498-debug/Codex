@@ -214,19 +214,7 @@
     ],
     "allowed_visible_chrome_patterns": [
       "^筛选 [0-9a-f]{32} · 决定 [0-9a-f]{32} · 版本 \\d+$",
-      "^SETTLED · 模拟回读 [0-9a-f]{32}$",
-      "^v[12] · planned_fixture$",
-      "^synthetic_material=true · 15000 ms$",
-      "^v1 · h-1$",
-      "^v2 · h-2 · factor · change$",
-      "^v1 · obs-1$",
-      "^v2 · obs-2$",
-      "^v2 · obs-missing$",
-      "^obs-1-sample · same-window$",
-      "^obs-2-sample · same-window$",
-      "^obs-missing-sample · 口径未知$",
-      "^开场变更 · change$",
-      "^selected_hook_id · h-1 → h-2 · compare_planned_hook_variants$"
+      "^SETTLED · 模拟回读 [0-9a-f]{32}$"
     ]
   },
   "upstream_matrices": {
@@ -494,7 +482,23 @@
       "expected_cutoff": "2026-12-12T08:00:00+08:00",
       "final_comparison_status": "COMPARED",
       "partial_stage_name": "partial",
-      "partial_blocker_code": "M3_CONTENT_NONCOMPARABLE_SAMPLE"
+      "partial_blocker_code": "M3_CONTENT_NONCOMPARABLE_SAMPLE",
+      "partial_version_id": "v2",
+      "partial_observation_id": "obs-missing",
+      "partial_sample_id": "obs-missing-sample",
+      "partial_comparison_status": "HELD",
+      "partial_expected_points": [
+        {
+          "offset_ms": 1000,
+          "retained": 8,
+          "viewers": 10
+        },
+        {
+          "offset_ms": 7000,
+          "retained": 4,
+          "viewers": 10
+        }
+      ]
     }
   },
   "mutation_catalog": [
@@ -725,6 +729,48 @@
       "category": "seller_envelope_receipt_join",
       "expected_code": "unit",
       "description": "Change 2.4.cod_fulfilment unit from null to a non-null unit in both field lists after refreshing dependent hashes"
+    },
+    {
+      "id": "M39_partial_visible_comparison_row",
+      "category": "partial_observation_binding",
+      "expected_code": "stale_export",
+      "description": "Replace PH.txt:804 partial observation counts row with PH.txt:1095 V1/V2 comparison row in partial steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M40_partial_visible_count_change",
+      "category": "partial_observation_binding",
+      "expected_code": "stale_export",
+      "description": "Change one count in PH.txt:804 partial observation counts row in partial steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M41_unbound_obs_sample_row",
+      "category": "outside_block_isolation",
+      "expected_code": "stale_export",
+      "description": "Insert duplicate PH.txt:1079 (obs-1-sample · same-window) after PH.txt:1097 in final steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M42_unbound_hook_change_row",
+      "category": "outside_block_isolation",
+      "expected_code": "stale_export",
+      "description": "Insert duplicate PH.txt:1062 (selected_hook_id · h-1 → h-2 · compare_planned_hook_variants) after PH.txt:1097 in final steps[].visible with matching PH.txt"
+    },
+    {
+      "id": "M43_omit_env_policy_unit_key",
+      "category": "seller_nullable_key_presence",
+      "expected_code": "missing_ref",
+      "description": "Omit unit key on 2.4.cod_fulfilment in envelope.payload.fields (PH.json:531) after refreshing dependent hashes"
+    },
+    {
+      "id": "M44_omit_env_pdims_proposed_key",
+      "category": "seller_nullable_key_presence",
+      "expected_code": "missing_ref",
+      "description": "Omit proposed key on selected SKU packaged_dimensions_cm in envelope.payload.fields (PH.json:399) after refreshing dependent hashes"
+    },
+    {
+      "id": "M45_omit_receipt_pdims_returned_key",
+      "category": "seller_nullable_key_presence",
+      "expected_code": "missing_ref",
+      "description": "Omit returned key on selected SKU packaged_dimensions_cm in receipt.fields (PH.json:1146) after refreshing dependent hashes"
     }
   ],
   "negative_export_controls": [
