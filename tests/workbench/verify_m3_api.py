@@ -269,13 +269,38 @@ class VerifyAPI(unittest.TestCase):
     def inspect(self, case_id, **query):
         return self.call("/api/m3/case?" + urlencode(dict(case_id=case_id, **query)))
 
+    def assert_projection(self, response, state, *, status=None, reuse=None):
+        for field in ("case_id", "line", "screening", "decision_id", "revision", "preview_sha256"):
+            self.assertEqual(response[field], state[field], field)
+        if status is not None:
+            self.assertEqual(response["status"], status)
+        self.assertIs(type(response["reuse_allowed"]), bool)
+        self.assertIsInstance(response["blockers"], list)
+        if reuse is not None:
+            self.assertIs(response["reuse_allowed"], reuse)
+            self.assertEqual(bool(response["blockers"]), response["status"] == "UNCERTAIN"
+                             or status == "SETTLED" and state["status"] == "HISTORICAL")
+        self.assertTrue(response["source_refs"], response)
+        self.assertEqual(len(response["source_refs"]), len({tuple(ref) for ref in response["source_refs"]}))
+        for ref in response["source_refs"]:
+            self.assertEqual(len(ref), 3)
+            self.assertRegex(ref[2], r"^[a-f0-9]{64}$")
+        for flag, value in offline_flags().items():
+            self.assertEqual(response[flag], value)
+
     def validate(self, case_id, operation, choices, *, decision=None):
         state = self.inspect(case_id)
         payload = {key: state[key] for key in ("case_id", "decision_id", "preview_sha256")}
         if decision is not None:
             payload["decision_id"] = decision
         payload.update(expected_revision=state["revision"], operation=operation, choices=choices)
-        return self.call("/api/m3/validate", payload, samples=1)["request"]
+        before = snapshot(self.app.root)
+        response = self.call("/api/m3/validate", payload, samples=1)
+        self.assertEqual(snapshot(self.app.root), before)
+        self.assert_projection(response, state)
+        self.assertFalse(response["created"])
+        self.assertEqual(response["request"]["choices"], choices)
+        return response["request"]
 
     def event(self, request, key, **checks):
         return self.call("/api/m3/event", request | {"idempotency_key": key}, **checks)
@@ -371,9 +396,19 @@ class VerifyAPI(unittest.TestCase):
                            code="M3_INVALID_EVIDENCE", samples=1)
                 self.event(req | {"expected_revision": 0}, "key", status=409, code="M3_STALE_PREVIEW")
                 self.assertEqual(snapshot(self.app.root), before)
+                invalid_hook = req | {"choices": req["choices"] | {"hook_id": "unknown-hook"}}
+                for path in ("validate", "event"):
+                    body = invalid_hook if path == "validate" else invalid_hook | {"idempotency_key": "key"}
+                    stale = body | {"expected_revision": req["expected_revision"] + 1}
+                    self.call("/api/m3/" + path, stale, status=409, code="M3_STALE_PREVIEW")
+                    self.call("/api/m3/" + path, body, status=422, code="M3_INVALID_EVIDENCE")
+                self.assertEqual(snapshot(self.app.root), before)
                 first = self.event(req, "key")
                 self.assertTrue(first["created"])
-                self.assertEqual(first["status"], "SETTLED")
+                current = self.inspect(case_id, idempotency_key="key")
+                for result in (first, current["lookup"]):
+                    self.assert_projection(result, current, status="SETTLED", reuse=True)
+                    self.assertEqual(result["source_refs"], first["receipt"]["data"]["source_refs"])
                 after = snapshot(self.app.root)
                 replay = self.event(req, "key")
                 self.assertFalse(replay["created"])
@@ -409,7 +444,9 @@ class VerifyAPI(unittest.TestCase):
                                       "preview_sha256": pin["preview_sha256"]}, key,
                                status=409, code="M3_IDEMPOTENCY_CONFLICT")
                 attempt = {"case_id": case_id, "attempt_id": first["attempt_id"]}
-                self.assertEqual(self.call("/api/m3/reconcile", attempt)["receipt"], first["receipt"])
+                reconciled = self.call("/api/m3/reconcile", attempt)
+                self.assert_projection(reconciled, current, status="SETTLED", reuse=True)
+                self.assertEqual(reconciled["receipt"], first["receipt"])
                 self.call("/api/m3/reconcile", attempt | {"attempt_id": UNKNOWN},
                           status=422, code="M3_INVALID_EVIDENCE", samples=1)
                 self.assertEqual(snapshot(self.app.root), after)
@@ -425,15 +462,15 @@ class VerifyAPI(unittest.TestCase):
 
                 with patch.object(case.effects, "save", side_effect=interrupt):
                     self.event(observation, "observe", status=500, code="internal_error")
-                pending = self.inspect(case_id, idempotency_key="observe")["lookup"]
-                self.assertEqual(pending["status"], "UNCERTAIN")
+                current = self.inspect(case_id, idempotency_key="observe")
+                pending = current["lookup"]
+                self.assert_projection(pending, current, status="UNCERTAIN", reuse=False)
                 locked = snapshot(self.app.root)
-                for key in ("observe", "fresh"):
-                    self.event(observation, key, status=409,
-                               code="M3_UNCERTAIN_RECONCILIATION_REQUIRED")
+                self.assert_locked(observation, "observe")
                 self.assertEqual(snapshot(self.app.root), locked)
-                self.assertTrue(self.call("/api/m3/reconcile",
-                                          {"case_id": case_id, "attempt_id": pending["attempt_id"]})["created"])
+                reconciled = self.call("/api/m3/reconcile", {"case_id": case_id, "attempt_id": pending["attempt_id"]})
+                self.assertTrue(reconciled["created"])
+                self.assert_projection(reconciled, self.inspect(case_id), status="SETTLED", reuse=True)
                 factor = case.add("content_factor", "factor", {
                     "version_id": "v1", "version_sha256": version["sha256"], "shot_id": "first",
                     "from_ms": 0, "to_ms": 5000, "observation_id": "obs-1", "evidence_sha256": evidence,
@@ -447,6 +484,17 @@ class VerifyAPI(unittest.TestCase):
                 case.add("content_package", "v2", case.package())
                 edit = self.validate(case_id, "content_v2", fixtures.EDIT)
                 self.assertTrue(self.event(edit, "edit")["created"])
+
+    def assert_locked(self, request, saved_key):
+        stale = request | {"expected_revision": request["expected_revision"] + 1}
+        stale_preview = request | {"preview_sha256": "f" * 64}
+        for body in (stale, stale_preview):
+            self.call("/api/m3/validate", body, status=409, code="M3_STALE_PREVIEW")
+            for key in (saved_key, "fresh"):
+                self.event(body, key, status=409, code="M3_STALE_PREVIEW")
+        self.call("/api/m3/validate", request, status=409, code="M3_UNCERTAIN_RECONCILIATION_REQUIRED")
+        for key in (saved_key, "fresh"):
+            self.event(request, key, status=409, code="M3_UNCERTAIN_RECONCILIATION_REQUIRED")
 
     def test_same_sku_and_key_across_lines(self):
         ph = fixtures.Case(self, "PH")
@@ -518,16 +566,36 @@ class VerifyAPI(unittest.TestCase):
             bad = req | {"choices": req["choices"] | {"reason_id": reason}}
             for path in ("validate", "event"):
                 payload = bad if path == "validate" else bad | {"idempotency_key": "prepared"}
+                stale = payload | {"expected_revision": payload["expected_revision"] + 1}
+                self.call("/api/m3/" + path, stale, status=409, code="M3_STALE_PREVIEW")
                 result = self.call("/api/m3/" + path, payload, status=422, code="M3_INVALID_EVIDENCE")
                 self.assertEqual(result["field_errors"], ["choices.reason_id"])
         self.assertEqual(snapshot(case.profile), before)
-        prepared = self.event(req, "prepared")["receipt"]["data"]["decision_id"]
+        preparation = self.event(req, "prepared")
+        started = self.inspect(case_id, idempotency_key="prepared")
+        prepared = preparation["receipt"]["data"]["decision_id"]
+        for result in (preparation, started["lookup"], self.call("/api/m3/reconcile",
+                {"case_id": case_id, "attempt_id": preparation["attempt_id"]})):
+            self.assert_projection(result, started, status="SETTLED", reuse=True)
+            self.assertEqual(result["receipt"], preparation["receipt"])
         self.event(req, "prepared", status=422, code="M3_INVALID_EVIDENCE", samples=1)
         req = self.validate(case_id, "cn_listing", fixtures.cn_fixture.SNAPSHOT)
         self.assertEqual(req["decision_id"], prepared)
-        self.assertEqual(self.event(req, "listing")["status"], "SETTLED")
+        listed = self.event(req, "listing")
+        after_listing = self.inspect(case_id, idempotency_key="listing")
+        for result in (listed, after_listing["lookup"], self.call("/api/m3/reconcile",
+                {"case_id": case_id, "attempt_id": listed["attempt_id"]})):
+            self.assert_projection(result, after_listing, status="SETTLED", reuse=True)
+            self.assertEqual(result["receipt"], listed["receipt"])
+            self.assertEqual(result["source_refs"], listed["source_refs"])
         defer = self.validate(case_id, "cn_choice", {"choice": "defer", "reason_id": "reviewed"})
-        successor = self.event(defer, "defer")["receipt"]["data"]["decision_id"]
+        deferred = self.event(defer, "defer")
+        stopped = self.inspect(case_id, idempotency_key="defer")
+        self.assert_projection(deferred, stopped, status="SETTLED", reuse=False)
+        self.assert_projection(stopped["lookup"], stopped, status="HISTORICAL")
+        self.assertFalse(stopped["lookup"]["reuse_allowed"])
+        self.assertEqual(stopped["lookup"]["receipt"], deferred["receipt"])
+        successor = deferred["receipt"]["data"]["decision_id"]
         self.event(req, "listing", status=409, code="M3_BLOCKED_HISTORICAL")
         self.event(req | {"decision_id": successor}, "other", status=422,
                    code="M3_BLOCKED_INELIGIBLE_DECISION")
@@ -554,11 +622,18 @@ class VerifyAPI(unittest.TestCase):
                 fixture, ident = self.start_cn_choice()
                 receipt = None
                 if prepared:
+                    fixture.intake()
                     req = self.validate(ident, "cn_choice", {"choice": "prepare", "reason_id": "reviewed"})
                     receipt = self.event(req, "prepare")["receipt"]
                     self.assertTrue(self.inspect(ident, idempotency_key="prepare")["lookup"]["reuse_allowed"])
+                listing_request = (self.validate(ident, "cn_listing", fixtures.cn_fixture.SNAPSHOT)
+                                   if prepared else None)
                 self.clock.value = fixtures.cn_fixture.EXPIRY
                 before = snapshot(fixture.case.root)
+                if listing_request:
+                    stale = listing_request | {"expected_revision": listing_request["expected_revision"] + 1}
+                    self.call("/api/m3/validate", stale, status=422, code="M3_INVALID_EVIDENCE")
+                    self.event(stale, "listing", status=422, code="M3_INVALID_EVIDENCE")
                 view = self.inspect(ident, idempotency_key="prepare")
                 self.assertEqual(view["blockers"], ["CN_SCREENING_EXPIRED"])
                 self.assertFalse(view["reuse_allowed"])
@@ -589,8 +664,13 @@ class VerifyAPI(unittest.TestCase):
 
                     with patch.object(cn_choice._Choice, "publish", interrupt):
                         self.event(req, "interrupted", status=500, code="internal_error")
-                    pending = self.inspect(ident, idempotency_key="interrupted")["lookup"]
-                    self.assertEqual(pending["status"], "UNCERTAIN")
+                    state = self.inspect(ident, idempotency_key="interrupted")
+                    pending = state["lookup"]
+                    self.assert_projection(pending, state, status="UNCERTAIN", reuse=False)
+                    if fault == "current":
+                        locked = snapshot(fixture.case.root)
+                        self.assert_locked(req, "interrupted")
+                        self.assertEqual(snapshot(fixture.case.root), locked)
                     attempt = {"case_id": ident, "attempt_id": pending["attempt_id"]}
                     if fault == "expired":
                         self.clock.value = fixtures.cn_fixture.EXPIRY
@@ -600,7 +680,9 @@ class VerifyAPI(unittest.TestCase):
                     journal = fixture.case.profile / "m3-journal"
                     count = len(list(journal.iterdir()))
                     if fault == "current":
-                        self.assertTrue(self.call("/api/m3/reconcile", attempt)["created"])
+                        recovered = self.call("/api/m3/reconcile", attempt)
+                        self.assertTrue(recovered["created"])
+                        self.assert_projection(recovered, self.inspect(ident), status="SETTLED", reuse=actor == "prepare")
                         self.assertEqual(len(list(journal.iterdir())), count + 1)
                         self.assertEqual(json.loads(sorted(journal.iterdir())[-1].read_bytes())
                                          ["event"]["kind"], "RESOLUTION")
@@ -655,8 +737,13 @@ class VerifyAPI(unittest.TestCase):
 
                 with patch.object(listing._Listing, "publish_effect", interrupt):
                     self.event(request, "listing", status=500, code="internal_error")
-                pending = self.inspect(case_id, idempotency_key="listing")["lookup"]
-                self.assertEqual(pending["status"], "UNCERTAIN")
+                state = self.inspect(case_id, idempotency_key="listing")
+                pending = state["lookup"]
+                self.assert_projection(pending, state, status="UNCERTAIN", reuse=False)
+                if fault == "current":
+                    locked = snapshot(case.profile)
+                    self.assert_locked(request, "listing")
+                    self.assertEqual(snapshot(case.profile), locked)
                 attempt = {"case_id": case_id, "attempt_id": pending["attempt_id"]}
                 self.clock.value = later
                 if fault == "superseded":

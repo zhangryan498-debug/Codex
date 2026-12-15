@@ -158,10 +158,8 @@ class Route:
                 else:
                     result = case.transition(action, payload)
                 if result.get("created"):
-                    current = self.preflight(screening, now)
-                    result.update(revision=current.revision, preview_sha256=current.preview,
-                                  decision_id=current.current)
-                return result
+                    case = self.preflight(screening, now)
+                return case.format(result, operation=payload.get("operation"))
             except (IdentityError, BindingError) as error:
                 raise domain_error(error) from None
             except RouteError:
@@ -291,18 +289,57 @@ class Case:
         if self.block:
             raise RouteError(self.block)
 
-    def format(self, result):
+    def source_refs(self, digests):
+        return [[pins["source_type"], pins["source_id"], digest]
+                for digest in dict.fromkeys(digests) if digest in self.content.records
+                for pins, _ in (self.content.records[digest],)]
+
+    def format(self, result, *, operation=None):
         result = dict(result)
+        attempt = self.history.attempts.get(result.get("attempt_id"))
         raw = result.pop("receipt_bytes", None)
         if raw is not None:
             result["receipt"] = json.loads(raw)
             if result["receipt"]["outcome"] == "FAILED" and result.get("status") != "HISTORICAL":
                 result["status"] = "TERMINAL_FAILURE"
+        elif attempt:
+            result["receipt"] = None
         if "request" in result:
             request_fields = dict(result["request"])
             request_fields["case_id"] = self.handle
             request_fields["choices"] = request_fields.pop("choice")
             result["request"] = request_fields
+        domain = attempt["intent"]["domain"] if attempt else _OPERATIONS.get(operation)
+        block = self.block or result.get("block")
+        if self.history.pending and block is None:
+            block = _PENDING
+        refs = result.get("source_refs")
+        if not refs and attempt:
+            refs = self.source_refs(attempt["external_pins"].values())
+        if domain == "cn_choice":
+            if attempt:
+                terms = attempt["intent"]["choices"]
+                if terms["choice"] == "prepare":
+                    block = block or self.cn_prepare_block()
+                graph = self.choice.graph | {"journal_checkpoint": terms["journal_pin"]}
+                graph_matches = any(semantic_sha256(graph | {"source_checkpoint": checkpoint})
+                                    == attempt["intent"]["source_graph_sha256"]
+                                    for checkpoint in self.content.screening_checkpoints)
+            else:
+                graph_matches = True
+            if graph_matches:
+                digests = [row["source_byte_sha256"] for row in self.choice.graph["sources"]]
+                if self.choice.rate_pin is not None and not attempt:
+                    digests.append(self.choice.rate_pin)
+                refs = self.source_refs([*digests, *(ref[2] for ref in refs or [])])
+        elif domain == "cn_listing" and "snapshot" in result:
+            refs = self.source_refs(pin["source_byte_sha256"]
+                                    for pin in result["snapshot"]["source_pins"].values())
+        result["blockers"] = [block] if block else []
+        reusable = result.get("reuse_allowed", result["status"] == "SETTLED")
+        result["reuse_allowed"] = bool(reusable and block is None and
+                                       result["status"] in ("READY", "SETTLED"))
+        result["source_refs"] = refs or []
         return {**result, **offline_flags(), "case_id": self.handle, "line": self.content.site,
                 "screening": self.screening, "revision": self.revision, "preview_sha256": self.preview,
                 "decision_id": result.get("decision_id", self.current)}
@@ -323,7 +360,8 @@ class Case:
         else:
             status = "SETTLED" if raw is not None else "UNCERTAIN"
         return {"attempt_id": attempt["attempt_id"], "decision_id": owner, "status": status,
-                "receipt_bytes": raw, "created": False, "reuse_allowed": status == "SETTLED"}
+                "receipt_bytes": raw, "created": False, "block": self.block if historical else None,
+                "reuse_allowed": status == "SETTLED"}
 
     def attempt_decision(self, attempt):
         intent = attempt["intent"]
@@ -359,9 +397,7 @@ class Case:
                 result["reuse_allowed"] = False
             return self.format(result)
 
-        refs = [(pins["source_type"], pins["source_id"], digest)
-                for digest in self.content.latest.values()
-                for pins, _ in (self.content.records[digest],)]
+        refs = self.source_refs(self.content.latest.values())
         lookup = self.history.attempts.get(self.history.keys.get(key))
         view.update(history=history, source_refs=refs, blockers=[view["block"]] if view["block"] else [],
                     attempts=[attempt_view(a) for a in self.history.attempts.values()],
@@ -389,7 +425,7 @@ class Case:
             result = self.content.inspect(attempt_id, reconcile=True)
         else:
             raise RouteError(_INVALID, "attempt_id")
-        return self.format(result)
+        return result
 
     def transition(self, action, payload):
         operation = payload["operation"]
@@ -404,21 +440,13 @@ class Case:
         native = {"case_id": self.content.scope["case_id"], "operation": operation,
                   "decision_id": decision, "choice": choices,
                   "expected_revision": payload["expected_revision"], "preview_sha256": payload["preview_sha256"]}
+        pending = self.history.attempts.get(self.history.pending)
         try:
             if domain == "cn_choice":
-                return self.format(self.choose(action, native, key))
-            if action == "event":
-                if domain == "content":
-                    self.check_content_event(native, saved)
-                result = (self.listing.commit(native, key) if domain == "cn_listing"
-                          else self.content.commit(native, key))
-            else:
-                result = (self.listing.preview(choices, decision) if domain == "cn_listing"
-                          else self.content.validate(decision, operation, choices))
-                self.check_preview(native, result["request"])
-                result.setdefault("status", "READY")
-                result.setdefault("created", False)
-            return self.format(result)
+                return self.choose(action, native, key, saved, pending)
+            if domain == "cn_listing":
+                return self.submit_listing(action, native, key, saved, pending)
+            return self.submit_content(action, native, key, saved, pending)
         except IdentityError as error:
             raise domain_error(error, "choices") from None
 
@@ -451,67 +479,172 @@ class Case:
             raise RouteError(_INVALID, "attempt_id")
         self.check_reason(terms["reason_id"], field="attempt_id")
 
-    def check_content_event(self, request, saved):
+    @staticmethod
+    def pins(request):
+        return request["expected_revision"], request["preview_sha256"]
+
+    @staticmethod
+    def intent_pins(attempt):
+        intent = attempt["intent"]
+        return intent["parent"]["revision"], intent["preview_sha256"]
+
+    @staticmethod
+    def same_operation(attempt, domain, request):
+        return bool(attempt and attempt["intent"]["domain"] == domain
+                    and attempt["intent"]["decision_id"] == request["decision_id"]
+                    and (domain != "content" or attempt["intent"]["operation"] == request["operation"]))
+
+    @staticmethod
+    def check_submission(saved, exact, pending, *, duplicate=False):
+        if (saved and not exact) or duplicate:
+            raise RouteError(_CONFLICT)
+        if pending:
+            raise RouteError(_PENDING)
+
+    def check_pins(self, action, request, computed, pending=None, alternate=()):
+        allowed = {self.intent_pins(pending)} if pending else {self.pins(computed), *alternate}
+        if action == "validate" and not pending:
+            allowed.add((self.revision, self.preview))
+        if self.pins(request) not in allowed:
+            raise RouteError(_STALE)
+
+    def submit_listing(self, action, request, key, saved, pending):
+        listing = self.listing
+        decision = listing.eligible_choice(request["decision_id"])
+        block = self.cn_prepare_block()
+        if block not in (None, _PENDING, _STALE):
+            raise IdentityError(block)
+        snapshot_id = request["choice"]["snapshot_id"]
+        digest = listing.latest.get(("cn_listing", snapshot_id))
+        if digest is None:
+            raise RouteError(_INVALID, "choices.snapshot_id")
+        snapshot = listing.snapshot(digest, decision, self.content.now, active=True)
+        if block == _STALE:
+            raise RouteError(_STALE)
+        computed, intent, _ = listing.binding(snapshot, listing.case.parent, decision)
+        matching = self.same_operation(pending, "cn_listing", request)
+        exact = self.same_operation(saved, "cn_listing", request) and saved["intent"] == intent
+        replay = exact and not pending and self.pins(request) == self.intent_pins(saved)
+        if not replay:
+            self.check_pins(action, request, computed, pending if matching else None)
+        self.check_submission(saved, exact, pending,
+                              duplicate=action == "event" and not exact and self.current in listing.listings)
+        if action == "event":
+            return listing.commit(request, key)
+        return {"request": computed, "snapshot": snapshot, "status": "READY", "created": False,
+                "reuse_allowed": self.current in listing.listings}
+
+    def content_inputs(self, request, anchor, rows, journal_head):
+        from workflow_m3_content import _RULE
+
+        content = self.content
+        operation, choices = request["operation"], request["choice"]
+        available = [row for row in rows if row["anchor"] == anchor]
+        source_fields = (("content_observation", "observation_id"),) if operation == "observe" else (
+            ("content_package", "package_id"),)
+        if operation == "content_v2":
+            source_fields += (("content_factor", "factor_id"), ("content_change", "change_id"))
+        used = {}
+        sources = [content.source(kind, choices[field], anchor, used, when=content.now, original=None)[0]
+                   for kind, field in source_fields]
+        used["journal_head"] = journal_head or semantic_sha256({"journal": "genesis"})
+        graph = semantic_sha256({"rule": _RULE, "identity": content.scope, "anchor": anchor,
+                                 "prior": available, "sources": used})
+        return graph, sources[0]
+
+    def submit_content(self, action, request, key, saved, pending):
         content = self.content
         decision, operation, choices = (request[k] for k in ("decision_id", "operation", "choice"))
-        anchor = content.anchor(self.decision)
-        if anchor["listing_sha256"] is None:
+        anchor = content.anchor(content.membership(decision))
+        if action == "event" and anchor["listing_sha256"] is None:
             raise RouteError(_INVALID, "choices")
         rows = content.rows
-        parent = content.parent(anchor, rows)
-        intent = saved["intent"] if saved else None
-        exact = intent and (intent["domain"], intent["decision_id"], intent["operation"],
-                            intent["choices"], intent["parent"]["revision"], intent["preview_sha256"]) == (
-            "content", decision, operation, choices, request["expected_revision"], request["preview_sha256"])
         active = [row for row in rows if row["anchor"] == anchor]
         content.require_fresh_sources(active, when=content.now)
-        if exact and not self.history.pending:
-            # The domain replays against the recorded parent and checks all external pins.
-            return
+        parent = content.parent(anchor, rows)
+        same = self.same_operation(saved, "content", request)
+        exact = same and saved["intent"]["choices"] == choices and self.pins(request) == self.intent_pins(saved)
 
-        journal_head = None
-        pending = self.history.attempts.get(self.history.pending)
-        if pending and pending["intent"]["domain"] == "content":
-            journal_head = pending["external_pins"]["journal_head"]
-        # Check retries against the inputs of the completed stage and the current parent.
+        # A completed V1 can still be checked for a conflicting retry using its
+        # original stage inputs, with the current parent and evidence.
         matching = next((i for i, row in enumerate(rows)
                          if row["anchor"] == anchor and
                          self.history.attempts[row["attempt_id"]]["intent"]["operation"] == operation
                          and (operation == "content_v1" or
                               self.history.attempts[row["attempt_id"]]["intent"]["choices"] == choices)), None)
         prior = rows if matching is None else rows[:matching]
-        expected, _, _, _, _ = content.proposal(
-            decision, operation, choices, anchor, prior, parent, when=content.now, journal_head=journal_head,
-        )
-        if request != expected:
-            raise RouteError(_STALE)
+        pending_matches = self.same_operation(pending, "content", request)
+        journal_head = (pending["external_pins"]["journal_head"] if pending_matches
+                        else self.history.last_digest)
+        graph, package = self.content_inputs(request, anchor, prior, journal_head)
+        if exact and not pending:
+            # The domain replays against the recorded parent and all original pins.
+            return content.commit(request, key)
+
+        versions = sum("package" in row for row in prior if row["anchor"] == anchor)
+        observations = sum("observation" in row for row in prior if row["anchor"] == anchor)
+        if not (versions == observations + 1 if operation == "observe"
+                else versions == observations == (0 if operation == "content_v1" else 1)):
+            raise RouteError(_INVALID, "choices")
+
+        def computed(choice):
+            fields = {k: v for k, v in request.items() if k != "preview_sha256"}
+            fields.update(expected_revision=parent["revision"], choice=choice)
+            return fields | {"preview_sha256": semantic_sha256(
+                {"request": fields, "graph": graph, "parent": parent})}
+
+        expected = computed(choices)
+        alternate = ()
+        if operation != "observe":
+            hooks = [hook["hook_id"] for hook in package.get("hooks", ())
+                     if isinstance(hook, dict) and isinstance(hook.get("hook_id"), str)]
+            if choices["hook_id"] not in hooks:
+                alternate = tuple(self.pins(computed(choices | {"hook_id": hook})) for hook in hooks)
+        self.check_pins(action, request, expected, pending if pending_matches else None, alternate)
         duplicate = matching is not None and self.history.attempts[
             rows[matching]["attempt_id"]]["intent"]["choices"] == choices
-        if (saved and not exact) or duplicate:
-            raise RouteError(_CONFLICT)
-        if pending:
-            raise RouteError(_PENDING)
-
-    def check_preview(self, requested, computed):
-        pin = requested["expected_revision"], requested["preview_sha256"]
-        if pin not in ((self.revision, self.preview),
-                       (computed["expected_revision"], computed["preview_sha256"])):
-            raise RouteError(_STALE)
+        self.check_submission(saved, exact, pending, duplicate=action == "event" and duplicate)
+        if action == "event":
+            if self.pins(request) != self.pins(expected):
+                # A valid alternative pin above only identifies the preview whose
+                # hook was edited. Validate the edited field before native commit.
+                content.proposal(decision, operation, choices, anchor, prior, parent, when=content.now)
+                raise RouteError(_STALE)
+            return content.commit(request, key)
+        return content.validate(decision, operation, choices)
 
     def check_reason(self, reason, field="choices.reason_id"):
         if reason not in self.cn_reason_ids:
             raise RouteError(_INVALID, field)
 
-    def choose(self, action, native, key):
+    def choose(self, action, native, key, saved, pending):
         values = native["choice"]
+        choice = self.choice
+        block = choice.block(values["choice"], False, choice.current)
+        if block not in (None, _PENDING):
+            raise IdentityError(block)
+        if block == _PENDING and values["choice"] == "prepare" and (
+                choice.rate is not False or set(choice.research["reason_codes"]) - {"journal_unresolved"}):
+            raise RouteError(_INVALID, "choices")
+
+        def proposal(reason):
+            return choice.request(values["choice"], reason, False, choice.parent, choice.current,
+                                  choice.history.last_digest)
+
+        proposed = proposal(values["reason_id"])
+        matching = self.same_operation(pending, "cn_choice", native)
+        exact = (self.same_operation(saved, "cn_choice", native)
+                 and saved["intent"]["choices"]["choice"] == values["choice"]
+                 and saved["intent"]["choices"]["reason_id"] == values["reason_id"]
+                 and self.pins(native) == self.intent_pins(saved))
+        alternate = ()
+        if values["reason_id"] not in self.cn_reason_ids:
+            alternate = tuple(self.pins(proposal(reason)) for reason in self.cn_reason_ids)
+        self.check_pins(action, native, proposed, pending if matching else None, alternate)
+        self.check_submission(saved, exact, pending)
         self.check_reason(values["reason_id"])
-        proposed = self.choice.proposal(values["choice"], values["reason_id"], False)
         if action == "event":
-            if (native["expected_revision"], native["preview_sha256"]) != (
-                    proposed["expected_revision"], proposed["preview_sha256"]):
-                raise RouteError(_STALE)
-            return self.choice.commit(proposed, key, False)
-        self.check_preview(native, proposed)
-        return {"status": "READY", "created": False, "request": native | {
-            "expected_revision": proposed["expected_revision"], "preview_sha256": proposed["preview_sha256"],
-        }}
+            return choice.commit(proposed, key, False)
+        return {"status": "READY", "created": False, "reuse_allowed": self.cn_view["reuse_allowed"],
+                "request": native | {"expected_revision": proposed["expected_revision"],
+                                     "preview_sha256": proposed["preview_sha256"]}}
