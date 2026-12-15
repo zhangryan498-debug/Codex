@@ -117,7 +117,8 @@ def _term_fields(terms, identity):
     _fields(terms, *_SELLER_IDS, "seller_sku_revision", "term_id", "eligible", "available", "kind")
     validate_key(terms["term_id"])
     _require(all(terms[key] == identity[key] for key in _SELLER_IDS)
-             and _same(terms["seller_sku_revision"], identity["sku_revision"])
+             and type(terms["seller_sku_revision"]) is int
+             and terms["seller_sku_revision"] == identity["sku_revision"]
              and terms["eligible"] is True and terms["available"] is True
              and terms["kind"] == "standard_synthetic_sale", "CN_TERMS_INELIGIBLE")
     return terms
