@@ -33,15 +33,37 @@
 
   function binding(scope, token, body, previous) {
     const current = body.history?.find(row => row.status === "CURRENT")?.decision;
-    const sources = [scope, token, body, body.listing?.seller_identity,
+    const sources = [scope, token, body.listing?.seller_identity,
       body.listing?.receipt?.envelope?.payload?.binding, current, previous];
     const result = {};
     for (const name of ["workspace_id", "loop_product_id"]) {
-      const values = sources.filter(source => source && Object.hasOwn(source, name)).map(source => source[name]);
-      if (values.some(value => typeof value !== "string" || !value.trim() || value !== values[0])) throw {status: 409};
-      if (values.length) result[name] = values[0];
+      const value = body[name];
+      if (!Object.hasOwn(body, name) || typeof value !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value) ||
+          sources.some(source => source && Object.hasOwn(source, name) && source[name] !== value)) {
+        throw {status: 409};
+      }
+      result[name] = value;
     }
     return result;
+  }
+
+  // A case handle is immutable across reloads. Existing drafts can veto a
+  // conflicting response, but never supply either missing reference.
+  function conflictsWithDraft(profile, scope, bound) {
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (!key.startsWith("[")) continue;
+        let parts;
+        try { parts = JSON.parse(key); } catch { continue; }
+        if (parts.length !== 6 || parts[0] !== profile || parts[2] !== scope.case_id ||
+            parts[3] !== scope.line || typeof parts[1] !== "string") continue;
+        if (parts[1] !== bound.workspace_id) return true;
+        let draft;
+        try { draft = JSON.parse(sessionStorage.getItem(key)); } catch { continue; }
+        if (draft?.screening === scope.screening && draft.loop_product_id !== bound.loop_product_id) return true;
+      }
+    } catch { /* storage may be disabled */ }
+    return false;
   }
 
   async function read(path, payload) {
@@ -60,6 +82,8 @@
         body.scope !== "synthetic_offline" || body.simulated_only !== true ||
         ["execution_authorized", "commercial_signoff", "native_language_hs08_signoff"].some(k => body[k] !== false) ||
         !Number.isSafeInteger(body.revision) || body.revision < 0 || !digest(body.preview_sha256)) return false;
+    if (body.status === "READY" && !(scope.line === cn && body.decision_id === null) &&
+        !(typeof body.decision_id === "string" && /^[a-f0-9]{32}$/.test(body.decision_id))) return false;
     if (token && body.status === "READY") {
       const binding = body.listing?.receipt?.envelope?.payload?.binding;
       const decision = body.history?.find(row => row.status === "CURRENT")?.decision;
@@ -87,7 +111,7 @@
     return result;
   }
 
-  function editor(view, key, product, id, validate, cancel) {
+  function editor(view, key, product, id, validate, onEdit) {
     const first = view.line === cn && view.decision_id === null;
     const names = first ? {choice: "当前选择", reason_id: "理由编号"} : {package_id: "内容包编号", hook_id: "开场编号"};
     const fields = n("div", {class: "m3-fields"});
@@ -136,8 +160,9 @@
       }
     } catch { /* storage may be disabled */ }
     fields.oninput = () => {
-      cancel();
+      const canSave = onEdit();
       highlight([]);
+      if (!canSave) return;
       try { sessionStorage.setItem(key, JSON.stringify({revision: view.revision, screening: view.screening,
         loop_product_id: product, choices: values()})); } catch {}
     };
@@ -170,6 +195,17 @@
     let epoch = 0;
     let view;
     let locked = true;
+    let canSave = false;
+    let edits = 0;
+    const editing = "仅修改本地选择 · 尚未验证";
+    function onEdit() {
+      edits++;
+      if (!locked) {
+        epoch++;
+        report("editing", editing);
+      }
+      return canSave && live(epoch) && !stopped.has(identity);
+    }
     const matches = item => same(scope, item) && ["workspace_id", "loop_product_id", "decision_id", "preview_sha256"]
       .every(name => item[name] === scope[name]);
     const live = stamp => root.isConnected && stamp === epoch && current() &&
@@ -178,10 +214,12 @@
       root.dataset.state = state;
       status.textContent = message;
     }
-    function fail(error, highlight) {
+    function fail(error, highlight, edited = false) {
+      if (error.status === 409) canSave = false;
       const code = error.status;
       locked = !(code === 422 && highlight);
-      report(String(code || "offline"), failures[code] || "本机连接不可用，请恢复连接后手动检查");
+      const message = failures[code] || "本机连接不可用，请恢复连接后手动检查";
+      report(String(code || "offline"), edited ? editing + " · " + message : message);
       if (!locked) highlight(Array.isArray(error.fields) ? error.fields : [], failures[422]);
       form.querySelector("button:last-child")?.setAttribute("aria-disabled", String(locked));
     }
@@ -205,6 +243,7 @@
     }
     async function refresh(manual) {
       const stamp = ++epoch;
+      const startEdits = edits;
       const revision = marks.get(identity);
       const wasStopped = stopped.has(identity);
       const fresh = () => live(stamp) && marks.get(identity) === revision && stopped.has(identity) === wasStopped;
@@ -228,7 +267,9 @@
             (next.profile != null && next.profile !== profile) ||
             ["decision_id", "preview_sha256"].some(name => Object.hasOwn(scope, name) && scope[name] !== next[name]) ||
             (stopped.has(identity) && next.status !== "HISTORICAL")) throw {status: 409};
-        const bound = binding(scope, token, next, bindings.get(identity));
+        const previous = bindings.get(identity);
+        const bound = binding(scope, token, next, previous);
+        if (!previous && conflictsWithDraft(profile, scope, bound)) throw {status: 409};
         const pin = next.listing?.receipt_raw_sha256;
         if (token && pin) {
           const ref = JSON.stringify([identity, next.decision_id, next.preview_sha256]);
@@ -238,11 +279,19 @@
         }
         bindings.set(identity, bound);
         marks.set(identity, next.revision);
+        const keepEditor = form.hasChildNodes() && view.revision === next.revision &&
+          view.decision_id === next.decision_id && view.preview_sha256 === next.preview_sha256;
         view = next;
         const historyOnly = !token && scope.line === ph;
         locked = historyOnly || view.status !== "READY" || !!view.blockers?.length;
         report(view.status, view.status + " · " + (historyOnly ? "只读历史 · " : "") + states[view.status]);
         content.replaceChildren(facts(view));
+        canSave = !locked;
+        if (!locked && keepEditor) {
+          form.querySelector("button:last-child").setAttribute("aria-disabled", "false");
+          if (edits !== startEdits) report("editing", editing);
+          return;
+        }
         form.replaceChildren();
         if (view.status === "HISTORICAL") {
           stopped.add(identity);
@@ -251,14 +300,12 @@
           if (historyOnly && active?.scope.case_id === scope.case_id) active.panel.remove();
         }
         if (!locked) {
-          const workspace = bound.workspace_id ?? {case_handle: scope.case_id};
-          const key = JSON.stringify([profile, workspace, scope.case_id, scope.line, view.decision_id, view.preview_sha256]);
-          form.append(editor(view, key, bound.loop_product_id ?? null, root.id, validate, () => {
-            if (!locked) { epoch++; report("editing", "仅修改本地选择 · 尚未验证"); }
-          }));
+          const key = JSON.stringify([profile, bound.workspace_id, scope.case_id, scope.line,
+            view.decision_id, view.preview_sha256]);
+          form.append(editor(view, key, bound.loop_product_id, root.id, validate, onEdit));
         }
       } catch (error) {
-        if (fresh()) fail(error);
+        if (fresh()) fail(error, undefined, edits !== startEdits);
       }
     }
     inspect.onclick = () => refresh(true);

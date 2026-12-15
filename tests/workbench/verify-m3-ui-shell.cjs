@@ -31,6 +31,7 @@ f.OWNED=a.OWNED
 with tempfile.TemporaryDirectory(dir="C:/tmp",prefix="u-") as tmp:
     a.ROOT=f.ROOT=f.ph_fixture.ROOT=pathlib.Path(tmp)
     test=a.VerifyAPI()
+    test.setUp()
     try:
         ph=f.Case(test,"PH")
         ph.add("content_package","v1",ph.package())
@@ -140,15 +141,15 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
   const selector = page.locator("#m3-case");
   const wait = state => page.locator(id + '[data-state="' + state + '"]').waitFor();
   const act = async target => touch ? target.tap() : target.press("Enter");
-  async function enter() {
+  async function enter(expected = "READY") {
     await page.waitForFunction(() => !!context.session);
     if (ordinary) return;
     await selector.waitFor();
     if (ph) await page.evaluate(screen => openTask(screen, true), info.screen);
     else await selector.selectOption({index: 1});
-    await wait("READY");
+    await wait(expected);
     assert.equal(await panel.count(), 1);
-    if (ph) {
+    if (ph && expected === "READY") {
       assert.equal(await page.locator(".m2-listing + #m3-ph-entry").count(), 1);
       assert.equal(await panel.getAttribute("data-receipt"), latest.listing.receipt_raw_sha256);
     }
@@ -232,11 +233,114 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
     const value = ph ? "h-1" : "reviewed";
     await last.fill(value);
     if (index % 8 === 0) {
+      const initial = latest;
+      for (const name of ["workspace_id", "loop_product_id"]) assert.match(initial[name], /^[A-Za-z0-9_-]{1,64}$/);
+      if (!ph) assert.equal(initial.decision_id, null);
+      const key = await page.evaluate(view => JSON.stringify([context.session.profile, view.workspace_id,
+        view.case_id, view.line, view.decision_id, view.preview_sha256]), initial);
+      const stored = () => page.evaluate(name => JSON.parse(sessionStorage.getItem(name)), key);
+      const saved = await stored();
+      assert.deepEqual(saved, {revision: initial.revision, screening: initial.screening,
+        loop_product_id: initial.loop_product_id, choices: ph ? {package_id: "v1", hook_id: value}
+          : {choice: "prepare", reason_id: value}});
       await page.reload();
       await enter();
       assert.equal(await last.inputValue(), value);
-    }
-    if (index % 8 === 0) {
+      console.log("PASS exact key and reload", line, key, saved.loop_product_id);
+      for (const name of ["workspace_id", "loop_product_id"]) {
+        for (const bad of [undefined, null, {}, 42, "", " ", "bad/id", "swapped"]) {
+          fault = route => route.fulfill({json: {...initial, [name]: bad}});
+          await page.reload();
+          await enter("409");
+          assert.equal(await fields.count(), 0);
+          assert.deepEqual(await stored(), saved);
+        }
+      }
+      fault = null;
+      await page.reload();
+      await enter();
+      assert.equal(await last.inputValue(), value);
+      for (const name of ["workspace_id", "loop_product_id", "screening"]) {
+        fault = route => route.fulfill({json: {...initial, [name]: "swapped"}});
+        await act(refresh);
+        await wait("409");
+        assert(await check.isDisabled());
+        if (name !== "screening") {
+          await last.fill("must-not-save");
+          assert.deepEqual(await stored(), saved);
+        }
+      }
+      console.log("PASS invalid binding reload 16/16 and response fence", line);
+      fault = null;
+      await page.reload();
+      await enter();
+      for (const name of ["workspace_id", "loop_product_id"]) {
+        for (const bad of [undefined, {}, "swapped"]) {
+          fault = async route => {
+            assert.equal(route.request().method(), "POST");
+            const response = await route.fetch();
+            assert(response.ok());
+            return route.fulfill({json: {...await response.json(), [name]: bad}});
+          };
+          await act(check);
+          await wait("409");
+          assert(await check.isDisabled());
+          assert.deepEqual(await stored(), saved);
+          fault = null;
+          await act(refresh);
+          await wait("READY");
+        }
+      }
+      console.log("PASS invalid validation binding 6/6", line);
+      for (const outcome of ["success", "error", "stop"]) {
+        const started = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const posts = calls.filter(c => c.endsWith("validate")).length;
+        fault = async route => {
+          assert.equal(route.request().method(), "GET");
+          const response = await route.fetch();
+          assert(response.ok());
+          started.resolve();
+          await release.promise;
+          if (outcome === "error") return route.fulfill({status: 500, json: {}});
+          if (outcome === "stop") return route.fulfill({json: {...await response.json(),
+            status: "HISTORICAL", reuse_allowed: false}});
+          return route.fulfill({response});
+        };
+        await act(refresh);
+        await started.promise;
+        await wait("loading");
+        assert(await check.isDisabled());
+        // Force the editor to retain the actual node even if storage throws.
+        await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error("quota"); }; });
+        const field = await last.elementHandle();
+        await field.fill("new-edit");
+        await field.evaluate(el => el.setSelectionRange(2, 6, "backward"));
+        await check.evaluate(el => el.click());
+        assert(await check.isDisabled());
+        release.resolve();
+        await wait({success: "editing", error: "500", stop: "HISTORICAL"}[outcome]);
+        const feedback = await panel.getByRole("status").innerText();
+        if (outcome === "stop") {
+          assert.match(feedback, /只读/);
+          assert.equal(await fields.count(), 0);
+          assert.equal(await check.count(), 0);
+          assert.match(await panel.innerText(), /不可修改的历史与回执/);
+        } else {
+          assert(await field.evaluate(el => el.isConnected && document.activeElement === el &&
+            el.value === "new-edit" && el.selectionStart === 2 && el.selectionEnd === 6 &&
+            el.selectionDirection === "backward"));
+          assert.equal(await check.isDisabled(), outcome === "error");
+          assert.equal(feedback, "仅修改本地选择 · 尚未验证" + (outcome === "error" ? " · 本机处理失败，请重新检查" : ""));
+        }
+        assert.equal(calls.filter(c => c.endsWith("validate")).length, posts);
+        assert.deepEqual(await stored(), saved);
+        console.log("PASS typing during GET", line, outcome, feedback, "zero POST");
+        fault = null;
+        await page.reload();
+        await enter();
+        assert.equal(await last.inputValue(), value);
+      }
       for (const method of ["GET", "POST"]) {
         for (const success of [true, false]) {
           const started = Promise.withResolvers();
@@ -346,34 +450,23 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       await geometry(history, touch, reduced);
     }
     if (index === 8) {
-      const explicit = {...latest, workspace_id: "cn-workspace", loop_product_id: "cn-product"};
-      fault = route => route.fulfill({json: explicit});
+      const initial = latest;
+      fault = null;
       await page.reload();
       await enter();
-      assert.equal(await last.inputValue(), "");
-      await last.fill("pinned");
-      const key = await page.evaluate(view => JSON.stringify([context.session.profile, view.workspace_id,
-        view.case_id, view.line, view.decision_id, view.preview_sha256]), explicit);
-      const saved = await page.evaluate(name => JSON.parse(sessionStorage.getItem(name)), key);
-      assert.equal(saved.loop_product_id, explicit.loop_product_id);
       await selector.selectOption({index: 0});
       await enter();
-      assert.equal(await last.inputValue(), "pinned");
-      for (const name of ["workspace_id", "loop_product_id", "screening"]) {
-        fault = route => route.fulfill({json: {...explicit, [name]: "swapped"}});
-        await act(refresh);
-        await wait("409");
-      }
-      fault = route => route.fulfill({json: {...explicit, revision: explicit.revision + 1}});
+      assert.equal(await last.inputValue(), value);
+      fault = route => route.fulfill({json: {...initial, revision: initial.revision + 1}});
       await page.reload();
       await enter();
       assert.equal(await last.inputValue(), "");
-      fault = route => route.fulfill({json: explicit});
+      fault = route => route.fulfill({json: initial});
       await act(refresh);
       await wait("409");
-      console.log("explicit binding, navigation, reload, revision fence PASS");
+      console.log("navigation, reload, revision fence PASS");
     }
-    assert.equal(calls.filter(c => c.endsWith("validate")).length, index === 8 ? 10 : index === 0 ? 7 : 2);
+    assert.equal(calls.filter(c => c.endsWith("validate")).length, index === 8 ? 16 : index === 0 ? 13 : 2);
     assert.deepEqual(problems, []);
     console.log("PASS", index, line, width, input, colorScheme, motion);
   } catch (error) {
@@ -428,7 +521,7 @@ async function main() {
     assert.equal(cells.length, 16);
     for (const [i, cell] of cells.entries()) await journey(browser, info, cell, i);
   } finally {
-    if (child.exitCode === null) child.stdin.end("\n");
+    if (child.exitCode === null && child.stdin.writable) child.stdin.end("\n");
     await browser?.close();
     const [code] = await exited;
     fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 3});
