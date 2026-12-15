@@ -743,7 +743,7 @@ _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART = (
     r"最(?:后|终|新|近)(?:[ \t]*一[ \t]*(?:次|轮|遍|项|步|版|稿|条|份|个))?"
     r"|第[0-9一二两三四五六七八九十百千]{1,6}[ \t]*(?:次|轮|遍|步|阶段|项|版|稿)"
     r"|[0-9一二两三四五六七八九十百千几多首末单双每各]{1,6}[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
-    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|静态|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|前置|预置|双人|交叉|多轮|前期"
+    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|静态|合规性|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|前置|预置|双人|交叉|多轮|前期"
     r"|人工|母语|本地化|本地"
     r")"
 )
@@ -757,6 +757,7 @@ _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_TOKEN_RE = re.compile(
     r"[ \t]*(" + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART + r")"
 )
 _ZH_PUB_COMPLETED_DE_QUAL_CONJ_SPLIT_RE = re.compile(r"[ \t]*(?:与|及|和)[ \t]*")
+_ZH_PUB_COMPLETED_DE_QUAL_HEAD_OVERLAP = frozenset({"审校", "复审", "品控", "排期"})
 _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_RE_PART = (
     r"(?:起草|拟定|编写|撰写|修订|修改|润色|打磨|优化|完善|定稿)"
 )
@@ -1834,13 +1835,16 @@ def _classify_zh_pub_completed_de_agent_qual(
     if not segs:
         return (False, False, True)
     agent_seg_count = 0
-    last_seg_is_agent = False
+    has_agent_subject = False
     all_pure_post_agent_mod = True
     for seg in segs:
         tokens = _tokenize_zh_pub_completed_de_qual_segment(seg)
         if not tokens:
             return (False, False, False)
-        if not all(_ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_FULL_RE.fullmatch(t) for t in tokens):
+        seg_is_pure_mod = all(
+            _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_FULL_RE.fullmatch(t) for t in tokens
+        )
+        if not seg_is_pure_mod:
             all_pure_post_agent_mod = False
         last_agent_idx = -1
         for idx, tok in enumerate(tokens):
@@ -1852,10 +1856,46 @@ def _classify_zh_pub_completed_de_agent_qual(
         )
         if seg_is_agent:
             agent_seg_count += 1
-        last_seg_is_agent = seg_is_agent
-    has_agent_subject = last_seg_is_agent
+            has_agent_subject = True
+        elif not seg_is_pure_mod:
+            has_agent_subject = False
+            agent_seg_count = 0
     is_coord_agent = has_agent_subject and agent_seg_count >= 2
     return (has_agent_subject, is_coord_agent, all_pure_post_agent_mod)
+
+
+def _expand_zh_pub_completed_de_clauses(
+    qual: str,
+    head: str,
+) -> list[tuple[str, str]]:
+    """Split greedy qualifier-swallowed overlap heads (审校/复审/品控/排期) into explicit clauses."""
+    cleaned = qual.strip()
+    if not cleaned:
+        return [("", head)]
+    raw_segs = [
+        s.strip()
+        for s in _ZH_PUB_COMPLETED_DE_QUAL_CONJ_SPLIT_RE.split(cleaned)
+        if s.strip()
+    ]
+    if len(raw_segs) <= 1:
+        return [(cleaned, head)]
+    clauses: list[tuple[str, str]] = []
+    pending_segs: list[str] = []
+    last_idx = len(raw_segs) - 1
+    for idx, seg in enumerate(raw_segs):
+        if idx < last_idx:
+            tokens = _tokenize_zh_pub_completed_de_qual_segment(seg)
+            if len(tokens) >= 2 and tokens[-1] in _ZH_PUB_COMPLETED_DE_QUAL_HEAD_OVERLAP:
+                cand_segs = pending_segs + [" ".join(tokens[:-1])]
+                cand_qual = "和".join(cand_segs)
+                cand_agent, _, _ = _classify_zh_pub_completed_de_agent_qual(cand_qual)
+                if cand_agent:
+                    clauses.append((cand_qual, tokens[-1]))
+                    pending_segs = []
+                    continue
+        pending_segs.append(seg)
+    clauses.append(("和".join(pending_segs), head))
+    return clauses
 
 
 def _has_zh_pub_completed_de_agent_predicate(
@@ -1863,21 +1903,32 @@ def _has_zh_pub_completed_de_agent_predicate(
     *,
     allow_non_core_single_agent: bool,
 ) -> bool:
-    """Check whether Clause 1 or Clause 2 of a completed-task chain is an agent-subject verbal predicate."""
+    """Check whether any clause of a completed-task chain is an agent-subject verbal predicate."""
     c1_qual = (task_m.group("c1_qual") or "").strip()
     c1_head = (task_m.group("c1_head") or "").strip()
     c2_qual = (task_m.group("c2_qual") or "").strip()
     c2_head = (task_m.group("c2_head") or "").strip()
 
-    c1_agent, c1_coord, _ = _classify_zh_pub_completed_de_agent_qual(c1_qual)
-    clauses: list[tuple[bool, bool, str]] = [(c1_agent, c1_coord, c1_head)]
-
+    raw_clauses = _expand_zh_pub_completed_de_clauses(c1_qual, c1_head)
     if c2_head:
-        c2_agent, c2_coord, c2_pure_mod = _classify_zh_pub_completed_de_agent_qual(c2_qual)
-        if c2_pure_mod and c1_agent:
-            clauses.append((c1_agent, c1_coord, c2_head))
+        raw_clauses.extend(_expand_zh_pub_completed_de_clauses(c2_qual, c2_head))
+
+    clauses: list[tuple[bool, bool, str]] = []
+    prev_agent = False
+    prev_coord = False
+    prev_head_is_bare_verb = False
+    for qual, head in raw_clauses:
+        has_agent, is_coord, is_pure_mod = _classify_zh_pub_completed_de_agent_qual(qual)
+        if is_pure_mod and prev_agent and prev_head_is_bare_verb:
+            eff_agent, eff_coord = prev_agent, prev_coord
         else:
-            clauses.append((c2_agent, c2_coord, c2_head))
+            eff_agent, eff_coord = has_agent, is_coord
+        clauses.append((eff_agent, eff_coord, head))
+        prev_agent = eff_agent
+        prev_coord = eff_coord
+        prev_head_is_bare_verb = bool(
+            _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_FULL_RE.fullmatch(head)
+        )
 
     for has_agent, is_coord, head in clauses:
         if not has_agent:
