@@ -275,7 +275,22 @@ class VerifyAPI(unittest.TestCase):
         other = None
         for site in ("CN", "PH", "CN"):
             with self.subTest(site=site):
-                case = fixtures.Case(self, site)
+                research_case = fixtures.cn_research.VerifyCN
+                set_up = research_case.setUp
+
+                def second_profile(fixture):
+                    set_up(fixture)
+                    name = fixture.identity["profile"] + "-isolation"
+                    fixture.identity.update(profile=name)
+                    fixture.profile = fixture.root / name
+                    fixture.workbench.tasks_dir = fixture.profile / "tasks"
+                    fixture.workbench.tasks_dir.mkdir(parents=True)
+
+                if site == "CN" and other is not None:
+                    with patch.object(research_case, "setUp", second_profile):
+                        case = fixtures.Case(self, site)
+                else:
+                    case = fixtures.Case(self, site)
                 case.add("content_package", "v1", case.package())
                 self.start(case.app.tasks_dir.parent, Clock(case.clock), self.config(case))
                 item, = self.session()["m3_cases"]
