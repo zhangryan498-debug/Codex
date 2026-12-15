@@ -1867,6 +1867,8 @@ def _classify_zh_pub_completed_de_agent_qual(
 def _expand_zh_pub_completed_de_clauses(
     qual: str,
     head: str,
+    *,
+    allow_leading_bare_paiqi: bool = False,
 ) -> list[tuple[str, str]]:
     """Split greedy qualifier-swallowed overlap heads (审校/复审/品控/排期) into explicit clauses."""
     cleaned = qual.strip()
@@ -1882,14 +1884,58 @@ def _expand_zh_pub_completed_de_clauses(
     clauses: list[tuple[str, str]] = []
     pending_segs: list[str] = []
     last_idx = len(raw_segs) - 1
+
+    def _is_clear_non_overlap_agent(seg_idx: int) -> bool:
+        cur = seg_idx
+        while cur <= last_idx:
+            seg_text = raw_segs[cur]
+            seg_tokens = _tokenize_zh_pub_completed_de_qual_segment(seg_text)
+            seg_has_agent, _, _ = _classify_zh_pub_completed_de_agent_qual(seg_text)
+            if not seg_has_agent:
+                return False
+            if (
+                seg_tokens
+                and seg_tokens[-1] in _ZH_PUB_COMPLETED_DE_QUAL_HEAD_OVERLAP
+                and cur < last_idx
+            ):
+                cur += 1
+                continue
+            return True
+        return False
+
     for idx, seg in enumerate(raw_segs):
         if idx < last_idx:
             tokens = _tokenize_zh_pub_completed_de_qual_segment(seg)
+            if len(tokens) == 1 and tokens[0] in _ZH_PUB_COMPLETED_DE_QUAL_HEAD_OVERLAP:
+                if tokens[0] == "排期":
+                    if not pending_segs and (allow_leading_bare_paiqi or bool(clauses)):
+                        clauses.append(("", "排期"))
+                        continue
+                else:
+                    pending_has_agent = bool(
+                        pending_segs
+                        and _classify_zh_pub_completed_de_agent_qual("和".join(pending_segs))[0]
+                    )
+                    if not pending_has_agent and not _is_clear_non_overlap_agent(idx + 1):
+                        clauses.append(("和".join(pending_segs), tokens[0]))
+                        pending_segs = []
+                        continue
             if len(tokens) >= 2 and tokens[-1] in _ZH_PUB_COMPLETED_DE_QUAL_HEAD_OVERLAP:
-                cand_segs = pending_segs + [" ".join(tokens[:-1])]
+                seg_prefix = " ".join(tokens[:-1])
+                cand_segs = pending_segs + [seg_prefix]
                 cand_qual = "和".join(cand_segs)
                 cand_agent, _, _ = _classify_zh_pub_completed_de_agent_qual(cand_qual)
                 if cand_agent:
+                    seg_prefix_agent, _, _ = _classify_zh_pub_completed_de_agent_qual(seg_prefix)
+                    if seg_prefix_agent or not _is_clear_non_overlap_agent(idx + 1):
+                        clauses.append((cand_qual, tokens[-1]))
+                        pending_segs = []
+                        continue
+                pending_has_agent = bool(
+                    pending_segs
+                    and _classify_zh_pub_completed_de_agent_qual("和".join(pending_segs))[0]
+                )
+                if not pending_has_agent and not _is_clear_non_overlap_agent(idx + 1):
                     clauses.append((cand_qual, tokens[-1]))
                     pending_segs = []
                     continue
@@ -1911,7 +1957,13 @@ def _has_zh_pub_completed_de_agent_predicate(
 
     raw_clauses = _expand_zh_pub_completed_de_clauses(c1_qual, c1_head)
     if c2_head:
-        raw_clauses.extend(_expand_zh_pub_completed_de_clauses(c2_qual, c2_head))
+        raw_clauses.extend(
+            _expand_zh_pub_completed_de_clauses(
+                c2_qual,
+                c2_head,
+                allow_leading_bare_paiqi=True,
+            )
+        )
 
     clauses: list[tuple[bool, bool, str]] = []
     prev_agent = False
