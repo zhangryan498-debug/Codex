@@ -6,8 +6,13 @@ bytes and semantic digests. The caller supplies only the operation envelope
 and snapshot ID. The shared journal owns reservation, replay and resolution.
 """
 
+from datetime import timedelta
 import json
+import os
 from pathlib import Path
+import stat
+from tempfile import mkstemp
+from time import monotonic_ns
 
 from workflow_m3_cn_choice import _Choice, _FLAGS, _at
 from workflow_m3_identity import (
@@ -15,7 +20,7 @@ from workflow_m3_identity import (
     validate_active_evidence, validate_attempt_id, validate_decision_id,
     validate_expected_revision, validate_key, validate_preview_sha256,
 )
-from workflow_m3_journal import open_journal
+from workflow_m3_journal import _path_info, _read_file, open_journal
 from workflow_m3_sources import _decode, _window, open_sources
 
 
@@ -149,7 +154,9 @@ class _Listing:
             self.records[digest] = pins, record
             self.latest[pins["source_type"], pins["source_id"]] = digest
         self.listings = {}
+        self.effects = self.root / self.case.scope["profile"] / "m3-cn-listing-effects"
         self.check_history()
+        self.proofs = self.read_proofs()
 
     def _source(self, digest, kind, screening, at, now, *, active):
         validate_preview_sha256(digest)
@@ -279,7 +286,8 @@ class _Listing:
         digest = self.latest.get((_OPERATION, snapshot_id))
         _require(digest is not None, "CN_LISTING_SOURCE_REQUIRED")
         snapshot = self.snapshot(digest, current, self.now, active=True)
-        return self.binding(snapshot, self.case.parent, current)[0], snapshot
+        request, _, _ = self.binding(snapshot, self.case.parent, current)
+        return {"request": request, "snapshot": snapshot}
 
     def receipt(self, snapshot, parent):
         if snapshot["sections"]["2.5"]["status"] != "SIMULATED_DRY_RUN_ACCEPTED":
@@ -288,11 +296,76 @@ class _Listing:
                 "parent_after": {"revision": parent["revision"] + 1,
                                  "decision_sha256": semantic_sha256(snapshot)}}
 
-    def journal(self, parent, external, cutoff, *, recover):
+    def effect(self, attempt_id, key, intent, external, receipt, recorded_at):
+        return {
+            "scope": self.case.scope, "attempt_id": attempt_id, "key": key,
+            "intent_sha256": semantic_sha256(intent), "external_pins": external,
+            "readback_sha256": external["readback"], "effect_recorded_at": recorded_at,
+            "effect_parent": intent["parent"],
+            "effect_decision_sha256": receipt["parent_after"]["decision_sha256"],
+            "receipt": receipt,
+        }
+
+    def read_proofs(self):
+        proofs = {}
+        try:
+            self.case.journal._parents()
+            if _path_info(self.effects, stat.S_ISDIR, absent=True) is None:
+                return proofs
+            decisions = {item["data"]["decision_id"]: item["data"] for item in self.case.decisions}
+            for path in self.effects.iterdir():
+                attempt_id, _, digest = path.stem.partition("-")
+                attempt = self.history.attempts.get(attempt_id)
+                _require(path.suffix == ".json" and attempt and attempt_id not in proofs
+                         and attempt["intent"]["domain"] == _OPERATION, _CONFLICT)
+                raw = _read_file(path)
+                _require(raw_sha256(raw) == digest, _CONFLICT)
+                effect = json.loads(raw)
+                stamp = effect["effect_recorded_at"]
+                _require(_at(attempt["reserved_at"]) <= _at(stamp), _CONFLICT)
+                intent, external = attempt["intent"], attempt["external_pins"]
+                snapshot = self.snapshot(external["snapshot"], decisions[intent["decision_id"]],
+                                         stamp, active=False)
+                receipt = self.receipt(snapshot, intent["parent"])
+                _require(receipt is not None and raw == semantic_json_bytes(self.effect(
+                    attempt_id, attempt["key"], intent, external, receipt, stamp)), _CONFLICT)
+                effect.pop("readback_sha256")
+                proof = effect | {"effect_byte_sha256": digest}
+                _require(attempt["proof_sha256"] in (None, semantic_sha256(proof)), _CONFLICT)
+                proofs[attempt_id] = proof
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise CNListingError(_CONFLICT) from error
+        return proofs
+
+    def publish_effect(self, effect):
+        content = semantic_json_bytes(effect)
+        self.case.journal._parents()
+        self.effects.mkdir(exist_ok=True)
+        _path_info(self.effects, stat.S_ISDIR)
+        path = self.effects / f"{effect['attempt_id']}-{raw_sha256(content)}.json"
+        descriptor, filename = mkstemp(prefix=".m3-cn-listing-", dir=self.effects.parent)
+        stage = Path(filename)
+        try:
+            with os.fdopen(descriptor, "wb") as file:
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            _path_info(self.effects, stat.S_ISDIR)
+            if os.name == "nt":
+                os.rename(stage, path)
+            else:
+                os.link(stage, path)
+        except FileExistsError as error:
+            raise CNListingError(_CONFLICT) from error
+        finally:
+            stage.unlink(missing_ok=True)
+        _require(_read_file(path) == content, _CONFLICT)
+
+    def journal(self, parent, external, cutoff):
         args = self.case.journal_args() | {"read_state": lambda _intent, _now: {
             "parent": parent(), "external_pins": external, "linked_cutoffs": [cutoff], "block": None,
         }}
-        return open_journal(self.root, **args) if recover else type(self.case.journal)(self.root, **args)
+        return open_journal(self.root, **args)
 
     def commit(self, payload, key):
         validate_key(key)
@@ -313,22 +386,27 @@ class _Listing:
                      and intent["preview_sha256"] == payload["preview_sha256"], _CONFLICT)
         elif payload["decision_id"] in self.listings:
             raise CNListingError(_CONFLICT)
-        expected, snapshot = self.preview(payload["choice"], payload["decision_id"])
-        _require(_same(payload, expected), _STALE)
+        preview = self.preview(payload["choice"], payload["decision_id"])
+        _require(_same(payload, preview["request"]), _STALE)
+        snapshot = preview["snapshot"]
         parent = self.case.parent
         _, intent, external = self.binding(snapshot, parent, self.case.current)
-        receipt = self.receipt(snapshot, parent)
-        # A known durable result advances the journal head. A simulated
-        # result only advances it in this call after the reservation is written.
         current = json.loads(saved["receipt_bytes"])["parent_after"] if saved else parent
+        started = monotonic_ns()
 
-        def complete(_attempt_id, _now):
+        def complete(attempt_id, _stamp):
             nonlocal current
+            # Advance the trusted synthetic clock by elapsed execution time.
+            elapsed = timedelta(microseconds=(monotonic_ns() - started) // 1000)
+            effect_at = (_at(self.now) + elapsed).isoformat()
+            completed = self.snapshot(external["snapshot"], self.case.current, effect_at, active=True)
+            receipt = self.receipt(completed, parent)
             if receipt is not None:
+                self.publish_effect(self.effect(attempt_id, key, intent, external, receipt, effect_at))
                 current = receipt["parent_after"]
             return receipt
 
-        return self.journal(lambda: current, external, snapshot["cutoff"], recover=True).commit(
+        return self.journal(lambda: current, external, snapshot["cutoff"]).commit(
             key, intent, complete)
 
     def inspect(self, attempt_id):
@@ -354,24 +432,17 @@ class _Listing:
     def reconcile(self, attempt_id):
         attempt = self.attempt(attempt_id)
         view = self.inspect(attempt_id)
-        if view["receipt_bytes"] is None and view["block"] != _PENDING:
+        proof = self.proofs.get(attempt_id)
+        if proof is None:
+            _require(attempt["proof_sha256"] is None, _CONFLICT)
             return view
+        if view["receipt_bytes"] is not None:
+            return view
+        _require(_at(proof["effect_recorded_at"]) <= _at(self.now), _CONFLICT)
         intent = attempt["intent"]
-        decision = next(item["data"] for item in self.case.decisions
-                        if item["data"]["decision_id"] == intent["decision_id"])
         external = attempt["external_pins"]
-        snapshot = self.snapshot(external["snapshot"], decision, attempt["reserved_at"], active=False)
-        parent = intent["parent"]
-        receipt = self.receipt(snapshot, parent)
-        if receipt is None:
-            return view
-        readback = snapshot["source_pins"]["readback"]
-        proof = {"scope": self.case.scope, "attempt_id": attempt_id, "key": attempt["key"],
-                 "intent_sha256": attempt["intent_sha256"], "external_pins": external,
-                 "effect_byte_sha256": readback["source_byte_sha256"],
-                 "effect_recorded_at": attempt["reserved_at"], "effect_parent": parent,
-                 "effect_decision_sha256": receipt["parent_after"]["decision_sha256"], "receipt": receipt}
-        result = self.journal(lambda: parent, external, snapshot["cutoff"], recover=False).reconcile(
+        result = self.journal(lambda: intent["parent"], external,
+                              proof["receipt"]["data"]["cutoff"]).reconcile(
             attempt_id, lambda _reservation, _stamp: proof)
         return result | {"block": view["block"] if view["block"] != _PENDING else None}
 
@@ -381,8 +452,9 @@ def _operate(workbench, action, *, workspace_root=None, identity=None, context=N
     _require(workspace_root is not None, "m1_workspace_required")
     try:
         with workbench.gate:
-            return action(_Listing(workbench, workspace_root, identity, context, source_checkpoint,
-                                   checkpoint_store, cutoff, now))
+            listing = _Listing(workbench, workspace_root, identity, context, source_checkpoint,
+                               checkpoint_store, cutoff, now)
+            return action(listing) | _FLAGS
     except IdentityError as error:
         if isinstance(error, CNListingError):
             raise
@@ -393,8 +465,7 @@ def _operate(workbench, action, *, workspace_root=None, identity=None, context=N
 
 def preview_cn_listing(workbench, choice, *, decision_id, **custody):
     """Return a proposed snapshot and the exact event envelope without writes."""
-    request, snapshot = _operate(workbench, lambda listing: listing.preview(choice, decision_id), **custody)
-    return {"request": request, "snapshot": snapshot, **_FLAGS}
+    return _operate(workbench, lambda listing: listing.preview(choice, decision_id), **custody)
 
 
 def record_cn_listing(workbench, payload, *, idempotency_key, **custody):
