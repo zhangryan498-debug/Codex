@@ -1,0 +1,292 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const spec = require("./fixtures/m3/view.json");
+const modules = process.env.DT_QA_NODE_MODULES || path.join(os.homedir(),
+  ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "node", "node_modules");
+const {chromium} = require(path.join(modules, "playwright"));
+const executablePath = process.env.DT_QA_CHROME || process.env.DT_QA_BROWSER ||
+  "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const python = process.env.DT_POSTER_PYTHON || path.join(modules, "../../python/python.exe");
+
+const harness = String.raw`
+import sys, json, tempfile, pathlib
+import verify_m3_api as a
+sys.path.insert(0,str(a.option.PRODUCTION))
+from workflow_m3_identity import offline_flags
+a.offline_flags=offline_flags
+import server, workflow_m3_route, workflow_m3_content, workflow_m3_cn_listing
+import verify_m3_content as f
+a.Handler,a.Workbench,a.CaseConfig,a.fixtures=server.Handler,server.Workbench,workflow_m3_route.CaseConfig,f
+f.cn_fixture.listing=workflow_m3_cn_listing
+f.subject=workflow_m3_content
+f.cn_research.ROOT=pathlib.Path("C:/tmp")
+f.OWNED=a.OWNED
+with tempfile.TemporaryDirectory(dir="C:/tmp",prefix="u-") as tmp:
+    a.ROOT=f.ROOT=f.ph_fixture.ROOT=pathlib.Path(tmp)
+    test=a.VerifyAPI()
+    try:
+        ph=f.Case(test,"PH")
+        ph.add("content_package","v1",ph.package())
+        test.start(ph.app.tasks_dir.parent,a.Clock(ph.clock),test.config(ph))
+        screen=ph.base["ph"]["screening"]
+        task=test.app.store[screen]
+        task.update(kind="role_tool",created_at=ph.clock,updated_at=ph.clock,name="PH screening",message="",local_files={})
+        ports=dict(PH=test.port)
+        test.start_cn_choice()
+        ports["CN"]=test.port
+        (a.ROOT/"bava-tokenplan-new-test-design-qa-empty").mkdir()
+        test.start(a.ROOT/"bava-tokenplan-new-test-design-qa-empty",a.Clock(ph.clock))
+        ports["empty"]=test.port
+        assert len(server.CUSTOMER_PAGE_EDITS)==4
+        assert server.customer_page()
+        for route,(name,mime) in server.STATIC_FILES.items():
+            client=a.HTTPConnection("127.0.0.1",test.port,timeout=5)
+            client.request("GET",route)
+            response=client.getresponse()
+            body=response.read()
+            assert response.status==200 and body and body==(server.APP/"web"/name).read_bytes(),route
+            assert response.getheader("X-Content-Type-Options")=="nosniff", route
+            assert response.getheader("Content-Type")==mime
+            client.close()
+        print(json.dumps(dict(ports=ports,screen=screen,assets=list(server.STATIC_FILES))),flush=True)
+        sys.stdin.readline()
+    finally:
+        assert test.doCleanups()
+assert not any(p.exists() for p in a.OWNED)
+`;
+
+function allow(origin, url, type) {
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, origin, "external attempt");
+  assert(!decodeURIComponent(parsed.pathname).includes("/publish"), "publish attempt");
+  assert(!["font", "media"].includes(type), "media attempt");
+}
+
+async function geometry(panel, touch, reduced) {
+  const issues = await panel.evaluate((root, {touch, reduced}) => {
+    const problems = [];
+    const doc = document.documentElement;
+    if (doc.scrollWidth > doc.clientWidth) problems.push("document overflow");
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (!el.getClientRects().length) continue;
+      const {left, right, width, height} = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const tag = el.className || el.id || el.tagName;
+      if (left < 0 || right > doc.clientWidth || (el.clientWidth && el.scrollWidth > el.clientWidth) ||
+          (style.overflowY === "hidden" && el.scrollHeight > el.clientHeight)) problems.push("clip " + tag);
+      if (el.matches("button,input,select,a,summary")) {
+        if (touch && Math.min(width, height) < 44) problems.push("size " + tag);
+        if (!(el.labels?.length || el.textContent.trim()) || el.tabIndex > 0) problems.push("label/order " + tag);
+      }
+      if (reduced && [style.animationDuration, style.transitionDuration].some(v => v !== "0s"))
+        problems.push("motion " + tag);
+    }
+    return problems;
+  }, {touch, reduced});
+  assert.deepEqual(issues, []);
+}
+
+async function journey(browser, info, [line, width, height, input, colorScheme, motion], index) {
+  const touch = input === "touch";
+  const reduced = motion === "reduced";
+  const ordinary = line === "empty";
+  const ph = line === "TK/PH";
+  const origin = "http://127.0.0.1:" + info.ports[ordinary ? "empty" : ph ? "PH" : "CN"];
+  const page = await browser.newPage({viewport: {width, height}, hasTouch: touch, colorScheme,
+    reducedMotion: reduced ? "reduce" : "no-preference", serviceWorkers: "block"});
+  page.setDefaultTimeout(5000);
+  const problems = [];
+  page.on("response", r => {if (r.status() >= 400 && !fault) console.log("http",r.url(),r.status());});
+  const calls = [];
+  let fault;
+  let latest;
+  page.on("pageerror", error => problems.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    try { allow(origin, req.url(), req.resourceType()); }
+    catch (error) { problems.push(error.message); return route.abort(); }
+    const url = new URL(req.url());
+    if (/^\/(api\/)?m3[./]/.test(url.pathname)) calls.push(url.pathname);
+    if (!url.pathname.startsWith("/api/m3/")) return route.continue();
+    assert(["/api/m3/case", "/api/m3/validate"].includes(url.pathname));
+    if (fault) return fault(route);
+    const response = await route.fetch();
+    if (response.ok() && req.method() === "GET") latest = await response.json();
+    return route.fulfill({response});
+  });
+  const id = ph ? "#m3-ph-entry" : "#m3-cn-workspace";
+  const panel = page.locator(id);
+  const selector = page.locator("#m3-case");
+  const wait = state => page.locator(id + '[data-state="' + state + '"]').waitFor();
+  const act = async target => touch ? target.tap() : target.press("Enter");
+  async function enter() {
+    await page.waitForFunction(() => !!context.session);
+    if (ordinary) return;
+    await selector.waitFor();
+    if (ph) await page.evaluate(screen => openTask(screen, true), info.screen);
+    else await selector.selectOption({index: 1});
+    await wait("READY");
+    assert.equal(await panel.count(), 1);
+    if (ph) {
+      assert.equal(await page.locator(".m2-listing + #m3-ph-entry").count(), 1);
+      assert.equal(await panel.getAttribute("data-receipt"), latest.listing.receipt_raw_sha256);
+    }
+  }
+  try {
+    await page.goto(origin);
+    await enter();
+    if (ordinary) {
+      assert.equal(await page.locator(".m3,[id^=m3-]").count(), 0);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.includes("m3"))), []);
+      assert.deepEqual(problems, []);
+      console.log("PASS ordinary");
+      return;
+    }
+    const text = await panel.innerText();
+    for (const word of [spec.scope, "simulated_only=true", "execution_authorized=false",
+      "commercial_signoff=false", "native_language_hs08_signoff=false"]) assert(text.includes(word));
+    assert.equal(await panel.locator('[role=status][aria-live=polite]').count(), 1);
+    const refresh = panel.getByRole("button", {name: "重新检查"});
+    const check = panel.getByRole("button", {name: "验证选择"});
+    const fields = panel.locator("input,select");
+    const first = fields.first();
+    const last = fields.last();
+    await geometry(panel, touch, reduced);
+    if (process.env.DT_M3_CAPTURE) await panel.screenshot({path: path.join(process.env.DT_M3_CAPTURE, "ready-" + index + ".png")});
+    await refresh.focus();
+    assert(await refresh.evaluate(el => {
+      const s = getComputedStyle(el);
+      return s.outlineStyle === "solid" && parseFloat(s.outlineWidth) >= 2 && /^rgb\(/.test(s.outlineColor);
+    }));
+    await page.keyboard.press("Tab");
+    assert(await first.evaluate(el => document.activeElement === el));
+    await act(check);
+    assert(await panel.locator("[role=alert]").evaluate(el => document.activeElement === el));
+    assert.equal(await panel.locator('[aria-invalid=true]').count(), 2);
+    await geometry(panel, touch, reduced);
+    if (ph) await first.fill("v1");
+    else await first.selectOption("prepare");
+    await act(check);
+    assert(await last.evaluate(el => document.activeElement === el &&
+      document.getElementById(el.getAttribute("aria-describedby")).textContent));
+    const value = ph ? "h-1" : "reviewed";
+    await last.fill(value);
+    if (index % 8 === 0) {
+      await page.reload();
+      await enter();
+      assert.equal(await last.inputValue(), value);
+    }
+    if (index % 8 === 0) {
+      for (const method of ["GET", "POST"]) {
+        for (const success of [true, false]) {
+          const started = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          fault = async route => {
+            assert.equal(route.request().method(), method);
+            const response = success ? await route.fetch() : null;
+            started.resolve();
+            await release.promise;
+            return success ? route.fulfill({response}) : route.fulfill({status: 422, json: {field_errors: ["choices"]}});
+          };
+          await act(method === "GET" ? refresh : check);
+          await started.promise;
+          fault = route => route.fulfill({status: 409, json: {}});
+          await act(refresh);
+          await wait("409");
+          const done = page.waitForEvent("requestfinished", r => r.url().includes("/api/m3/"));
+          release.resolve();
+          await done;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await panel.getAttribute("data-state"), "409");
+          assert(await refresh.evaluate(el => document.activeElement === el));
+          fault = null;
+          await act(refresh);
+          await wait("READY");
+          assert.equal(await last.inputValue(), value);
+        }
+      }
+    }
+    await act(check);
+    await wait("validated");
+    await act(panel.getByRole("button", {name: "撤销本地修改"}));
+    assert.equal(await last.inputValue(), "");
+    await last.fill(value);
+    for (const code of [401, 429, "offline"]) {
+      fault = route => code === "offline" ? route.abort() : route.fulfill({status: code, json: {}});
+      await act(refresh);
+      await wait(String(code));
+      assert.equal(await last.inputValue(), value);
+      assert(await refresh.evaluate(el => el === document.activeElement));
+      await geometry(panel, touch, reduced);
+    }
+    for (const status of ["BLOCKED", "PARTIAL", "UNCERTAIN", "SETTLED", "TERMINAL_FAILURE", "HISTORICAL"]) {
+      fault = route => route.fulfill({json: {...latest, status, reuse_allowed: false, blockers: ["review"]}});
+      await act(refresh);
+      await wait(status);
+      assert.equal(await fields.count(), 0);
+      await geometry(panel, touch, reduced);
+    }
+    assert.equal(calls.filter(c => c.endsWith("validate")).length, index % 8 === 0 ? 3 : 1);
+    assert.deepEqual(problems, []);
+    console.log("PASS", index, line, width, input, colorScheme, motion);
+  } catch (error) {
+    console.error({line, calls, problems, state: await panel.getAttribute("data-state",{timeout:300}).catch(() => null),
+      page: (await page.locator("body").innerText()).slice(-350)});
+    throw error;
+  } finally { await page.close(); }
+}
+
+async function main() {
+  const tmp = fs.mkdtempSync("C:/tmp/ui-");
+  const env = {...process.env, TEMP: tmp, TMP: tmp, TMPDIR: tmp, PYTHONDONTWRITEBYTECODE: "1"};
+  const child = spawn(python, ["-B", "-X", "utf8", "-c", harness], {
+    cwd: __dirname, env, stdio: ["pipe", "pipe", "inherit"]});
+  const exited = once(child, "close");
+  let browser;
+  try {
+    const lines = createInterface({input: child.stdout});
+    let info;
+    for await (const line of lines) {
+      console.log(line);
+      if (line.startsWith("{")) { info = JSON.parse(line); break; }
+    }
+    assert(info);
+    for (const port of Object.values(info.ports)) assert(!spec.transport.excludedPorts.includes(port));
+    const base = "http://127.0.0.1:" + info.ports.empty;
+    assert.throws(() => allow(base, "https://invalid.example/"), /external attempt/);
+    assert.throws(() => allow(base, base + "/publish"), /publish attempt/);
+    Object.assign(process.env, {TEMP: tmp, TMP: tmp, TMPDIR: tmp});
+    browser = await chromium.launch({executablePath, headless: true, args: ["--disable-background-networking"]});
+    console.log("Chrome", browser.version());
+    const negative = await browser.newPage();
+    const caught = [];
+    await negative.route("**/*", route => {
+      try { allow(base, route.request().url(), route.request().resourceType()); }
+      catch (error) { caught.push(error.message.split("\\n")[0]); }
+      return route.abort();
+    });
+    for (const url of ["https://invalid.example/", base + "/publish"]) await negative.goto(url).catch(() => {});
+    assert.deepEqual(caught, ["external attempt", "publish attempt"]);
+    console.log("intercepted", caught);
+    await negative.close();
+    await journey(browser, info, ["empty", 1366, 768, "keyboard", "light", "normal"]);
+    const cells = spec.configurations.M3A;
+    assert.equal(cells.length, 16);
+    for (const [i, cell] of cells.entries()) await journey(browser, info, cell, i);
+  } finally {
+    if (child.exitCode === null) child.stdin.end("\n");
+    await browser?.close();
+    const [code] = await exited;
+    fs.rmSync(tmp, {recursive: true, force: true, maxRetries: 3});
+    assert.equal(code, 0);
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

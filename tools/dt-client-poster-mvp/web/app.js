@@ -3063,6 +3063,20 @@ async function initialize() {
   try {
     const body = await request("/api/session");
     context.session = body;
+    const template = el("case-workspace");
+    if (template && body.m3_cases?.length) {
+      await new Promise(resolve => {
+        const fragment = document.importNode(template.content, true);
+        const script = fragment.querySelector("script");
+        const section = fragment.querySelector("section");
+        script.onload = resolve;
+        script.onerror = () => {
+          section.remove();
+          resolve();
+        };
+        template.replaceWith(fragment);
+      });
+    } else template?.remove();
     document.dispatchEvent(new Event("dt-session"));
     updateModeBadge();
     el("profile-name").textContent = typeof body.profile === "string" ? body.profile : "";
@@ -3768,13 +3782,18 @@ function m2Listing(screening, live) {
   }
   return {
     root,
-    invalidate() { collapse(); root.hidden = true; },
+    invalidate() {
+      collapse();
+      root.hidden = true;
+      window.m3Workspace?.detach(root);
+    },
     sync(value, fence) {
       collapse();
       draft = value;
       token = fence;
       profile = context.session?.profile;
       root.hidden = !draft.drafts?.length;
+      window.m3Workspace?.sync(root, fence, live, draft);
       if (!root.hidden && profile && read(index())) open(false);
     },
   };

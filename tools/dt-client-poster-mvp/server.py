@@ -215,6 +215,8 @@ STATIC_FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("ap
                 "/workspace-design.css": ("workspace-design.css", "text/css; charset=utf-8"),
                 "/douyin-review.js": ("douyin-review.js", "application/javascript; charset=utf-8"),
                 "/douyin-review.css": ("douyin-review.css", "text/css; charset=utf-8"),
+                "/m3.js": ("m3.js", "application/javascript; charset=utf-8"),
+                "/m3.css": ("m3.css", "text/css; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8")}
 # A customer workspace gets the same page without synthetic samples or preview/test wording.
 CUSTOMER_PAGE_EDITS = (
