@@ -145,13 +145,15 @@ def _edit(previous, candidate, factor, change, choices):
     shot = next((shot for shot in old["storyboard"] if shot["shot_id"] == factor["shot_id"]), None)
     category = validate_key(factor["category"])
     _require(shot is not None
-             and _integer(factor["from_ms"], shot["from_ms"] + 1, shot["to_ms"] - 2)
-             and _integer(factor["to_ms"], factor["from_ms"] + 1, shot["to_ms"] - 1)
+             and _integer(factor["from_ms"], shot["from_ms"], shot["to_ms"] - 1)
+             and _integer(factor["to_ms"], factor["from_ms"] + 1, shot["to_ms"])
              and category in _CATEGORIES and factor["signal"] == "retention_sample"
              and factor["limitation"] == "synthetic_noncausal", "M3_CONTENT_CITATION")
 
 
 def _observed(source, package):
+    _require(type(source) is dict)
+    source = {"basis": None, **source}
     _fields(source, {"version_id", "version_sha256", "basis", "sample_id", "points"})
     creative = package["creative"]
     _require((source["version_id"], source["version_sha256"]) ==
@@ -336,6 +338,12 @@ class _Content:
         used[slot] = digest
         return data, digest
 
+    def require_fresh_sources(self, rows, *, when):
+        for row in rows:
+            for kind, identifier, digest in row["source_refs"]:
+                _require(self.latest.get((kind, identifier)) == digest, "M3_CONTENT_SOURCE_WITHDRAWN")
+                validate_active_evidence(**_window(self.records[digest][0]), now=when)
+
     def proposal(self, decision_id, operation, choice, anchor, rows, parent, *, when, original=None, journal_head=None):
         _choice(operation, choice)
         used = {}
@@ -343,16 +351,9 @@ class _Content:
         def source(kind, identifier):
             return self.source(kind, identifier, anchor, used, when=when, original=original)
 
-        def pin_previous(row):
-            for kind, identifier, digest in row["source_refs"]:
-                _require(original is not None or self.latest.get((kind, identifier)) == digest,
-                         "M3_CONTENT_SOURCE_WITHDRAWN")
-                if original is None:
-                    validate_active_evidence(**_window(self.records[digest][0]), now=when)
-
         active = [row for row in rows if row["anchor"] == anchor]
-        for row in active:
-            pin_previous(row)
+        if original is None:
+            self.require_fresh_sources(active, when=when)
         versions = [row["package"] for row in active if "package" in row]
         observations = [row for row in active if "observation" in row]
         if operation == "observe":
@@ -444,15 +445,17 @@ class _Content:
                 raise ContentError(_CORRUPT) from error
             _require(expected == intent and pins == attempt["external_pins"]
                      and cutoffs == attempt["linked_cutoffs"], _CORRUPT)
-            _require(payload == self.effect(ident, attempt["key"], intent, pins, data, at), _CORRUPT)
-            proof = payload | {"effect_byte_sha256": pin["sha256"]}
+            reconstructed = self.effect(ident, attempt["key"], intent, pins, data, at)
+            _require(encoded == semantic_json_bytes(reconstructed), _CORRUPT)
+            proof = reconstructed | {"effect_byte_sha256": pin["sha256"]}
             self.history.validate_proof(proof, attempt, self.stamp)
             _require(attempt["proof_sha256"] in (None, semantic_sha256(proof)), _CORRUPT)
             proofs[ident] = proof
             if receipt is not None:
-                _require(_decode(receipt) == (payload["receipt"] | {"scope": self.scope, "attempt_id": ident}),
+                expected_receipt = reconstructed["receipt"] | {"scope": self.scope, "attempt_id": ident}
+                _require(receipt == semantic_json_bytes(expected_receipt, self_digest_field="receipt_sha256"),
                          _CORRUPT)
-                rows.append(data | {"parent_after": payload["receipt"]["parent_after"], "attempt_id": ident})
+                rows.append(data | {"parent_after": reconstructed["receipt"]["parent_after"], "attempt_id": ident})
         return proofs, rows
 
     def parent(self, anchor, rows):
@@ -475,11 +478,13 @@ class _Content:
         comparison = data and data.get("comparison")
         if comparison and comparison["status"] == "HELD" and status in ("READY", "SETTLED"):
             status = "PARTIAL"
+            result = result | {"block": comparison["reason"]}
         package = data and data.get("package")
         selected = package and package["creative"]["hooks"][package["creative"]["selected_hook_id"]]
         draft_only = anchor is not None and anchor["listing_sha256"] is None
         return {**result, **_FLAGS, "case_id": self.scope["case_id"], "status": status,
-                "decision_id": (anchor or (data or {}).get("anchor") or {}).get("decision_id", self.current),
+                "decision_id": (anchor or (data or {}).get("anchor") or {}).get(
+                    "decision_id", result.get("decision_id", self.current)),
                 "draft_only": draft_only, "ads_evaluation_eligible": False,
                 "reuse_allowed": status in ("READY", "SETTLED") and not draft_only,
                 "source_refs": data["source_refs"] if data else [], "data": data,
@@ -552,12 +557,12 @@ class _Content:
             nonlocal current
             effect = self.effect(ident, key, intent, pins, data, now)
             encoded = semantic_json_bytes(effect)
-            self.effect_store.save(self.effects | {ident: {
+            checkpoint = self.effects | {ident: {
                 "payload": encoded.decode("utf-8"), "sha256": raw_sha256(encoded),
-            }})
-            persisted = self.effect_store.load()
-            _require(persisted.get(ident, {}).get("payload") == encoded.decode("utf-8")
-                     and persisted[ident]["sha256"] == raw_sha256(encoded), _CORRUPT)
+            }}
+            expected_bytes = semantic_json_bytes(checkpoint)
+            self.effect_store.save(checkpoint)
+            _require(semantic_json_bytes(self.effect_store.load()) == expected_bytes, _CORRUPT)
             current = effect["receipt"]["parent_after"]
             return effect["receipt"]
 
@@ -573,9 +578,19 @@ class _Content:
                 anchor = self.anchor(decision)
             except IdentityError as error:
                 return self.view({"status": "BLOCKED", "block": error.code})
+            active = [row for row in self.rows if row["anchor"] == anchor]
+            revision = self.parent(anchor, active)["revision"]
+            try:
+                self.require_fresh_sources(active, when=self.now)
+            except IdentityError as error:
+                return self.view({"status": "BLOCKED", "block": error.code, "revision": revision}, anchor=anchor)
+            latest = active[-1] if active else {}
+            comparison = latest.get("comparison")
+            held = comparison and comparison["status"] == "HELD"
+            data = self.proofs[latest["attempt_id"]]["receipt"]["data"] if held else None
             return self.view({"status": "UNCERTAIN" if self.history.pending else "READY",
                               "block": _PENDING if self.history.pending else None,
-                              "revision": self.parent(anchor, self.rows)["revision"]}, anchor=anchor)
+                              "revision": revision}, anchor=anchor, predicted=data)
         attempt = self.history.attempts.get(attempt_id)
         _require(attempt and attempt["intent"]["domain"] == _DOMAIN, "M3_UNKNOWN_ATTEMPT")
         intent = attempt["intent"]
@@ -585,7 +600,8 @@ class _Content:
         except IdentityError as error:
             if reconcile:
                 raise
-            return self.view({"attempt_id": attempt_id, "status": "HISTORICAL", "receipt_bytes": receipt,
+            return self.view({"attempt_id": attempt_id, "decision_id": intent["decision_id"],
+                              "status": "HISTORICAL", "receipt_bytes": receipt,
                               "created": False, "block": error.code})
         proof = self.proofs.get(attempt_id)
         try:
@@ -594,24 +610,24 @@ class _Content:
             if proof:
                 data = proof["receipt"]["data"]
                 _require(data["anchor"] == anchor, _HISTORICAL)
-                dependencies = []
+                prior = []
                 for row in self.rows:
                     if row["attempt_id"] == attempt_id:
                         break
                     if row["anchor"] == anchor:
-                        dependencies.extend(row["source_refs"])
-                for kind, identifier, digest in dependencies + data["source_refs"]:
-                    _require(self.latest.get((kind, identifier)) == digest, "M3_CONTENT_SOURCE_WITHDRAWN")
-                    validate_active_evidence(**_window(self.records[digest][0]), now=self.now)
-                cutoff = self.history.attempts[attempt_id]["linked_cutoffs"]
+                        prior.append(row)
+                self.require_fresh_sources([*prior, data], when=self.now)
         except IdentityError as error:
             if reconcile:
                 raise
-            return self.view({"attempt_id": attempt_id, "status": "HISTORICAL", "receipt_bytes": receipt,
+            return self.view({"attempt_id": attempt_id, "decision_id": intent["decision_id"],
+                              "status": "HISTORICAL", "receipt_bytes": receipt,
                               "created": False, "block": error.code})
         if reconcile and proof and receipt is None:
             _require(self.parent(anchor, self.rows) == intent["parent"], _STALE)
-            return self.view(self.journal(lambda: intent["parent"], attempt["external_pins"], cutoff).reconcile(
+            return self.view(self.journal(
+                lambda: intent["parent"], attempt["external_pins"], attempt["linked_cutoffs"],
+            ).reconcile(
                 attempt_id, lambda _reservation, _stamp: proof,
             ), anchor=anchor)
         return self.view({"attempt_id": attempt_id, "status": "SETTLED" if receipt else "UNCERTAIN",

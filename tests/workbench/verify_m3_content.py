@@ -2,6 +2,7 @@
 
 import ast
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import verify_m3_cn_research as cn_research
 import verify_m3_key as option
 import verify_m3_ph as ph_fixture
 from verify_m2_context import block_egress
-from workflow_m3_identity import raw_sha256, semantic_sha256
+from workflow_m3_identity import raw_sha256, semantic_json_bytes, semantic_sha256
 from workflow_m3_sources import open_sources
 import workflow_m3_cn_listing as cn_listing
 import workflow_m3_ph as ph_listing
@@ -35,6 +36,9 @@ HITS = []
 ROOT = None
 OWNED = set()
 subject = None
+OMIT = object()
+FIRST = {"package_id": "v1", "hook_id": "h-1"}
+EDIT = {"package_id": "v2", "hook_id": "h-2", "factor_id": "factor", "change_id": "change"}
 
 
 def static_scan():
@@ -137,7 +141,7 @@ class JournalCheckpoint(cn_fixture.EffectCheckpoint):
 
 
 class Case:
-    def __init__(self, test, site, *, accepted=True):
+    def __init__(self, test, site, *, accepted=True, readback=None):
         self.site, self.seq, self.refs = site, 0, {}
         if site == "CN":
             fixture = cn_fixture.ListingCase()
@@ -146,14 +150,14 @@ class Case:
             assert len(str(fixture.case.root)) <= 25
             OWNED.add(fixture.case.root)
             print(f"DISPOSABLE_ROOT {fixture.case.root}", flush=True)
-            fixture.intake()
+            self.listing_pin = fixture.intake(readback=readback)
             fixture.parent()
             if accepted:
                 preview = cn_listing.preview_cn_listing(
                     fixture.case.workbench, cn_fixture.SNAPSHOT, decision_id=fixture.decision,
                     effect_checkpoint_store=fixture.effects_checkpoint, **fixture.custody(),
                 )
-                cn_listing.record_cn_listing(
+                self.listing_result = cn_listing.record_cn_listing(
                     fixture.case.workbench, preview["request"], idempotency_key="listing",
                     effect_checkpoint_store=fixture.effects_checkpoint, **fixture.custody(),
                 )
@@ -170,6 +174,8 @@ class Case:
         else:
             fixture = ph_fixture.VerifyPH("test_accept_exact_projection_and_both_digests")
             test.addCleanup(fixture.doCleanups)
+            test.ph_profiles = getattr(test, "ph_profiles", 0) + 1
+            fixture._testMethodName = f"{test._testMethodName}-{test.ph_profiles}"
             if accepted:
                 fixture.accept()
             else:
@@ -194,17 +200,17 @@ class Case:
                                 checkpoint_store=self.journal, effect_checkpoint_store=self.effects,
                                 source_checkpoint=self.source.checkpoint) | updates
 
-    def add(self, kind, ident, data):
+    def add(self, kind, ident, data, *, expires=None, decision=None):
         self.seq += 1
         slot = kind, ident
         revision, previous = self.refs.get(slot, (0, None))
         body = dict(identity=self.scope, flags=subject._FLAGS, event_id=f"{1000 + self.seq:032x}",
                     source_type=kind, source_id=ident, revision=revision + 1, rule_version=self.rule,
-                    decision_id=self.source_decision, parent_decision_id=None,
+                    decision_id=decision or self.source_decision, parent_decision_id=None,
                     previous_source_byte_sha256=previous, receipt_id=ident,
                     receipt_sha256=f"{self.seq:064x}", linked_cutoffs=[],
                     observed_at=self.clock, received_at=self.clock, cutoff=self.clock,
-                    valid_until=self.expiry, data={"source_ref": ident, **data})
+                    valid_until=expires or self.expiry, data={"source_ref": ident, **data})
         raw = json.dumps(body, indent=2, ensure_ascii=False).encode()
         pins = {key: value for key, value in body.items() if key != "data"}
         pins.update(source_byte_sha256=raw_sha256(raw), source_semantic_sha256=semantic_sha256(body))
@@ -224,8 +230,17 @@ class Case:
                 ]}
 
     def files(self):
-        return {path.relative_to(self.root): (path.read_bytes() if path.is_file() else None)
-                for path in self.root.rglob("*")}
+        profile = self.root if self.site == "CN" else self.app.tasks_dir.parent
+        return {path.relative_to(profile): (path.read_bytes() if path.is_file() else None)
+                for path in profile.rglob("*")}
+
+    def journal_paths(self):
+        return sorted((self.app.tasks_dir.parent / "m3-journal").iterdir())
+
+    def pending(self):
+        last = json.loads(self.journal_paths()[-1].read_bytes())["event"]
+        assert last["kind"] == "RESERVED"
+        return last["event_id"]
 
     def call(self, action, *args, **kwargs):
         with traced():
@@ -250,14 +265,17 @@ class Case:
     def reconcile(self, ident):
         return self.call(subject.reconcile_content, ident, **self.args())
 
-    def observe(self, ident, version, points=None, basis="same-window"):
-        return self.add("content_observation", ident, {
+    def observe(self, ident, version, **changes):
+        body = {
             "version_id": version["creative"]["package_id"], "version_sha256": version["sha256"],
-            "basis": basis, "sample_id": ident + "-sample", "points": points or [
+            "basis": "same-window", "sample_id": ident + "-sample", "points": [
                 {"offset_ms": 1000, "retained": 8, "viewers": 10},
                 {"offset_ms": 7000, "retained": 4, "viewers": 10},
             ],
-        })
+        } | changes
+        if body["basis"] is OMIT:
+            del body["basis"]
+        return self.add("content_observation", ident, body)
 
 class VerifyContent(unittest.TestCase):
     def denied(self, code, callback):
@@ -265,28 +283,145 @@ class VerifyContent(unittest.TestCase):
             callback()
         self.assertEqual(getattr(caught.exception, "code", None), code)
 
+    def unchanged_denial(self, case, code, callback):
+        before = case.files()
+        self.denied(code, callback)
+        self.assertEqual(case.files(), before)
+
+    def deny_all(self, case, code, request, ident, key):
+        for action, args, options in (
+            (subject.read_content, (ident,), {}),
+            (subject.read_content, (), {}),
+            (subject.commit_content, (request,), {"idempotency_key": key}),
+            (subject.reconcile_content, (ident,), {}),
+            (subject.validate_content, (request["operation"], request["choice"]),
+             {"decision_id": request["decision_id"]}),
+        ):
+            with self.subTest(action=action.__name__, code=code):
+                with patch.object(case.app, "m1_clock", return_value=case.clock, create=True) as clock:
+                    self.unchanged_denial(case, code, lambda: case.call(
+                        action, *args, **options, **case.args(now=None),
+                    ))
+                clock.assert_called_once_with()
+
+    def first(self, case, **window):
+        case.add("content_package", "v1", case.package(), **window)
+        request = case.preview("content_v1", FIRST)["request"]
+        return request, case.commit(request, "first")
+
+    def schema_negatives(self, case, request):
+        for operation, choice in (("content_v1", FIRST), ("observe", {
+            "version_id": "v1", "observation_id": "obs-1",
+        }), ("content_v2", EDIT)):
+            field = next(iter(choice))
+            for malformed in ({key: value for key, value in choice.items() if key != field},
+                              choice | {"text": "caller"}, choice | {field: True},
+                              choice | {field: ""}, choice | {field: "a" * 65},
+                              choice | {field: chr(252)}):
+                self.unchanged_denial(case, "M3_INVALID_EVIDENCE",
+                                      lambda: case.preview(operation, malformed))
+                self.unchanged_denial(case, "M3_INVALID_EVIDENCE", lambda: case.commit(
+                    request | {"operation": operation, "choice": malformed}, "first",
+                ))
+        for field, invalid in {
+            "case_id": ("a" * 31, "A" * 32), "decision_id": ("a" * 33, None),
+            "expected_revision": (-1, True, 2**53), "preview_sha256": ("a" * 63, "A" * 64),
+        }.items():
+            for value in invalid:
+                self.unchanged_denial(case, "M3_INVALID_EVIDENCE",
+                                      lambda: case.commit(request | {field: value}, "first"))
+        self.unchanged_denial(case, "M3_INVALID_EVIDENCE", lambda: case.commit(request, "a" * 65))
+        foreign_case = "f" * 32
+        self.unchanged_denial(case, "m1_conflict", lambda: case.commit(request | {
+            "case_id": foreign_case,
+        }, "first"))
+        self.unchanged_denial(case, "M3_UNKNOWN_DECISION", lambda: case.call(
+            subject.validate_content, "content_v1", FIRST, decision_id=foreign_case, **case.args(),
+        ))
+        for mutation in ({"synthetic_material": False}, {"rights": "unverified"},
+                         {"competitor_claim": "best"}, {"visual_observation": "verified"}):
+            case.add("content_package", "invalid", case.package() | mutation)
+            self.unchanged_denial(case, "M3_INVALID_EVIDENCE", lambda: case.preview(
+                "content_v1", FIRST | {"package_id": "invalid"},
+            ))
+        case.add("content_package", "foreign-lineage", case.package(), decision=foreign_case)
+        self.unchanged_denial(case, "M3_CONTENT_SOURCE_LINEAGE", lambda: case.preview(
+            "content_v1", FIRST | {"package_id": "foreign-lineage"},
+        ))
+
+    def observation_negatives(self, case, version, choice):
+        for changes, code in [
+            ({"version_id": "v2"}, "M3_CONTENT_OBSERVATION_VERSION"),
+            ({"version_sha256": "0" * 64}, "M3_CONTENT_OBSERVATION_VERSION"),
+            ({"unexpected": "claim"}, "M3_INVALID_EVIDENCE"),
+            *[({"points": [{"offset_ms": offset, "retained": retained, "viewers": viewers}]},
+               "M3_INVALID_EVIDENCE") for offset, retained, viewers in (
+                (15000, 1, 1), (0, -1, 1), (0, 2, 1), (0, 0, 0), (0, True, 1), (0, 1, 2**53),
+            )],
+        ]:
+            case.observe("bad-obs", version, **changes)
+            self.unchanged_denial(case, code, lambda: case.preview("observe", choice | {
+                "observation_id": "bad-obs",
+            }))
+
+    def citation_negatives(self, case, factor, change):
+        for mutation in ({"from_ms": -1}, {"to_ms": 5001}, {"from_ms": 5000},
+                         {"category": "other"}, {"version_sha256": "0" * 64},
+                         {"evidence_sha256": "0" * 64}):
+            digest = case.add("content_factor", "bad-factor", factor | mutation)
+            case.add("content_change", "bad-change", change | {
+                "factor_id": "bad-factor", "factor_sha256": digest,
+            })
+            self.unchanged_denial(case, "M3_CONTENT_CITATION", lambda: case.preview(
+                "content_v2", EDIT | {"factor_id": "bad-factor", "change_id": "bad-change"},
+            ))
+        for mutation in ({"factor_sha256": "0" * 64}, {"version_sha256": "0" * 64},
+                         {"before": "h-3"}):
+            case.add("content_change", "bad-change", change | mutation)
+            self.unchanged_denial(case, "M3_CONTENT_CITATION", lambda: case.preview(
+                "content_v2", EDIT | {"change_id": "bad-change"},
+            ))
+
+    def citation(self, case, v1, *, negatives=False):
+        evidence = case.observe("obs-1", v1)
+        obs1 = {"version_id": "v1", "observation_id": "obs-1"}
+        if negatives:
+            self.observation_negatives(case, v1, obs1)
+        case.commit(case.preview("observe", obs1)["request"], "observe-1")
+        factor = {
+            "version_id": "v1", "version_sha256": v1["sha256"], "shot_id": "first",
+            "from_ms": 0, "to_ms": 5000, "observation_id": "obs-1", "evidence_sha256": evidence,
+            "category": "hook", "signal": "retention_sample", "limitation": "synthetic_noncausal",
+        }
+        factor_sha = case.add("content_factor", "factor", factor)
+        change = {
+            "version_id": "v1", "version_sha256": v1["sha256"], "factor_id": "factor",
+            "factor_sha256": factor_sha, "shot_id": "first", "field_path": "selected_hook_id",
+            "before": "h-1", "after": "h-2", "rationale": "compare_planned_hook_variants",
+        }
+        case.add("content_change", "change", change)
+        case.add("content_package", "v2", case.package())
+        if negatives:
+            self.citation_negatives(case, factor, change)
+        return change
+
     def exercise_line(self, site):
         draft = Case(self, site, accepted=False)
-        first = {"package_id": "v1", "hook_id": "h-1"}
+        first = FIRST
         draft.add("content_package", "v1", draft.package())
         preview = draft.preview("content_v1", first)
         self.assertTrue(preview["draft_only"])
         self.assertFalse(preview["ads_evaluation_eligible"])
         before = draft.files()
+        self.assertTrue(draft.read()["draft_only"])
+        self.assertFalse(draft.read()["reuse_allowed"])
         self.denied("M3_CONTENT_ACCEPTED_LISTING_REQUIRED", lambda: draft.commit(preview["request"], "draft"))
         self.assertEqual(draft.files(), before)
-        if site == "PH":
-            draft.fixture.doCleanups()
-            # The second fixture uses the same stable profile name.
-            shutil.rmtree(draft.app.tasks_dir.parent)
-
         case = Case(self, site)
         case.add("content_package", "v1", case.package())
+        self.schema_negatives(case, case.preview("content_v1", first)["request"])
         request = case.preview("content_v1", first)["request"]
         before = case.files()
-        for choice in (first | {"text": "caller"}, first | {"hook_id": "ü"}, first | {"hook_id": True}):
-            with self.assertRaises(ValueError):
-                case.preview("content_v1", choice)
         self.denied("M3_STALE_PREVIEW", lambda: case.commit(request | {"preview_sha256": "0" * 64}, "first"))
         self.assertEqual(case.files(), before)
         calls = []
@@ -310,23 +445,14 @@ class VerifyContent(unittest.TestCase):
         self.assertFalse(replay["created"])
         self.assertEqual(replay["receipt_bytes"], receipt1)
         self.denied("M3_STALE_PREVIEW", lambda: case.commit(request, "fresh"))
+        for key in ("first", "fresh"):
+            for invalid in ({"expected_revision": request["expected_revision"] + 2},
+                            {"preview_sha256": "0" * 64}):
+                self.unchanged_denial(case, "M3_STALE_PREVIEW",
+                                      lambda: case.commit(request | invalid, key))
         self.assertEqual(case.files(), before)
 
-        evidence = case.observe("obs-1", v1)
-        obs1 = {"version_id": "v1", "observation_id": "obs-1"}
-        case.commit(case.preview("observe", obs1)["request"], "observe-1")
-        factor = {
-            "version_id": "v1", "version_sha256": v1["sha256"], "shot_id": "first",
-            "from_ms": 500, "to_ms": 1500, "observation_id": "obs-1", "evidence_sha256": evidence,
-            "category": "hook", "signal": "retention_sample", "limitation": "synthetic_noncausal",
-        }
-        factor_sha = case.add("content_factor", "factor", factor)
-        change = {
-            "version_id": "v1", "version_sha256": v1["sha256"], "factor_id": "factor",
-            "factor_sha256": factor_sha, "shot_id": "first", "field_path": "selected_hook_id",
-            "before": "h-1", "after": "h-2", "rationale": "compare_planned_hook_variants",
-        }
-        case.add("content_change", "change", change)
+        change = self.citation(case, v1, negatives=True)
         mutated = case.package()
         mutated["shots"][1]["from_ms"] = 5500
         case.add("content_package", "gap", mutated)
@@ -337,13 +463,15 @@ class VerifyContent(unittest.TestCase):
         mutated = case.package()
         mutated["hooks"][0]["fact_ref"] = "foreign-title"
         case.add("content_package", "foreign", mutated)
-        case.add("content_package", "v2", case.package())
-        v2_choice = {"package_id": "v2", "hook_id": "h-2", "factor_id": "factor", "change_id": "change"}
+        v2_choice = EDIT
         for package_id, code in (("gap", "M3_INVALID_EVIDENCE"), ("overlap", "M3_INVALID_EVIDENCE"),
                                  ("second-edit", "M3_CONTENT_EDIT_COUNT"),
                                  ("foreign", "M3_CONTENT_SELLER_FACT_REQUIRED")):
-            self.denied(code, lambda: case.preview("content_v2", v2_choice | {"package_id": package_id}))
-        self.denied("M3_CONTENT_EDIT_COUNT", lambda: case.preview("content_v2", v2_choice | {"hook_id": "h-1"}))
+            self.unchanged_denial(case, code, lambda: case.preview(
+                "content_v2", v2_choice | {"package_id": package_id},
+            ))
+        self.unchanged_denial(case, "M3_CONTENT_EDIT_COUNT",
+                              lambda: case.preview("content_v2", v2_choice | {"hook_id": "h-1"}))
         request = case.preview("content_v2", v2_choice)["request"]
         save = case.effects.save
 
@@ -357,11 +485,15 @@ class VerifyContent(unittest.TestCase):
         case.effects = cn_fixture.EffectCheckpoint(case.app.tasks_dir.parent)
         case.journal = JournalCheckpoint(case.app.tasks_dir.parent)
         pending = next(key for key in case.effects.load() if case.read(key)["status"] == "UNCERTAIN")
-        self.denied("M3_IDEMPOTENCY_CONFLICT", lambda: case.commit(request | {
+        self.unchanged_denial(case, "M3_IDEMPOTENCY_CONFLICT", lambda: case.commit(request | {
             "choice": v2_choice | {"hook_id": "h-3"},
         }, "edit"))
-        self.denied("M3_IDEMPOTENCY_CONFLICT", lambda: case.commit(request, "listing" if site == "CN" else "first"))
-        self.denied("M3_UNCERTAIN_RECONCILIATION_REQUIRED", lambda: case.commit(request, "other"))
+        self.unchanged_denial(case, "M3_IDEMPOTENCY_CONFLICT",
+                              lambda: case.commit(request, "listing" if site == "CN" else "first"))
+        for key in ("edit", "other"):
+            self.unchanged_denial(case, "M3_UNCERTAIN_RECONCILIATION_REQUIRED",
+                                  lambda: case.commit(request, key))
+        self.check_effect_tampering(case, request, pending, "edit")
         recovered = case.reconcile(pending)
         self.assertEqual(recovered["status"], "SETTLED")
         self.assertFalse(case.reconcile(pending)["created"])
@@ -369,34 +501,57 @@ class VerifyContent(unittest.TestCase):
         v2 = recovered["data"]["package"]
         self.assertEqual(v2["citation"]["change"], change)
         self.assertEqual(v2["creative"]["seller_facts"], v1["creative"]["seller_facts"])
-        case.observe("obs-2", v2)
+        case.observe("obs-2", v2, points=[
+            {"offset_ms": 1000, "retained": 3, "viewers": 12},
+            {"offset_ms": 7000, "retained": 2, "viewers": 11},
+        ])
         second = {"version_id": "v2", "observation_id": "obs-2"}
         observed = case.commit(case.preview("observe", second)["request"], "observe-2")
         self.assertEqual(observed["data"]["comparison"]["status"], "COMPARED")
-        self.assertEqual(observed["data"]["comparison"]["points"][0], {
-            "offset_ms": 1000, "v1_retained": 8, "v1_viewers": 10, "v2_retained": 8, "v2_viewers": 10,
-        })
+        self.assertEqual(observed["data"]["comparison"]["points"], [
+            {"offset_ms": 1000, "v1_retained": 8, "v1_viewers": 10, "v2_retained": 3, "v2_viewers": 12},
+            {"offset_ms": 7000, "v1_retained": 4, "v1_viewers": 10, "v2_retained": 2, "v2_viewers": 11},
+        ])
         before = case.files()
         self.denied("M3_STALE_PREVIEW", lambda: case.commit(request, "edit"))
         self.assertEqual(case.files(), before)
         self.assertEqual(len(case.effects.load()), 4)
-        rollback = case.args(now="2025-01-01T00:00:00+08:00")
-        for action, args, extra in (
-            (subject.read_content, (), {}),
-            (subject.validate_content, ("content_v1", first), {"decision_id": case.decision}),
-            (subject.commit_content, (request,), {"idempotency_key": "edit"}),
-            (subject.reconcile_content, (observed["attempt_id"],), {}),
-        ):
-            self.denied("CLOCK_ROLLBACK", lambda: case.call(action, *args, **(rollback | extra)))
-        deleted = case.effects.load()
-        del deleted[observed["attempt_id"]]
-        with patch.object(case.effects, "load", return_value=deleted):
-            self.denied("M3_CORRUPT_HISTORY", case.read)
+        self.check_effect_tampering(case, request, result["attempt_id"], "edit")
+        ident = observed["attempt_id"]
+        effects = case.effects.load()
+        rollback = json.loads(effects[ident]["payload"])
+        rollback["effect_recorded_at"] = (datetime.fromisoformat(case.clock) + timedelta(seconds=1)).isoformat()
+        self.save_effect(case, effects, ident, rollback)
+        self.deny_all(case, "CLOCK_ROLLBACK", request, ident, "edit")
+        case.effects.save({key: value for key, value in effects.items() if key != ident})
+        self.deny_all(case, "M3_CORRUPT_HISTORY", request, ident, "edit")
+        case.effects.save(effects)
+
         case.add("content_package", "v1", {"withdrawn": True})
+        before = case.files()
         history = case.read(result["attempt_id"])
-        self.assertEqual(history["status"], "HISTORICAL")
+        self.assertEqual((history["status"], history["block"], history["receipt_bytes"]),
+                         ("HISTORICAL", "M3_CONTENT_SOURCE_WITHDRAWN", receipt1))
+        current = case.read()
+        self.assertEqual((current["status"], current["block"]), ("BLOCKED", "M3_CONTENT_SOURCE_WITHDRAWN"))
         self.assertFalse(history["reuse_allowed"])
-        self.assertEqual(history["receipt_bytes"], receipt1)
+        self.assertFalse(current["reuse_allowed"])
+        self.assertEqual(case.files(), before)
+
+    def save_effect(self, case, effects, ident, payload):
+        raw = semantic_json_bytes(payload)
+        case.effects.save(effects | {ident: {"payload": raw.decode("utf-8"), "sha256": raw_sha256(raw)}})
+
+    def check_effect_tampering(self, case, request, ident, key):
+        effects = case.effects.load()
+        try:
+            for offset in (False, 1):
+                malicious = json.loads(effects[ident]["payload"])
+                malicious["receipt"]["data"]["package"]["creative"]["storyboard"][0]["from_ms"] = offset
+                self.save_effect(case, effects, ident, malicious)
+                self.deny_all(case, "M3_CORRUPT_HISTORY", request, ident, key)
+        finally:
+            case.effects.save(effects)
 
     def test_cn(self):
         self.exercise_line("CN")
@@ -404,31 +559,247 @@ class VerifyContent(unittest.TestCase):
     def test_ph(self):
         self.exercise_line("PH")
 
+    def test_receipt_bytes(self):
+        for site in ("CN", "PH"):
+            with self.subTest(site=site):
+                case = Case(self, site)
+                request, first = self.first(case)
+                path = case.journal_paths()[-1]
+                original = path.read_bytes()
+                checkpoint = case.journal.load()
+                tampered = json.loads(original)["event"]
+                self.assertEqual(tampered["kind"], "RESULT")
+                tampered["payload"]["receipt"]["data"]["package"]["creative"]["storyboard"][0]["from_ms"] = False
+                del tampered["event_id"]
+                tampered["event_id"] = semantic_sha256(tampered)[:32]
+                raw = semantic_json_bytes({"event": tampered, "event_semantic_sha256": semantic_sha256(tampered)})
+                path.write_bytes(raw)
+                case.journal.save((raw_sha256(raw), None, None))
+                self.deny_all(case, "M3_CORRUPT_HISTORY", request, first["attempt_id"], "first")
+                path.write_bytes(original)
+                case.journal.save(checkpoint)
+                self.assertEqual(case.read(first["attempt_id"])["receipt_bytes"], first["receipt_bytes"])
+
+    def test_complete_checkpoint_readback(self):
+        for site in ("CN", "PH"):
+            for fault in ("lost", "changed", "unexpected"):
+                with self.subTest(site=site, fault=fault):
+                    case = Case(self, site)
+                    _, first = self.first(case)
+                    prior = first["attempt_id"]
+                    case.observe("obs-1", first["data"]["package"])
+                    request = case.preview("observe", {"version_id": "v1", "observation_id": "obs-1"})["request"]
+                    landed = {}
+                    save = case.effects.save
+                    journal = {path: path.read_bytes() for path in case.journal_paths()}
+
+                    def faulty(checkpoint):
+                        landed.update(checkpoint)
+                        damaged = dict(checkpoint)
+                        if fault == "lost":
+                            del damaged[prior]
+                        elif fault == "changed":
+                            damaged[prior] = damaged[prior] | {"sha256": "0" * 64}
+                        else:
+                            damaged["f" * 32] = damaged[prior]
+                        save(damaged)
+
+                    with patch.object(case.effects, "save", faulty):
+                        self.denied("M3_CORRUPT_HISTORY", lambda: case.commit(request, "observation"))
+                    self.assertEqual(len(case.journal_paths()), len(journal) + 1)
+                    self.assertEqual({path: path.read_bytes() for path in journal}, journal)
+                    attempt = case.pending()
+                    self.unchanged_denial(case, "M3_CORRUPT_HISTORY", lambda: case.reconcile(attempt))
+                    save(landed)
+                    recovered = case.reconcile(attempt)
+                    self.assertEqual(recovered["status"], "SETTLED")
+                    self.assertEqual(len(case.journal_paths()), len(journal) + 2)
+                    before = case.files()
+                    self.assertEqual(case.read(prior)["receipt_bytes"], first["receipt_bytes"])
+                    self.assertEqual(case.commit(request, "observation")["receipt_bytes"],
+                                     recovered["receipt_bytes"])
+                    self.assertFalse(case.reconcile(attempt)["created"])
+                    self.assertEqual(case.files(), before)
+
     def test_bare_reservation(self):
-        case = Case(self, "CN")
-        case.add("content_package", "v1", case.package())
-        request = case.preview("content_v1", {"package_id": "v1", "hook_id": "h-1"})["request"]
-
-        def lost(_):
-            raise InterruptedError("never published")
-
-        with patch.object(case.effects, "save", lost):
-            self.denied("M3_CORRUPT_HISTORY", lambda: case.commit(request, "bare"))
-        self.assertEqual(case.effects.load(), {})
-        attempt = json.loads(next(reversed(sorted((case.app.tasks_dir.parent / "m3-journal").iterdir())))
-                             .read_bytes())["event"]["event_id"]
-        before = case.files()
-        self.assertEqual(case.reconcile(attempt)["status"], "UNCERTAIN")
-        self.assertEqual(case.files(), before)
+        for site in ("CN", "PH"):
+            with self.subTest(site=site):
+                case = Case(self, site)
+                original = case.decision
+                case.add("content_package", "v1", case.package())
+                request = case.preview("content_v1", FIRST)["request"]
+                with patch.object(case.effects, "save", side_effect=InterruptedError("never published")):
+                    self.denied("M3_CORRUPT_HISTORY", lambda: case.commit(request, "bare"))
+                self.assertEqual(case.effects.load(), {})
+                attempt = case.pending()
+                before = case.files()
+                self.assertEqual(case.reconcile(attempt)["status"], "UNCERTAIN")
+                self.assertEqual(case.files(), before)
+                if site == "CN":
+                    # CN choices and content share the same pending journal fence.
+                    case.fixture.checkpoint = case.journal
+                    self.unchanged_denial(case, "M3_UNCERTAIN_RECONCILIATION_REQUIRED",
+                                          lambda: case.fixture.parent("defer", key="defer"))
+                    continue
+                newer = self.ph_successor(case)
+                successor = case.fixture.case.decide(newer, choice="defer", parent=original, key="defer")
+                before = case.files()
+                historic = case.read(attempt)
+                self.assertEqual((historic["decision_id"], historic["attempt_id"], historic["status"],
+                                  historic["receipt_bytes"], historic["reuse_allowed"]),
+                                 (original, attempt, "HISTORICAL", None, False))
+                self.assertEqual({key: historic[key] for key in subject._FLAGS}, subject._FLAGS)
+                self.assertNotEqual(historic["decision_id"], successor["decision_id"])
+                self.unchanged_denial(case, "M3_BLOCKED_HISTORICAL", lambda: case.reconcile(attempt))
+                self.assertEqual(case.files(), before)
 
     def test_sampling_hold(self):
-        first = {"sample_id": "orig", "basis": "window-1", "points": [
-            {"offset_ms": 1000, "retained": 9, "viewers": 10},
-        ]}
-        for changes in ({"basis": None}, {"basis": "window-2"},
-                        {"points": [{**first["points"][0], "offset_ms": 999}]}):
-            self.assertEqual(subject._compare(first, first | {"sample_id": "next"} | changes)["status"], "HELD")
-        self.denied("M3_CONTENT_SAMPLE_REUSED", lambda: subject._compare(first, first))
+        for site in ("CN", "PH"):
+            for changes in ({"basis": None}, {"basis": OMIT}, {"basis": "window-2"}, {
+                "points": [{"offset_ms": 999, "retained": 6, "viewers": 13},
+                           {"offset_ms": 7000, "retained": 3, "viewers": 11}],
+            }):
+                with self.subTest(site=site, changes=changes):
+                    case = Case(self, site)
+                    _, v1 = self.first(case)
+                    self.citation(case, v1["data"]["package"])
+                    v2 = case.commit(case.preview("content_v2", EDIT)["request"], "edit")
+                    case.observe("obs-2", v2["data"]["package"], **changes)
+                    request = case.preview("observe", {"version_id": "v2", "observation_id": "obs-2"})["request"]
+                    result = case.commit(request, "observe-2")
+                    before = case.files()
+                    for view in (result, case.read(result["attempt_id"]), case.read()):
+                        self.assertEqual(view["status"], "PARTIAL")
+                        self.assertEqual(view["block"], "M3_CONTENT_NONCOMPARABLE_SAMPLE")
+                        self.assertEqual(view["data"]["comparison"], {
+                            "status": "HELD", "reason": "M3_CONTENT_NONCOMPARABLE_SAMPLE",
+                        })
+                        self.assertFalse(view["reuse_allowed"])
+                    self.assertEqual(case.read(result["attempt_id"])["receipt_bytes"], result["receipt_bytes"])
+                    self.assertEqual(case.files(), before)
+
+    def test_dependency_expiry(self):
+        for site in ("CN", "PH"):
+            with self.subTest(site=site):
+                case = Case(self, site)
+                expiry = (datetime.fromisoformat(case.clock) + timedelta(minutes=1)).isoformat()
+                _, first = self.first(case, expires=expiry)
+                case.clock = expiry
+                before = case.files()
+                current = case.read()
+                history = case.read(first["attempt_id"])
+                self.assertEqual((current["status"], current["block"]), ("BLOCKED", "invalid_evidence_window"))
+                self.assertEqual((history["status"], history["block"]), ("HISTORICAL", "invalid_evidence_window"))
+                self.assertFalse(current["reuse_allowed"])
+                self.assertFalse(history["reuse_allowed"])
+                self.assertEqual(history["receipt_bytes"], first["receipt_bytes"])
+                self.assertEqual(case.files(), before)
+
+    def ph_successor(self, case, *, stop=False):
+        newer = case.fixture.case.successor(stop=stop)
+        case.base["ph"]["case_bindings"][newer] = case.identity
+        case.clock = case.fixture.case.now
+        return newer
+
+    def blocked_listing(self, case, request, code, *, commit_code=None):
+        before = case.files()
+        view = case.read()
+        self.assertEqual((view["status"], view["block"], view["reuse_allowed"]), ("BLOCKED", code, False))
+        self.unchanged_denial(case, commit_code or code, lambda: case.preview("content_v1", FIRST))
+        for key in ("first", "new-key"):
+            self.unchanged_denial(case, commit_code or code, lambda: case.commit(request, key))
+        self.assertEqual(case.files(), before)
+
+    def test_ph_listing_and_lifecycle(self):
+        for mode in ("failed", "uncertain", "stale", "renewal", "stop", "defer"):
+            with self.subTest(mode=mode):
+                case = Case(self, "PH", accepted=mode not in {"failed", "uncertain"})
+                fixture = case.fixture
+                case.add("content_package", "v1", case.package())
+                request = case.preview("content_v1", FIRST)["request"]
+                if mode in {"failed", "uncertain"}:
+                    fixture.ready()
+                    if mode == "failed":
+                        simulation = ph_fixture.simulation
+                        with patch.object(simulation, "simulate", side_effect=lambda envelope:
+                                          simulation.finish_simulation(envelope, {}, completion="terminal")):
+                            fixture.journal.submit(fixture.request())
+                        self.blocked_listing(case, request, ph_listing.TERMINAL)
+                    else:
+                        fixture.reservation(fixture.request())
+                        self.blocked_listing(case, request, ph_listing.UNCERTAIN)
+                elif mode == "stale":
+                    active = ph_fixture.simulation._active_preview
+                    def stale(*args):
+                        data, preview = active(*args)
+                        return data | {"source_pins": {}}, preview
+                    with patch.object(ph_fixture.simulation, "_active_preview", stale):
+                        self.blocked_listing(case, request, ph_listing.STALE)
+                else:
+                    newer = self.ph_successor(case, stop=mode == "stop")
+                    if mode == "defer":
+                        deferred = fixture.case.decide(newer, choice="defer", parent=case.decision, key="defer")
+                        case.decision = deferred["decision_id"]
+                        self.unchanged_denial(case, "M3_BLOCKED_HISTORICAL", lambda: case.commit(request, "first"))
+                        self.blocked_listing(case, request | {"decision_id": case.decision},
+                                             "M3_BLOCKED_INELIGIBLE_DECISION")
+                    else:
+                        code = ph_listing.WITHDRAWN if mode == "stop" else ph_listing.HISTORICAL
+                        self.blocked_listing(case, request, code)
+
+    def test_cn_listing_and_lifecycle(self):
+        case = Case(self, "CN", accepted=False, readback={"status": "FAILED", "returned_fields": None})
+        case.add("content_package", "v1", case.package())
+        request = case.preview("content_v1", FIRST)["request"]
+        self.unchanged_denial(case, "M3_STALE_PREVIEW", case.fixture.preview)
+        self.unchanged_denial(case, "M3_CONTENT_ACCEPTED_LISTING_REQUIRED", lambda: case.commit(request, "first"))
+
+        case = Case(self, "CN", readback={"status": "UNCERTAIN", "returned_fields": None})
+        self.assertEqual(case.listing_result["status"], "UNCERTAIN")
+        request = request | {"decision_id": case.decision, "case_id": case.scope["case_id"]}
+        self.blocked_listing(case, request, "CN_LISTING_UNCERTAIN",
+                             commit_code="M3_UNCERTAIN_RECONCILIATION_REQUIRED")
+
+        for mode in ("withdraw", "stale", "renewal", "stop", "defer"):
+            with self.subTest(mode=mode):
+                case = Case(self, "CN")
+                request, first = self.first(case)
+                if mode == "defer":
+                    case.fixture.checkpoint = case.journal
+                    case.fixture.parent("defer", key="defer")
+                    case.decision = case.fixture.decision
+                    before = case.files()
+                    history = case.read(first["attempt_id"])
+                    self.assertEqual((history["status"], history["receipt_bytes"]),
+                                     ("HISTORICAL", first["receipt_bytes"]))
+                    self.assertEqual(case.files(), before)
+                    self.unchanged_denial(case, "M3_BLOCKED_HISTORICAL", lambda: case.commit(request, "first"))
+                    self.blocked_listing(case, request | {"decision_id": case.decision},
+                                         "M3_BLOCKED_INELIGIBLE_DECISION")
+                elif mode == "withdraw":
+                    case.fixture.case.add("listing", cn_fixture.SNAPSHOT["snapshot_id"], {"withdrawn": True},
+                                          revision=2, previous=case.listing_pin)
+                    self.blocked_listing(case, request, "CN_SCREENING_STALE")
+                elif mode == "stale":
+                    case.clock = "2026-12-14T08:00:00+08:00"
+                    self.blocked_listing(case, request, "CN_COPY_EXPIRED")
+                else:
+                    stamp = "2026-12-13T09:00:00+08:00"
+                    chain = case.source._preflight(case.clock)
+                    revised = dict(revision=2, decision_id="c" * 32, parent_decision_id="b" * 32,
+                                   observed=stamp, cutoff=stamp, received=stamp, recorded=stamp)
+                    for kind, ident, data in (
+                        ("rubric", "rubric", {"window_end": "2026-12-13T00:00:00+08:00", "score_floor": 20}),
+                        ("gate", "ad_eligibility", {"gate": "ad_eligibility", "hit": mode == "stop",
+                                                    "source_ref": "independent-review"}),
+                    ):
+                        digest = chain.revisions["cn_" + kind, ident][0]["source_byte_sha256"]
+                        case.fixture.case.add(kind, ident, data, previous=digest, **revised)
+                    case.clock = stamp
+                    if mode == "stop":
+                        case.base["cn"]["cutoff"] = stamp
+                    code = "M3_BLOCKED_INELIGIBLE_DECISION" if mode == "stop" else "M3_CONTENT_RENEWAL_REQUIRED"
+                    self.blocked_listing(case, request, code)
 
     def test_trap_seed(self):
         case = Case(self, "CN")
