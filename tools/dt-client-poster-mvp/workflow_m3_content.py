@@ -421,14 +421,19 @@ class _Content:
             if pin is None:
                 _require(receipt is None, _CORRUPT)
                 continue
-            _require(type(pin) is dict and pin.keys() == {"payload", "sha256"}, _CORRUPT)
-            encoded = pin["payload"].encode("utf-8")
-            _require(raw_sha256(encoded) == pin["sha256"], _CORRUPT)
-            payload = _decode(encoded)
-            _require(semantic_json_bytes(payload) == encoded, _CORRUPT)
-            at = payload["effect_recorded_at"]
-            _require(self.time(at) <= self.stamp, "CLOCK_ROLLBACK")
-            _require(self.time(at) == self.time(attempt["reserved_at"]), _CORRUPT)
+            _require(type(pin) is dict and pin.keys() == {"payload", "sha256"}
+                     and type(pin["payload"]) is str, _CORRUPT)
+            try:
+                encoded = pin["payload"].encode("utf-8")
+                payload = _decode(encoded)
+                canonical = semantic_json_bytes(payload)
+                recorded = self.time(payload["effect_recorded_at"])
+            except (ValueError, KeyError) as error:
+                raise ContentError(_CORRUPT) from error
+            _require(raw_sha256(encoded) == pin["sha256"] and canonical == encoded, _CORRUPT)
+            _require(recorded <= self.stamp, "CLOCK_ROLLBACK")
+            at = attempt["reserved_at"]
+            _require(payload["effect_recorded_at"] == at, _CORRUPT)
             intent = attempt["intent"]
             anchor = payload["receipt"]["data"]["anchor"]
             decision = self.decisions.get(intent["decision_id"])
@@ -555,7 +560,8 @@ class _Content:
 
         def complete(ident, now):
             nonlocal current
-            effect = self.effect(ident, key, intent, pins, data, now)
+            # Match the journal's serialization of the same reservation clock sample.
+            effect = self.effect(ident, key, intent, pins, data, self.time(now).isoformat())
             encoded = semantic_json_bytes(effect)
             checkpoint = self.effects | {ident: {
                 "payload": encoded.decode("utf-8"), "sha256": raw_sha256(encoded),

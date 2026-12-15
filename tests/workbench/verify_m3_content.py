@@ -418,6 +418,8 @@ class VerifyContent(unittest.TestCase):
         self.denied("M3_CONTENT_ACCEPTED_LISTING_REQUIRED", lambda: draft.commit(preview["request"], "draft"))
         self.assertEqual(draft.files(), before)
         case = Case(self, site)
+        case.clock = datetime.fromisoformat(case.clock).replace(microsecond=125000).isoformat()
+        case.clock = case.clock.replace(".125000+", ".125+")
         case.add("content_package", "v1", case.package())
         self.schema_negatives(case, case.preview("content_v1", first)["request"])
         request = case.preview("content_v1", first)["request"]
@@ -439,6 +441,7 @@ class VerifyContent(unittest.TestCase):
         self.assertEqual(v1["sha256"], semantic_sha256({key: value for key, value in v1.items() if key != "sha256"}))
         self.assertEqual(result["selected_hook_text"], v1["creative"]["hooks"]["h-1"]["text"])
         receipt1 = result["receipt_bytes"]
+        self.check_effect_tampering(case, request, result["attempt_id"], "first")
         before = case.files()
         self.assertEqual(case.read(result["attempt_id"])["receipt_bytes"], receipt1)
         replay = case.commit(request, "first")
@@ -494,10 +497,20 @@ class VerifyContent(unittest.TestCase):
             self.unchanged_denial(case, "M3_UNCERTAIN_RECONCILIATION_REQUIRED",
                                   lambda: case.commit(request, key))
         self.check_effect_tampering(case, request, pending, "edit")
+        saved_effects = case.effects.load()
+        receipt = json.loads(saved_effects[pending]["payload"])["receipt"]
+        expected_receipt = semantic_json_bytes(
+            receipt | {"scope": case.scope, "attempt_id": pending}, self_digest_field="receipt_sha256",
+        )
         recovered = case.reconcile(pending)
         self.assertEqual(recovered["status"], "SETTLED")
+        self.assertTrue(recovered["created"])
+        self.assertEqual(recovered["receipt_bytes"], expected_receipt)
+        self.assertEqual(case.effects.load(), saved_effects)
+        before = case.files()
         self.assertFalse(case.reconcile(pending)["created"])
-        self.assertEqual(case.commit(request, "edit")["receipt_bytes"], recovered["receipt_bytes"])
+        self.assertEqual(case.commit(request, "edit")["receipt_bytes"], expected_receipt)
+        self.assertEqual(case.files(), before)
         v2 = recovered["data"]["package"]
         self.assertEqual(v2["citation"]["change"], change)
         self.assertEqual(v2["creative"]["seller_facts"], v1["creative"]["seller_facts"])
@@ -516,7 +529,6 @@ class VerifyContent(unittest.TestCase):
         self.denied("M3_STALE_PREVIEW", lambda: case.commit(request, "edit"))
         self.assertEqual(case.files(), before)
         self.assertEqual(len(case.effects.load()), 4)
-        self.check_effect_tampering(case, request, result["attempt_id"], "edit")
         ident = observed["attempt_id"]
         effects = case.effects.load()
         rollback = json.loads(effects[ident]["payload"])
@@ -539,14 +551,29 @@ class VerifyContent(unittest.TestCase):
         self.assertEqual(case.files(), before)
 
     def save_effect(self, case, effects, ident, payload):
-        raw = semantic_json_bytes(payload)
+        raw = payload if isinstance(payload, bytes) else semantic_json_bytes(payload)
         case.effects.save(effects | {ident: {"payload": raw.decode("utf-8"), "sha256": raw_sha256(raw)}})
 
     def check_effect_tampering(self, case, request, ident, key):
         effects = case.effects.load()
+        raw = effects[ident]["payload"]
+        payload = json.loads(raw)
+        stored = payload["effect_recorded_at"]
+        self.assertEqual(stored, datetime.fromisoformat(case.clock).isoformat())
+        self.assertNotEqual(stored, case.clock)
+        self.assertEqual(datetime.fromisoformat(stored), datetime.fromisoformat(case.clock))
         try:
+            for damage, changed in (
+                ("same instant", payload | {"effect_recorded_at": case.clock}),
+                ("invalid timestamp", payload | {"effect_recorded_at": "2026-12-14T25:00:00+08:00"}),
+                ("malformed JSON", raw[:-1].encode("utf-8")),
+                ("noncanonical JSON", (raw + " ").encode("utf-8")),
+            ):
+                with self.subTest(damage=damage, site=case.site, key=key):
+                    self.save_effect(case, effects, ident, changed)
+                    self.deny_all(case, "M3_CORRUPT_HISTORY", request, ident, key)
             for offset in (False, 1):
-                malicious = json.loads(effects[ident]["payload"])
+                malicious = json.loads(raw)
                 malicious["receipt"]["data"]["package"]["creative"]["storyboard"][0]["from_ms"] = offset
                 self.save_effect(case, effects, ident, malicious)
                 self.deny_all(case, "M3_CORRUPT_HISTORY", request, ident, key)
