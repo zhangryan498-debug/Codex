@@ -2,6 +2,7 @@
 
 import ast
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
@@ -17,13 +18,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-import verify_m3_content as fixtures
 import verify_m3_key as option
-import workflow_m3_cn_listing as listing
-from server import Handler, Workbench
-from workflow_m3_identity import offline_flags
-from workflow_m3_content import _Content
-from workflow_m3_route import Case, CaseConfig
 
 
 ROOT = None
@@ -33,6 +28,9 @@ MODULE = "workflow_m3_route"
 EXCLUDED = option.EXCLUDED - {"workflow_m3_ph"}
 SOURCE = option.PRODUCTION / (MODULE + ".py")
 CALLS, HITS = set(), []
+SERVER_LINES = set()
+M3_MODULES = {MODULE, "workflow_m3_transport"}
+M3_PATHS = {"/api/m3/" + name for name in ("case", "validate", "event", "reconcile")}
 BASE = "65325835347e9d3ef2bd1a6a41ab578fe5aa5b4c"
 UNKNOWN = "e" * 32
 
@@ -47,34 +45,92 @@ def static_scan():
     files = [option.ROOT / name for name in run("ls-files", "-z", "--",
              "tools/dt-client-poster-mvp").split("\0") if name.endswith(".py")]
     assert SOURCE in files
-    delta = run("diff", "--unified=0", BASE, "--", "tools/dt-client-poster-mvp/server.py")
-    touched = {line[1:].strip() for line in delta.splitlines()
-               if line.startswith("+") and not line.startswith("+++")}
+    server = option.PRODUCTION / "server.py"
+    baseline = run("show", f"{BASE}:{server.relative_to(option.ROOT).as_posix()}")
+    current = server.read_text(encoding="utf-8")
+    baseline_lines, current_lines = baseline.splitlines(), current.splitlines()
+    unchanged = {
+        new + i + 1: old + i + 1
+        for old, new, size in SequenceMatcher(None, baseline_lines, current_lines, autojunk=False).get_matching_blocks()
+        for i in range(size)
+    }
+    SERVER_LINES.update(i for i, line in enumerate(current_lines, 1)
+                        if line.strip() in {"import workflow_m3_route", "import workflow_m3_transport",
+                                            "**self.m3.capability(),"})
     banned = option.BLOCKED_NAMES | {"__loader__", "run_path", "run_module", "monotonic_ns"}
-    for path in files:
-        source = path.read_text(encoding="utf-8")
-        server_lines = {i for i, line in enumerate(source.splitlines(), 1)
-                        if line.strip() in touched} if path.name == "server.py" else set()
+
+    def findings(source, *, check_test_imports=False):
         for node in ast.walk(ast.parse(source)):
-            restricted = path == SOURCE or getattr(node, "lineno", None) in server_lines
+            violations = []
             for module, member in option.imports(node):
                 name = module.split(".")[0]
-                assert name not in {"tests", "scripts"} and (module or member not in {"tests", "scripts"})
-                if restricted:
-                    assert name not in option.BLOCKED_MODULES
-                    assert name not in EXCLUDED or member in option.PURE.get(name, ()), (path.name, node.lineno, name, member)
-            if restricted and isinstance(node, (ast.Name, ast.Attribute)):
-                assert getattr(node, "id", getattr(node, "attr", None)) not in banned, node.lineno
-            if restricted and isinstance(node, ast.Constant) and isinstance(node.value, str):
-                assert not {"tests", "scripts", "fixtures"}.intersection(
-                    node.value.replace("\\", "/").split("/")), node.lineno
-    print(f"OPTION_A static_files={len(files)} static_hits=0", flush=True)
+                if check_test_imports:
+                    assert name not in {"tests", "scripts"} and (module or member not in {"tests", "scripts"})
+                if name in option.BLOCKED_MODULES or name in EXCLUDED and member not in option.PURE.get(name, ()):
+                    violations.append(f"import:{name}")
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                name = getattr(node, "id", getattr(node, "attr", None))
+                if name in banned:
+                    violations.append(name)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                violations.extend({"tests", "scripts", "fixtures"}.intersection(
+                    node.value.replace("\\", "/").split("/")))
+            for violation in violations:
+                yield node.lineno, node.end_lineno, violation, ast.dump(node, include_attributes=False)
+
+    legacy = set(findings(baseline))
+    legacy_lines = set()
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        for first, last, violation, node in findings(source, check_test_imports=True):
+            assert path != SOURCE, (path.name, first, violation)
+            if path == server:
+                original = [unchanged.get(line, -1) for line in range(first, last + 1)]
+                assert original == list(range(original[0], original[0] + len(original)))
+                assert (original[0], original[-1], violation, node) in legacy, (path.name, first, violation)
+                legacy_lines.add((original[0], violation))
+    assert {(443, "fixtures"), (462, "fixtures"), (462, "read_bytes")} <= legacy_lines, legacy_lines
+    print(f"OPTION_A static_files={len(files)} static_hits=0 "
+          f"server_lines={len(current_lines)} base_server_lines={len(baseline_lines)}", flush=True)
+    print("OPTION_A unchanged_legacy_fixture_reads=server.py:445,462-465 (accepted base)", flush=True)
+    print("OPTION_A unchanged_legacy_findings=" +
+          ",".join(f"{line}:{name}" for line, name in sorted(legacy_lines)), flush=True)
 
 
 def attributed(frame):
+    m3 = False
     while frame:
-        if frame.f_globals.get("__name__") in {MODULE, "workflow_m3_transport"}:
-            return True
+        module, name = frame.f_globals.get("__name__"), frame.f_code.co_name
+        if module in M3_MODULES:
+            m3 = True
+            CALLS.add((module, name))
+        if module == "server":
+            handler = frame.f_locals.get("self")
+            if (name == "configure_m3" or frame.f_lineno in SERVER_LINES
+                    or (name in {"guarded", "get", "post", "do_GET", "do_POST", "finish_listing_denial", "as_json"}
+                        and getattr(handler, "path", "").partition("?")[0] in M3_PATHS)):
+                CALLS.add((module, name))
+                m3 = True
+        frame = frame.f_back
+    return m3
+
+
+def module_loader(event, args, frame):
+    # Importlib itself may read and execute local source during startup and lazy imports.
+    while frame and frame.f_globals.get("__name__") in {"importlib._bootstrap", "importlib._bootstrap_external"}:
+        if frame.f_code.co_name in {"get_data", "exec_module"}:
+            loader = frame.f_locals.get("self")
+            if type(loader).__name__ != "SourceFileLoader":
+                return False
+            source = Path(loader.path)
+            if not source.is_relative_to(option.PRODUCTION) or source.suffix != ".py":
+                return False
+            if event == "exec":
+                return Path(args[0].co_filename) == source
+            if event == "open":
+                path = Path(os.fsdecode(args[0]))
+                cache = source.parent / "__pycache__" / f"{source.stem}.{sys.implementation.cache_tag}.pyc"
+                return path == source or path == cache and not cache.exists()
         frame = frame.f_back
     return False
 
@@ -88,26 +144,36 @@ def profile(frame, event, _args):
     if event != "call":
         return
     name, call = frame.f_globals.get("__name__"), frame.f_code.co_name
-    if name in {MODULE, "workflow_m3_transport"}:
+    if name in M3_MODULES:
         CALLS.add((name, call))
-    if name in EXCLUDED and call not in option.PURE.get(name, ()) and attributed(frame.f_back):
+    active = attributed(frame) if name in EXCLUDED or name in M3_MODULES or name == "server" else False
+    if active and name in EXCLUDED and call not in option.PURE.get(name, ()):
         trap("forbidden delegated call " + name + "." + call)
 
 
 def audit(event, args):
     if event == "socket.connect":
         assert args[1][0] == "127.0.0.1" and args[1][1] not in PORTS
-    if not (event in {"open", "exec", "os.listdir", "os.scandir", "os.system", "os.startfile",
-                      "os.exec", "os.spawn", "ctypes.dlopen"} or event.startswith("subprocess.")):
+    files = {"open", "os.listdir", "os.scandir", "os.mkdir", "os.remove", "os.rmdir",
+             "os.rename", "os.link", "os.symlink", "os.truncate", "os.chmod", "os.utime"}
+    if event not in files | {"exec", "os.system", "os.startfile", "ctypes.dlopen"} and not event.startswith(
+            ("subprocess.", "os.exec", "os.spawn")):
         return
-    if not attributed(sys._getframe(1)):
+    frame = sys._getframe(1)
+    if not attributed(frame) or module_loader(event, args, frame):
         return
-    if event in ("open", "os.listdir", "os.scandir"):
-        if type(args[0]) is int:
-            return
-        path = Path(os.fsdecode(args[0])).absolute()
-        if not any(path.is_relative_to(root) for root in OWNED):
-            trap("forbidden indirect file access")
+    if (event == "exec" and frame.f_globals.get("__name__") == "dataclasses"
+            and frame.f_code.co_name == "_create_fn" and args[0].co_filename == "<string>"
+            and frame.f_locals.get("name") in
+            {"__init__", "__repr__", "__eq__", "__setattr__", "__delattr__", "__hash__"}):
+        return
+    if event in files:
+        for target in args[:2] if event in {"os.rename", "os.link", "os.symlink"} else args[:1]:
+            if event == "open" and type(target) is int:
+                continue
+            path = Path(os.fsdecode(target)).absolute()
+            if ".." in path.parts or not any(path.is_relative_to(root) for root in OWNED):
+                trap("forbidden indirect file access")
     else:
         trap("forbidden executable action")
 
@@ -156,7 +222,8 @@ class VerifyAPI(unittest.TestCase):
         if case.site == "CN":
             return CaseConfig(case.identity, "b" * 32, case.source, case.journal, case.effects,
                               cn_context=case.fixture.case.context, cn_cutoff=case.clock,
-                              cn_listing_checkpoint=case.fixture.effects_checkpoint)
+                              cn_listing_checkpoint=case.fixture.effects_checkpoint,
+                              cn_reason_ids=frozenset({"reviewed"}))
         ph = case.base["ph"]
         return CaseConfig(case.identity, ph["screening"], case.source, case.journal, case.effects,
                           ph_bindings=ph["case_bindings"], ph_envelope_sha256=ph["request_envelope_sha256"])
@@ -320,12 +387,27 @@ class VerifyAPI(unittest.TestCase):
                     self.call("/api/m3/reconcile", {"case_id": case_id, "attempt_id": other_attempt},
                               status=422, code="M3_INVALID_EVIDENCE")
                     self.assertNotEqual(first["attempt_id"], other_attempt)
+                    self.assertNotEqual(case_id, other_handle)
                     if site == "CN":
                         self.assertEqual(case.identity["sku_id"], other_sku)
                 if other is None:
                     other = case_id, first["attempt_id"], case.identity["sku_id"]
-                self.event(req | {"choices": fixtures.FIRST | {"hook_id": "h-2"}}, "key",
-                           status=409, code="M3_IDEMPOTENCY_CONFLICT")
+                changed = fixtures.FIRST | {"hook_id": "h-2"}
+                for key in ("key", "fresh"):
+                    self.event(req | {"expected_revision": req["expected_revision"] + 1}, key,
+                               status=409, code="M3_STALE_PREVIEW")
+                    self.event(req | {"preview_sha256": "a" * 64}, key,
+                               status=409, code="M3_STALE_PREVIEW")
+                    self.event(req | {"choices": changed}, key, status=409, code="M3_STALE_PREVIEW")
+                with self.app.gate:
+                    content = self.app.m3.preflight(item["screening"], case.clock).content
+                    anchor = content.anchor(content.decisions[content.current])
+                for choices, key in ((changed, "key"), (fixtures.FIRST, "fresh")):
+                    pin, *_ = content.proposal(content.current, "content_v1", choices, anchor, [],
+                                               content.parent(anchor, content.rows), when=case.clock)
+                    self.event(req | {"choices": choices, "expected_revision": pin["expected_revision"],
+                                      "preview_sha256": pin["preview_sha256"]}, key,
+                               status=409, code="M3_IDEMPOTENCY_CONFLICT")
                 attempt = {"case_id": case_id, "attempt_id": first["attempt_id"]}
                 self.assertEqual(self.call("/api/m3/reconcile", attempt)["receipt"], first["receipt"])
                 self.call("/api/m3/reconcile", attempt | {"attempt_id": UNKNOWN},
@@ -335,7 +417,23 @@ class VerifyAPI(unittest.TestCase):
                 version = first["receipt"]["data"]["package"]
                 evidence = case.observe("obs-1", version)
                 observation = self.validate(case_id, "observe", {"version_id": "v1", "observation_id": "obs-1"})
-                self.event(observation, "observe")
+                original = case.effects.save
+
+                def interrupt(pins):
+                    original(pins)
+                    raise RuntimeError("after observation proof")
+
+                with patch.object(case.effects, "save", side_effect=interrupt):
+                    self.event(observation, "observe", status=500, code="internal_error")
+                pending = self.inspect(case_id, idempotency_key="observe")["lookup"]
+                self.assertEqual(pending["status"], "UNCERTAIN")
+                locked = snapshot(self.app.root)
+                for key in ("observe", "fresh"):
+                    self.event(observation, key, status=409,
+                               code="M3_UNCERTAIN_RECONCILIATION_REQUIRED")
+                self.assertEqual(snapshot(self.app.root), locked)
+                self.assertTrue(self.call("/api/m3/reconcile",
+                                          {"case_id": case_id, "attempt_id": pending["attempt_id"]})["created"])
                 factor = case.add("content_factor", "factor", {
                     "version_id": "v1", "version_sha256": version["sha256"], "shot_id": "first",
                     "from_ms": 0, "to_ms": 5000, "observation_id": "obs-1", "evidence_sha256": evidence,
@@ -350,6 +448,56 @@ class VerifyAPI(unittest.TestCase):
                 edit = self.validate(case_id, "content_v2", fixtures.EDIT)
                 self.assertTrue(self.event(edit, "edit")["created"])
 
+    def test_same_sku_and_key_across_lines(self):
+        ph = fixtures.Case(self, "PH")
+        ph.add("content_package", "v1", ph.package())
+        self.start(ph.app.tasks_dir.parent, Clock(ph.clock), self.config(ph))
+        ph_port, ph_clock, ph_app = self.port, self.clock, self.app
+        ph_handle = self.session()["m3_cases"][0]["case_id"]
+        key = "same-sku-key"
+        ph_request = self.validate(ph_handle, "content_v1", fixtures.FIRST)
+        ph_result = self.event(ph_request, key)
+
+        research = fixtures.cn_research
+        cn = research.VerifyCN()
+        self.addCleanup(cn.doCleanups)
+        cn.setUp()
+        OWNED.add(cn.root)
+        print(f"DISPOSABLE_ROOT {cn.root}", flush=True)
+        cn.identity["sku_id"] = ph.identity["sku_id"]
+        cn.context["sku_id"] = cn.identity["sku_id"]
+        cn.scope["sku_id"] = cn.identity["sku_id"]
+        cn.store = research.source_helpers.open_sources(cn.root, identity=cn.scope, now=research.CUTOFF)
+        cn.fixture()
+        cn.add("choice_rate", "rate", dict(n=50, d=250, rate_limit_bps=10000, comparator="gt"))
+        config = CaseConfig(cn.identity, "b" * 32, cn.store, research.Checkpoint(),
+                            fixtures.cn_fixture.EffectCheckpoint(cn.profile), cn_context=cn.context,
+                            cn_cutoff=research.CUTOFF,
+                            cn_listing_checkpoint=fixtures.cn_fixture.EffectCheckpoint(cn.root),
+                            cn_reason_ids=frozenset({"other-case-review"}))
+        self.start(cn.profile, Clock(research.CUTOFF), config)
+        cn_port, cn_clock, cn_app = self.port, self.clock, self.app
+        cn_handle = self.session()["m3_cases"][0]["case_id"]
+        self.assertEqual(ph.identity["sku_id"], cn.identity["sku_id"])
+        self.assertNotEqual(ph_handle, cn_handle)
+        self.assertIsNone(self.inspect(cn_handle, idempotency_key=key)["lookup"])
+        cn_request = self.validate(cn_handle, "cn_choice", {"choice": "prepare", "reason_id": "other-case-review"})
+        cn_result = self.event(cn_request, key)
+        self.assertNotEqual(ph_result["attempt_id"], cn_result["attempt_id"])
+        for port, clock, app, local, foreign, owned, foreign_result in (
+            (cn_port, cn_clock, cn_app, cn_handle, ph_handle, cn_result, ph_result),
+            (ph_port, ph_clock, ph_app, ph_handle, cn_handle, ph_result, cn_result),
+        ):
+            self.port, self.clock, self.app = port, clock, app
+            before = snapshot(app.root)
+            self.assertEqual(self.inspect(local, idempotency_key=key)["lookup"]["receipt"], owned["receipt"])
+            self.call("/api/m3/case?" + urlencode(dict(case_id=foreign, idempotency_key=key)),
+                      status=409, code="m1_conflict")
+            self.call("/api/m3/reconcile", {"case_id": local, "attempt_id": foreign_result["attempt_id"]},
+                      status=422, code="M3_INVALID_EVIDENCE")
+            self.assertEqual(snapshot(app.root), before)
+        print("ISOLATION cross_line_same_sku_same_key=1", flush=True)
+
     def test_cn_initial_listing_and_same_screen_defer(self):
         fixture = fixtures.cn_fixture.ListingCase()
         self.addCleanup(fixture.doCleanups)
@@ -359,12 +507,19 @@ class VerifyAPI(unittest.TestCase):
         OWNED.add(case.root)
         config = CaseConfig(case.identity, "b" * 32, case.store, fixture.checkpoint,
                             fixtures.cn_fixture.EffectCheckpoint(case.profile), cn_context=case.context,
-                            cn_cutoff=fixtures.cn_fixture.CUTOFF, cn_listing_checkpoint=fixture.effects_checkpoint)
+                            cn_cutoff=fixtures.cn_fixture.CUTOFF, cn_listing_checkpoint=fixture.effects_checkpoint,
+                            cn_reason_ids=frozenset({"reviewed"}))
         self.start(case.profile, Clock(config.cn_cutoff), config)
         case_id = self.session()["m3_cases"][0]["case_id"]
         before = snapshot(case.profile)
         req = self.validate(case_id, "cn_choice", {"choice": "prepare", "reason_id": "reviewed"})
         self.assertIsNone(req["decision_id"])
+        for reason in ("unknown-reason", "other-case-review"):
+            bad = req | {"choices": req["choices"] | {"reason_id": reason}}
+            for path in ("validate", "event"):
+                payload = bad if path == "validate" else bad | {"idempotency_key": "prepared"}
+                result = self.call("/api/m3/" + path, payload, status=422, code="M3_INVALID_EVIDENCE")
+                self.assertEqual(result["field_errors"], ["choices.reason_id"])
         self.assertEqual(snapshot(case.profile), before)
         prepared = self.event(req, "prepared")["receipt"]["data"]["decision_id"]
         self.event(req, "prepared", status=422, code="M3_INVALID_EVIDENCE", samples=1)
@@ -377,6 +532,98 @@ class VerifyAPI(unittest.TestCase):
         self.event(req | {"decision_id": successor}, "other", status=422,
                    code="M3_BLOCKED_INELIGIBLE_DECISION")
         self.assertEqual(self.inspect(case_id)["status"], "HISTORICAL")
+
+    def start_cn_choice(self):
+        fixture = fixtures.cn_fixture.ListingCase()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        case = fixture.case
+        OWNED.add(case.root)
+        print(f"DISPOSABLE_ROOT {case.root}", flush=True)
+        cutoff = fixtures.cn_fixture.CUTOFF
+        config = CaseConfig(case.identity, "b" * 32, case.store, fixture.checkpoint,
+                            fixtures.cn_fixture.EffectCheckpoint(case.profile), cn_context=case.context,
+                            cn_cutoff=cutoff, cn_listing_checkpoint=fixture.effects_checkpoint,
+                            cn_reason_ids=frozenset({"reviewed"}))
+        self.start(case.profile, Clock(cutoff), config)
+        return fixture, self.session()["m3_cases"][0]["case_id"]
+
+    def test_cn_choice_get_expiry_at_equality(self):
+        for prepared in (False, True):
+            with self.subTest(prepared=prepared):
+                fixture, ident = self.start_cn_choice()
+                receipt = None
+                if prepared:
+                    req = self.validate(ident, "cn_choice", {"choice": "prepare", "reason_id": "reviewed"})
+                    receipt = self.event(req, "prepare")["receipt"]
+                    self.assertTrue(self.inspect(ident, idempotency_key="prepare")["lookup"]["reuse_allowed"])
+                self.clock.value = fixtures.cn_fixture.EXPIRY
+                before = snapshot(fixture.case.root)
+                view = self.inspect(ident, idempotency_key="prepare")
+                self.assertEqual(view["blockers"], ["CN_SCREENING_EXPIRED"])
+                self.assertFalse(view["reuse_allowed"])
+                if prepared:
+                    self.assertFalse(view["history"][0]["reuse_allowed"])
+                    self.assertFalse(view["lookup"]["reuse_allowed"])
+                    self.assertEqual(view["lookup"]["receipt"], receipt)
+                else:
+                    self.assertEqual(view["status"], "BLOCKED")
+                    self.assertIsNone(view["lookup"])
+                self.assertEqual(snapshot(fixture.case.root), before)
+
+    def test_cn_choice_http_reconciliation_requires_eligible_pins(self):
+        for actor in ("prepare", "defer"):
+            for fault in ("absent", "expired", "stale", "current"):
+                with self.subTest(actor=actor, fault=fault):
+                    fixture, ident = self.start_cn_choice()
+                    if actor == "defer":
+                        req = self.validate(ident, "cn_choice", {"choice": "prepare", "reason_id": "reviewed"})
+                        self.event(req, "prepare")
+                    req = self.validate(ident, "cn_choice", {"choice": actor, "reason_id": "reviewed"})
+                    publish = cn_choice._Choice.publish
+
+                    def interrupt(state, attempt_id, now):
+                        if fault != "absent":
+                            publish(state, attempt_id, now)
+                        raise RuntimeError("interrupted choice")
+
+                    with patch.object(cn_choice._Choice, "publish", interrupt):
+                        self.event(req, "interrupted", status=500, code="internal_error")
+                    pending = self.inspect(ident, idempotency_key="interrupted")["lookup"]
+                    self.assertEqual(pending["status"], "UNCERTAIN")
+                    attempt = {"case_id": ident, "attempt_id": pending["attempt_id"]}
+                    if fault == "expired":
+                        self.clock.value = fixtures.cn_fixture.EXPIRY
+                    if fault == "stale":
+                        fixture.intake()
+                    before = snapshot(fixture.case.root)
+                    journal = fixture.case.profile / "m3-journal"
+                    count = len(list(journal.iterdir()))
+                    if fault == "current":
+                        self.assertTrue(self.call("/api/m3/reconcile", attempt)["created"])
+                        self.assertEqual(len(list(journal.iterdir())), count + 1)
+                        self.assertEqual(json.loads(sorted(journal.iterdir())[-1].read_bytes())
+                                         ["event"]["kind"], "RESOLUTION")
+                        if actor == "prepare":
+                            self.assertFalse(self.call("/api/m3/reconcile", attempt)["created"])
+                        else:
+                            self.call("/api/m3/reconcile", attempt, status=422,
+                                      code="M3_BLOCKED_INELIGIBLE_DECISION")
+                        self.assertEqual(len(list(journal.iterdir())), count + 1)
+                        continue
+                    if fault == "absent":
+                        reply = self.call("/api/m3/reconcile", attempt)
+                        self.assertEqual(reply["status"], "UNCERTAIN")
+                        self.assertFalse(reply["created"])
+                    else:
+                        status, code = ((422, "M3_INVALID_EVIDENCE") if fault == "expired"
+                                        else (409, "M3_STALE_PREVIEW"))
+                        self.call("/api/m3/reconcile", attempt, status=status, code=code)
+                    lookup = self.inspect(ident, idempotency_key="interrupted")["lookup"]
+                    self.assertEqual(lookup["attempt_id"], pending["attempt_id"])
+                    self.assertEqual(lookup["status"], "UNCERTAIN")
+                    self.assertIsNone(lookup.get("receipt"))
+                    self.assertEqual(snapshot(fixture.case.root), before)
 
     def test_cn_listing_reconciliation_requires_current_proof(self):
         for fault in ("expired", "superseded", "current"):
@@ -395,7 +642,8 @@ class VerifyAPI(unittest.TestCase):
                 config = CaseConfig(case.identity, "b" * 32, case.store, fixture.checkpoint,
                                     fixtures.cn_fixture.EffectCheckpoint(case.profile),
                                     cn_context=case.context, cn_cutoff=cutoff,
-                                    cn_listing_checkpoint=fixture.effects_checkpoint)
+                                    cn_listing_checkpoint=fixture.effects_checkpoint,
+                                    cn_reason_ids=frozenset({"reviewed"}))
                 self.start(case.profile, Clock(cutoff), config)
                 case_id = self.session()["m3_cases"][0]["case_id"]
                 request = self.validate(case_id, "cn_listing", fixtures.cn_fixture.SNAPSHOT)
@@ -492,6 +740,32 @@ class VerifyAPI(unittest.TestCase):
         self.event(request, "key", status=422, code="M3_CORRUPT_HISTORY")
         self.assertEqual(snapshot(self.app.root), before)
 
+    def test_source_tamper_and_business_evidence_both_lines(self):
+        for site in ("CN", "PH"):
+            with self.subTest(site=site):
+                case = fixtures.Case(self, site)
+                expiry = (datetime.fromisoformat(case.clock) + timedelta(seconds=1)).isoformat()
+                case.add("content_package", "v1", case.package(), expires=expiry)
+                self.start(case.app.tasks_dir.parent, Clock(case.clock), self.config(case))
+                ident = self.session()["m3_cases"][0]["case_id"]
+                request = self.validate(ident, "content_v1", fixtures.FIRST)
+                self.event(request, "old")
+                self.clock.value = expiry
+                before = snapshot(self.app.root)
+                for key in ("old", "fresh"):
+                    self.event(request | {"choices": fixtures.FIRST | {"hook_id": "h-2"}}, key,
+                               status=422, code="M3_INVALID_EVIDENCE")
+                self.assertEqual(snapshot(self.app.root), before)
+                self.clock.value = case.clock
+                source = sorted((self.app.root / "m3-sources").iterdir())[-1]
+                source.write_bytes(source.read_bytes() + b" ")
+                before = snapshot(self.app.root)
+                for decision in (request["decision_id"], UNKNOWN):
+                    self.event(request | {"decision_id": decision}, "old", status=422,
+                               code="M3_CORRUPT_HISTORY")
+                self.call("/api/m3/case?case_id=" + ident, status=422, code="M3_CORRUPT_HISTORY")
+                self.assertEqual(snapshot(self.app.root), before)
+
     def test_pending_recovery_safe_error_and_indirect_negative_control(self):
         case = fixtures.Case(self, "CN")
         case.add("content_package", "v1", case.package())
@@ -527,18 +801,41 @@ class VerifyAPI(unittest.TestCase):
         print("OPTION_A seeded_indirect_call_detected=1", flush=True)
 
 
+    def test_server_startup_indirect_negative_control(self):
+        profile_path = ROOT / "seed-server"
+        profile_path.mkdir()
+
+        def indirect(*_args):
+            Path(__file__).read_bytes()
+
+        with patch("server.workflow_m3_route.Route", indirect):
+            with self.assertRaisesRegex(AssertionError, "forbidden indirect file access"):
+                Workbench(profile_path, option.ROOT, None, None)
+        self.assertEqual(HITS.pop(), "forbidden indirect file access")
+        print("OPTION_A seeded_server_indirect_call_detected=1", flush=True)
+
+
 def main():
-    global ROOT
+    global ROOT, fixtures, listing, cn_choice, Handler, Workbench, offline_flags, Case, CaseConfig
     assert sys.flags.utf8_mode and sys.dont_write_bytecode
     assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
     static_scan()
     for zone in ("Asia/Manila", "Asia/Shanghai"):
         ZoneInfo(zone)
-    fixtures.cn_fixture.listing = listing
-    fixtures.subject = sys.modules[_Content.__module__]
+    sys.path.insert(0, str(option.PRODUCTION))
     sys.addaudithook(audit)
     sys.setprofile(profile)
     setprofile(profile)
+    from server import Handler, Workbench
+    import verify_m3_content as fixtures
+    import workflow_m3_cn_listing as listing
+    import workflow_m3_cn_choice as cn_choice
+    from workflow_m3_identity import offline_flags
+    from workflow_m3_content import _Content
+    from workflow_m3_route import Case, CaseConfig
+
+    fixtures.cn_fixture.listing = listing
+    fixtures.subject = sys.modules[_Content.__module__]
     with TemporaryDirectory(dir="C:/tmp", prefix="a9-") as path:
         ROOT = Path(path)
         OWNED.add(ROOT)
@@ -555,10 +852,13 @@ def main():
     setprofile(None)
     if not outcome.wasSuccessful() or outcome.skipped:
         return 1
-    expected = {"__init__", "capability", "dispatch", "preflight", "inspect", "transition", "reconcile"}
+    expected = {"<module>", "__init__", "capability", "dispatch", "preflight", "inspect", "transition", "reconcile"}
+    integrations = {"<module>", "configure_m3", "session", "guarded", "get", "post", "finish_listing_denial"}
     assert expected <= {call for module, call in CALLS if module == MODULE}
+    assert integrations <= {call for module, call in CALLS if module == "server"}, CALLS
     assert not HITS, HITS
-    print(f"OPTION_A runtime_entrypoints={len(expected)} runtime_hits=0 prod_fixture_reads=0")
+    print(f"OPTION_A runtime_entrypoints={len(expected)} server_entrypoints={len(integrations)} "
+          "runtime_hits=0 prod_fixture_reads=0")
     print("ISOLATION owned_roots_absent=1 owned_servers_closed=1")
     return 0
 

@@ -518,8 +518,11 @@ class Workbench:
                 atomic_write(path, task)
             self.store[task["id"]] = task
             self.requests[task["request_id"]] = task["id"]
-        self.m3 = workflow_m3_route.Route(self, m3_case)
+        self.configure_m3(m3_case)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dt-poster")
+
+    def configure_m3(self, config):
+        self.m3 = workflow_m3_route.Route(self, config)
 
     @staticmethod
     def is_cloud_fixture_task(task):
