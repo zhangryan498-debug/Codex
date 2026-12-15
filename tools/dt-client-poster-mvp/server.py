@@ -83,6 +83,8 @@ import workflow_selection_screen
 import workflow_m1_decision
 import workflow_m1_draft_route
 import workflow_m2_route
+import workflow_m3_route
+import workflow_m3_transport
 import workflow_m1_seller_mapping
 import workflow_campaign_options
 import workflow_ad_experiment
@@ -359,7 +361,7 @@ class Workbench:
                  poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, agent_fixture=None,
                  agent_role_fixture=False, foreground_token_plan=False,
                  customer_model_workspace=False, account_catalog_fixture=None, flow_fixture_adapter=None,
-                 douyin_own_post_fixture=False, m1_clock=None):
+                 douyin_own_post_fixture=False, m1_clock=None, m3_case=None):
         if flow_fixture_adapter is not None and (
             not customer_model_workspace or not foreground_token_plan
             or not profile.name.startswith("bava-tokenplan-new-test-customer-")
@@ -516,6 +518,7 @@ class Workbench:
                 atomic_write(path, task)
             self.store[task["id"]] = task
             self.requests[task["request_id"]] = task["id"]
+        self.m3 = workflow_m3_route.Route(self, m3_case)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dt-poster")
 
     @staticmethod
@@ -602,6 +605,7 @@ class Workbench:
             saved = self.settings()
         return {"profile": self.root.name, "settings": public_model(saved), "copy_limits": public_limits(),
                 "poster_copy_capability": self.poster_copy_scope(saved),
+                **self.m3.capability(),
                 **({"douyin_own_post": self.own_post.capability()} if self.own_post else {}),
                 "poster_agent_fixture": self.agent_fixture is not None,
                 "model_workspace_preview": self.model_workspace is not None,
@@ -3731,7 +3735,8 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             m2_route = ((self.command == "GET" and path == workflow_m2_route.LISTING)
                         or (self.command == "POST" and path in workflow_m2_route.POST_OPERATIONS))
-            strict_wire = path == "/api/m1/draft" or m2_route
+            m3_route = (self.command, path) in workflow_m3_transport.ROUTES
+            strict_wire = path == "/api/m1/draft" or m2_route or m3_route
             if not strict_wire:
                 self.allowed_origin()
             action()
@@ -3740,6 +3745,10 @@ class Handler(BaseHTTPRequestHandler):
             if error.retry_after is not None:
                 detail["retry_after_seconds"] = error.retry_after
             self.as_json({"error": detail, "manual_fallback": douyin_own_post.FALLBACK}, error.status)
+        except (workflow_m3_transport.RouteError, workflow_m3_route.RouteError) as error:
+            self.as_json(error.response_body(), error.status)
+            if error.status in (400, 403):
+                self.finish_listing_denial()
         except workflow_m2_route.RouteError as error:
             body = {"error": {"code": error.code, "message": str(error)}}
             if error.field_errors:
@@ -3801,6 +3810,8 @@ class Handler(BaseHTTPRequestHandler):
             self.m1_draft(url.query)
         elif path == workflow_m2_route.LISTING:
             self.m2_listing(url, "inspect")
+        elif ("GET", path) in workflow_m3_transport.ROUTES:
+            self.as_json(self.app.m3.dispatch(self))
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3962,6 +3973,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/api/m1/draft":
             return self.m1_draft(url.query, write=True)
+        if ("POST", path) in workflow_m3_transport.ROUTES:
+            return self.as_json(self.app.m3.dispatch(self))
         if path in workflow_m2_route.POST_OPERATIONS:
             return self.m2_listing(url, workflow_m2_route.POST_OPERATIONS[path])
         match = douyin_own_post.ROUTE.fullmatch(path)
@@ -4171,4 +4184,3 @@ def main(*, poster_copy_runner=None, poster_copy_kind=None, cloud_fixture=None, 
 
 if __name__ == "__main__":
     main()
-
