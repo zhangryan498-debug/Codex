@@ -1,0 +1,1297 @@
+{
+  "schema_version": "m3a-copy-ph-fixture-v1",
+  "slice_id": "M3A-copy-ph",
+  "wave": "A1",
+  "checkpoint": "M3A",
+  "plan_ref": "work/2026-12-13/m3-plan/final-plan-r1.md#L85-L93,L103-L110,L164,L238-L240,L244-L268,L270-L316",
+  "plan_sha256": "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "line": "TK/PH",
+  "platform": "tiktok",
+  "site": "PH",
+  "locale": "en-PH",
+  "secondary_locale_review_pending": "fil-PH",
+  "currency": "PHP",
+  "currency_minor_unit": "PHP_centavos",
+  "timezone": "Asia/Manila",
+  "timestamp_offset": "+08:00",
+  "observed_at": "2026-12-12T08:00:00+08:00",
+  "cutoff_at": "2026-12-12T08:00:00+08:00",
+  "recorded_at": "2026-12-12T08:00:00+08:00",
+  "valid_until": "2026-12-14T08:00:00+08:00",
+  "scope": "synthetic_offline",
+  "basis": "planned_fixture",
+  "synthetic_material": true,
+  "simulated_only": true,
+  "execution_authorized": false,
+  "commercial_signoff": false,
+  "native_language_hs08_signoff": false,
+  "upstream_pins": {
+    "m1a_seller_facts_copy_matrix": {
+      "path": "tests/workbench/m1a_seller_facts_copy_matrix.json",
+      "schema_version": "m1a-seller-facts-copy-matrix-v1",
+      "bytes": 12655,
+      "sha256": "10f063a50e84f49e3086546c955dddd65f158de00668431b67c358a1401217af"
+    },
+    "m2_ph_manifest": {
+      "path": "tests/workbench/fixtures/m2/ph-manifest.json",
+      "schema_version": "m2a-ph-visual-manifest-v1",
+      "bytes": 26965,
+      "sha256": "c7122f29f58b46247106e6d565ca104b76e0350db93590907c0dec8c5b8c064f",
+      "canonical_payload_sha256": "beba069ea4e81f34628ef05ced4932915b898c7f23b43a5aa5a9260b7fc62e60"
+    },
+    "m2_ph_claims": {
+      "path": "tests/workbench/fixtures/m2/ph-claims.json",
+      "schema_version": "m2a-ph-claims-fixture-v1",
+      "bytes": 10251,
+      "sha256": "94b427760cc731387fc56d18ffa6699469fd0e9b22db0b86271c6a64d52333f4",
+      "canonical_payload_sha256": "0a026dd00376b9b289b98231b3de3a31e63d918cad26b6ed6e079eb6178dd3b6"
+    },
+    "m2_seller": {
+      "path": "tests/workbench/fixtures/m2/seller.json",
+      "kind": "seller",
+      "revision": 1,
+      "source_ref": "SYN-M2-SELLER-PH-DESK-001",
+      "bytes": 1511,
+      "sha256": "eb9d4fa4041325c03966bfdb1448068974689dee2490febeb3f3d1bb41168ca5"
+    }
+  },
+  "case_pin": {
+    "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+    "category_id": "HOME_STORAGE",
+    "template_id": "PH-DESK-POUCH",
+    "site_profile": {
+      "line": "TK/PH",
+      "platform": "tiktok",
+      "site": "PH",
+      "currency": "PHP",
+      "currency_minor_unit": "PHP_centavos",
+      "timezone": "Asia/Manila",
+      "seller_copy_locale": "en-PH",
+      "pending_review_locale": "fil-PH",
+      "channel_ids": {
+        "product": "product_gmv_max",
+        "short_video": "tiktok_purchase_ads",
+        "live": [
+          "live_gmv_max_target_roi",
+          "live_gmv_max_max_delivery"
+        ]
+      },
+      "rate_gate": "cod_terminal_loss",
+      "settlement_rule": "confirmed_collected separate from pending_order_value",
+      "establishes_eligibility": false
+    },
+    "research_identity": {
+      "site": "PH",
+      "observed_shop": "PH-COMP-SHOP-OBS-01",
+      "product_id": "PH-COMP-PROD-9001",
+      "sku_id": "PH-COMP-SKU-9001-A"
+    },
+    "seller_identity": {
+      "workspace_id": "WS-PH-SYN-001",
+      "site": "PH",
+      "seller_shop": "PH-SELLER-SHOP-SYN-01",
+      "product_id": "PH-SYN-PRODUCT",
+      "sku_id": "PH-SYN-SKU",
+      "sku_revision": 1
+    },
+    "identity_mapping": {
+      "mapping_id": "MAP-PH-DESK-POUCH-R1",
+      "mapping_revision": 1,
+      "match_class": "EXACT_SKU",
+      "source_ref": "SYN-SELLER-MAP-PH-001",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "competitor_fields_copied_into_seller_record": false
+    }
+  },
+  "allowed_units": [
+    "cm",
+    "piece",
+    "compartments",
+    "g",
+    "en-PH_label",
+    "en-PH_text",
+    "PHP_centavos",
+    "ms",
+    "viewers"
+  ],
+  "seller_sources": {
+    "SYN-SELLER-CAT-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_catalog",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "m1_source_sha256": "0dde73cd9968d108af56c206d7d898100eb68b98be2d34180fe180edbe7f979c",
+      "fields_covered": [
+        "product_name",
+        "pack_count",
+        "compartment_count"
+      ]
+    },
+    "SYN-SELLER-SPEC-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_spec_sheet",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "m1_source_sha256": "dbe72fdba72854307593f9094ed97c84f9152b91406c96cc9a9af74a046f9e2e",
+      "fields_covered": [
+        "dimensions_cm"
+      ]
+    },
+    "SYN-M2-SELLER-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "m2_seller_fixture",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T08:00:00+08:00",
+      "valid_until": "2026-12-14T08:00:00+08:00",
+      "fields_covered": [
+        "package_weight_g",
+        "brand_status",
+        "category_id",
+        "search_terms",
+        "hashtags"
+      ]
+    },
+    "SYN-SELLER-M2-DESC-PH-DESK-001": {
+      "source_kind": "synthetic_offline_seller_source_ref",
+      "origin": "seller_listing_supplement",
+      "owner_identity": "seller_identity",
+      "fields_covered": [
+        "product_description"
+      ]
+    },
+    "SYN-SELLER-M2-PRICE-PH-DESK-001": {
+      "source_kind": "synthetic_offline_seller_source_ref",
+      "origin": "seller_price_supplement",
+      "owner_identity": "seller_identity",
+      "currency": "PHP",
+      "unit": "PHP_centavos",
+      "reference_amount_minor": 19900,
+      "fields_covered": [
+        "price"
+      ]
+    }
+  },
+  "seller_facts": [
+    {
+      "fact_id": "SF-01",
+      "field": "product_name",
+      "value": "Desk Organizer Pouch",
+      "unit": "en-PH_label",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-02",
+      "field": "pack_count",
+      "value": 1,
+      "unit": "piece",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-03",
+      "field": "compartment_count",
+      "value": 3,
+      "unit": "compartments",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-04",
+      "field": "dimensions_cm",
+      "value": [
+        24,
+        16,
+        9
+      ],
+      "axes": {
+        "width": 24,
+        "depth": 16,
+        "height": 9
+      },
+      "unit": "cm",
+      "seller_source_ref": "SYN-SELLER-SPEC-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-05",
+      "field": "package_weight_g",
+      "value": 180,
+      "unit": "g",
+      "seller_source_ref": "SYN-M2-SELLER-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-06",
+      "field": "brand_status",
+      "value": "unbranded",
+      "unit": "en-PH_label",
+      "seller_source_ref": "SYN-M2-SELLER-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    }
+  ],
+  "unknown_boundaries": {
+    "support": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — support terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "returns": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — return terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "after_sales": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — after-sales terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "warranty": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — warranty terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "certification": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — certification not confirmed",
+      "release_gate_ref": "HS-08"
+    },
+    "cod": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "distinct_from_returns_and_warranty": true,
+      "display_text": "Unknown — COD availability not confirmed (distinct from returns and warranty)",
+      "release_gate_ref": "HS-08"
+    },
+    "delivery": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — delivery timing not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "medical": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — non-medical desk storage item; zero medical or therapeutic claims permitted",
+      "release_gate_ref": "HS-08"
+    },
+    "packaged_dimensions_cm": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — packaged dimensions not provided",
+      "release_gate_ref": "HS-01"
+    },
+    "fil_ph_native_copy": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "affirmative_promise_allowed": false,
+      "display_text": "Unknown — fil-PH native review pending",
+      "release_gate_ref": "HS-08"
+    }
+  },
+  "chrome_vs_copy_separation": {
+    "chinese_app_chrome_field_paths": [
+      "ui_chrome.panel_title",
+      "ui_chrome.section_labels",
+      "ui_chrome.simulation_disclaimer",
+      "ui_chrome.non_execution_note",
+      "ui_chrome.release_gate_note"
+    ],
+    "en_ph_seller_and_script_field_paths": [
+      "seller_facts",
+      "unknown_boundaries",
+      "packages.V1.hook_candidates",
+      "packages.V1.storyboard",
+      "packages.V1.script",
+      "packages.V1.derived_display",
+      "packages.V2.hook_candidates",
+      "packages.V2.storyboard",
+      "packages.V2.script",
+      "packages.V2.derived_display",
+      "packages.V2.revision_lineage.rationale",
+      "viral_factors",
+      "observation_sets"
+    ],
+    "fil_ph_status": "review_pending_hs08",
+    "chrome_leak_into_seller_copy_allowed": false
+  },
+  "ui_chrome": {
+    "panel_title": "M3A · 离线视频规划对照",
+    "section_labels": [
+      "基础资料",
+      "脚本与分镜规划",
+      "爆点引用与单点改动",
+      "独立观察曲线"
+    ],
+    "simulation_disclaimer": "offline · simulated_only · 未发布 · 未核实生成、平台政策或原生审核。",
+    "non_execution_note": "仅规划脚本，无成片渲染、无字幕导出、无外部投放或发布。",
+    "release_gate_note": "HS-01..HS-08 均未放行 · 商业与菲律宾母语签收均为 false"
+  },
+  "governance_flags": {
+    "scope": "synthetic_offline",
+    "basis": "planned_fixture",
+    "synthetic_material": true,
+    "simulated_only": true,
+    "simulation_badge": "Simulated · Offline Planned Fixture · Not Published",
+    "execution_authorized": false,
+    "commercial_signoff": false,
+    "native_language_hs08_signoff": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "listing_publish_allowed": false,
+    "rights_cleared": false,
+    "upload_authorized": false,
+    "playable_video_produced": false,
+    "srt_exported": false,
+    "frame_level_verified": false,
+    "provider_called": false,
+    "model_called": false,
+    "media_generated": false,
+    "generation_verified": false,
+    "ffmpeg_called": false,
+    "gflow_called": false,
+    "asr_executed": false,
+    "source_media_copied": false,
+    "publication_authorized": false,
+    "live_performance_verified": false,
+    "causal_roi_proven": false,
+    "registration_submitted": false,
+    "coupon_written": false,
+    "inventory_locked": false,
+    "price_written_to_store": false,
+    "live_stream_captured": false,
+    "alert_dispatched_externally": false,
+    "intervention_executed": false,
+    "account_mutated": false,
+    "campaign_created": false,
+    "bid_written": false,
+    "spend_executed": false,
+    "generated_media_count": 0,
+    "font_downloads": 0,
+    "gflow_calls": 0,
+    "ffmpeg_calls": 0,
+    "asr_calls": 0,
+    "outbound_network_calls": 0,
+    "hs_open": [
+      "HS-01",
+      "HS-02",
+      "HS-03",
+      "HS-04",
+      "HS-05",
+      "HS-06",
+      "HS-07",
+      "HS-08"
+    ],
+    "hs_clearances": {
+      "HS-01": false,
+      "HS-02": false,
+      "HS-03": false,
+      "HS-04": false,
+      "HS-05": false,
+      "HS-06": false,
+      "HS-07": false,
+      "HS-08": false
+    }
+  },
+  "packages": {
+    "V1": {
+      "package_id": "PKG-PH-DESK-V1",
+      "version_id": "V1",
+      "version_number": 1,
+      "parent_version_id": null,
+      "parent_package_id": null,
+      "parent_package_sha256": null,
+      "revision_lineage": null,
+      "platform": "tiktok",
+      "site": "PH",
+      "locale": "en-PH",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "duration_ms": 15000,
+      "seller_identity": {
+        "workspace_id": "WS-PH-SYN-001",
+        "site": "PH",
+        "seller_shop": "PH-SELLER-SHOP-SYN-01",
+        "product_id": "PH-SYN-PRODUCT",
+        "sku_id": "PH-SYN-SKU",
+        "sku_revision": 1
+      },
+      "selected_hook_id": "H-PH-01",
+      "hook_candidates": [
+        {
+          "hook_id": "H-PH-01",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "One Desk Organizer Pouch with 3 compartments keeps daily tabletop items separated.",
+          "caption": "Desk Organizer Pouch: 3 compartments, 1 piece",
+          "visual_direction": "Planned tabletop overhead shot showing 1 unbranded Desk Organizer Pouch with 3 open compartments on a clean desk.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-06"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments"
+          ]
+        },
+        {
+          "hook_id": "H-PH-02",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "See how 3 compartments fit inside a 24 × 16 × 9 cm Desk Organizer Pouch.",
+          "caption": "24 × 16 × 9 cm · 3 compartments",
+          "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-04"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments",
+            "cm"
+          ]
+        },
+        {
+          "hook_id": "H-PH-03",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "This 180 g Desk Organizer Pouch arrives as 1 piece for compact desk sorting.",
+          "caption": "180 g · 1 piece · Desk Organizer Pouch",
+          "visual_direction": "Planned tabletop handheld lift framing of 1 Desk Organizer Pouch indicating 180 g package weight on a clear desk.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-05"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "g"
+          ]
+        }
+      ],
+      "storyboard": {
+        "shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "binds_selected_hook": true
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "binds_selected_hook": false,
+            "spoken_line": "Place pens, small cables, and flat notes across the 3 separate compartments.",
+            "caption": "3 compartments for pens, cables, and notes",
+            "visual_direction": "Planned tabletop top-down sequence showing pens, small cables, and flat notes sorted into the 3 compartments.",
+            "fact_ids": [
+              "SF-03",
+              "SF-01"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-SELLER-M2-DESC-PH-DESK-001"
+            ],
+            "units": [
+              "compartments",
+              "en-PH_label"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "binds_selected_hook": false,
+            "spoken_line": "Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack.",
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece",
+            "visual_direction": "Planned side and ruler-reference tabletop framing illustrating 24 × 16 × 9 cm overall dimensions and 1 piece pack count.",
+            "fact_ids": [
+              "SF-04",
+              "SF-05",
+              "SF-02"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-SPEC-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001",
+              "SYN-SELLER-CAT-PH-DESK-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "piece"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "binds_selected_hook": false,
+            "spoken_line": "Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan",
+            "visual_direction": "Planned final tabletop framing of 1 unbranded Desk Organizer Pouch with clean text safe area; no live listing or checkout button.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-06"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece"
+            ]
+          }
+        ]
+      },
+      "script": {
+        "sections": [
+          {
+            "shot_id": "S1",
+            "role": "hook",
+            "line_source": "selected_hook_id"
+          },
+          {
+            "shot_id": "S2",
+            "role": "demonstration",
+            "line_source": "storyboard.shots[1]"
+          },
+          {
+            "shot_id": "S3",
+            "role": "specification",
+            "line_source": "storyboard.shots[2]"
+          },
+          {
+            "shot_id": "S4",
+            "role": "cta",
+            "line_source": "storyboard.shots[3]"
+          }
+        ]
+      },
+      "derived_display": {
+        "selected_hook": {
+          "hook_id": "H-PH-01",
+          "category": "hook",
+          "spoken_line": "One Desk Organizer Pouch with 3 compartments keeps daily tabletop items separated.",
+          "caption": "Desk Organizer Pouch: 3 compartments, 1 piece",
+          "visual_direction": "Planned tabletop overhead shot showing 1 unbranded Desk Organizer Pouch with 3 open compartments on a clean desk.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-06"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments"
+          ]
+        },
+        "resolved_shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "spoken_line": "One Desk Organizer Pouch with 3 compartments keeps daily tabletop items separated.",
+            "caption": "Desk Organizer Pouch: 3 compartments, 1 piece",
+            "visual_direction": "Planned tabletop overhead shot showing 1 unbranded Desk Organizer Pouch with 3 open compartments on a clean desk.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-03",
+              "SF-06"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece",
+              "compartments"
+            ]
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "spoken_line": "Place pens, small cables, and flat notes across the 3 separate compartments.",
+            "caption": "3 compartments for pens, cables, and notes",
+            "visual_direction": "Planned tabletop top-down sequence showing pens, small cables, and flat notes sorted into the 3 compartments.",
+            "fact_ids": [
+              "SF-03",
+              "SF-01"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-SELLER-M2-DESC-PH-DESK-001"
+            ],
+            "units": [
+              "compartments",
+              "en-PH_label"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "spoken_line": "Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack.",
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece",
+            "visual_direction": "Planned side and ruler-reference tabletop framing illustrating 24 × 16 × 9 cm overall dimensions and 1 piece pack count.",
+            "fact_ids": [
+              "SF-04",
+              "SF-05",
+              "SF-02"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-SPEC-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001",
+              "SYN-SELLER-CAT-PH-DESK-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "piece"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "spoken_line": "Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan",
+            "visual_direction": "Planned final tabletop framing of 1 unbranded Desk Organizer Pouch with clean text safe area; no live listing or checkout button.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-06"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece"
+            ]
+          }
+        ],
+        "full_spoken_script": "One Desk Organizer Pouch with 3 compartments keeps daily tabletop items separated. Place pens, small cables, and flat notes across the 3 separate compartments. Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack. Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+        "full_caption_track": [
+          {
+            "shot_id": "S1",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "caption": "Desk Organizer Pouch: 3 compartments, 1 piece"
+          },
+          {
+            "shot_id": "S2",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "caption": "3 compartments for pens, cables, and notes"
+          },
+          {
+            "shot_id": "S3",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece"
+          },
+          {
+            "shot_id": "S4",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan"
+          }
+        ],
+        "srt_exported": false,
+        "playable_video_produced": false
+      },
+      "package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb"
+    },
+    "V2": {
+      "package_id": "PKG-PH-DESK-V2",
+      "version_id": "V2",
+      "version_number": 2,
+      "parent_version_id": "V1",
+      "parent_package_id": "PKG-PH-DESK-V1",
+      "parent_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
+      "revision_lineage": {
+        "change_id": "CHG-PH-V1-TO-V2-HOOK-01",
+        "parent_version_id": "V1",
+        "parent_package_id": "PKG-PH-DESK-V1",
+        "parent_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
+        "factor_id": "FAC-PH-HOOK-01",
+        "factor_sha256": "443385f591aa646a6bbbbbeabb21c5181861af01f78afbd923fe1e0bb3b8d50e",
+        "shot_id": "S1",
+        "field_path": "selected_hook_id",
+        "before": "H-PH-01",
+        "after": "H-PH-02",
+        "rationale": "Switch S1 canonical hook selection from H-PH-01 to H-PH-02 so the opening 0 to 3000 ms surfaces the verified 24 × 16 × 9 cm dimensions alongside 3 compartments while keeping all other shots and seller facts unchanged.",
+        "expected_creative_diff_count": 1,
+        "other_fields_invariant": true
+      },
+      "platform": "tiktok",
+      "site": "PH",
+      "locale": "en-PH",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "duration_ms": 15000,
+      "seller_identity": {
+        "workspace_id": "WS-PH-SYN-001",
+        "site": "PH",
+        "seller_shop": "PH-SELLER-SHOP-SYN-01",
+        "product_id": "PH-SYN-PRODUCT",
+        "sku_id": "PH-SYN-SKU",
+        "sku_revision": 1
+      },
+      "selected_hook_id": "H-PH-02",
+      "hook_candidates": [
+        {
+          "hook_id": "H-PH-01",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "One Desk Organizer Pouch with 3 compartments keeps daily tabletop items separated.",
+          "caption": "Desk Organizer Pouch: 3 compartments, 1 piece",
+          "visual_direction": "Planned tabletop overhead shot showing 1 unbranded Desk Organizer Pouch with 3 open compartments on a clean desk.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-06"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments"
+          ]
+        },
+        {
+          "hook_id": "H-PH-02",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "See how 3 compartments fit inside a 24 × 16 × 9 cm Desk Organizer Pouch.",
+          "caption": "24 × 16 × 9 cm · 3 compartments",
+          "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-04"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments",
+            "cm"
+          ]
+        },
+        {
+          "hook_id": "H-PH-03",
+          "category": "hook",
+          "locale": "en-PH",
+          "match_class": "EXACT_SKU",
+          "spoken_line": "This 180 g Desk Organizer Pouch arrives as 1 piece for compact desk sorting.",
+          "caption": "180 g · 1 piece · Desk Organizer Pouch",
+          "visual_direction": "Planned tabletop handheld lift framing of 1 Desk Organizer Pouch indicating 180 g package weight on a clear desk.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-05"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-M2-SELLER-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "g"
+          ]
+        }
+      ],
+      "storyboard": {
+        "shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "binds_selected_hook": true
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "binds_selected_hook": false,
+            "spoken_line": "Place pens, small cables, and flat notes across the 3 separate compartments.",
+            "caption": "3 compartments for pens, cables, and notes",
+            "visual_direction": "Planned tabletop top-down sequence showing pens, small cables, and flat notes sorted into the 3 compartments.",
+            "fact_ids": [
+              "SF-03",
+              "SF-01"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-SELLER-M2-DESC-PH-DESK-001"
+            ],
+            "units": [
+              "compartments",
+              "en-PH_label"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "binds_selected_hook": false,
+            "spoken_line": "Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack.",
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece",
+            "visual_direction": "Planned side and ruler-reference tabletop framing illustrating 24 × 16 × 9 cm overall dimensions and 1 piece pack count.",
+            "fact_ids": [
+              "SF-04",
+              "SF-05",
+              "SF-02"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-SPEC-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001",
+              "SYN-SELLER-CAT-PH-DESK-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "piece"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "binds_selected_hook": false,
+            "spoken_line": "Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan",
+            "visual_direction": "Planned final tabletop framing of 1 unbranded Desk Organizer Pouch with clean text safe area; no live listing or checkout button.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-06"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece"
+            ]
+          }
+        ]
+      },
+      "script": {
+        "sections": [
+          {
+            "shot_id": "S1",
+            "role": "hook",
+            "line_source": "selected_hook_id"
+          },
+          {
+            "shot_id": "S2",
+            "role": "demonstration",
+            "line_source": "storyboard.shots[1]"
+          },
+          {
+            "shot_id": "S3",
+            "role": "specification",
+            "line_source": "storyboard.shots[2]"
+          },
+          {
+            "shot_id": "S4",
+            "role": "cta",
+            "line_source": "storyboard.shots[3]"
+          }
+        ]
+      },
+      "derived_display": {
+        "selected_hook": {
+          "hook_id": "H-PH-02",
+          "category": "hook",
+          "spoken_line": "See how 3 compartments fit inside a 24 × 16 × 9 cm Desk Organizer Pouch.",
+          "caption": "24 × 16 × 9 cm · 3 compartments",
+          "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
+          "fact_ids": [
+            "SF-01",
+            "SF-02",
+            "SF-03",
+            "SF-04"
+          ],
+          "seller_source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece",
+            "compartments",
+            "cm"
+          ]
+        },
+        "resolved_shots": [
+          {
+            "shot_id": "S1",
+            "order": 1,
+            "role": "hook",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "spoken_line": "See how 3 compartments fit inside a 24 × 16 × 9 cm Desk Organizer Pouch.",
+            "caption": "24 × 16 × 9 cm · 3 compartments",
+            "visual_direction": "Planned close-up tabletop framing of 1 Desk Organizer Pouch displaying the 24 × 16 × 9 cm footprint and 3 compartments side by side.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-03",
+              "SF-04"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-SELLER-SPEC-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece",
+              "compartments",
+              "cm"
+            ]
+          },
+          {
+            "shot_id": "S2",
+            "order": 2,
+            "role": "demonstration",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "spoken_line": "Place pens, small cables, and flat notes across the 3 separate compartments.",
+            "caption": "3 compartments for pens, cables, and notes",
+            "visual_direction": "Planned tabletop top-down sequence showing pens, small cables, and flat notes sorted into the 3 compartments.",
+            "fact_ids": [
+              "SF-03",
+              "SF-01"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-SELLER-M2-DESC-PH-DESK-001"
+            ],
+            "units": [
+              "compartments",
+              "en-PH_label"
+            ]
+          },
+          {
+            "shot_id": "S3",
+            "order": 3,
+            "role": "specification",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "spoken_line": "Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack.",
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece",
+            "visual_direction": "Planned side and ruler-reference tabletop framing illustrating 24 × 16 × 9 cm overall dimensions and 1 piece pack count.",
+            "fact_ids": [
+              "SF-04",
+              "SF-05",
+              "SF-02"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-SPEC-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001",
+              "SYN-SELLER-CAT-PH-DESK-001"
+            ],
+            "units": [
+              "cm",
+              "g",
+              "piece"
+            ]
+          },
+          {
+            "shot_id": "S4",
+            "order": 4,
+            "role": "cta",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "spoken_line": "Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan",
+            "visual_direction": "Planned final tabletop framing of 1 unbranded Desk Organizer Pouch with clean text safe area; no live listing or checkout button.",
+            "fact_ids": [
+              "SF-01",
+              "SF-02",
+              "SF-06"
+            ],
+            "seller_source_refs": [
+              "SYN-SELLER-CAT-PH-DESK-001",
+              "SYN-M2-SELLER-PH-DESK-001"
+            ],
+            "units": [
+              "en-PH_label",
+              "piece"
+            ]
+          }
+        ],
+        "full_spoken_script": "See how 3 compartments fit inside a 24 × 16 × 9 cm Desk Organizer Pouch. Place pens, small cables, and flat notes across the 3 separate compartments. Seller specifications list 24 × 16 × 9 cm dimensions, 180 g weight, and 1 piece per pack. Review the unbranded Desk Organizer Pouch specifications in this synthetic offline plan.",
+        "full_caption_track": [
+          {
+            "shot_id": "S1",
+            "from_ms": 0,
+            "to_ms": 3000,
+            "caption": "24 × 16 × 9 cm · 3 compartments"
+          },
+          {
+            "shot_id": "S2",
+            "from_ms": 3000,
+            "to_ms": 7500,
+            "caption": "3 compartments for pens, cables, and notes"
+          },
+          {
+            "shot_id": "S3",
+            "from_ms": 7500,
+            "to_ms": 12000,
+            "caption": "24 × 16 × 9 cm · 180 g · 1 piece"
+          },
+          {
+            "shot_id": "S4",
+            "from_ms": 12000,
+            "to_ms": 15000,
+            "caption": "Desk Organizer Pouch · 1 piece · Offline plan"
+          }
+        ],
+        "srt_exported": false,
+        "playable_video_produced": false
+      },
+      "package_sha256": "9137d9c8c18f82a3eb1172efba4ba01336e6d2c060ce3790cb5571523a5955f6"
+    }
+  },
+  "viral_factors": [
+    {
+      "factor_id": "FAC-PH-HOOK-01",
+      "category": "hook",
+      "source_version_id": "V1",
+      "source_package_id": "PKG-PH-DESK-V1",
+      "source_package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
+      "shot_id": "S1",
+      "from_ms": 0,
+      "to_ms": 2500,
+      "observation_id": "OBS-PH-V1-01",
+      "evidence_sha256": "d8298e79530132f24cda0278029fe6e47bee58606ece8a6a3560eeeee67c8b10",
+      "observation_note": "Synthetic offline retention curve for V1 drops from 1000 viewers at 0 ms to 620 retained at 3000 ms across opening shot S1.",
+      "signal": "Opening 0 to 2500 ms introduces Desk Organizer Pouch and 3 compartments without stating the 24 × 16 × 9 cm dimensions up front.",
+      "limitation": "Synthetic offline planned fixture signal only; not live viewer telemetry, not frame-level visual observation, and does not prove causal lift.",
+      "basis": "planned_fixture",
+      "synthetic_material": true,
+      "frame_claim_made": false,
+      "causal_claim_made": false,
+      "factor_sha256": "443385f591aa646a6bbbbbeabb21c5181861af01f78afbd923fe1e0bb3b8d50e"
+    }
+  ],
+  "observation_sets": {
+    "OBS-PH-V1-01": {
+      "observation_id": "OBS-PH-V1-01",
+      "version_id": "V1",
+      "package_id": "PKG-PH-DESK-V1",
+      "package_sha256": "7dd8d0b8d66a5742975af52084c47eacf2e8c66a6006c62b973d9378299c3dbb",
+      "sampling_basis": {
+        "basis_id": "SYN-OBS-BASIS-PH-7D-01",
+        "scope": "synthetic_offline",
+        "basis": "planned_fixture",
+        "site": "PH",
+        "platform": "tiktok",
+        "window_days": 7,
+        "metric": "synthetic_retained_viewers_by_offset_ms",
+        "unit": "viewers",
+        "comparable_group_id": "SYN-PH-COMP-GROUP-01"
+      },
+      "points": [
+        {
+          "offset_ms": 0,
+          "viewers": 1000,
+          "retained": 1000
+        },
+        {
+          "offset_ms": 3000,
+          "viewers": 1000,
+          "retained": 620
+        },
+        {
+          "offset_ms": 7500,
+          "viewers": 1000,
+          "retained": 410
+        },
+        {
+          "offset_ms": 12000,
+          "viewers": 1000,
+          "retained": 290
+        },
+        {
+          "offset_ms": 15000,
+          "viewers": 1000,
+          "retained": 210
+        }
+      ],
+      "synthetic_material": true,
+      "simulated_only": true,
+      "causal_claim_made": false,
+      "live_performance_verified": false,
+      "frame_observation_claimed": false,
+      "srt_exported": false,
+      "playable_output_claimed": false,
+      "observation_sha256": "d8298e79530132f24cda0278029fe6e47bee58606ece8a6a3560eeeee67c8b10"
+    },
+    "OBS-PH-V2-01": {
+      "observation_id": "OBS-PH-V2-01",
+      "version_id": "V2",
+      "package_id": "PKG-PH-DESK-V2",
+      "package_sha256": "9137d9c8c18f82a3eb1172efba4ba01336e6d2c060ce3790cb5571523a5955f6",
+      "sampling_basis": {
+        "basis_id": "SYN-OBS-BASIS-PH-7D-01",
+        "scope": "synthetic_offline",
+        "basis": "planned_fixture",
+        "site": "PH",
+        "platform": "tiktok",
+        "window_days": 7,
+        "metric": "synthetic_retained_viewers_by_offset_ms",
+        "unit": "viewers",
+        "comparable_group_id": "SYN-PH-COMP-GROUP-01"
+      },
+      "points": [
+        {
+          "offset_ms": 0,
+          "viewers": 1000,
+          "retained": 1000
+        },
+        {
+          "offset_ms": 3000,
+          "viewers": 1000,
+          "retained": 740
+        },
+        {
+          "offset_ms": 7500,
+          "viewers": 1000,
+          "retained": 500
+        },
+        {
+          "offset_ms": 12000,
+          "viewers": 1000,
+          "retained": 360
+        },
+        {
+          "offset_ms": 15000,
+          "viewers": 1000,
+          "retained": 270
+        }
+      ],
+      "synthetic_material": true,
+      "simulated_only": true,
+      "causal_claim_made": false,
+      "live_performance_verified": false,
+      "frame_observation_claimed": false,
+      "srt_exported": false,
+      "playable_output_claimed": false,
+      "observation_sha256": "b57b32fdd28de68b1174dc7c76569ee018d77c08e5d187a96ec3514623d76b7f"
+    }
+  },
+  "canonical_payload_sha256": "739332259b9d78ad7a62046b0b6eccc3b2c2b14137c5cca6db56dd14175afdb4"
+}
