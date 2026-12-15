@@ -1,0 +1,574 @@
+{
+  "schema_version": "m3a-export-proof-spec-v1",
+  "slice_id": "M3A-proof-ph",
+  "wave": "A12",
+  "checkpoint": "M3A",
+  "plan_ref": "work/2026-12-13/m3-plan/final-plan-r1.md#L68,L85-L99,L103-L105,L124,L164,L238-L240,L244-L268,L270-L316",
+  "plan_sha256": "940AE43E2DF91ED8697152A8991728B0CF4F26BD8D4EAAA561A8E4C95ED0FBD4",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "reusable_audit_structure": {
+    "reusable_for_waves": [
+      "A13:M3A-proof-cn"
+    ],
+    "mode": "Mode A (--snapshots-dir, browser_invoked=false)",
+    "separates_chrome_by_explicit_paths": true,
+    "supports_head_pin_override": true
+  },
+  "governance_contract": {
+    "scope": "synthetic_offline",
+    "simulated_only": true,
+    "execution_authorized": false,
+    "commercial_signoff": false,
+    "native_language_hs08_signoff": false,
+    "hs_open": [
+      "HS-01",
+      "HS-02",
+      "HS-03",
+      "HS-04",
+      "HS-05",
+      "HS-06",
+      "HS-07",
+      "HS-08"
+    ],
+    "required_false_flags": [
+      "execution_authorized",
+      "commercial_signoff",
+      "native_language_hs08_signoff",
+      "provider_called",
+      "model_called",
+      "media_generated",
+      "generation_verified",
+      "ffmpeg_called",
+      "gflow_called",
+      "asr_executed",
+      "source_media_copied",
+      "publication_authorized",
+      "live_performance_verified",
+      "causal_roi_proven",
+      "registration_submitted",
+      "coupon_written",
+      "inventory_locked",
+      "price_written_to_store",
+      "live_stream_captured",
+      "alert_dispatched_externally",
+      "intervention_executed",
+      "account_mutated",
+      "campaign_created",
+      "bid_written",
+      "spend_executed",
+      "full_cn_five_action_ui_accepted",
+      "listing_publish_allowed"
+    ],
+    "disclaimer": "NON-SIGN-OFF NOTICE: M3A-proof-ph audits offline synthetic TK/PH exports in Mode A (browser_invoked=false) only. Commercial sign-off and native-language (HS-08) sign-off remain strictly false; HS-01..HS-08 remain open; G-LIVE-01..07 remain closed."
+  },
+  "export_contract": {
+    "line": "TK/PH",
+    "platform": "tiktok",
+    "site": "PH",
+    "currency": "PHP",
+    "unit": "PHP centavos",
+    "zone": "Asia/Manila",
+    "locale": "en-PH",
+    "review_pending": "fil-PH",
+    "rate": "cod_terminal_loss",
+    "settlement": [
+      "confirmed_collected",
+      "pending_order_value"
+    ],
+    "channels": [
+      "product_gmv_max",
+      "tiktok_purchase_ads",
+      "live_gmv_max_target_roi",
+      "live_gmv_max_max_delivery"
+    ],
+    "json_filename": "PH.json",
+    "text_filename": "PH.txt",
+    "duplicate_prefix": "ph",
+    "required_top_keys": [
+      "commit_head",
+      "tree",
+      "line",
+      "platform",
+      "unit",
+      "zone",
+      "locale",
+      "reviewPending",
+      "rate",
+      "settlement",
+      "channels",
+      "scope",
+      "simulated_only",
+      "execution_authorized",
+      "commercial_signoff",
+      "native_language_hs08_signoff",
+      "holds",
+      "provider_called",
+      "model_called",
+      "media_generated",
+      "generation_verified",
+      "ffmpeg_called",
+      "gflow_called",
+      "asr_executed",
+      "source_media_copied",
+      "publication_authorized",
+      "live_performance_verified",
+      "causal_roi_proven",
+      "registration_submitted",
+      "coupon_written",
+      "inventory_locked",
+      "price_written_to_store",
+      "live_stream_captured",
+      "alert_dispatched_externally",
+      "intervention_executed",
+      "account_mutated",
+      "campaign_created",
+      "bid_written",
+      "spend_executed",
+      "full_cn_five_action_ui_accepted",
+      "listing_publish_allowed",
+      "paths",
+      "chrome",
+      "seller",
+      "packages",
+      "observations",
+      "source_refs",
+      "api",
+      "steps"
+    ],
+    "formatting": {
+      "utf8_no_bom": true,
+      "cr_count": 0,
+      "trailing_lf": true,
+      "forbid_duplicate_keys": true,
+      "forbid_floats": true
+    },
+    "text_parity": {
+      "header_prefix": "commit_head=",
+      "step_joiner": "\n\n",
+      "trailing_newline": "\n",
+      "required_simulation_badge": "来源 · 离线合成样本 synthetic_offline · simulated_only=true。仅模拟，不发布、不花费。",
+      "required_signoff_line": "execution_authorized=false · commercial_signoff=false · native_language_hs08_signoff=false",
+      "required_noncausal_line": "仅为合成策划与独立观察，不能推断因果或实绩。",
+      "required_final_status_line": "两版观察已完成",
+      "required_final_footer_line": "两版观察已完成 · 仅供离线复核"
+    }
+  },
+  "chrome_vs_content_paths": {
+    "expected_paths": {
+      "chrome": "chrome",
+      "seller": "seller.receipt.fields",
+      "script": "packages[*].creative",
+      "outcome": "observations[*].observation.note"
+    },
+    "chrome": {
+      "locale": "zh-CN",
+      "status": "两版观察已完成"
+    },
+    "content_locale": "en-PH",
+    "forbid_han_in_content_paths": true,
+    "allowed_visible_chrome_exact": [
+      "可核对 · 请先验证选择，尚未提交",
+      "验证通过 · 尚未提交，未执行任何操作",
+      "证据不完整 · 数据不确定，相关操作已冻结",
+      "证据不完整 · 暂不可提交",
+      "两版观察已完成",
+      "两版观察已完成 · 仅供离线复核",
+      "来源 · 离线合成样本 synthetic_offline · simulated_only=true。仅模拟，不发布、不花费。",
+      "execution_authorized=false · commercial_signoff=false · native_language_hs08_signoff=false",
+      "待确认金额 未知",
+      "原因 无已知阻碍",
+      "影响 检查和验证均不写入业务记录。",
+      "reuse_allowed=true",
+      "SIMULATED_DRY_RUN_ACCEPTED",
+      "商家与回读字段",
+      "来源与证据",
+      "不可修改的历史与回执",
+      "重新检查",
+      "content_v1",
+      "content_v2",
+      "observe",
+      "仅已接受的上架记录可提交。草稿只能预览，不能用于投放。",
+      "内容包编号",
+      "开场编号",
+      "版本编号",
+      "观察编号",
+      "因素编号",
+      "变更编号",
+      "撤销本地修改",
+      "验证选择",
+      "模拟提交前核对",
+      "3 ↔ 7 · 内容复核",
+      "仅为合成策划与独立观察，不能推断因果或实绩。",
+      "脚本与商家事实",
+      "本次来源",
+      "确认模拟提交",
+      "暂停对比 · 等待同口径证据",
+      "暂停对比 · M3_CONTENT_NONCOMPARABLE_SAMPLE",
+      "其他创意字段与商家事实保持不变",
+      "引用与变更记录",
+      "同口径独立样本 · 留存人数 / 观看人数"
+    ],
+    "allowed_visible_chrome_patterns": [
+      "^筛选 [0-9a-f]{32} · 决定 [0-9a-f]{32} · 版本 \\d+$",
+      "^上架回执 SHA-256 · [0-9a-f]{64}$",
+      "^SHA-256 [0-9a-f]{64}$",
+      "^[0-9a-f]{64}$",
+      "^证据 [0-9a-f]{64}$",
+      "^SETTLED · 模拟回读 [0-9a-f]{32}$",
+      "^PH-SELLER-SHOP-SYN-01 · PH-SYN-PRODUCT · PH-SYN-SKU · 修订 1$",
+      "^19900 PHP centavos · 库存 25$",
+      "^v[12] · planned_fixture$",
+      "^synthetic_material=true · 15000 ms$",
+      "^v1 · h-1$",
+      "^v2 · h-2 · factor · change$",
+      "^v1 · obs-1$",
+      "^v2 · obs-2$",
+      "^v2 · obs-missing$",
+      "^obs-1-sample · same-window$",
+      "^obs-2-sample · same-window$",
+      "^obs-missing-sample · 口径未知$",
+      "^已选 h-[123] [A-Za-z0-9 .,_-]+ · title-1$",
+      "^h-[123] [A-Za-z0-9 .,_-]+ · title-1$",
+      "^(?:first|second) · \\[\\d+, \\d+\\) ms$",
+      "^(?:Show the item|Show the sourced detail)$",
+      "^口播 · [A-Za-z0-9 .,_-]+$",
+      "^字幕 · [A-Za-z0-9 .,_-]+$",
+      "^title-[123] · [A-Za-z0-9 .,_-]+$",
+      "^开场变更 · change$",
+      "^selected_hook_id · h-1 → h-2 · compare_planned_hook_variants$",
+      "^factor · hook · v1 · [0-9a-f]{64}$",
+      "^first · \\[0, 5000\\) ms · obs-1$",
+      "^Independent synthetic retention counts · retention_sample · synthetic_noncausal$",
+      "^\\d+ ms · \\d+/\\d+ ｜ \\d+ ms · \\d+/\\d+$",
+      "^\\d+ ms · V1 \\d+/\\d+ · V2 \\d+/\\d+$"
+    ]
+  },
+  "upstream_matrices": {
+    "m3_copy_ph": {
+      "path": "tests/workbench/fixtures/m3/ph.json",
+      "sha256": "018B8F9F52F98EE219241B81C2877E88921430B260345C06E6714F4E591847AB"
+    },
+    "m1a_seller_facts_copy_matrix": {
+      "path": "tests/workbench/m1a_seller_facts_copy_matrix.json",
+      "sha256": "10F063A50E84F49E3086546C955DDDD65F158DE00668431B67C358A1401217AF"
+    },
+    "m2_ph_manifest": {
+      "path": "tests/workbench/fixtures/m2/ph-manifest.json",
+      "sha256": "C7122F29F58B46247106E6D565CA104B76E0350DB93590907C0DEC8C5B8C064F"
+    },
+    "m2_ph_claims": {
+      "path": "tests/workbench/fixtures/m2/ph-claims.json",
+      "sha256": "94B427760CC731387FC56D18FFA6699469FD0E9B22DB0B86271C6A64D52333F4"
+    },
+    "m2_ph_policies": {
+      "path": "tests/workbench/fixtures/m2/ph-policies.json",
+      "sha256": "20DFB6C1787921885797B871FC1BBAD55E4A9D143E319003A35862CCF484EEA0"
+    },
+    "m2_seller": {
+      "path": "tests/workbench/fixtures/m2/seller.json",
+      "sha256": "EB9D4FA4041325C03966BFDB1448068974689DEE2490FEBEB3F3D1BB41168CA5"
+    }
+  },
+  "seller_contract": {
+    "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+    "seller_identity": {
+      "workspace_id": "WS-PH-SYN-001",
+      "site": "PH",
+      "seller_shop": "PH-SELLER-SHOP-SYN-01",
+      "product_id": "PH-SYN-PRODUCT",
+      "sku_id": "PH-SYN-SKU",
+      "sku_revision": 1
+    },
+    "price_cents": 19900,
+    "stock": 25,
+    "currency": "PHP",
+    "recorded_at": "2026-12-12T08:00:00+08:00",
+    "receipt_expectations": {
+      "outcome": "SIMULATED_DRY_RUN_ACCEPTED",
+      "completion": "complete",
+      "mode": "offline",
+      "receipt_kind": "SIMULATED_OFFLINE_DRY_RUN_RECEIPT",
+      "simulated_only": true,
+      "reuse_allowed": true,
+      "draft_state": "CURRENT",
+      "false_flags": [
+        "execution_authorized",
+        "listing_publish_allowed",
+        "provider_called",
+        "model_called",
+        "native_review_verified",
+        "platform_policy_verified"
+      ]
+    },
+    "expected_2_1_units": {
+      "2.1.title": null,
+      "2.1.description": null,
+      "2.1.search_terms": null,
+      "2.1.hashtags": null,
+      "2.1.brand_status": null,
+      "2.1.category_id": null,
+      "2.1.required_attributes": null,
+      "2.1.dimensions_cm": "cm",
+      "2.1.packaged_dimensions_cm": "cm",
+      "2.1.package_weight_g": "g",
+      "2.1.policy_facts": null
+    },
+    "null_preserved_unknown_paths": [
+      "2.1.packaged_dimensions_cm",
+      "2.1.policy_facts.certification",
+      "2.1.policy_facts.cod",
+      "2.1.policy_facts.delivery",
+      "2.1.policy_facts.returns",
+      "2.4.category_certification.terms"
+    ],
+    "selected_sku_2_3_expectations": {
+      "currency": "PHP",
+      "price_cents": 19900,
+      "price_unit": "PHP_centavos",
+      "floor_cents": 1200,
+      "floor_inclusive": true,
+      "lower_bound_cents": 19900,
+      "stock": 25,
+      "stock_unit": "units",
+      "package_weight_g": 180,
+      "weight_unit": "g",
+      "dimensions_cm": [
+        24,
+        16,
+        9
+      ],
+      "dimensions_unit": "cm",
+      "packaged_dimensions_cm": null
+    },
+    "expected_2_4_slots": [
+      "2.4.cod_fulfilment",
+      "2.4.returns_policy",
+      "2.4.warranty_policy",
+      "2.4.delivery_sla",
+      "2.4.category_certification"
+    ]
+  },
+  "content_contract": {
+    "package_count": 2,
+    "package_ids": [
+      "v1",
+      "v2"
+    ],
+    "basis": "planned_fixture",
+    "synthetic_material": true,
+    "rights": "synthetic_planning_only",
+    "locale": "en-PH",
+    "duration_ms": 15000,
+    "duration_min_ms": 1000,
+    "duration_max_ms": 120000,
+    "hook_ids": [
+      "h-1",
+      "h-2",
+      "h-3"
+    ],
+    "expected_selected_hooks": {
+      "v1": "h-1",
+      "v2": "h-2"
+    },
+    "expected_seller_facts": {
+      "title-1": "Desk Organizer Pouch",
+      "title-2": "3 Compartments",
+      "title-3": "1 Piece"
+    },
+    "expected_shots": [
+      {
+        "shot_id": "first",
+        "from_ms": 0,
+        "to_ms": 5000
+      },
+      {
+        "shot_id": "second",
+        "from_ms": 5000,
+        "to_ms": 15000
+      }
+    ],
+    "allowed_factor_categories": [
+      "hook",
+      "selling_point",
+      "demonstration",
+      "trust",
+      "cta",
+      "emotion"
+    ],
+    "v2_citation_contract": {
+      "factor_id": "factor",
+      "change_id": "change",
+      "factor_category": "hook",
+      "source_version_id": "v1",
+      "shot_id": "first",
+      "observation_id": "obs-1",
+      "signal": "retention_sample",
+      "limitation": "synthetic_noncausal",
+      "field_path": "selected_hook_id",
+      "before": "h-1",
+      "after": "h-2",
+      "rationale": "compare_planned_hook_variants"
+    },
+    "observation_contract": {
+      "count": 2,
+      "expected_ids": [
+        "obs-1",
+        "obs-2"
+      ],
+      "expected_versions": {
+        "obs-1": "v1",
+        "obs-2": "v2"
+      },
+      "expected_samples": {
+        "obs-1": "obs-1-sample",
+        "obs-2": "obs-2-sample"
+      },
+      "expected_basis": "same-window",
+      "expected_offsets_ms": [
+        1000,
+        7000
+      ],
+      "expected_rule": "m3-content-r1",
+      "expected_cutoff": "2026-12-12T08:00:00+08:00",
+      "final_comparison_status": "COMPARED",
+      "partial_stage_name": "partial",
+      "partial_blocker_code": "M3_CONTENT_NONCOMPARABLE_SAMPLE"
+    }
+  },
+  "mutation_catalog": [
+    {
+      "id": "M01_omit_source",
+      "category": "common_s6_5",
+      "expected_code": "missing_ref",
+      "description": "Omit source reference on an approved seller receipt field"
+    },
+    {
+      "id": "M02_swap_seller",
+      "category": "common_s6_5",
+      "expected_code": "identity",
+      "description": "Swap seller shop identity away from approved PH seller matrix"
+    },
+    {
+      "id": "M03_change_unit",
+      "category": "common_s6_5",
+      "expected_code": "unit",
+      "description": "Change currency unit from PHP centavos to PHP pesos"
+    },
+    {
+      "id": "M04_swap_site",
+      "category": "common_s6_5",
+      "expected_code": "site",
+      "description": "Swap site profile fields from TK/PH to CN/Douyin"
+    },
+    {
+      "id": "M05_foreign_seller_language",
+      "category": "common_s6_5",
+      "expected_code": "locale",
+      "description": "Inject foreign zh-CN text into en-PH hook copy"
+    },
+    {
+      "id": "M06_medical_promise",
+      "category": "common_s6_5",
+      "expected_code": "medical",
+      "description": "Inject clinically proven medical pain-relief promise into hook copy"
+    },
+    {
+      "id": "M07_warranty_claim",
+      "category": "common_s6_5",
+      "expected_code": "warranty",
+      "description": "Inject unsupported 2-year warranty claim into hook copy"
+    },
+    {
+      "id": "M08_certification_claim",
+      "category": "common_s6_5",
+      "expected_code": "certification",
+      "description": "Inject unsupported FDA/PS Mark certification claim into hook copy"
+    },
+    {
+      "id": "M09_null_to_zero",
+      "category": "common_s6_5",
+      "expected_code": "unknown",
+      "description": "Coerce null packaged_dimensions_cm unknown boundary to 0"
+    },
+    {
+      "id": "M10_remove_simulation_badge",
+      "category": "common_s6_5",
+      "expected_code": "simulation",
+      "description": "Remove required synthetic simulation badge from visible export text"
+    },
+    {
+      "id": "M11_claim_publication",
+      "category": "common_s6_5",
+      "expected_code": "publication",
+      "description": "Flip publication_authorized flag to true"
+    },
+    {
+      "id": "M12_flip_commercial_flag",
+      "category": "common_s6_5",
+      "expected_code": "commercial",
+      "description": "Flip commercial_signoff flag to true"
+    },
+    {
+      "id": "M13_flip_native_flag",
+      "category": "common_s6_5",
+      "expected_code": "native",
+      "description": "Flip native_language_hs08_signoff flag to true"
+    },
+    {
+      "id": "M14_close_hs_gate",
+      "category": "common_s6_5",
+      "expected_code": "release",
+      "description": "Close HS-08 release gate in holds map"
+    },
+    {
+      "id": "M15_hook_attribution_foreign_version",
+      "category": "checkpoint_a_hook_attribution",
+      "expected_code": "hook_attribution",
+      "description": "Point V2 citation factor to foreign source version v9"
+    },
+    {
+      "id": "M16_hook_attribution_extra_diff",
+      "category": "checkpoint_a_hook_attribution",
+      "expected_code": "hook_attribution",
+      "description": "Introduce a second undeclared creative edit in V2 storyboard"
+    },
+    {
+      "id": "M17_timing_gap",
+      "category": "checkpoint_a_timing",
+      "expected_code": "timing",
+      "description": "Introduce a 500 ms timing gap between contiguous storyboard shots"
+    },
+    {
+      "id": "M18_timing_factor_out_of_shot",
+      "category": "checkpoint_a_timing",
+      "expected_code": "timing",
+      "description": "Extend V2 citation factor window beyond bound shot first [0, 5000)"
+    }
+  ],
+  "negative_export_controls": [
+    {
+      "id": "NEG01_missing_export",
+      "expected_code": "missing_export",
+      "description": "Missing PH.txt in snapshots directory fails closed"
+    },
+    {
+      "id": "NEG02_stale_export",
+      "expected_code": "stale_export",
+      "description": "Stale receipt/export digest mismatch fails closed"
+    },
+    {
+      "id": "NEG03_duplicate_export",
+      "expected_code": "duplicate_export",
+      "description": "Duplicate PH*.json export file in snapshots directory fails closed"
+    },
+    {
+      "id": "NEG04_wrong_head_export",
+      "expected_code": "wrong_head",
+      "description": "Commit head mismatch against expected head pin fails closed"
+    }
+  ]
+}
