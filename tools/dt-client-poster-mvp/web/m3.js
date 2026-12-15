@@ -97,39 +97,19 @@
 
   const paragraph = text => n("p", {}, text);
   const heading = text => n("h3", {}, text);
-  // The inspection API exposes digests only. This offline display key covers
-  // the entire matched screening, never infer a value from an ID alone.
-  const screeningPins = {
-    cn_rubric: ["c3f720aa4af401d4f274b9895e48ea601c06dc3953e1b0d6bb757286dece221c"],
-    cn_market: [
-      "8433a34fe1300ab5e231814974e773c824c75449b80b99e712ad841fe676f340",
-      "ae6030a4c11c4a652bba2ceeff8c5fe80f4ba3396a3bd883e08565d3857280da",
-      "522cba021c50eb2d34f4e07deccf53edda8c11f757874d0fd8be13fcea34f1ed"],
-    cn_quote: ["edc55b25ba9a8dfcb3837e9ff661f8b41677678caacfd265c64d327865e70724"],
-    cn_mapping: ["c1598003d1916e39ceec1d6d33b187050d1b3347f6a0a4445d3860bfda9fb763"],
-    cn_rating: [
-      "c2fa7ab2ba2dd1ff44cc3819a93388fcc80d46b59ee3bd9a2859a2ff5620ea15",
-      "3f65070f44a24fd980a729a6e963e5304f73b372fb0ebc5bb7906ce15972e514",
-      "ba01669d52048c873b8f4c6d16eba32bb0b13c8b55dabc3450fbbb48c64a4bb7",
-      "c8576257c8c9f477b4fb7cede00de4bb0659e4e3cbdff8c31ec03eeac77f61b0",
-      "a474230e4b175e2e7647a0bba6dd18400468c344db52eaf5f56146760c13c756"],
-    cn_gate: [
-      "965d49656656872d3295383f23cfebfe2869e747726fb0449757e76388a71021",
-      "4914f98fddeef42c06b7bf5d074ec4eb50b7736d16b0c6b3fae18e607b35dfe0",
-      "6d4801ef4d539cda2b681f00a60a0e253e26f77e192ea96cec84a863ccb944b7",
-      "991b1a8843a49a092f5b989192b929b55c421877620c913139e184aebf6757ce"],
-  };
   function screening(view) {
-    const matched = Object.entries(screeningPins).every(([kind, hashes]) => {
-      const refs = view.source_refs.filter(row => row[0] === kind);
-      return refs.length === hashes.length && hashes.every(hash => refs.some(row => row[2] === hash));
-    });
-    return n("div", {}, heading("抖音 · 筛选依据"), matched ? n("div", {},
-      paragraph("同款连续三个完整 7 日窗口 · 结算件数 10 → 15 → 21 · 无促销，仅为样本"),
-      paragraph("quote · A_SYNTHETIC_EXACT_SKU · 1200 CNY 分 / 箱 · 每箱 2 件 · 起订 5 箱 · 订量 5 箱"),
-      paragraph("开场 4 · 千川 4 · 价格 4 · 退款风险 4 · 评价风险 4 · 合计 20 / 门槛 20"),
-      paragraph("红线未命中 · 无依据声称、强制捆绑或评价、供应不稳、广告资格"))
-      : paragraph("筛选来源不匹配，周数据、报价、评分和红线状态未知，请核对来源。"));
+    const box = n("div", {}, heading("抖音 · 筛选依据"),
+      paragraph(view.screening + " · " + view.status + " · 案例修订 " + view.revision));
+    const labels = {cn_rubric: "评判标准", cn_market: "市场", cn_quote: "报价",
+      cn_mapping: "商品映射", cn_rating: "评分", cn_gate: "红线"};
+    for (const [kind, label] of Object.entries(labels)) {
+      const refs = (view.source_refs || []).filter(row => row[0] === kind);
+      if (!refs.length) continue;
+      box.append(n("h4", {}, label + " · " + kind));
+      for (const [, id, hash] of refs) box.append(paragraph(id + " · SHA-256 " + hash));
+    }
+    if (!view.source_refs?.length) box.append(paragraph("暂无来源记录"));
+    return box;
   }
 
   function snapshot(data) {
@@ -185,7 +165,11 @@
   }
   function projections(rows) {
     const box = n("div", {class: "m3-compare"});
-    for (const row of rows) if (row?.sections) box.append(snapshot(row));
+    for (const row of rows) {
+      if (row?.actor_choice) box.append(heading("选择 · " + row.actor_choice),
+        paragraph("理由 " + row.reason_id + " · " + row.decision_id));
+      if (row?.sections) box.append(snapshot(row));
+    }
     const versions = n("div", {class: "m3-versions"});
     for (const row of rows) if (row?.package) versions.append(version(row.package));
     if (versions.childElementCount) box.append(heading("3 ↔ 7 · 内容复核"),
@@ -280,7 +264,11 @@
     }
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
-      if (saved?.operation === operation && saved.revision === view.revision && saved.screening === view.screening && saved.loop_product_id === product) {
+      if (saved?.revision === view.revision && saved.screening === view.screening &&
+          saved.loop_product_id === product && saved.choices &&
+          Object.keys(saved.choices).length === controls.length &&
+          controls.every(({input}) => Object.hasOwn(saved.choices, input.name) &&
+            typeof saved.choices[input.name] === "string")) {
         for (const {input} of controls) input.value = saved.choices[input.name] || "";
       }
     } catch { /* storage may be disabled */ }
@@ -289,7 +277,7 @@
       highlight([]);
       if (!canSave) return;
       try { sessionStorage.setItem(key, JSON.stringify({revision: view.revision, screening: view.screening,
-        loop_product_id: product, operation, choices: values()})); } catch {}
+        loop_product_id: product, choices: values()})); } catch {}
     };
     undo.onclick = () => {
       for (const {input} of controls) input.value = "";
@@ -425,7 +413,10 @@
             Object.keys(result.request.choices).length !== Object.keys(payload.choices).length ||
             Object.keys(payload.choices).some(k => result.request.choices[k] !== payload.choices[k])) throw {status: 409};
         const draft = !payload.operation.startsWith("cn_") &&
-          (result.draft_only || !result.data?.anchor?.listing_sha256);
+          (view.draft_only || result.draft_only !== false || result.reuse_allowed !== true ||
+            !digest(result.data?.anchor?.listing_sha256) ||
+            (scope.line === ph ? result.data.anchor.listing_sha256 !== view.listing?.receipt_raw_sha256
+              : !records(view).some(row => row.sections && row.decision_id === view.decision_id)));
         review.append(heading(draft ? "仅草稿预览 · 不可提交" : "模拟提交前核对"),
           paragraph(Object.values(payload.choices).join(" · ")), projections([result.snapshot || result.data]),
           detail("本次来源", result.source_refs));
@@ -550,6 +541,13 @@
             form.replaceChildren(operation ? editor(view, key, bound.loop_product_id, root.id, validate, onEdit, operation)
               : paragraph("两版观察已完成 · 仅供离线复核"));
             if (view.line === cn && view.decision_id) {
+              if (step === "cn_listing" && operation !== "cn_choice") {
+                const preview = button(operation === step ? "预览内容草稿" : "返回上架快照");
+                preview.onclick = () => {
+                  if (!locked && live(epoch)) show(operation === step ? "content_v1" : step);
+                };
+                form.append(preview);
+              }
               const change = button(operation === "cn_choice" ? "返回内容核对" : "重新选择或暂缓");
               change.onclick = () => {
                 if (!locked && live(epoch)) show(operation === "cn_choice" ? step : "cn_choice");

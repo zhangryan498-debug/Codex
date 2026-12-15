@@ -133,9 +133,155 @@ async function geometry(panel, touch, reduced) {
 
 const output = process.env.DT_M3_CAPTURE;
 function exportFile(name, data) {
+  if (typeof data === "string") {
+    const head = require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"],
+      {cwd: __dirname, encoding: "utf8"}).trim();
+    data = "commit_head=" + head + "\n" + data;
+  }
   if (output) fs.writeFileSync(path.join(output, name),
     typeof data === "string" ? data : JSON.stringify(data, null, 2) + "\n", {flag: "wx"});
 }
+// Replay this run's actual responses in isolation. Never send the delayed writes twice.
+async function staleReplies(browser, origin, api) {
+  const page = await browser.newPage({serviceWorkers: "block"});
+  page.setDefaultTimeout(7000);
+  const panel = page.locator("#m3-cn-workspace");
+  const selector = page.locator("#m3-case");
+  const wait = state => page.locator('#m3-cn-workspace[data-state="' + state + '"]').waitFor();
+  const press = name => panel.getByRole("button", {name, exact: true}).press("Enter");
+  const ready = api[0].reply;
+  const validation = api.find(row => row.path.endsWith("/validate"));
+  const applied = api.find(row => row.path.endsWith("/event")).reply;
+  const reconciled = api.find(row => row.path.endsWith("/reconcile")).reply;
+  const evidence = api.find(row => row.reply.lookup?.attempt_id === reconciled.attempt_id).reply;
+  const uncertain = {...evidence, status: "UNCERTAIN", reuse_allowed: false,
+    blockers: ["M3_UNCERTAIN_RECONCILIATION_REQUIRED"],
+    attempts: [{...evidence.lookup, status: "UNCERTAIN", receipt: null}]};
+  const historical = {...evidence, status: "HISTORICAL", reuse_allowed: false};
+  const replies = {case: ready, validate: validation.reply, event: applied, reconcile: reconciled};
+  const issues = [];
+  let delayed, current, switchProfile, calls = 0;
+  page.on("pageerror", error => issues.push(error.message));
+  await page.route("**/*", async route => {
+    const request = route.request();
+    try {
+      allow(origin, request.url(), request.resourceType());
+      const {pathname} = new URL(request.url());
+      if (switchProfile && pathname === "/api/session") {
+        const session = await (await route.fetch()).json();
+        return route.fulfill({json: {...session, profile: "other-profile"}});
+      }
+      if (!pathname.startsWith("/api/m3/")) return route.continue();
+      calls++;
+      const key = pathname.split("/").at(-1);
+      assert.equal(request.method(), key === "case" ? "GET" : "POST");
+      if (delayed?.key === key) {
+        const gate = delayed;
+        delayed = null;
+        gate.started.resolve(request);
+        await gate.release.promise;
+        return gate.ok ? route.fulfill({json: replies[key]})
+          : route.fulfill({status: 422, json: {field_errors: ["choices"]}});
+      }
+      if (key === "validate") return route.fulfill({json: validation.reply});
+      assert.equal(key, "case");
+      if (current === "offline") return route.abort();
+      if (typeof current === "number") return route.fulfill({status: current, json: {}});
+      return route.fulfill({json: current});
+    } catch (error) {
+      issues.push(error.message);
+      await route.abort();
+    }
+  });
+  async function enter(reply, state) {
+    switchProfile = false;
+    current = reply;
+    await page.goto(origin);
+    await selector.waitFor();
+    await page.evaluate(() => sessionStorage.clear());
+    await selector.selectOption({index: 1});
+    await wait(state);
+  }
+  const capture = () => panel.evaluate(root => ({
+    html: root.outerHTML, storage: {...sessionStorage},
+    fields: Array.from(root.querySelectorAll("input,select"), el => [el.value, el.disabled]),
+    focus: document.activeElement.outerHTML, selection: document.activeElement.selectionStart,
+  }));
+  try {
+    assert.equal(Object.keys(spec.states).length, 10);
+    for (const [name, state] of Object.entries(spec.states)) {
+      const value = state.status || String(state.http || state.transport);
+      const response = state.http || state.transport || (value === "UNCERTAIN" ? uncertain :
+        {...ready, status: value, reuse_allowed: false, blockers: value === "READY" ? [] : [name]});
+      await enter(response, value);
+      assert.equal(await panel.locator("input").count(), value === "READY" ? 1 : 0);
+      assert.equal(await panel.locator(".m3-confirm").count(), 0);
+      assert((await panel.getByRole("status").innerText()).length > 0);
+      console.log("PASS state", name);
+    }
+    for (const key of Object.keys(replies)) {
+      for (const change of ["case", "profile", "stop", "edit"]) {
+        for (const ok of [true, false]) {
+          const reconcile = key === "reconcile";
+          await enter(reconcile ? uncertain : ready, reconcile ? "UNCERTAIN" : "READY");
+          if (key === "validate" || key === "event") {
+            await panel.locator("select").selectOption(validation.body.choices.choice);
+            await panel.locator("input").fill(validation.body.choices.reason_id);
+          }
+          if (key === "event") {
+            await press("验证选择");
+            await wait("validated");
+          }
+          const gate = {key, ok, started: Promise.withResolvers(), release: Promise.withResolvers()};
+          delayed = gate;
+          await press({case: "重新检查", validate: "验证选择", event: "确认模拟提交", reconcile: "核对本次回执"}[key]);
+          const req = await gate.started.promise;
+          if (change === "stop") {
+            current = historical;
+            await press("重新检查");
+            await wait("HISTORICAL");
+          } else if (change === "edit" && (key === "validate" || key === "case")) {
+            await panel.locator("input").fill("live-edit");
+            if (key === "case") {
+              current = 409;
+              await press("重新检查");
+              await wait("409");
+            } else await wait("editing");
+          } else {
+            // Writes lock the old editor. Type only in a newly scoped editor.
+            if (change === "case") await selector.selectOption({index: 0});
+            else {
+              switchProfile = true;
+              await press("重新检查");
+              await page.waitForFunction(() => context.session.profile === "other-profile");
+            }
+            assert.equal(await panel.count(), 0);
+            current = change === "edit" ? ready : 409;
+            await selector.selectOption({index: 1});
+            await wait(change === "edit" ? "READY" : "409");
+            if (change === "edit") await panel.locator("input").fill("live-edit");
+          }
+          const target = change === "edit" ? panel.locator("input") : panel.getByRole("button", {name: "重新检查"});
+          await target.focus();
+          if (change === "edit") assert.equal(await target.inputValue(), "live-edit");
+          const before = await capture();
+          const count = calls;
+          const done = page.waitForEvent("requestfinished", request => request === req);
+          gate.release.resolve();
+          await done;
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(calls, count);
+          assert.deepEqual(await capture(), before);
+          assert(await target.evaluate(el => document.activeElement === el));
+          assert.equal(await panel.locator(".m3-confirm").count(), 0);
+          console.log("PASS race", key, change, ok ? "success" : "error");
+        }
+      }
+    }
+    assert.deepEqual(issues, []);
+  } finally { await page.close(); }
+}
+
 const completed = new Set();
 async function journey(browser, info, [line, width, height, input, colorScheme, motion], index, intake) {
   const touch = input === "touch";
@@ -202,6 +348,10 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
     assert.equal(validation.body.operation, operation);
     assert.deepEqual(validation.body.choices, choices);
     assert.equal(validation.reply.created, false);
+    if (!operation.startsWith("cn_")) {
+      assert.equal(validation.reply.draft_only, false);
+      assert.match(validation.reply.data.anchor.listing_sha256, /^[a-f0-9]{64}$/);
+    }
     await record(operation + "-preview");
     uncertain = operation === "observe" && choices.version_id === "v1";
     await act(button("确认模拟提交"));
@@ -242,8 +392,28 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
         assert.equal(await page.locator(".m2-listing + #m3-ph-entry").count(), 1);
         assert.match(steps[0].visible, /SIMULATED_DRY_RUN_ACCEPTED/);
       } else {
-        assert.match(steps[0].visible, /A_SYNTHETIC_EXACT_SKU/);
+        const entry = api[0].reply;
+        for (const kind of ["cn_rubric", "cn_market", "cn_quote", "cn_mapping", "cn_rating", "cn_gate"]) {
+          const refs = entry.source_refs.filter(row => row[0] === kind);
+          assert(refs.length);
+          for (const ref of refs) for (const value of ref) assert(steps[0].visible.includes(value));
+        }
+        assert(steps[0].visible.includes("案例修订 " + entry.revision));
         await confirm("cn_choice", {choice: "prepare", reason_id: "reviewed"});
+        assert.match(steps.at(-1).visible, /选择 · prepare/);
+        await act(button("预览内容草稿"));
+        await panel.locator("[name=package_id]").fill("v1");
+        await panel.locator("[name=hook_id]").fill("h-1");
+        const start = api.length;
+        await act(button("验证选择"));
+        await wait("validated");
+        assert.equal(api.length, start + 1);
+        assert.equal(api.at(-1).reply.draft_only, true);
+        assert.equal(api.at(-1).reply.data.anchor.listing_sha256, null);
+        assert.equal(await panel.locator(".m3-confirm").count(), 0);
+        await record("draft-only");
+        assert.match(steps.at(-1).visible, /仅草稿预览/);
+        await act(button("返回上架快照"));
         await confirm("cn_listing", {snapshot_id: "snapshot-1"});
         for (let i = 1; i <= 5; i++) assert(steps.at(-1).visible.includes("2." + i));
       }
@@ -280,6 +450,7 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
         chrome: {locale: "zh-CN", status: await panel.locator("[role=status]").innerText()},
         seller: ph ? api[0].reply.listing : accepted.find(row => row.sections), packages, observations,
         source_refs: api.at(-1).reply.source_refs, api, steps};
+      if (!ph) await staleReplies(browser, origin, api);
       exportFile(site + ".json", snapshot);
       exportFile(site + ".txt", steps.map(row => row.visible).join("\n\n") + "\n");
       completed.add(site);
@@ -360,6 +531,7 @@ async function main() {
     const cells = spec.configurations.M3A;
     assert.equal(cells.length, 16);
     for (const [i, cell] of cells.entries()) await journey(browser, info, cell, i, intake);
+    console.log("PASS real journeys external=0 publish=0 media=0 fonts=0 CDN=0");
   } finally {
     if (child.exitCode === null && child.stdin.writable) child.stdin.end("\n");
     await browser?.close();
