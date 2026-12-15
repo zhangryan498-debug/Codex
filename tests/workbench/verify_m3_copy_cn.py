@@ -679,11 +679,11 @@ _ZH_PUB_COMPLETED_DE_BEFORE_ALLOWED_RE = re.compile(
 _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART = (
     r"(?:"
     r"最(?:后|终|新|近)(?:[ \t]*一[ \t]*(?:次|轮|遍|项|步|版|稿|条|份|个))?"
-    r"|第[0-9一二两三四五六七八九十百千]+[ \t]*(?:次|轮|遍|步|阶段|项|版|稿)"
-    r"|[0-9一二两三四五六七八九十百千几多首末单双每各]+[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
-    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|静态|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|前置|预置|双人|交叉|多轮|前期"
+    r"|第[0-9一二两三四五六七八九十百千]{1,6}[ \t]*(?:次|轮|遍|步|阶段|项|版|稿)"
+    r"|[0-9一二两三四五六七八九十百千几多首末单双每各]{1,6}[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
+    r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|静态|合规性|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|前置|预置|双人|交叉|多轮|前期"
     r"|人工|母语|本地化|本地|运营|法务|专人|专员|团队|主管|负责人|美工|设计|视觉|编导|投手|选品|货盘|品控|品审|风控|内审|复审|商家|店铺|本店|审校"
-    r"|平台|抖音|商品卡|商品|产品|单品|货品|样品|实拍|详情页|详情|商详页|商详|脚本|分镜|口播|视频|短片|成片|页面|展示页|落地页|主图|卖点|规格|尺寸|重量|克重|材质|包装|价格|报价|资质|认证|售后|质保|退换|时效|履约|库存|文案|话术|标题|标签|字幕|素材|图文|图片|封面|信息|资料|内容|口径|参数|边界|风险|合规性|排期|文字|文本|语言|中文"
+    r"|平台|抖音|商品卡|商品|产品|单品|货品|样品|实拍|详情页|详情|商详页|商详|脚本|分镜|口播|视频|短片|成片|页面|展示页|落地页|主图|卖点|规格|尺寸|重量|克重|材质|包装|价格|报价|资质|认证|售后|质保|退换|时效|履约|库存|文案|话术|标题|标签|字幕|素材|图文|图片|封面|信息|资料|内容|口径|参数|边界|风险|排期|文字|文本|语言|中文"
     r")"
 )
 _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART = (
@@ -699,19 +699,22 @@ _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART = (
     r")"
 )
 _ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART = (
-    r"(?:"
+    r"(?P<c1_qual>"
     + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART
     + r"(?:[ \t]*(?:(?:与|及|和)[ \t]*)?"
     + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART
     + r"){0,5}[ \t]*)?"
+    + r"(?P<c1_head>"
     + _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART
-    + r"(?:[ \t]*(?:与|及|和|以及)[ \t]*(?:"
+    + r")"
+    + r"(?:[ \t]*(?:与|及|和|以及)[ \t]*(?P<c2_qual>"
     + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART
     + r"(?:[ \t]*(?:(?:与|及|和)[ \t]*)?"
     + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART
     + r"){0,3}[ \t]*)?"
+    + r"(?P<c2_head>"
     + _ZH_PUB_COMPLETED_DE_TASK_HEAD_RE_PART
-    + r")?"
+    + r"))?"
 )
 _ZH_PUB_COMPLETED_DE_TASK_CHAIN_PREFIX_RE = re.compile(
     r"^" + _ZH_PUB_COMPLETED_DE_TASK_CHAIN_RE_PART
@@ -733,47 +736,27 @@ _ZH_PUB_COMPLETED_DE_ENTITY_VERBAL_HEAD_RE = re.compile(
     + r"[ \t]*(?:计划|准备|预备|规划|策划|排期|核对|审核|审校|复核|检查|排查|评审|校对|质检|修订|修改|润色|打磨|优化|完善|定稿|配置|调试|起草|拟定|编写|撰写|预览|演示|试看)$"
 )
 _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART = (
-    r"(?:负责人|商家|店铺|本店|团队|主管|专人|专员|编导|投手|美工|运营|法务|设计|视觉|选品|品控|品审|风控|审校)"
+    r"(?:负责人|商家|店铺|本店|团队|主管|专人|专员|编导|投手|美工|运营|法务|设计|视觉|选品|品控|品审|风控|内审|复审|审校)"
 )
 _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART = (
     r"(?:"
     r"最(?:后|终|新|近)(?:[ \t]*一[ \t]*(?:次|轮|遍|项|步|版|稿|条|份|个))?"
-    r"|第[0-9一二两三四五六七八九十百千]{1,4}[ \t]*(?:次|轮|遍|步|阶段|项|版|稿)"
-    r"|[0-9一二两三四五六七八九十百千几多首末单双每各]{1,4}[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
+    r"|第[0-9一二两三四五六七八九十百千]{1,6}[ \t]*(?:次|轮|遍|步|阶段|项|版|稿)"
+    r"|[0-9一二两三四五六七八九十百千几多首末单双每各]{1,6}[ \t]*(?:次|轮|遍|项|步|条|份|套|阶段)"
     r"|全部|所有|全量|全面|整体|完整|基础|初步|二次|再次|专项|内部|离线|仿真|模拟|静态|合规|常规|日常|必要|关键|核心|主要|相关|对应|相应|既定|既有|剩余|其余|前置|预置|双人|交叉|多轮|前期"
     r"|人工|母语|本地化|本地"
     r")"
 )
-_ZH_PUB_COMPLETED_DE_AGENT_SUBJECT_PREFIX_RE_PART = (
-    r"(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r"[ \t]*){0,2}"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"(?:[ \t]*(?:(?:与|及|和)[ \t]*)?(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"|"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r")){0,4}[ \t]*"
+_ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_FULL_RE = re.compile(
+    r"^" + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART + r"$"
 )
-_ZH_PUB_COMPLETED_DE_COORD_AGENT_SUBJECT_PREFIX_RE_PART = (
-    r"(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r"[ \t]*){0,2}"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"(?:[ \t]*(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"|"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r")){0,2}[ \t]*(?:与|及|和)[ \t]*(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r"[ \t]*)?"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"(?:[ \t]*(?:(?:与|及|和)[ \t]*)?(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"|"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r")){0,2}[ \t]*"
+_ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_FULL_RE = re.compile(
+    r"^" + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART + r"$"
 )
+_ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_TOKEN_RE = re.compile(
+    r"[ \t]*(" + _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_RE_PART + r")"
+)
+_ZH_PUB_COMPLETED_DE_QUAL_CONJ_SPLIT_RE = re.compile(r"[ \t]*(?:与|及|和)[ \t]*")
 _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_RE_PART = (
     r"(?:起草|拟定|编写|撰写|修订|修改|润色|打磨|优化|完善|定稿)"
 )
@@ -784,45 +767,11 @@ _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART = (
     r"|核对|审核|审校|复核|复审|初审|终审|检查|校验|自查|自检|排查|核验|核查|查验|评审|评议"
     r"|校对|勘误|质检|品控|抽检|抽查|比对|对照|审查|审批|报审|送审|签审|把关|预览|演示|试看)"
 )
-_ZH_PUB_COMPLETED_DE_AGENT_TAIL_VERB_OPT_RE_PART = (
-    r"(?:[ \t]*(?:以及|与|及|和)[ \t]*(?:(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"|"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r")(?:[ \t]*(?:(?:与|及|和)[ \t]*)?(?:"
-    + _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_RE_PART
-    + r"|"
-    + _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_RE_PART
-    + r")){0,3}[ \t]*)?"
-    + _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART
-    + r")?"
+_ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_FULL_RE = re.compile(
+    r"^" + _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_RE_PART + r"$"
 )
-_ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_PRED_RE = re.compile(
-    r"^"
-    + _ZH_PUB_COMPLETED_DE_AGENT_SUBJECT_PREFIX_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TAIL_VERB_OPT_RE_PART
-    + r"$"
-)
-_ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_PRED_RE = re.compile(
-    r"^"
-    + _ZH_PUB_COMPLETED_DE_AGENT_SUBJECT_PREFIX_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TAIL_VERB_OPT_RE_PART
-    + r"$"
-)
-_ZH_PUB_COMPLETED_DE_COORD_AGENT_TRANSITIVE_PRED_RE = re.compile(
-    r"^"
-    + _ZH_PUB_COMPLETED_DE_COORD_AGENT_SUBJECT_PREFIX_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TAIL_VERB_OPT_RE_PART
-    + r"$"
-)
-_ZH_PUB_COMPLETED_DE_SECOND_CLAUSE_AGENT_PRED_RE = re.compile(
-    r"(?:以及|与|及|和)[ \t]*"
-    + _ZH_PUB_COMPLETED_DE_AGENT_SUBJECT_PREFIX_RE_PART
-    + _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART
-    + r"$"
+_ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_FULL_RE = re.compile(
+    r"^" + _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_RE_PART + r"$"
 )
 _ZH_PUB_COMPLETED_DE_TASK_DENG_TAIL_FULL_RE = re.compile(
     r"^等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容|预览|方案|计划|安排)?$"
@@ -1855,6 +1804,95 @@ def _is_zh_pub_prepub_task_after(after: str) -> bool:
     return bool(_ZH_PUB_PREPUB_TASK_CONTINUATION_RE.match(tail))
 
 
+def _tokenize_zh_pub_completed_de_qual_segment(seg: str) -> list[str]:
+    """Tokenize one qualifier segment left-to-right into task-qualifier tokens."""
+    cleaned = seg.strip()
+    if not cleaned:
+        return []
+    tokens: list[str] = []
+    pos = 0
+    end = len(cleaned)
+    while pos < end:
+        m = _ZH_PUB_COMPLETED_DE_TASK_QUALIFIER_TOKEN_RE.match(cleaned, pos)
+        if not m or m.end() <= pos:
+            return []
+        tokens.append(m.group(1))
+        pos = m.end()
+    return tokens
+
+
+def _classify_zh_pub_completed_de_agent_qual(
+    qual_text: str,
+) -> tuple[bool, bool, bool]:
+    """Return (has_agent_subject, is_coord_agent, is_pure_post_agent_mod) for a task-clause qualifier."""
+    cleaned = qual_text.strip()
+    if not cleaned:
+        return (False, False, True)
+    segs = [
+        s for s in _ZH_PUB_COMPLETED_DE_QUAL_CONJ_SPLIT_RE.split(cleaned) if s.strip()
+    ]
+    if not segs:
+        return (False, False, True)
+    agent_seg_count = 0
+    last_seg_is_agent = False
+    all_pure_post_agent_mod = True
+    for seg in segs:
+        tokens = _tokenize_zh_pub_completed_de_qual_segment(seg)
+        if not tokens:
+            return (False, False, False)
+        if not all(_ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_FULL_RE.fullmatch(t) for t in tokens):
+            all_pure_post_agent_mod = False
+        last_agent_idx = -1
+        for idx, tok in enumerate(tokens):
+            if _ZH_PUB_COMPLETED_DE_AGENT_QUALIFIER_FULL_RE.fullmatch(tok):
+                last_agent_idx = idx
+        seg_is_agent = last_agent_idx >= 0 and all(
+            _ZH_PUB_COMPLETED_DE_AGENT_MODIFIER_FULL_RE.fullmatch(t)
+            for t in tokens[last_agent_idx + 1 :]
+        )
+        if seg_is_agent:
+            agent_seg_count += 1
+        last_seg_is_agent = seg_is_agent
+    has_agent_subject = last_seg_is_agent
+    is_coord_agent = has_agent_subject and agent_seg_count >= 2
+    return (has_agent_subject, is_coord_agent, all_pure_post_agent_mod)
+
+
+def _has_zh_pub_completed_de_agent_predicate(
+    task_m: re.Match[str],
+    *,
+    allow_non_core_single_agent: bool,
+) -> bool:
+    """Check whether Clause 1 or Clause 2 of a completed-task chain is an agent-subject verbal predicate."""
+    c1_qual = (task_m.group("c1_qual") or "").strip()
+    c1_head = (task_m.group("c1_head") or "").strip()
+    c2_qual = (task_m.group("c2_qual") or "").strip()
+    c2_head = (task_m.group("c2_head") or "").strip()
+
+    c1_agent, c1_coord, _ = _classify_zh_pub_completed_de_agent_qual(c1_qual)
+    clauses: list[tuple[bool, bool, str]] = [(c1_agent, c1_coord, c1_head)]
+
+    if c2_head:
+        c2_agent, c2_coord, c2_pure_mod = _classify_zh_pub_completed_de_agent_qual(c2_qual)
+        if c2_pure_mod and c1_agent:
+            clauses.append((c1_agent, c1_coord, c2_head))
+        else:
+            clauses.append((c2_agent, c2_coord, c2_head))
+
+    for has_agent, is_coord, head in clauses:
+        if not has_agent:
+            continue
+        if allow_non_core_single_agent:
+            if _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_FULL_RE.fullmatch(head):
+                return True
+        else:
+            if _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_VERB_FULL_RE.fullmatch(head):
+                return True
+            if is_coord and _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_VERB_FULL_RE.fullmatch(head):
+                return True
+    return False
+
+
 def _is_zh_pub_completed_task_de_after(
     after: str,
     before: str = "",
@@ -1887,23 +1925,19 @@ def _is_zh_pub_completed_task_de_after(
         return True
     neg_m = _ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE.fullmatch(tail)
     if neg_m:
-        if neg_m.group("neg_obj"):
-            if (
-                _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_PRED_RE.fullmatch(task_text)
-                or _ZH_PUB_COMPLETED_DE_SECOND_CLAUSE_AGENT_PRED_RE.search(task_text)
-            ):
-                return False
-        elif (
-            _ZH_PUB_COMPLETED_DE_AGENT_CORE_EDIT_PRED_RE.fullmatch(task_text)
-            or _ZH_PUB_COMPLETED_DE_COORD_AGENT_TRANSITIVE_PRED_RE.fullmatch(task_text)
+        if _has_zh_pub_completed_de_agent_predicate(
+            task_m,
+            allow_non_core_single_agent=bool(neg_m.group("neg_obj")),
         ):
             return False
         verb_m = _ZH_PUB_TRAILING_VERB_RE.search(matched)
         return bool(verb_m and neg_m.group("neg_verb") == verb_m.group(1))
     if (
         _ZH_PUB_COMPLETED_DE_ENTITY_VERBAL_HEAD_RE.search(task_text)
-        or _ZH_PUB_COMPLETED_DE_AGENT_TRANSITIVE_PRED_RE.fullmatch(task_text)
-        or _ZH_PUB_COMPLETED_DE_SECOND_CLAUSE_AGENT_PRED_RE.search(task_text)
+        or _has_zh_pub_completed_de_agent_predicate(
+            task_m,
+            allow_non_core_single_agent=False,
+        )
     ):
         return False
     return bool(_ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE.fullmatch(tail))
