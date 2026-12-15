@@ -243,7 +243,11 @@ class ListingCase(unittest.TestCase):
             self.assertEqual(self.custody_state(), before)
         self.deny_operations("CLOCK_ROLLBACK", preview["request"], attempt, now=CUTOFF)
         self.reject_missing_and_changed_proof(preview["request"], attempt, path)
-        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, preview["request"], key="new-key", now=RECOVER_AT)
+        request = preview["request"]
+        for stale in ({"expected_revision": 0}, {"preview_sha256": "0" * 64}):
+            self.deny("M3_STALE_PREVIEW", self.record, request | stale, now=RECOVER_AT)
+            self.deny("M3_STALE_PREVIEW", self.record, request | stale, key="new-key", now=RECOVER_AT)
+        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, request, key="new-key", now=RECOVER_AT)
         self.deny("M3_IDEMPOTENCY_CONFLICT", self.record,
                   preview["request"] | {"choice": {"snapshot_id": "changed"}}, now=RECOVER_AT)
         self.deny("M3_INVALID_EVIDENCE", self.record, preview["request"] | {"publish": True}, now=RECOVER_AT)
@@ -269,6 +273,9 @@ class ListingCase(unittest.TestCase):
             self.deny("invalid_key", self.preview, {"snapshot_id": value})
         request = self.preview()["request"]
         self.deny("M3_STALE_PREVIEW", self.record, request | {"expected_revision": 0})
+        for stale in ({"expected_revision": 0}, {"preview_sha256": "0" * 64}):
+            self.deny("M3_STALE_PREVIEW", self.record, request | stale, key="prepared")
+        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, request, key="prepared")
         prepare = self.decision
         self.parent("defer", key="defer")
         self.deny("M3_BLOCKED_HISTORICAL", self.preview, decision_id=prepare)

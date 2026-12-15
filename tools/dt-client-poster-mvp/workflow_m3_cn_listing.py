@@ -425,27 +425,34 @@ class _Listing:
         validate_key(key)
         _require(type(payload) is dict and set(payload) == _REQUEST
                  and payload["operation"] == _OPERATION)
-        _choice(payload["choice"])
+        snapshot_id = _choice(payload["choice"])
         validate_expected_revision(payload["expected_revision"])
         validate_preview_sha256(payload["preview_sha256"])
         _require(payload["case_id"] == self.identity["case_id"], "m1_conflict")
-        validate_decision_id(payload["decision_id"], site_profile=self.case.scope["site_profile"])
-        if self.history.pending is None:
-            self.lifecycle(payload["decision_id"])
+        decision_id = payload["decision_id"]
+        validate_decision_id(decision_id, site_profile=self.case.scope["site_profile"])
+        pending = self.history.pending is not None
+        if pending:
+            self.eligible_choice(decision_id)
         else:
-            self.eligible_choice(payload["decision_id"])
+            self.lifecycle(decision_id)
         saved = self.history.attempts.get(self.history.keys.get(key))
+        key_matches = True
         if saved is not None:
             intent = saved["intent"]
-            _require(intent["domain"] == _OPERATION and _same(intent["choices"], payload["choice"])
-                     and intent["decision_id"] == payload["decision_id"]
-                     and intent["parent"]["revision"] == payload["expected_revision"]
-                     and intent["preview_sha256"] == payload["preview_sha256"], _CONFLICT)
-        _require(self.history.pending is None, _PENDING)
-        if saved is None and payload["decision_id"] in self.listings:
-            raise CNListingError(_CONFLICT)
-        preview = self.preview(payload["choice"], payload["decision_id"])
+            key_matches = (intent["domain"] == _OPERATION and _same(intent["choices"], payload["choice"])
+                           and intent["decision_id"] == decision_id
+                           and intent["parent"]["revision"] == payload["expected_revision"]
+                           and intent["preview_sha256"] == payload["preview_sha256"])
+        if pending:
+            _require(key_matches, _CONFLICT)
+            raise CNListingError(_PENDING)
+        duplicate = saved is None and decision_id in self.listings
+        if (_OPERATION, snapshot_id) not in self.latest:
+            _require(key_matches and not duplicate, _CONFLICT)
+        preview = self.preview(payload["choice"], decision_id)
         _require(_same(payload, preview["request"]), _STALE)
+        _require(key_matches and not duplicate, _CONFLICT)
         snapshot = preview["snapshot"]
         parent = self.case.parent
         _, intent, external = self.binding(snapshot, parent, self.case.current)
