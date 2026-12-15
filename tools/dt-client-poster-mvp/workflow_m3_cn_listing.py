@@ -1,0 +1,411 @@
+"""CN/Douyin offline listing snapshots backed by trusted local intake.
+
+The listing manifest, seller copy, SKU, floor, terms and independent readback
+are source records tied to the prepared screening. Preview pins their exact
+bytes and semantic digests. The caller supplies only the operation envelope
+and snapshot ID. The shared journal owns reservation, replay and resolution.
+"""
+
+import json
+from pathlib import Path
+
+from workflow_m3_cn_choice import _Choice, _FLAGS, _at
+from workflow_m3_identity import (
+    IdentityError, raw_sha256, semantic_json_bytes, semantic_sha256,
+    validate_active_evidence, validate_attempt_id, validate_decision_id,
+    validate_expected_revision, validate_key, validate_preview_sha256,
+)
+from workflow_m3_journal import open_journal
+from workflow_m3_sources import _decode, _window, open_sources
+
+
+_OPERATION = "cn_listing"
+_INVALID = "M3_INVALID_EVIDENCE"
+_CORRUPT = "M3_CORRUPT_HISTORY"
+_CONFLICT = "M3_IDEMPOTENCY_CONFLICT"
+_HISTORICAL = "M3_BLOCKED_HISTORICAL"
+_INELIGIBLE = "M3_BLOCKED_INELIGIBLE_DECISION"
+_PENDING = "M3_UNCERTAIN_RECONCILIATION_REQUIRED"
+_STALE = "M3_STALE_PREVIEW"
+# Semantic pin of the accepted copy-cn seller-only projection, independently
+# of the intake wrapper and its actual stored-byte digest.
+_COPY_APPROVAL = "1d1d245d0429e674ad0f525e9f3899b7882bcabb9b11c55197adfc100caf77d6"
+_SOURCE_TYPES = {
+    "copy": "cn_copy_approved", "sku": "cn_listing_sku", "floor": "cn_listing_floor",
+    "terms": "cn_listing_terms", "readback": "cn_listing_readback",
+}
+_SELLER_IDS = ("seller_shop", "product_id", "sku_id")
+_REQUEST = {"case_id", "decision_id", "operation", "expected_revision", "preview_sha256", "choice"}
+
+
+class CNListingError(IdentityError):
+    """Machine-readable denial with no local paths or raw source values."""
+
+
+def _require(condition, code=_INVALID):
+    if not condition:
+        raise CNListingError(code)
+
+
+def _fields(value, *keys):
+    _require(type(value) is dict and set(value) == set(keys))
+
+
+def _same(left, right):
+    return semantic_json_bytes(left) == semantic_json_bytes(right)
+
+
+def _choice(value):
+    _fields(value, "snapshot_id")
+    return validate_key(value["snapshot_id"])
+
+
+def _copy_fields(copy, identity, at, now):
+    _require(semantic_sha256(copy) == _COPY_APPROVAL, "CN_COPY_NOT_APPROVED")
+    _require(_at(copy["observed_at"]) <= _at(copy["cutoff_at"]) <= at
+             and _at(copy["recorded_at"]) <= at <= now < _at(copy["valid_until"]),
+             "CN_COPY_EXPIRED")
+    case = copy["case_pin"]
+    seller = case["seller_identity"]
+    observed = case["research_identity"]
+    _require(_same(seller, {key: identity[key] for key in seller})
+             and _same(observed, {"site": identity["site"], "observed_shop": identity["observed_shop"],
+                                  "product_id": identity["competitor_product_id"],
+                                  "sku_id": identity["competitor_sku_id"]})
+             and case["loop_product_id"] == identity["loop_product_id"], "CN_COPY_IDENTITY_MISMATCH")
+    facts = {fact["field"]: fact for fact in copy["seller_facts"]}
+    for fact in facts.values():
+        source = copy["seller_sources"][fact["seller_source_ref"]]
+        _require(fact["field"] in source["fields_covered"] and fact["permitted_for_copy"] is True
+                 and _at(source["observed_at"]) <= at < _at(source["valid_until"]))
+    detail = copy["detail_and_visual_specs"]
+    for item in detail["detail_cards"] + detail["visual_specs"]:
+        for ref in item["seller_source_refs"]:
+            source = copy["seller_sources"][ref]
+            _require(_at(source["observed_at"]) <= at <= now < _at(source["valid_until"]))
+    return {
+        **seller,
+        "title": facts["product_name"]["value"],
+        "description": [card["body"] for card in detail["detail_cards"]],
+        "search_terms": [facts["product_name"]["value"]],
+        "tags": [facts["material_type"]["value"]],
+        "category_id": case["category_id"],
+        "brand_status": facts["brand_status"]["value"],
+        "required_attributes": [facts[name] for name in
+                                ("pack_count", "drawer_count", "dimensions_cm",
+                                 "package_weight_g", "material_type")],
+    }, detail
+
+
+def _sku_fields(row, floor, identity):
+    _fields(row, *_SELLER_IDS, "seller_sku_revision", "currency", "price_fen", "stock")
+    _fields(floor, *_SELLER_IDS, "seller_sku_revision", "currency", "floor_fen")
+    pins = {key: identity[key] for key in (*_SELLER_IDS, "currency")}
+    pins["seller_sku_revision"] = identity["sku_revision"]
+    _require(all(_same({key: item[key] for key in pins}, pins) for item in (row, floor)),
+             "CN_SKU_MISMATCH")
+    price, minimum, stock = row["price_fen"], floor["floor_fen"], row["stock"]
+    _require(type(price) is int and type(minimum) is int and 0 < minimum <= price <= 10**12,
+             "CN_PRICE_INELIGIBLE")
+    _require(type(stock) is int and stock > 0, "CN_STOCK_INELIGIBLE")
+    return {key: value for key, value in row.items() if key != "seller_sku_revision"} | {
+        "sku_revision": pins["seller_sku_revision"], "floor_fen": minimum, "minor_unit": "fen",
+    }
+
+
+def _term_fields(terms, identity):
+    _fields(terms, *_SELLER_IDS, "seller_sku_revision", "term_id", "eligible", "available", "kind")
+    validate_key(terms["term_id"])
+    _require(all(terms[key] == identity[key] for key in _SELLER_IDS)
+             and _same(terms["seller_sku_revision"], identity["sku_revision"])
+             and terms["eligible"] is True and terms["available"] is True
+             and terms["kind"] == "standard_synthetic_sale", "CN_TERMS_INELIGIBLE")
+    return terms
+
+
+def _returned(sections, snapshot_id, screening_id):
+    sku = sections["2.3"]
+    return {"snapshot_id": snapshot_id, "screening_id": screening_id,
+            "sku_revision": str(sku["sku_revision"]),
+            **{key: sku[key] for key in (*_SELLER_IDS, "currency", "price_fen", "stock")},
+            "term_id": sections["2.4"]["term_id"],
+            "spec_sha256": sections["2.2"]["spec_sha256"],
+            "section_sha256": {key: semantic_sha256(value) for key, value in sections.items()}}
+
+
+class _Listing:
+    def __init__(self, workbench, root, identity, context, source_checkpoint, checkpoint_store, cutoff, now):
+        self.root, self.identity, self.now, self.cutoff = Path(root), identity, now, cutoff
+        self.case = _Choice(workbench, self.root, identity, context, source_checkpoint,
+                            checkpoint_store, cutoff, now)
+        self.history = self.case.history
+        self.records = {}
+        self.latest = {}
+        # Iterate in custody order, retaining retired revisions for historical validation.
+        store = open_sources(self.root, identity=self.case.scope, checkpoint=source_checkpoint, now=now)
+        for pins, record in store._preflight(now).records.values():
+            digest = pins["source_byte_sha256"]
+            self.records[digest] = pins, record
+            self.latest[pins["source_type"], pins["source_id"]] = digest
+        self.listings = {}
+        self.check_history()
+
+    def _source(self, digest, kind, screening, at, now, *, active):
+        validate_preview_sha256(digest)
+        _require(digest in self.records, "CN_LISTING_SOURCE_REQUIRED")
+        pins, record = self.records[digest]
+        _require(pins["source_type"] == kind and all(pins[key] == screening[key] for key in
+                     ("decision_id", "parent_decision_id", "rule_version")), "CN_LISTING_SOURCE_LINEAGE")
+        if active:
+            _require(self.latest[kind, pins["source_id"]] == digest, "CN_LISTING_SOURCE_SUPERSEDED")
+        _require(_at(pins["received_at"]) <= _at(pins["cutoff"]) <= at
+                 and _at(record["recorded_at"]) <= at, "CN_LISTING_SOURCE_STALE")
+        validate_active_evidence(**_window(pins), now=now)
+        body = json.loads(record["raw_bytes"])
+        _require(_same(body["flags"], {key: _FLAGS[key] for key in body["flags"] if key in _FLAGS}),
+                 "CN_LISTING_LIVE_FLAG")
+        data = body["data"]
+        _require(data.pop("source_ref", None) == pins["source_id"])
+        return data, {key: pins[key] for key in
+                             ("source_type", "source_id", "revision", "source_byte_sha256",
+                              "source_semantic_sha256", "receipt_id", "receipt_sha256",
+                              "observed_at", "received_at", "cutoff", "valid_until")} | {
+                                  "event_byte_sha256": record["event_byte_sha256"],
+                                  "recorded_at": record["recorded_at"],
+                              }
+
+    def snapshot(self, digest, decision, now, *, active):
+        screening = decision["screening"]
+        at, clock = _at(screening["cutoff"]), _at(now)
+        manifest, pin = self._source(digest, _OPERATION, screening, at, now, active=active)
+        _fields(manifest, "snapshot_id", *_SOURCE_TYPES)
+        _require(manifest["snapshot_id"] == pin["source_id"])
+        payloads, source_pins = {}, {"snapshot": pin}
+        for key, kind in _SOURCE_TYPES.items():
+            payloads[key], source_pins[key] = self._source(
+                manifest[key], kind, screening, at, now, active=active)
+        _fields(payloads["copy"], "approved_projection")
+        approved = _decode(payloads["copy"]["approved_projection"].encode("utf-8"))
+        seller, detail = _copy_fields(approved, self.identity, at, clock)
+        mapping = decision["draft"]
+        _require(all(seller[key] == mapping[key] for key in _SELLER_IDS)
+                 and seller["sku_revision"] == mapping["mapped_sku_revision"],
+                 "CN_COPY_IDENTITY_MISMATCH")
+        sku = _sku_fields(payloads["sku"], payloads["floor"], self.identity)
+        terms = _term_fields(payloads["terms"], self.identity)
+        sections = {"2.1": seller, "2.2": detail, "2.3": sku, "2.4": terms}
+        returned = payloads["readback"]
+        _fields(returned, "status", "flags", "returned_fields")
+        _require(_same(returned["flags"], _FLAGS), "CN_LISTING_LIVE_FLAG")
+        status = returned["status"]
+        if status == "SIMULATED_DRY_RUN_ACCEPTED":
+            _require(_same(returned["returned_fields"],
+                           _returned(sections, manifest["snapshot_id"], screening["decision_id"])),
+                     "CN_READBACK_MISMATCH")
+            returned["returned_fields"]["sku_revision"] = sku["sku_revision"]
+        else:
+            _require(status == "UNCERTAIN" and returned["returned_fields"] is None,
+                     "CN_READBACK_INELIGIBLE")
+        sections["2.5"] = returned
+        return {"snapshot_id": manifest["snapshot_id"], "decision_id": decision["decision_id"],
+                "cutoff": screening["cutoff"], "sections": sections, "source_pins": source_pins}
+
+    def check_history(self):
+        decisions = {receipt["data"]["decision_id"]: receipt for receipt in self.case.decisions}
+        for attempt_id, attempt in self.history.attempts.items():
+            intent = attempt["intent"]
+            if intent["domain"] != _OPERATION:
+                continue
+            decision = decisions.get(intent["decision_id"])
+            _require(decision and decision["data"]["actor_choice"] == "prepare"
+                     and not decision["data"]["system_block"] and intent["operation"] == _OPERATION
+                     and intent["channel"] is None, _CORRUPT)
+            _require(intent["decision_id"] not in self.listings
+                     and _same(intent["parent"], decision["parent_after"])
+                     and _at(decision["data"]["recorded_at"]) <= _at(attempt["reserved_at"]), _CORRUPT)
+            try:
+                snapshot = self.snapshot(attempt["external_pins"]["snapshot"], decision["data"],
+                                         attempt["reserved_at"], active=False)
+                _, expected, external = self.binding(snapshot, decision["parent_after"], decision["data"])
+                _require(_same(intent, expected) and _same(attempt["external_pins"], external)
+                         and attempt["linked_cutoffs"] == [snapshot["cutoff"]], _CORRUPT)
+                receipt = self.receipt(snapshot, intent["parent"])
+                if attempt["receipt_bytes"] is not None:
+                    _require(receipt is not None and _same(json.loads(attempt["receipt_bytes"]), {
+                        **receipt, "scope": self.case.scope, "attempt_id": attempt_id,
+                    }), _CORRUPT)
+                    self.listings[intent["decision_id"]] = attempt
+            except IdentityError as error:
+                raise CNListingError(_CORRUPT) from error
+
+    def lifecycle(self, decision_id, *, pending_id=None):
+        current = self.case.current
+        _require(current is not None, "CN_PREPARED_CHOICE_REQUIRED")
+        if decision_id != current["decision_id"]:
+            known = any(item["data"]["decision_id"] == decision_id for item in self.case.decisions)
+            raise CNListingError(_HISTORICAL if known else "m1_conflict")
+        _require(current["actor_choice"] == "prepare" and not self.case.inspect()["system_block"],
+                 _INELIGIBLE)
+        _require(self.history.pending is None or self.history.pending == pending_id, _PENDING)
+        if self.history.pending is None:
+            _require(self.case.inspect()["reuse_allowed"], _STALE)
+        else:
+            choices = self.history.attempts[self.case.decisions[-1]["attempt_id"]]["intent"]["choices"]
+            _require(self.case.research["reason_codes"] == ["journal_unresolved"]
+                     and current["screening"] == self.case.screen()
+                     and current["source_graph_sha256"] == self.case.graph_sha(choices["journal_pin"])
+                     and self.case.rate_pin == choices["rate_source"] and self.case.rate is False, _STALE)
+        return current
+
+    def binding(self, snapshot, parent, decision):
+        external = {key: pin["source_byte_sha256"] for key, pin in snapshot["source_pins"].items()}
+        graph = semantic_sha256({"source_pins": snapshot["source_pins"],
+                                 "choice_graph": decision["source_graph_sha256"]})
+        request = {"case_id": self.identity["case_id"], "decision_id": snapshot["decision_id"],
+                   "operation": _OPERATION, "expected_revision": parent["revision"],
+                   "choice": {"snapshot_id": snapshot["snapshot_id"]}}
+        request["preview_sha256"] = semantic_sha256({"request": request, "parent": parent, "graph": graph})
+        intent = {"decision_id": request["decision_id"], "domain": _OPERATION,
+                  "operation": _OPERATION, "channel": None, "source_graph_sha256": graph,
+                  "parent": parent, "preview_sha256": request["preview_sha256"],
+                  "choices": request["choice"]}
+        return request, intent, external
+
+    def preview(self, choice, decision_id):
+        snapshot_id = _choice(choice)
+        validate_decision_id(decision_id, site_profile=self.case.scope["site_profile"])
+        current = self.lifecycle(decision_id)
+        digest = self.latest.get((_OPERATION, snapshot_id))
+        _require(digest is not None, "CN_LISTING_SOURCE_REQUIRED")
+        snapshot = self.snapshot(digest, current, self.now, active=True)
+        return self.binding(snapshot, self.case.parent, current)[0], snapshot
+
+    def receipt(self, snapshot, parent):
+        if snapshot["sections"]["2.5"]["status"] != "SIMULATED_DRY_RUN_ACCEPTED":
+            return None
+        return {"outcome": "APPLIED", "flags": dict(_FLAGS), "data": snapshot,
+                "parent_after": {"revision": parent["revision"] + 1,
+                                 "decision_sha256": semantic_sha256(snapshot)}}
+
+    def journal(self, parent, external, cutoff, *, recover):
+        args = self.case.journal_args() | {"read_state": lambda _intent, _now: {
+            "parent": parent(), "external_pins": external, "linked_cutoffs": [cutoff], "block": None,
+        }}
+        return open_journal(self.root, **args) if recover else type(self.case.journal)(self.root, **args)
+
+    def commit(self, payload, key):
+        validate_key(key)
+        _require(type(payload) is dict and set(payload) == _REQUEST
+                 and payload["operation"] == _OPERATION)
+        _choice(payload["choice"])
+        validate_expected_revision(payload["expected_revision"])
+        validate_preview_sha256(payload["preview_sha256"])
+        _require(payload["case_id"] == self.identity["case_id"], "m1_conflict")
+        validate_decision_id(payload["decision_id"], site_profile=self.case.scope["site_profile"])
+        self.lifecycle(payload["decision_id"])
+        saved = self.history.attempts.get(self.history.keys.get(key))
+        if saved is not None:
+            intent = saved["intent"]
+            _require(intent["domain"] == _OPERATION and _same(intent["choices"], payload["choice"])
+                     and intent["decision_id"] == payload["decision_id"]
+                     and intent["parent"]["revision"] == payload["expected_revision"]
+                     and intent["preview_sha256"] == payload["preview_sha256"], _CONFLICT)
+        elif payload["decision_id"] in self.listings:
+            raise CNListingError(_CONFLICT)
+        expected, snapshot = self.preview(payload["choice"], payload["decision_id"])
+        _require(_same(payload, expected), _STALE)
+        parent = self.case.parent
+        _, intent, external = self.binding(snapshot, parent, self.case.current)
+        receipt = self.receipt(snapshot, parent)
+        # A known durable result advances the journal head. A simulated
+        # result only advances it in this call after the reservation is written.
+        current = json.loads(saved["receipt_bytes"])["parent_after"] if saved else parent
+
+        def complete(_attempt_id, _now):
+            nonlocal current
+            if receipt is not None:
+                current = receipt["parent_after"]
+            return receipt
+
+        return self.journal(lambda: current, external, snapshot["cutoff"], recover=True).commit(
+            key, intent, complete)
+
+    def inspect(self, attempt_id):
+        attempt = self.attempt(attempt_id)
+        receipt = attempt["receipt_bytes"]
+        block = None
+        try:
+            decision = self.lifecycle(attempt["intent"]["decision_id"], pending_id=attempt_id)
+            self.snapshot(attempt["external_pins"]["snapshot"], decision, self.now, active=True)
+        except IdentityError as error:
+            block = error.code
+        return {"attempt_id": attempt_id, "created": False, "receipt_bytes": receipt,
+                "status": "UNCERTAIN" if receipt is None else "HISTORICAL" if block else "SETTLED",
+                "block": block or (_PENDING if receipt is None else None),
+                "reuse_allowed": receipt is not None and block is None}
+
+    def attempt(self, attempt_id):
+        validate_attempt_id(attempt_id)
+        attempt = self.history.attempts.get(attempt_id)
+        _require(attempt and attempt["intent"]["domain"] == _OPERATION, "M3_UNKNOWN_ATTEMPT")
+        return attempt
+
+    def reconcile(self, attempt_id):
+        attempt = self.attempt(attempt_id)
+        view = self.inspect(attempt_id)
+        if view["receipt_bytes"] is None and view["block"] != _PENDING:
+            return view
+        intent = attempt["intent"]
+        decision = next(item["data"] for item in self.case.decisions
+                        if item["data"]["decision_id"] == intent["decision_id"])
+        external = attempt["external_pins"]
+        snapshot = self.snapshot(external["snapshot"], decision, attempt["reserved_at"], active=False)
+        parent = intent["parent"]
+        receipt = self.receipt(snapshot, parent)
+        if receipt is None:
+            return view
+        readback = snapshot["source_pins"]["readback"]
+        proof = {"scope": self.case.scope, "attempt_id": attempt_id, "key": attempt["key"],
+                 "intent_sha256": attempt["intent_sha256"], "external_pins": external,
+                 "effect_byte_sha256": readback["source_byte_sha256"],
+                 "effect_recorded_at": attempt["reserved_at"], "effect_parent": parent,
+                 "effect_decision_sha256": receipt["parent_after"]["decision_sha256"], "receipt": receipt}
+        result = self.journal(lambda: parent, external, snapshot["cutoff"], recover=False).reconcile(
+            attempt_id, lambda _reservation, _stamp: proof)
+        return result | {"block": view["block"] if view["block"] != _PENDING else None}
+
+
+def _operate(workbench, action, *, workspace_root=None, identity=None, context=None,
+             source_checkpoint=None, checkpoint_store=None, cutoff=None, now=None):
+    _require(workspace_root is not None, "m1_workspace_required")
+    try:
+        with workbench.gate:
+            return action(_Listing(workbench, workspace_root, identity, context, source_checkpoint,
+                                   checkpoint_store, cutoff, now))
+    except IdentityError as error:
+        if isinstance(error, CNListingError):
+            raise
+        raise CNListingError("CLOCK_ROLLBACK" if error.code == "clock_rollback" else error.code) from error
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise CNListingError(_CORRUPT) from error
+
+
+def preview_cn_listing(workbench, choice, *, decision_id, **custody):
+    """Return a proposed snapshot and the exact event envelope without writes."""
+    request, snapshot = _operate(workbench, lambda listing: listing.preview(choice, decision_id), **custody)
+    return {"request": request, "snapshot": snapshot, **_FLAGS}
+
+
+def record_cn_listing(workbench, payload, *, idempotency_key, **custody):
+    """Journal an independently simulated outcome or a durable uncertainty."""
+    return _operate(workbench, lambda listing: listing.commit(payload, idempotency_key), **custody)
+
+
+def read_cn_listing(workbench, attempt_id, **custody):
+    """Read the immutable bytes and current eligibility for a local attempt."""
+    return _operate(workbench, lambda listing: listing.inspect(attempt_id), **custody)
+
+
+def reconcile_cn_listing(workbench, attempt_id, **custody):
+    """Link an exact pinned, validated readback to its interrupted reservation."""
+    return _operate(workbench, lambda listing: listing.reconcile(attempt_id), **custody)
