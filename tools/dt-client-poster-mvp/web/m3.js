@@ -104,9 +104,10 @@
       return {input, error};
     });
     const values = () => Object.fromEntries(controls.map(({input}) => [input.name, input.value]));
-    function highlight(invalid) {
+    function highlight(invalid, fallback = "") {
       summary.replaceChildren();
-      const bad = controls.filter(({input}) => invalid.includes(input.name));
+      const bad = controls.filter(({input}) => invalid.includes("choices") ||
+        invalid.includes("choices." + input.name) || invalid.includes(input.name));
       for (const field of controls) {
         const {input, error} = field;
         error.textContent = "";
@@ -116,13 +117,17 @@
         error.textContent = "请核对" + names[input.name];
         input.setAttribute("aria-invalid", "true");
         input.setAttribute("aria-describedby", error.id);
-        if (bad.length > 1) {
+        if (bad.length > 1 || fallback) {
           const link = n("a", {href: "#" + input.id}, error.textContent);
           link.onclick = e => { e.preventDefault(); input.focus(); };
           summary.append(link);
         }
       }
       if (bad.length) (bad.length === 1 ? bad[0].input : summary).focus();
+      else if (fallback) {
+        summary.textContent = fallback;
+        summary.focus();
+      }
     }
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
@@ -175,9 +180,9 @@
     }
     function fail(error, highlight) {
       const code = error.status;
-      locked = !(code === 422 && highlight && Array.isArray(error.fields));
+      locked = !(code === 422 && highlight);
       report(String(code || "offline"), failures[code] || "本机连接不可用，请恢复连接后手动检查");
-      if (!locked) highlight(error.fields.map(field => String(field).split(".").pop()));
+      if (!locked) highlight(Array.isArray(error.fields) ? error.fields : [], failures[422]);
       form.querySelector("button:last-child")?.setAttribute("aria-disabled", String(locked));
     }
     async function validate(payload, highlight) {

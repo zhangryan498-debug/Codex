@@ -56,7 +56,7 @@
 .m3 [role="status"] { font-weight: 700; color: var(--case-accent); }
 .m3 :is([role="alert"],.m3-error) { color: var(--case-error); }
 .m3 [aria-invalid="true"] { border: 2px solid var(--case-error); }
-.m3 [hidden] { display: none; }
+.m3[hidden], .m3 [hidden] { display: none; }
 .m3 label { display: block; }
 .m3 .m3-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); }
 .m3 pre { white-space: pre-wrap; overflow-wrap: anywhere; color: inherit; background: transparent; }

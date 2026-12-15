@@ -45,7 +45,10 @@ with tempfile.TemporaryDirectory(dir="C:/tmp",prefix="u-") as tmp:
         test.start(a.ROOT/"bava-tokenplan-new-test-design-qa-empty",a.Clock(ph.clock))
         ports["empty"]=test.port
         assert len(server.CUSTOMER_PAGE_EDITS)==4
+        page=(server.APP/"web"/"index.html").read_text(encoding="utf8")
+        assert all(page.count(old)==1 for old,new in server.CUSTOMER_PAGE_EDITS)
         assert server.customer_page()
+        print("PASS customer_page 4/4",flush=True)
         for route,(name,mime) in server.STATIC_FILES.items():
             client=a.HTTPConnection("127.0.0.1",test.port,timeout=5)
             client.request("GET",route)
@@ -72,6 +75,12 @@ function allow(origin, url, type) {
 async function geometry(panel, touch, reduced) {
   const issues = await panel.evaluate((root, {touch, reduced}) => {
     const problems = [];
+    const landmarks = document.querySelectorAll(':is(.m3,[id^="m3-"]):is(section,nav,main,aside,form,[role=region])');
+    if (!Array.from(landmarks).includes(root)) problems.push("missing panel landmark");
+    for (const landmark of landmarks) {
+      const label = landmark.getAttribute("aria-label")?.trim();
+      if (!label || /\?{2}|\uFFFD/.test(label)) problems.push("invalid landmark " + landmark.outerHTML.slice(0, 100));
+    }
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth) problems.push("document overflow");
     for (const el of [root, ...root.querySelectorAll("*")]) {
@@ -155,6 +164,7 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       console.log("PASS ordinary");
       return;
     }
+    assert.equal(await page.locator("section.m3:not([id])").getAttribute("aria-label"), "离线案例");
     const text = await panel.innerText();
     for (const word of [spec.scope, "simulated_only=true", "execution_authorized=false",
       "commercial_signoff=false", "native_language_hs08_signoff=false"]) assert(text.includes(word));
@@ -182,6 +192,43 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
     await act(check);
     assert(await last.evaluate(el => document.activeElement === el &&
       document.getElementById(el.getAttribute("aria-describedby")).textContent));
+    await last.fill("unpinned");
+    const submitted = () => fields.evaluateAll(inputs => inputs.map(el => el.value));
+    const original = await submitted();
+    const response = page.waitForResponse(r => r.url() === origin + "/api/m3/validate" && r.request().method() === "POST");
+    await act(check);
+    const rejected = await response;
+    assert.equal(rejected.status(), 422);
+    const refs = (await rejected.json()).field_errors;
+    assert.deepEqual(refs, ph ? ["choices"] : ["choices.reason_id"]);
+    await wait("422");
+    const alert = panel.locator("[role=alert]");
+    const invalid = ph ? fields : last;
+    const ids = await invalid.evaluateAll(inputs => inputs.map(el => el.id));
+    assert.deepEqual(await panel.locator('[aria-invalid=true]').evaluateAll(inputs => inputs.map(el => el.id)), ids);
+    assert(await invalid.evaluateAll(inputs => inputs.every(el => {
+      const error = document.getElementById(el.getAttribute("aria-describedby"));
+      return error?.id === el.id + "-error" && error.textContent.trim();
+    })));
+    assert.deepEqual(await alert.locator("a").evaluateAll(links => links.map(a => a.hash)), ids.map(id => "#" + id));
+    assert(await (ph ? alert : last).evaluate(el => document.activeElement === el));
+    assert.deepEqual(await submitted(), original);
+    await geometry(panel, touch, reduced);
+    console.log("PASS live 422", line, refs, "landmarks PASS");
+    if (index === 0) {
+      for (const field_errors of [[], ["unknown.hook_id"], null]) {
+        fault = route => route.fulfill({status: 422, json: {field_errors}});
+        await last.fill("unpinned");
+        await wait("editing");
+        await act(check);
+        await wait("422");
+        assert(await alert.evaluate(el => document.activeElement === el && el.textContent === "选择或证据无效"));
+        assert.equal(await panel.locator("[aria-invalid],[aria-describedby]").count(), 0);
+        assert.deepEqual(await submitted(), original);
+        fault = null;
+      }
+      console.log("PASS fallback 422 3/3");
+    }
     const value = ph ? "h-1" : "reviewed";
     await last.fill(value);
     if (index % 8 === 0) {
@@ -326,7 +373,7 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       await wait("409");
       console.log("explicit binding, navigation, reload, revision fence PASS");
     }
-    assert.equal(calls.filter(c => c.endsWith("validate")).length, index === 8 ? 9 : index === 0 ? 3 : 1);
+    assert.equal(calls.filter(c => c.endsWith("validate")).length, index === 8 ? 10 : index === 0 ? 7 : 2);
     assert.deepEqual(problems, []);
     console.log("PASS", index, line, width, input, colorScheme, motion);
   } catch (error) {
@@ -337,6 +384,13 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
 }
 
 async function main() {
+  const app = path.resolve(__dirname, "../../tools/dt-client-poster-mvp");
+  const decoder = new TextDecoder("utf-8", {fatal: true});
+  for (const file of [__filename, "server.py", "web/index.html", "web/app.js", "web/m3.js", "web/m3.css"]) {
+    const bytes = fs.readFileSync(path.resolve(app, file));
+    assert.doesNotMatch(decoder.decode(bytes), /\?{3}|\uFFFD/, file);
+  }
+  console.log("PASS UTF-8 6/6, zero placeholders or replacement characters");
   const tmp = fs.mkdtempSync("C:/tmp/ui-");
   const env = {...process.env, TEMP: tmp, TMP: tmp, TMPDIR: tmp, PYTHONDONTWRITEBYTECODE: "1"};
   const child = spawn(python, ["-B", "-X", "utf8", "-c", harness], {
