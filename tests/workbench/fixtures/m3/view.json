@@ -1,0 +1,283 @@
+{
+  "schema": "m3-view-v1",
+  "scope": "synthetic_offline",
+  "simulated_only": true,
+  "execution_authorized": false,
+  "commercial_signoff": false,
+  "native_language_hs08_signoff": false,
+  "holds": {
+    "HS-01": "open",
+    "HS-02": "open",
+    "HS-03": "open",
+    "HS-04": "open",
+    "HS-05": "open",
+    "HS-06": "open",
+    "HS-07": "open",
+    "HS-08": "open"
+  },
+  "cn_snapshot": {
+    "full_cn_five_action_ui_accepted": false,
+    "listing_publish_allowed": false,
+    "generation_verified": false
+  },
+  "effects": {
+    "provider_called": false,
+    "model_called": false,
+    "media_generated": false,
+    "generation_verified": false,
+    "ffmpeg_called": false,
+    "gflow_called": false,
+    "asr_executed": false,
+    "source_media_copied": false,
+    "publication_authorized": false,
+    "live_performance_verified": false,
+    "causal_roi_proven": false,
+    "registration_submitted": false,
+    "coupon_written": false,
+    "inventory_locked": false,
+    "price_written_to_store": false,
+    "live_stream_captured": false,
+    "alert_dispatched_externally": false,
+    "intervention_executed": false,
+    "account_mutated": false,
+    "campaign_created": false,
+    "bid_written": false,
+    "spend_executed": false
+  },
+  "entry": {
+    "capability": "m3_cases",
+    "ordinaryProfileChanges": 0,
+    "maxActivePerId": 1,
+    "customerPage": {
+      "CUSTOMER_PAGE_EDITS": 4,
+      "oldOccurrencesEach": 1,
+      "customer_page": "success"
+    },
+    "TK/PH": {
+      "mount": "#m3-ph-entry",
+      "beside": "M1.preview.active.m2Listing",
+      "bind": ["screening", "current_decision", "receipt_pin"]
+    },
+    "CN/Douyin": {
+      "mount": "#m3-cn-workspace",
+      "optIn": true,
+      "caseSelector": true,
+      "hiddenWhenAbsent": true
+    },
+    "history": {
+      "after": ["defer", "stop"],
+      "location": "configured_case_selector",
+      "independentOfPhDraft": true,
+      "readOnly": true,
+      "reuse_allowed": false
+    }
+  },
+  "sites": {
+    "TK/PH": {
+      "platform": "tiktok",
+      "unit": "PHP centavos",
+      "zone": "Asia/Manila",
+      "locale": "en-PH",
+      "reviewPending": "fil-PH",
+      "rate": "cod_terminal_loss",
+      "settlement": ["confirmed_collected", "pending_order_value"],
+      "channels": ["product_gmv_max", "tiktok_purchase_ads", "live_gmv_max_target_roi", "live_gmv_max_max_delivery"]
+    },
+    "CN/Douyin": {
+      "platform": "douyin",
+      "unit": "CNY fen",
+      "zone": "Asia/Shanghai",
+      "locale": "zh-CN",
+      "rate": "refund_profit_erosion",
+      "settlement": ["settled_net"],
+      "channels": ["qianchuan_product", "qianchuan_multiplication", "qianchuan_live"]
+    }
+  },
+  "operations": {
+    "M3A": {
+      "cnOnly": ["cn_choice", "cn_listing"],
+      "both": ["content_v1", "observe", "content_v2"]
+    },
+    "M3B": {
+      "extends": "M3A",
+      "both": ["price", "alert", "setup", "bid", "maintain", "control", "settlement", "confirm_defer"]
+    }
+  },
+  "states": {
+    "ready": {
+      "status": "READY",
+      "response": "validate_before_explicit_confirmation"
+    },
+    "blocked": {
+      "status": "BLOCKED",
+      "response": "show_blockers_and_only_eligible_corrections"
+    },
+    "partial_evidence": {
+      "status": "PARTIAL",
+      "uncertainty": "data",
+      "response": "show_unknowns_freeze_dependent_actions"
+    },
+    "auth_expired_401": {
+      "http": 401,
+      "response": "inspect_after_session_refresh"
+    },
+    "throttled_429": {
+      "http": 429,
+      "response": "show_wait_then_manual_inspection"
+    },
+    "offline": {
+      "transport": "offline",
+      "response": "inspect_on_manual_reconnect"
+    },
+    "commit_uncertain": {
+      "status": "UNCERTAIN",
+      "uncertainty": "submission",
+      "response": "inspect_then_reconcile_with_trusted_proof_only",
+      "lockBusinessCommits": true
+    },
+    "settled": {
+      "status": "SETTLED",
+      "response": "show_exact_accepted_simulated_readback"
+    },
+    "terminal_failure": {
+      "status": "TERMINAL_FAILURE",
+      "response": "preserve_failure_no_retry"
+    },
+    "historical": {
+      "status": "HISTORICAL",
+      "response": "read_only_history",
+      "reuse_allowed": false
+    }
+  },
+  "beforeAction": ["source", "simulation", "uncertainty", "pending_amounts", "reason", "consequences", "immutable_history"],
+  "errors": {
+    "recoverable": ["preserve_input", "preserve_focus"],
+    "validation": {
+      "aria-invalid": "true",
+      "aria-describedby": "inline_error_id",
+      "oneInvalid": "first_invalid",
+      "multipleInvalid": "summary",
+      "summaryLinks": "invalid_controls_in_logical_order"
+    },
+    "exposeOnly": ["safe_code", "safe_message", "field_refs"],
+    "conflict409": "inspect_current_before_revalidate",
+    "invalid422": "show_safe_field_errors",
+    "unknownCommitOutcome": "commit_uncertain",
+    "successRequires": "exact_accepted_readback"
+  },
+  "layout": {
+    "width": "scrollWidth <= clientWidth",
+    "horizontalOverflowPx": 0,
+    "clippedElements": 0,
+    "minTouchCssPx": [44, 44],
+    "labelledControls": true,
+    "focusOrder": "logical",
+    "focusOutlineVisible": true,
+    "parsedRgbaAlpha": 255,
+    "liveStatus": "announced",
+    "nonColorText": true,
+    "feedback": "immediate",
+    "businessWaitMs": 0,
+    "reducedMotionDuration": "0s",
+    "newMotionCapsViolations": 0
+  },
+  "storage": {
+    "medium": "sessionStorage",
+    "key": ["profile", "workspace_id", "case_id", "line", "decision_id", "preview_sha256"],
+    "restoreOn": ["navigation", "reload"],
+    "requireExactRevision": true,
+    "undo": "unsaved_local_edits_only",
+    "autoResubmit": false
+  },
+  "fence": {
+    "matchStorageKey": true,
+    "require": ["connected_panel", "request_epoch", "screening", "loop_product_id", "revision_high_water_mark"],
+    "methods": ["GET", "POST"],
+    "outcomes": ["success", "error"],
+    "invalidateOn": ["change", "stop"],
+    "staleEffects": {
+      "reviveActions": false,
+      "clearErrors": false,
+      "stealFocus": false
+    }
+  },
+  "transport": {
+    "host": "127.0.0.1",
+    "port": "ephemeral",
+    "excludedPorts": [8735, 8769, 8772, 8775, 8778, 8788],
+    "allow": ["GET /api/m3/case", "POST /api/m3/validate", "POST /api/m3/event", "POST /api/m3/reconcile"],
+    "faults": "browser_interception",
+    "serverFaultSwitches": false,
+    "failBeforeTransport": ["invalid.example", "/publish"],
+    "allowedAttempts": {
+      "external": 0,
+      "publish": 0,
+      "media": 0,
+      "fonts": 0,
+      "cdn": 0
+    }
+  },
+  "workflow": {
+    "caseSource": "session.m3_cases",
+    "refreshOnSuccession": true,
+    "clientSelectsWorkspace": false,
+    "nullDecision": "initial_cn_choice_only",
+    "writes": {
+      "case": false,
+      "validate": false,
+      "event": "one_valid_attempt",
+      "reconcile": "proven_active_resolution_only"
+    },
+    "eventRequires": ["case_id", "decision_id", "expected_revision", "preview_sha256", "operation", "choices", "idempotency_key"],
+    "inspectBeforeRetry": true,
+    "autoRetry": false,
+    "newKeyUnlocks": false,
+    "safetyStopOverridesUncertainty": true,
+    "on403": "deny",
+    "on400": "invalid_payload",
+    "on409": "inspect_no_replay",
+    "on422": "safe_errors_or_block",
+    "on500": "internal_error_inspect_before_action",
+    "noStore": true
+  },
+  "matrixColumns": ["line", "width", "height", "input", "theme", "motion"],
+  "applyAllStatesToEachCell": true,
+  "configurations": {
+    "M3A": [
+      ["TK/PH", 1366, 768, "keyboard", "light", "normal"],
+      ["TK/PH", 1366, 768, "keyboard", "light", "reduced"],
+      ["TK/PH", 1366, 768, "keyboard", "dark", "normal"],
+      ["TK/PH", 1366, 768, "keyboard", "dark", "reduced"],
+      ["TK/PH", 390, 844, "touch", "light", "normal"],
+      ["TK/PH", 390, 844, "touch", "light", "reduced"],
+      ["TK/PH", 390, 844, "touch", "dark", "normal"],
+      ["TK/PH", 390, 844, "touch", "dark", "reduced"],
+      ["CN/Douyin", 1366, 768, "keyboard", "light", "normal"],
+      ["CN/Douyin", 1366, 768, "keyboard", "light", "reduced"],
+      ["CN/Douyin", 1366, 768, "keyboard", "dark", "normal"],
+      ["CN/Douyin", 1366, 768, "keyboard", "dark", "reduced"],
+      ["CN/Douyin", 390, 844, "touch", "light", "normal"],
+      ["CN/Douyin", 390, 844, "touch", "light", "reduced"],
+      ["CN/Douyin", 390, 844, "touch", "dark", "normal"],
+      ["CN/Douyin", 390, 844, "touch", "dark", "reduced"]
+    ],
+    "M3B": [
+      ["TK/PH", 1366, 768, "keyboard", "light", "normal"],
+      ["TK/PH", 1366, 768, "keyboard", "light", "reduced"],
+      ["TK/PH", 1366, 768, "keyboard", "dark", "normal"],
+      ["TK/PH", 1366, 768, "keyboard", "dark", "reduced"],
+      ["TK/PH", 390, 844, "touch", "light", "normal"],
+      ["TK/PH", 390, 844, "touch", "light", "reduced"],
+      ["TK/PH", 390, 844, "touch", "dark", "normal"],
+      ["TK/PH", 390, 844, "touch", "dark", "reduced"],
+      ["CN/Douyin", 1366, 768, "keyboard", "light", "normal"],
+      ["CN/Douyin", 1366, 768, "keyboard", "light", "reduced"],
+      ["CN/Douyin", 1366, 768, "keyboard", "dark", "normal"],
+      ["CN/Douyin", 1366, 768, "keyboard", "dark", "reduced"],
+      ["CN/Douyin", 390, 844, "touch", "light", "normal"],
+      ["CN/Douyin", 390, 844, "touch", "light", "reduced"],
+      ["CN/Douyin", 390, 844, "touch", "dark", "normal"],
+      ["CN/Douyin", 390, 844, "touch", "dark", "reduced"]
+    ]
+  }
+}
