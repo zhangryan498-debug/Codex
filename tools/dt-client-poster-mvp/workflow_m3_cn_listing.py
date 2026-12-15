@@ -2,14 +2,18 @@
 
 The listing manifest, seller copy, SKU, floor, terms and independent readback
 are source records tied to the prepared screening. Preview pins their exact
-bytes and semantic digests. The caller supplies only the operation envelope
-and snapshot ID. The shared journal owns reservation, replay and resolution.
+bytes and semantic digests. The business request supplies only the operation envelope and snapshot ID.
+Trusted Workbench callers provide a separate effect_checkpoint_store with
+load() and atomic durable save(pins), scoped to this exact identity and outside
+the effect directory. It starts with an empty dict and retains every attempt's
+pin across restarts. The shared journal owns reservation, replay and resolution.
 """
 
 from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import re
 import stat
 from tempfile import mkstemp
 from time import monotonic_ns
@@ -140,7 +144,8 @@ def _returned(sections, snapshot_id, screening_id):
 
 
 class _Listing:
-    def __init__(self, workbench, root, identity, context, source_checkpoint, checkpoint_store, cutoff, now):
+    def __init__(self, workbench, root, identity, context, source_checkpoint, checkpoint_store,
+                 effect_checkpoint_store, cutoff, now):
         self.root, self.identity, self.now, self.cutoff = Path(root), identity, now, cutoff
         self.case = _Choice(workbench, self.root, identity, context, source_checkpoint,
                             checkpoint_store, cutoff, now)
@@ -155,6 +160,9 @@ class _Listing:
             self.latest[pins["source_type"], pins["source_id"]] = digest
         self.listings = {}
         self.effects = self.root / self.case.scope["profile"] / "m3-cn-listing-effects"
+        _require(effect_checkpoint_store is not None and effect_checkpoint_store is not checkpoint_store,
+                 "CN_CHECKPOINT_REQUIRED")
+        self.effect_checkpoint_store = effect_checkpoint_store
         self.check_history()
         self.proofs = self.read_proofs()
 
@@ -310,15 +318,38 @@ class _Listing:
         proofs = {}
         try:
             self.case.journal._parents()
-            if _path_info(self.effects, stat.S_ISDIR, absent=True) is None:
-                return proofs
+            pins = self.effect_checkpoint_store.load()
+            _require(type(pins) is dict, _CONFLICT)
+            self.effect_pins = pins
+            attempts = {key: attempt for key, attempt in self.history.attempts.items()
+                        if attempt["intent"]["domain"] == _OPERATION}
+            directory = _path_info(self.effects, stat.S_ISDIR, absent=True)
+            entries = set(self.effects.iterdir()) if directory is not None else set()
             decisions = {item["data"]["decision_id"]: item["data"] for item in self.case.decisions}
-            for path in self.effects.iterdir():
-                attempt_id, _, digest = path.stem.partition("-")
-                attempt = self.history.attempts.get(attempt_id)
-                _require(path.suffix == ".json" and attempt and attempt_id not in proofs
-                         and attempt["intent"]["domain"] == _OPERATION, _CONFLICT)
-                raw = _read_file(path)
+            for attempt_id, pin in pins.items():
+                attempt = attempts.get(attempt_id)
+                _require(attempt is not None and type(pin) is list and len(pin) == 2, _CONFLICT)
+                digest, stage_name = pin
+                validate_preview_sha256(digest)
+                _require(type(stage_name) is str and re.fullmatch(r"\.m3-cn-listing-[a-z0-9_]+", stage_name),
+                         _CONFLICT)
+                stage = self.effects.parent / stage_name
+                path = self.effects / f"{attempt_id}-{digest}.json"
+                if path not in entries:
+                    # The prepared stage proves that exclusive publication has not started
+                    # (or, on Windows, that its atomic rename has not happened).
+                    _require(attempt["receipt_bytes"] is None and
+                             raw_sha256(_read_file(stage)) == digest, _CONFLICT)
+                    continue
+                entries.remove(path)
+                _require(_path_info(stage, stat.S_ISREG, absent=True) is None, _CONFLICT)
+                links = 1
+                if os.name != "nt":
+                    publishing = stage.with_name(stage.name + ".publishing")
+                    info = _path_info(publishing, stat.S_ISREG, absent=True, links=(1, 2))
+                    if info is not None and os.path.samestat(info, path.lstat()):
+                        links = 2
+                raw = _read_file(path, links=links)
                 _require(raw_sha256(raw) == digest, _CONFLICT)
                 effect = json.loads(raw)
                 stamp = effect["effect_recorded_at"]
@@ -333,32 +364,53 @@ class _Listing:
                 proof = effect | {"effect_byte_sha256": digest}
                 _require(attempt["proof_sha256"] in (None, semantic_sha256(proof)), _CONFLICT)
                 proofs[attempt_id] = proof
+            _require(not entries and all(attempt["receipt_bytes"] is None or key in proofs
+                                         for key, attempt in attempts.items()), _CONFLICT)
+            self.case.journal._parents()
+            if directory is not None:
+                current = _path_info(self.effects, stat.S_ISDIR)
+                _require(os.path.samestat(directory, current) and set(self.effects.iterdir()) == {
+                    self.effects / f"{key}-{proof['effect_byte_sha256']}.json"
+                    for key, proof in proofs.items()
+                }, _CONFLICT)
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise CNListingError(_CONFLICT) from error
+        _require(all(_at(proof["effect_recorded_at"]) <= _at(self.now) for proof in proofs.values()),
+                 "CLOCK_ROLLBACK")
         return proofs
 
     def publish_effect(self, effect):
         content = semantic_json_bytes(effect)
+        attempt_id, digest = effect["attempt_id"], raw_sha256(content)
+        _require(attempt_id not in self.effect_pins, _CONFLICT)
         self.case.journal._parents()
         self.effects.mkdir(exist_ok=True)
         _path_info(self.effects, stat.S_ISDIR)
-        path = self.effects / f"{effect['attempt_id']}-{raw_sha256(content)}.json"
+        path = self.effects / f"{attempt_id}-{digest}.json"
         descriptor, filename = mkstemp(prefix=".m3-cn-listing-", dir=self.effects.parent)
         stage = Path(filename)
+        pin_started = False
         try:
             with os.fdopen(descriptor, "wb") as file:
                 file.write(content)
                 file.flush()
                 os.fsync(file.fileno())
             _path_info(self.effects, stat.S_ISDIR)
+            # Pin the exact candidate before the final filename can be visible.
+            pin_started = True
+            self.effect_checkpoint_store.save(self.effect_pins | {attempt_id: [digest, stage.name]})
             if os.name == "nt":
                 os.rename(stage, path)
             else:
-                os.link(stage, path)
+                publishing = stage.with_name(stage.name + ".publishing")
+                os.rename(stage, publishing)
+                os.link(publishing, path)
+                publishing.unlink()
         except FileExistsError as error:
             raise CNListingError(_CONFLICT) from error
         finally:
-            stage.unlink(missing_ok=True)
+            if not pin_started:
+                stage.unlink(missing_ok=True)
         _require(_read_file(path) == content, _CONFLICT)
 
     def journal(self, parent, external, cutoff):
@@ -434,11 +486,9 @@ class _Listing:
         view = self.inspect(attempt_id)
         proof = self.proofs.get(attempt_id)
         if proof is None:
-            _require(attempt["proof_sha256"] is None, _CONFLICT)
             return view
         if view["receipt_bytes"] is not None:
             return view
-        _require(_at(proof["effect_recorded_at"]) <= _at(self.now), _CONFLICT)
         intent = attempt["intent"]
         external = attempt["external_pins"]
         result = self.journal(lambda: intent["parent"], external,
@@ -448,12 +498,13 @@ class _Listing:
 
 
 def _operate(workbench, action, *, workspace_root=None, identity=None, context=None,
-             source_checkpoint=None, checkpoint_store=None, cutoff=None, now=None):
+             source_checkpoint=None, checkpoint_store=None, effect_checkpoint_store=None,
+             cutoff=None, now=None):
     _require(workspace_root is not None, "m1_workspace_required")
     try:
         with workbench.gate:
             listing = _Listing(workbench, workspace_root, identity, context, source_checkpoint,
-                               checkpoint_store, cutoff, now)
+                               checkpoint_store, effect_checkpoint_store, cutoff, now)
             return action(listing) | _FLAGS
     except IdentityError as error:
         if isinstance(error, CNListingError):

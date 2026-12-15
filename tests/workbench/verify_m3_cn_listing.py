@@ -31,6 +31,7 @@ EXPIRY = "2026-12-19T07:00:00+08:00"
 RESERVED_AT = "2026-12-13T08:01:00+08:00"
 EFFECT_AT = "2026-12-13T08:02:00+08:00"
 RECOVER_AT = "2026-12-13T08:03:00+08:00"
+BEFORE_EFFECT = "2026-12-13T08:01:30+08:00"
 FLAGS = {
     "scope": "synthetic_offline", "simulated_only": True,
     **dict.fromkeys((
@@ -50,12 +51,32 @@ APPROVED_FIELDS = ("case_pin", "seller_facts", "seller_sources", "detail_and_vis
 PUBLIC = {"preview_cn_listing", "record_cn_listing", "read_cn_listing", "reconcile_cn_listing"}
 
 
+class EffectCheckpoint:
+    def __init__(self, root):
+        self.path = root / "listing-effect-checkpoint"
+
+    def load(self):
+        try:
+            return json.loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return {}
+
+    def save(self, pins):
+        stage = self.path.with_suffix(".next")
+        with stage.open("wb") as stream:
+            stream.write(identity.semantic_json_bytes(pins))
+            stream.flush()
+            os.fsync(stream.fileno())
+        stage.replace(self.path)
+
+
 class ListingCase(unittest.TestCase):
     def setUp(self):
         case = self.case = research.VerifyCN()
         self.addCleanup(case.doCleanups)
         case.setUp()
         self.checkpoint = research.Checkpoint()
+        self.effects_checkpoint = EffectCheckpoint(case.root)
         raw = FIXTURE.read_bytes()
         self.assertEqual(identity.raw_sha256(raw),
                          "a3b4b52ea9d6a143a9aff8e49aaca3303f283669ac133b650055d7af3d3d434c")
@@ -151,8 +172,9 @@ class ListingCase(unittest.TestCase):
         return case.add("listing", SNAPSHOT["snapshot_id"], SNAPSHOT | manifest)
 
     def call(self, operation, *args, **updates):
+        custody = {"effect_checkpoint_store": self.effects_checkpoint} | self.custody(**updates)
         with isolation.traced():
-            result = operation(self.case.workbench, *args, **self.custody(**updates))
+            result = operation(self.case.workbench, *args, **custody)
         declarations = {key: result[key] for key in FLAGS}
         self.assertEqual(identity.semantic_json_bytes(declarations), identity.semantic_json_bytes(FLAGS))
         return result
@@ -173,6 +195,7 @@ class ListingCase(unittest.TestCase):
         checkpoint = research.Checkpoint()
         checkpoint.save(self.checkpoint.load())
         self.checkpoint = checkpoint
+        self.effects_checkpoint = EffectCheckpoint(self.case.root)
 
     def deny(self, code, operation, *args, **kwargs):
         before = self.files(), self.checkpoint.load()
@@ -189,7 +212,8 @@ class ListingCase(unittest.TestCase):
         self.assertEqual(preview["snapshot"]["sections"], self.expected)
         self.assertEqual(preview["request"]["choice"], SNAPSHOT)
         self.assertTrue(preview["simulated_only"])
-        accepted = self.record(preview["request"])
+        with patch.object(listing, "monotonic_ns", side_effect=(0, 60_000_000_000)):
+            accepted = self.record(preview["request"], now=RESERVED_AT)
         original = accepted["receipt_bytes"]
         content = json.loads(original)
         self.assertEqual(content["data"], preview["snapshot"])
@@ -199,17 +223,27 @@ class ListingCase(unittest.TestCase):
                             content["data"]["source_pins"]["copy"]["source_semantic_sha256"])
         before = self.files()
         self.restart()
-        read = self.call(listing.read_cn_listing, accepted["attempt_id"])
+        attempt = accepted["attempt_id"]
+        path, = (self.case.profile / "m3-cn-listing-effects").iterdir()
+        self.assertEqual(json.loads(path.read_bytes())["effect_recorded_at"], EFFECT_AT)
+        event = json.loads(sorted((self.case.profile / "m3-journal").iterdir())[-1].read_bytes())["event"]
+        self.assertEqual((event["kind"], event["recorded_at"]), ("RESULT", RESERVED_AT))
+        self.deny_operations("CLOCK_ROLLBACK", preview["request"], attempt, now=BEFORE_EFFECT)
+        read = self.call(listing.read_cn_listing, attempt, now=EFFECT_AT)
         self.assertEqual(read["receipt_bytes"], original)
         self.assertTrue(read["reuse_allowed"])
-        retry = self.record(preview["request"])
+        retry = self.record(preview["request"], now=EFFECT_AT)
         self.assertEqual(retry["receipt_bytes"], original)
         self.assertFalse(retry["created"])
+        reconciled = self.call(listing.reconcile_cn_listing, attempt, now=RECOVER_AT)
+        self.assertEqual(reconciled["receipt_bytes"], original)
+        self.assertFalse(reconciled["created"])
         self.assertEqual(before, self.files())
-        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, preview["request"], key="new-key")
+        self.reject_missing_and_changed_proof(preview["request"], attempt, path)
+        self.deny("M3_IDEMPOTENCY_CONFLICT", self.record, preview["request"], key="new-key", now=RECOVER_AT)
         self.deny("M3_IDEMPOTENCY_CONFLICT", self.record,
-                  preview["request"] | {"choice": {"snapshot_id": "changed"}})
-        self.deny("M3_INVALID_EVIDENCE", self.record, preview["request"] | {"publish": True})
+                  preview["request"] | {"choice": {"snapshot_id": "changed"}}, now=RECOVER_AT)
+        self.deny("M3_INVALID_EVIDENCE", self.record, preview["request"] | {"publish": True}, now=RECOVER_AT)
         self.parent("defer", key="defer", now=RECOVER_AT)
         for operation in (listing.read_cn_listing, listing.reconcile_cn_listing):
             historical = self.call(operation, accepted["attempt_id"], now=RECOVER_AT)
@@ -327,6 +361,35 @@ class ListingCase(unittest.TestCase):
                   key="new-key", now=RECOVER_AT)
         self.assertEqual((self.files(), self.checkpoint.load()), before)
 
+    def test_prepared_effect_stays_uncertain_before_publication(self):
+        self.intake()
+        self.parent()
+        request = self.preview()["request"]
+        rename = os.rename
+
+        def interrupted(source, destination, *args, **kwargs):
+            if Path(source).name.startswith(".m3-cn-listing-"):
+                raise RuntimeError("lost process before effect publication")
+            return rename(source, destination, *args, **kwargs)
+
+        with patch.object(os, "rename", interrupted), patch.object(
+            listing, "monotonic_ns", side_effect=(0, 60_000_000_000)
+        ):
+            with self.assertRaisesRegex(RuntimeError, "lost process before effect publication"):
+                self.record(request, now=RESERVED_AT)
+        self.restart()
+        attempt, = self.effects_checkpoint.load()
+        directory = self.case.profile / "m3-cn-listing-effects"
+        self.assertEqual(list(directory.iterdir()), [])
+        before = self.files(), self.checkpoint.load()
+        for operation in (listing.read_cn_listing, listing.reconcile_cn_listing):
+            view = self.call(operation, attempt, now=RECOVER_AT)
+            self.assertEqual(view["status"], "UNCERTAIN")
+            self.assertIsNone(view["receipt_bytes"])
+            self.assertFalse(view["created"])
+        self.deny("M3_UNCERTAIN_RECONCILIATION_REQUIRED", self.record, request, now=RECOVER_AT)
+        self.assertEqual((self.files(), self.checkpoint.load()), before)
+
     def test_interrupted_effect_reconciles_once(self):
         self.intake()
         self.parent()
@@ -348,6 +411,7 @@ class ListingCase(unittest.TestCase):
         self.deny("M3_IDEMPOTENCY_CONFLICT", self.call, listing.reconcile_cn_listing,
                   attempt, now=RECOVER_AT)
         alias.unlink()
+        self.reject_replacement(request, attempt, path, original_proof)
 
         before = self.files()
         linked = self.call(listing.reconcile_cn_listing, attempt, now=RECOVER_AT)
@@ -372,13 +436,32 @@ class ListingCase(unittest.TestCase):
             self.assertFalse(retry["created"])
         self.assertEqual((self.files(), self.checkpoint.load()), (after, checkpoint))
 
-        # Even changing both the bytes and their filename cannot replace a linked proof.
-        altered = identity.semantic_json_bytes(effect | {"effect_recorded_at": RECOVER_AT})
+        self.reject_missing_and_changed_proof(request, attempt, path)
+
+    def deny_operations(self, code, request, attempt, *, now):
+        self.deny(code, self.record, request, now=now)
+        self.deny(code, self.record, request, key="new-key", now=now)
+        for operation in (listing.read_cn_listing, listing.reconcile_cn_listing):
+            self.deny(code, self.call, operation, attempt, now=now)
+
+    def reject_missing_and_changed_proof(self, request, attempt, path):
+        original = path.read_bytes()
+        path.unlink()
+        path.parent.rmdir()
+        self.restart()
+        self.deny_operations("M3_IDEMPOTENCY_CONFLICT", request, attempt, now=RECOVER_AT)
+        path.parent.mkdir()
+        self.reject_replacement(request, attempt, path, original)
+
+    def reject_replacement(self, request, attempt, path, original):
+        altered = identity.semantic_json_bytes(json.loads(original) | {"effect_recorded_at": RECOVER_AT})
         changed = path.with_name(f"{attempt}-{identity.raw_sha256(altered)}.json")
-        path.rename(changed)
+        path.unlink(missing_ok=True)
         changed.write_bytes(altered)
-        self.deny("M3_IDEMPOTENCY_CONFLICT", self.call, listing.reconcile_cn_listing,
-                  attempt, now=RECOVER_AT)
+        self.restart()
+        self.deny_operations("M3_IDEMPOTENCY_CONFLICT", request, attempt, now=RECOVER_AT)
+        changed.unlink()
+        path.write_bytes(original)
 
 
 def negative(name, code, *, now=CUTOFF, **mutation):
@@ -435,10 +518,13 @@ def audit(event, args):
         if not path.is_relative_to(isolation.ROOT):
             return False
         parts = path.relative_to(isolation.ROOT).parts
-        if (len(parts) < 3 or not re.fullmatch(r"case-[a-z0-9_]+", parts[0])
-                or parts[1] != "bava-tokenplan-new-test-design-qa-cn"):
+        if not parts or not re.fullmatch(r"case-[a-z0-9_]+", parts[0]):
             return False
-        if len(parts) == 3 and re.fullmatch(r"\.m3-cn-listing-[a-z0-9_]+", parts[2]):
+        if len(parts) == 2 and parts[1] in {"listing-effect-checkpoint", "listing-effect-checkpoint.next"}:
+            return event in {"open", "os.rename"}
+        if len(parts) < 3 or parts[1] != "bava-tokenplan-new-test-design-qa-cn":
+            return False
+        if len(parts) == 3 and re.fullmatch(r"\.m3-cn-listing-[a-z0-9_]+(?:\.publishing)?", parts[2]):
             return event in {"open", "os.rename", "os.link", "os.remove"}
         if parts[2] != "m3-cn-listing-effects":
             return False
