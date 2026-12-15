@@ -794,9 +794,18 @@ _ZH_PUB_COMPLETED_DE_TASK_NEG_DIRECT_OBJECT_RE_PART = (
     + r"|(?:本品|该品|此品|本款|该款|此款|本条|该条|此条|这条|本页|该页|此页)"
     + r")"
 )
+_ZH_PUB_COMPLETED_DE_TASK_DENG_NOMINAL_NOUN_RE_PART = (
+    r"(?:准备工作|工作|任务|事项|流程|步骤|环节)"
+)
+_ZH_PUB_COMPLETED_DE_TASK_DENG_PREFIX_RE_PART = (
+    r"(?:等(?:(?P<deng_noun>"
+    + _ZH_PUB_COMPLETED_DE_TASK_DENG_NOMINAL_NOUN_RE_PART
+    + r")|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
+)
 _ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE = re.compile(
-    r"^(?:等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
-    r"(?:后|但是|但|不过|而|并且|且)[ \t]*"
+    r"^"
+    + _ZH_PUB_COMPLETED_DE_TASK_DENG_PREFIX_RE_PART
+    + r"(?:后|但是|但|不过|而|并且|且)[ \t]*"
     r"(?:(?:目前|当前|现在|暂时|暂|仍然|仍|均|都)[ \t]*)?"
     r"(?:尚未能|尚未|还未|仍未|并未|暂未|绝未|从未|未曾|未能|未|并没有|没有|还没有|还没|没能|暂不|绝不|不得|不可|不能|严禁|禁止)[ \t]*"
     r"(?:(?:对外|公开|正式|实际|真正|直接)[ \t]*)?"
@@ -806,8 +815,9 @@ _ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE = re.compile(
     + r"))?$"
 )
 _ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE = re.compile(
-    r"^(?:等(?:准备工作|工作|任务|事项|流程|步骤|环节|准备|核对|审核|检查|自查|复核|内容)?[ \t]*)?"
-    r"(?:后|但|但是|不过|而|且|并且)[ \t]*"
+    r"^"
+    + _ZH_PUB_COMPLETED_DE_TASK_DENG_PREFIX_RE_PART
+    + r"(?:后|但|但是|不过|而|且|并且)[ \t]*"
     r"(?:"
     r"(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*(?:仅|只)(?:用于|供|作|限)(?:内部|离线|仿真|模拟|测试|核对|审核|审校|复核|预览|演示|参考|留存|存档|确认)(?:使用|核对|审核|审校|复核|参考|预览|演示|留存|存档)?"
     r"|(?:目前|当前|现在|暂|暂时|仍|仍然|均|都)?[ \t]*(?:处于|属于|停留在)(?:离线|内部|仿真|模拟|草稿|草案|预览|准备|筹备|待审|待核对|未发布|未上架)(?:阶段|状态|环节)?"
@@ -2028,13 +2038,18 @@ def _is_zh_pub_completed_task_de_after(
         return True
     neg_m = _ZH_PUB_COMPLETED_DE_TASK_NEG_TAIL_FULL_RE.fullmatch(tail)
     if neg_m:
-        if _has_zh_pub_completed_de_agent_predicate(
+        if not neg_m.group("deng_noun") and _has_zh_pub_completed_de_agent_predicate(
             task_m,
             allow_non_core_single_agent=bool(neg_m.group("neg_obj")),
         ):
             return False
         verb_m = _ZH_PUB_TRAILING_VERB_RE.search(matched)
         return bool(verb_m and neg_m.group("neg_verb") == verb_m.group(1))
+    offline_m = _ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE.fullmatch(tail)
+    if not offline_m:
+        return False
+    if offline_m.group("deng_noun"):
+        return True
     if (
         _ZH_PUB_COMPLETED_DE_ENTITY_VERBAL_HEAD_RE.search(task_text)
         or _has_zh_pub_completed_de_agent_predicate(
@@ -2043,7 +2058,7 @@ def _is_zh_pub_completed_task_de_after(
         )
     ):
         return False
-    return bool(_ZH_PUB_COMPLETED_DE_TASK_OFFLINE_TAIL_FULL_RE.fullmatch(tail))
+    return True
 
 
 def _is_zh_pub_temporal_adverbial_after(after: str) -> bool:
