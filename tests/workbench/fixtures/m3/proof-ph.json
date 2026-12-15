@@ -214,13 +214,7 @@
     ],
     "allowed_visible_chrome_patterns": [
       "^筛选 [0-9a-f]{32} · 决定 [0-9a-f]{32} · 版本 \\d+$",
-      "^上架回执 SHA-256 · [0-9a-f]{64}$",
-      "^SHA-256 [0-9a-f]{64}$",
-      "^[0-9a-f]{64}$",
-      "^证据 [0-9a-f]{64}$",
       "^SETTLED · 模拟回读 [0-9a-f]{32}$",
-      "^PH-SELLER-SHOP-SYN-01 · PH-SYN-PRODUCT · PH-SYN-SKU · 修订 1$",
-      "^19900 PHP centavos · 库存 25$",
       "^v[12] · planned_fixture$",
       "^synthetic_material=true · 15000 ms$",
       "^v1 · h-1$",
@@ -231,20 +225,9 @@
       "^obs-1-sample · same-window$",
       "^obs-2-sample · same-window$",
       "^obs-missing-sample · 口径未知$",
-      "^已选 h-[123] [A-Za-z0-9 .,_-]+ · title-1$",
-      "^h-[123] [A-Za-z0-9 .,_-]+ · title-1$",
-      "^(?:first|second) · \\[\\d+, \\d+\\) ms$",
-      "^(?:Show the item|Show the sourced detail)$",
-      "^口播 · [A-Za-z0-9 .,_-]+$",
-      "^字幕 · [A-Za-z0-9 .,_-]+$",
-      "^title-[123] · [A-Za-z0-9 .,_-]+$",
       "^开场变更 · change$",
       "^selected_hook_id · h-1 → h-2 · compare_planned_hook_variants$",
-      "^factor · hook · v1 · [0-9a-f]{64}$",
-      "^first · \\[0, 5000\\) ms · obs-1$",
-      "^Independent synthetic retention counts · retention_sample · synthetic_noncausal$",
-      "^\\d+ ms · \\d+/\\d+ ｜ \\d+ ms · \\d+/\\d+$",
-      "^\\d+ ms · V1 \\d+/\\d+ · V2 \\d+/\\d+$"
+      "^Independent synthetic retention counts · retention_sample · synthetic_noncausal$"
     ]
   },
   "upstream_matrices": {
@@ -324,6 +307,48 @@
       "2.1.policy_facts.delivery",
       "2.1.policy_facts.returns",
       "2.4.category_certification.terms"
+    ],
+    "expected_2_2_slots": [
+      "feature",
+      "advantage",
+      "benefit",
+      "proof",
+      "scene"
+    ],
+    "expected_2_2_modules": [
+      "fit",
+      "quality",
+      "spec",
+      "use",
+      "value",
+      "support",
+      "delivery",
+      "demand",
+      "size_choice",
+      "payment",
+      "local_returns",
+      "dispatch",
+      "certification"
+    ],
+    "expected_2_3_axes": [
+      {
+        "name": "Color",
+        "values": [
+          "Color 0",
+          "Color 1"
+        ]
+      },
+      {
+        "name": "Size",
+        "values": [
+          "Small",
+          "Large"
+        ]
+      }
+    ],
+    "expected_2_3_selected_axis_values": [
+      "Color 0",
+      "Small"
     ],
     "selected_sku_2_3_expectations": {
       "currency": "PHP",
@@ -547,6 +572,66 @@
       "category": "checkpoint_a_timing",
       "expected_code": "timing",
       "description": "Extend V2 citation factor window beyond bound shot first [0, 5000)"
+    },
+    {
+      "id": "M19_visible_only_medical_claim",
+      "category": "visible_text_hardening",
+      "expected_code": "medical",
+      "description": "Inject ASCII medical promise into visible hook line only without mutating JSON packages"
+    },
+    {
+      "id": "M20_visible_only_foreign_locale",
+      "category": "visible_text_hardening",
+      "expected_code": "locale",
+      "description": "Inject ASCII foreign market/currency marker into visible spoken line only without mutating JSON packages"
+    },
+    {
+      "id": "M21_visible_forged_digest",
+      "category": "visible_text_hardening",
+      "expected_code": "stale_export",
+      "description": "Forge 64-hex receipt SHA-256 digest in steps[].visible only"
+    },
+    {
+      "id": "M22_visible_forged_retention",
+      "category": "visible_text_hardening",
+      "expected_code": "stale_export",
+      "description": "Forge V1/V2 retention comparison counts in steps[].visible only"
+    },
+    {
+      "id": "M23_remove_noncausal_line",
+      "category": "visible_text_hardening",
+      "expected_code": "simulation",
+      "description": "Remove required non-causal planning/observation disclaimer line from visible export text"
+    },
+    {
+      "id": "M24_2_1_search_terms_forbidden",
+      "category": "matrix_2_1_2_2_2_3_audit",
+      "expected_code": "certification",
+      "description": "Inject forbidden certification claim into 2.1.search_terms string field"
+    },
+    {
+      "id": "M25_2_1_hashtags_foreign_locale",
+      "category": "matrix_2_1_2_2_2_3_audit",
+      "expected_code": "locale",
+      "description": "Inject foreign market/currency marker into 2.1.hashtags list field"
+    },
+    {
+      "id": "M26_2_2_claims_digest_tamper",
+      "category": "matrix_2_1_2_2_2_3_audit",
+      "expected_code": "stale_export",
+      "description": "Tamper 2.2.claims digest away from approved m2_ph_claims canonical_payload_sha256"
+    },
+    {
+      "id": "M27_2_3_floor_inclusive_drift",
+      "category": "matrix_2_1_2_2_2_3_audit",
+      "expected_code": "seller_mismatch",
+      "description": "Flip selected SKU 2.3 floor_inclusive boolean from true to false"
+    },
+    {
+      "id": "M28_2_3_seller_identity_drift",
+      "category": "matrix_2_1_2_2_2_3_audit",
+      "expected_code": "identity",
+      "description": "Drift selected SKU 2.3 seller_identity.seller_shop while keeping sku_id unchanged"
     }
   ],
   "negative_export_controls": [
@@ -558,7 +643,7 @@
     {
       "id": "NEG02_stale_export",
       "expected_code": "stale_export",
-      "description": "Stale receipt/export digest mismatch fails closed"
+      "description": "Stale sibling receipt.json and SHA256SUMS.txt digest mismatch fails closed"
     },
     {
       "id": "NEG03_duplicate_export",
@@ -569,6 +654,11 @@
       "id": "NEG04_wrong_head_export",
       "expected_code": "wrong_head",
       "description": "Commit head mismatch against expected head pin fails closed"
+    },
+    {
+      "id": "NEG05_stale_txt_vs_json",
+      "expected_code": "stale_export",
+      "description": "Stale PH.txt body diverging from PH.json steps[].visible fails closed"
     }
   ]
 }
