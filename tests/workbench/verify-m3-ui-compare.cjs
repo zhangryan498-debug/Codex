@@ -86,6 +86,7 @@ with tempfile.TemporaryDirectory(dir="C:/tmp",prefix="u-") as tmp:
                 case.add("content_package", "v2", case.package())
 
             else:
+                case.observe("obs-missing",version,basis=None)
                 case.observe("obs-2",version,points=[
                     dict(offset_ms=1000,retained=3,viewers=12),dict(offset_ms=7000,retained=2,viewers=11)])
             print("ADDED",flush=True)
@@ -161,6 +162,8 @@ async function staleReplies(browser, origin, api) {
   const replies = {case: ready, validate: validation.reply, event: applied, reconcile: reconciled};
   const issues = [];
   let delayed, current, switchProfile, calls = 0;
+  let denial;
+  const writes = [], lookups = [];
   page.on("pageerror", error => issues.push(error.message));
   await page.route("**/*", async route => {
     const request = route.request();
@@ -182,6 +185,17 @@ async function staleReplies(browser, origin, api) {
         await gate.release.promise;
         return gate.ok ? route.fulfill({json: replies[key]})
           : route.fulfill({status: 422, json: {field_errors: ["choices"]}});
+      }
+      if (key === "case") lookups.push(new URL(request.url()).searchParams.get("idempotency_key"));
+      if (key === "event" || key === "reconcile") {
+        writes.push(request.postDataJSON());
+        if (key === "reconcile") {
+          current = {...evidence, lookup: null};
+          return route.fulfill({json: reconciled});
+        }
+        if (denial === "abort") return route.abort();
+        if (denial === "invalid") return route.fulfill({json: {...applied, attempt_id: null}});
+        return route.fulfill({status: denial.status, json: {error: {code: denial.code}}});
       }
       if (key === "validate") return route.fulfill({json: validation.reply});
       assert.equal(key, "case");
@@ -208,6 +222,67 @@ async function staleReplies(browser, origin, api) {
     focus: document.activeElement.outerHTML, selection: document.activeElement.selectionStart,
   }));
   try {
+    const fence = () => page.evaluate(() => JSON.parse(sessionStorage.getItem(
+      Object.keys(sessionStorage).find(key => key.startsWith("m3-pending:")))));
+    async function send(response, state) {
+      denial = response;
+      writes.length = 0;
+      await enter(ready, "READY");
+      await panel.locator("select").selectOption(validation.body.choices.choice);
+      await panel.locator("input").fill(validation.body.choices.reason_id);
+      await press("验证选择");
+      await wait("validated");
+      await press("确认模拟提交");
+      await wait(state);
+      assert.equal(writes.length, 1);
+      assert.equal(await panel.locator(".m3-confirm,input:enabled,select:enabled").count(), 0);
+    }
+    async function reopen(state) {
+      await page.reload();
+      await selector.selectOption({index: 1});
+      await wait(state);
+    }
+    for (const [status, code] of [[409, "M3_STALE_PREVIEW"], [422, "M3_INVALID_EVIDENCE"]]) {
+      for (const reload of [false, true]) {
+        await send({status, code}, String(status));
+        assert.equal(await fence(), null);
+        if (reload) await reopen("READY");
+        await press("重新检查");
+        await wait("READY");
+        assert.equal(lookups.at(-1), null);
+        assert.equal(await panel.locator("select:enabled").count(), 1);
+        assert.equal(writes.length, 1);
+        console.log("PASS denial", status, code, {reload});
+      }
+    }
+    for (const fault of ["abort", "invalid", {status: 500}, {status: 401}, {status: 429}]) {
+      await send(fault, "UNCERTAIN");
+      const key = writes[0].idempotency_key;
+      assert(key);
+      await reopen("UNCERTAIN");
+      await press("重新检查");
+      await wait("UNCERTAIN");
+      assert.deepEqual(lookups.slice(-2), [key, key]);
+      assert.equal((await fence()).key, key);
+      assert.equal(await panel.locator("input,select,.m3-confirm").count(), 0);
+      assert.equal(writes.length, 1);
+      console.log("PASS fenced", fault);
+    }
+    await send({status: 409, code: "M3_UNCERTAIN_RECONCILIATION_REQUIRED"}, "UNCERTAIN");
+    assert.deepEqual(await fence(), {check: true});
+    assert.equal(writes[0].operation, "cn_choice");
+    assert(reconciled.receipt.data.observation);
+    current = {...uncertain, lookup: null};
+    await press("重新检查");
+    await press("核对本次回执");
+    await wait("READY");
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], {case_id: ready.case_id, attempt_id: reconciled.attempt_id});
+    assert.deepEqual(lookups.slice(-2), [null, null]);
+    assert.equal(await fence(), null);
+    assert((await panel.innerText()).includes("SETTLED · 模拟回读 " + reconciled.attempt_id));
+    console.log("PASS cross-operation reconciliation without lookup");
+
     assert.equal(Object.keys(spec.states).length, 10);
     for (const [name, state] of Object.entries(spec.states)) {
       const value = state.status || String(state.http || state.transport);
@@ -420,6 +495,23 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       await confirm("content_v1", {package_id: "v1", hook_id: "h-1"});
       await confirm("observe", {version_id: "v1", observation_id: "obs-1"});
       await confirm("content_v2", {package_id: "v2", hook_id: "h-2", factor_id: "factor", change_id: "change"});
+      await panel.locator("[name=version_id]").fill("v2");
+      await panel.locator("[name=observation_id]").fill("obs-missing");
+      await act(button("验证选择"));
+      await wait("PARTIAL");
+      const partial = api.at(-1);
+      assert.equal(partial.path, "/api/m3/validate");
+      assert.equal(partial.reply.status, "PARTIAL");
+      assert.equal(partial.reply.data.observation.basis, null);
+      assert.equal(partial.reply.data.comparison.status, "HELD");
+      assert.equal(await panel.locator(".m3-confirm").count(), 0);
+      await record("partial");
+      const text = steps.at(-1).visible;
+      assert.match(text, /证据不完整 · 暂不可提交/);
+      assert.match(text, /口径未知/);
+      assert.match(text, /暂停对比 · M3_CONTENT_NONCOMPARABLE_SAMPLE/);
+      assert.doesNotMatch(text, /仅草稿预览/);
+      console.log("PASS missing basis PARTIAL", site);
       await confirm("observe", {version_id: "v2", observation_id: "obs-2"});
       const accepted = api.filter(row => row.path.endsWith("/event")).map(row => row.reply.receipt.data);
       const packages = accepted.filter(row => row.package).map(row => row.package);
@@ -458,6 +550,27 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
     for (const value of ["V1 8/10", "V2 3/12", "selected_hook_id", "synthetic_noncausal",
       "planned_fixture", "synthetic_material=true"]) assert((await panel.innerText()).includes(value), value);
     if (output) await panel.screenshot({path: path.join(output, "compare-" + index + ".png")});
+    if (index === 0 || index === 8) {
+      // Replay the start of a decision with the completed sequence retained as history.
+      const initial = api.find(row => row.path.startsWith("/api/m3/case?") && row.reply.decision_id).reply;
+      const prior = require("node:crypto").randomBytes(16).toString("hex");
+      const attempts = api.at(-1).reply.attempts.map(a => ({...a, decision_id: prior, status: "HISTORICAL",
+        receipt: {...a.receipt, data: {...a.receipt.data, decision_id: prior}}}));
+      assert(attempts.some(a => a.receipt.data.package));
+      if (!ph) assert(attempts.some(a => a.receipt.data.sections));
+      await page.route(origin + "/api/m3/case?*", route => route.fulfill({json: {...initial,
+        attempts: [...attempts, ...initial.attempts], lookup: null}}));
+      await page.reload();
+      await page.locator("#m3-case").waitFor();
+      if (ph) await page.evaluate(screen => openTask(screen, true), info.screen);
+      else await page.locator("#m3-case").selectOption({index: 1});
+      await wait("READY");
+      assert.equal(await panel.locator(ph ? "[name=package_id]" : "[name=snapshot_id]").count(), 1);
+      assert.equal(await panel.locator("[name=factor_id]").count(), 0);
+      assert.match(await panel.innerText(), /V2 3\/12/);
+      assert.doesNotMatch(await panel.innerText(), /两版观察已完成/);
+      console.log("PASS prior history", site, ph ? "content_v1" : "cn_listing");
+    }
     if (!ph && index === 15) {
       await act(button("重新选择或暂缓"));
       await panel.locator("select").selectOption("defer");
@@ -469,7 +582,7 @@ async function journey(browser, info, [line, width, height, input, colorScheme, 
       assert.equal(await panel.locator("input,select,.m3-confirm").count(), 0);
       assert.equal(api.at(-1).reply.reuse_allowed, false);
       await record("defer");
-      exportFile("CN-history.txt", steps.at(-1).visible);
+      exportFile("CN-history.txt", steps.at(-1).visible + "\n");
     }
     assert.deepEqual(problems, []);
     console.log("PASS", index, line, width, input, colorScheme, motion);

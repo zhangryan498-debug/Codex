@@ -72,7 +72,7 @@
       headers: {"X-DT-Local": "1", "Content-Type": "application/json"}});
     const response = await fetch(path, options);
     const body = await response.json().catch(() => null);
-    if (!response.ok) throw {status: response.status, fields: body?.field_errors, code: body?.error?.code};
+    if (!response.ok) throw {http: true, status: response.status, fields: body?.field_errors, code: body?.error?.code};
     if (!body) throw {status: 500};
     return body;
   }
@@ -213,10 +213,21 @@
     observe: {version_id: "版本编号", observation_id: "观察编号"},
     content_v2: {package_id: "内容包编号", hook_id: "开场编号", factor_id: "因素编号", change_id: "变更编号"},
   };
+  function currentRecords(view) {
+    return (view.attempts || []).filter(a => a.decision_id === view.decision_id &&
+      a.status !== "HISTORICAL" && a.receipt?.outcome === "APPLIED").map(a => a.receipt.data).filter(Boolean);
+  }
+  // Once V1 is applied the listing attempt becomes historical. The current
+  // package carries the accepted listing digest forward for later steps.
+  function hasListing(view, rows, pin) {
+    return rows.some(row => (row.sections && row.decision_id === view.decision_id) ||
+      (row.package && row.anchor?.decision_id === view.decision_id && digest(row.anchor.listing_sha256) &&
+        (!pin || row.anchor.listing_sha256 === pin)));
+  }
   function nextStep(view) {
     if (!view.decision_id) return "cn_choice";
-    const rows = records(view);
-    if (view.line === cn && !rows.some(r => r.sections)) return "cn_listing";
+    const rows = currentRecords(view);
+    if (view.line === cn && !hasListing(view, rows)) return "cn_listing";
     const count = rows.filter(r => r.package || r.observation).length;
     return ["content_v1", "observe", "content_v2", "observe"][count];
   }
@@ -373,7 +384,11 @@
           (!attempt && (locked || pending()))) return;
       const stamp = ++epoch;
       const valid = () => live(stamp) && !stopped.has(identity) && marks.get(identity) === view.revision;
-      const entry = attempt ? {...pending(), attempt} : {key: crypto.randomUUID(), operation: request.operation};
+      const previous = pending();
+      const sameAttempt = previous?.attempt === attempt || view.lookup?.attempt_id === attempt;
+      const entry = attempt
+        ? (sameAttempt && previous?.key ? {attempt, key: previous.key} : {attempt})
+        : {key: crypto.randomUUID(), operation: request.operation};
       remember(entry);
       locked = true;
       review.replaceChildren();
@@ -383,7 +398,8 @@
         const result = attempt ? await read("/api/m3/reconcile", {case_id: scope.case_id, attempt_id: attempt})
           : await read("/api/m3/event", {...request, idempotency_key: entry.key});
         if (!valid()) return;
-        const decision = entry.operation === "cn_choice" || (attempt && result.receipt?.data?.actor_choice) ? result.receipt?.data?.decision_id : view.decision_id;
+        const choice = attempt ? result.receipt?.data?.actor_choice : entry.operation === "cn_choice";
+        const decision = choice ? result.receipt?.data?.decision_id : view.decision_id;
         if (!compatible(result) || !attemptId(result.attempt_id) || (attempt && result.attempt_id !== attempt) ||
             result.revision < view.revision || !attemptId(decision) || result.decision_id !== decision ||
             result.receipt?.attempt_id !== result.attempt_id || !["APPLIED", "FAILED"].includes(result.receipt.outcome))
@@ -392,6 +408,11 @@
         await refresh(true);
       } catch (error) {
         if (!valid()) return;
+        if (!attempt && error.http && [400, 403, 409, 422].includes(error.status)) {
+          remember(error.status === 409 && error.code === "M3_UNCERTAIN_RECONCILIATION_REQUIRED"
+            ? {check: true} : null);
+          return fail(error);
+        }
         report("UNCERTAIN", states.UNCERTAIN + " · " + (failures[error.status] || "未收到可核对回执"));
       }
     }
@@ -412,19 +433,22 @@
             !Number.isSafeInteger(result.request.expected_revision) || result.created !== false || (result.status === "READY" && result.blockers?.length) ||
             Object.keys(result.request.choices).length !== Object.keys(payload.choices).length ||
             Object.keys(payload.choices).some(k => result.request.choices[k] !== payload.choices[k])) throw {status: 409};
-        const draft = !payload.operation.startsWith("cn_") &&
-          (view.draft_only || result.draft_only !== false || result.reuse_allowed !== true ||
+        const setup = payload.operation === "cn_choice" || payload.operation === "cn_listing";
+        const draft = !setup &&
+          (view.draft_only || result.draft_only !== false ||
             !digest(result.data?.anchor?.listing_sha256) ||
             (scope.line === ph ? result.data.anchor.listing_sha256 !== view.listing?.receipt_raw_sha256
-              : !records(view).some(row => row.sections && row.decision_id === view.decision_id)));
-        review.append(heading(draft ? "仅草稿预览 · 不可提交" : "模拟提交前核对"),
+              : !hasListing(view, currentRecords(view), result.data.anchor.listing_sha256)));
+        review.append(heading(result.status === "PARTIAL" ? "证据不完整 · 暂不可提交" :
+          draft ? "仅草稿预览 · 不可提交" : "模拟提交前核对"),
           paragraph(Object.values(payload.choices).join(" · ")), projections([result.snapshot || result.data]),
           detail("本次来源", result.source_refs));
         if (result.status === "PARTIAL") {
           report("PARTIAL", states.PARTIAL);
           return;
         }
-        if (!draft) {
+        // CN setup creates the reusable listing, so its own previews precede reuse.
+        if (!draft && result.status === "READY" && (setup || result.reuse_allowed === true)) {
           const commit = button("确认模拟提交");
           commit.className = "m3-confirm";
           commit.onclick = () => { if (live(stamp)) submit(result.request); };
@@ -486,7 +510,8 @@
         report(view.status, view.status + " · " + (historyOnly ? "只读历史 · " : "") + states[view.status]);
         content.replaceChildren(facts(view));
         const waiting = view.attempts?.filter(a => a.status === "UNCERTAIN") || [];
-        const resolved = fence?.key ? view.lookup : view.attempts?.find(a => a.attempt_id === fence?.attempt);
+        const resolved = (fence?.key && view.lookup) ||
+          (fence?.attempt ? view.attempts?.find(a => a.attempt_id === fence.attempt) : null);
         const readback = fence && resolved && compatible(resolved) && resolved.revision === view.revision &&
           resolved.decision_id === view.decision_id && (!fence.attempt || fence.attempt === resolved.attempt_id) &&
           (!fence.decision || fence.decision === view.decision_id) && attemptId(resolved.attempt_id) &&
