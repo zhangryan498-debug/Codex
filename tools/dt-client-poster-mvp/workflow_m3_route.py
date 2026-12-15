@@ -5,9 +5,8 @@ from datetime import datetime, timezone
 import json
 
 from workflow_m1_decision import DecisionError
-from workflow_m3_content import _Content
+from workflow_m2_context import BindingError
 from workflow_m3_identity import IdentityError, offline_flags, semantic_sha256, validate_case_id
-from workflow_m3_ph import AMBIGUOUS, PHError, SWAPPED, WITHDRAWN, _latest
 from workflow_m3_sources import SourceError, _QA_PREFIXES
 from workflow_m3_transport import RouteError as WireError, request
 
@@ -98,7 +97,7 @@ class Route:
             with app.gate:
                 try:
                     self.preflight(self.screening(), app.m1_clock())
-                except (RouteError, IdentityError, PHError):
+                except (RouteError, IdentityError, BindingError):
                     # Keep the configured profile inspectable after invalid local custody.
                     # Every request independently verifies its current state before use.
                     pass
@@ -107,18 +106,23 @@ class Route:
         config = self.config
         if config.identity["site_profile"] == "CN/Douyin":
             return config.screening_id
+        from workflow_m3_ph import AMBIGUOUS, SWAPPED, _latest
+
         try:
             screening, link = _latest(self.app.m1, config.screening_id, config.identity, _CLOCK_MAX)
             if link is None or config.ph_bindings.get(screening) != config.identity:
                 raise RouteError("m1_conflict")
         except (IdentityError, OSError, ValueError, KeyError) as error:
-            if isinstance(error, (IdentityError, PHError)) and error.code not in (AMBIGUOUS, SWAPPED):
+            if isinstance(error, (IdentityError, BindingError)) and error.code not in (AMBIGUOUS, SWAPPED):
                 raise domain_error(error) from None
             raise RouteError("m1_conflict") from None
         return screening
 
     def handle(self, screening):
-        return semantic_sha256({"scope": self.config.identity, "screening": screening})[:32]
+        return semantic_sha256({
+            "scope": self.config.identity, "profile_path": str(self.app.root),
+            "screening": screening,
+        })[:32]
 
     def capability(self):
         if self.config is None:
@@ -153,7 +157,7 @@ class Route:
                     result.update(revision=current.revision, preview_sha256=current.preview,
                                   decision_id=current.current)
                 return result
-            except (IdentityError, PHError) as error:
+            except (IdentityError, BindingError) as error:
                 raise domain_error(error) from None
             except RouteError:
                 raise
@@ -161,6 +165,8 @@ class Route:
                 raise RouteError("internal_error") from None
 
     def preflight(self, screening, now):
+        from workflow_m3_content import _Content
+
         config = self.config
         cn = ph = None
         if config.identity["site_profile"] == "CN/Douyin":
@@ -182,7 +188,7 @@ def domain_error(error, field=None):
     code = error.code
     if code.lower().endswith("clock_rollback"):
         code = "CLOCK_ROLLBACK"
-    elif code in (AMBIGUOUS, SWAPPED, "identity_mismatch", "decision_lineage_mismatch"):
+    elif code in ("identity_mismatch", "decision_lineage_mismatch"):
         code = "m1_conflict"
     elif code in ("CN_ACTIVE_SYSTEM_STOP", "CN_CURRENT_DEFER"):
         code = _INELIGIBLE
@@ -231,10 +237,14 @@ class Case:
 
     def lifecycle(self, decision):
         if (self.cn_view and self.cn_view["system_block"] == _STOP
-                or decision and decision["system_block"]
-                or not self.choice and self.content.ph_view["reason"] == WITHDRAWN
-                and (not decision or decision["actor_choice"] != "defer")):
+                or decision and decision["system_block"]):
             return _INELIGIBLE
+        if not self.choice:
+            from workflow_m3_ph import WITHDRAWN
+
+            if (self.content.ph_view["reason"] == WITHDRAWN
+                    and (not decision or decision["actor_choice"] != "defer")):
+                return _INELIGIBLE
         if decision:
             decision_screen = (decision["screening"]["decision_id"] if self.choice
                                else decision["source_task_ids"]["screening"])
@@ -329,6 +339,9 @@ class Case:
         if domain == "cn_choice":
             result = self.choice.reconcile(attempt_id)
         elif domain == "cn_listing":
+            view = self.listing.inspect(attempt_id)
+            if view["block"] not in (None, _PENDING):
+                raise RouteError(_STALE if view["block"] == _STALE else _INVALID, "attempt_id")
             result = self.listing.reconcile(attempt_id)
         elif domain == "content":
             result = self.content.inspect(attempt_id, reconcile=True)

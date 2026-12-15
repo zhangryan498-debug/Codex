@@ -22,7 +22,8 @@ import verify_m3_key as option
 import workflow_m3_cn_listing as listing
 from server import Handler, Workbench
 from workflow_m3_identity import offline_flags
-from workflow_m3_route import Case, CaseConfig, _Content
+from workflow_m3_content import _Content
+from workflow_m3_route import Case, CaseConfig
 
 
 ROOT = None
@@ -160,15 +161,22 @@ class VerifyAPI(unittest.TestCase):
         return CaseConfig(case.identity, ph["screening"], case.source, case.journal, case.effects,
                           ph_bindings=ph["case_bindings"], ph_envelope_sha256=ph["request_envelope_sha256"])
 
-    def call(self, path, body=None, *, method=None, headers=None, status=200, code=None, samples=None):
+    def call(self, path, body=None, *, method=None, headers=None, raw_headers=None,
+             status=200, code=None, samples=None):
         net = HTTPConnection("127.0.0.1", self.port, timeout=5)
         method = method or ("GET" if body is None else "POST")
         request_headers = ({"Origin": f"http://127.0.0.1:{self.port}", "X-DT-Local": "1",
                             "Content-Type": "application/json"} if method == "POST" else {})
         before = self.clock.samples
         try:
-            net.request(method, path, json.dumps(body).encode() if isinstance(body, dict) else body,
-                        headers=request_headers | (headers or {}))
+            raw = json.dumps(body).encode() if isinstance(body, dict) else body
+            if raw_headers is None:
+                net.request(method, path, raw, headers=request_headers | (headers or {}))
+            else:
+                net.putrequest(method, path, skip_host=True)
+                for header, value in raw_headers:
+                    net.putheader(header, value)
+                net.endheaders(raw)
             response = net.getresponse()
             result = json.loads(response.read())
             self.assertEqual(response.status, status, result)
@@ -219,8 +227,14 @@ class VerifyAPI(unittest.TestCase):
             (valid + b" ", {"Origin": "http://wrong.example"}, 403, "invalid_origin", 0),
             (valid + b" ", {}, 400, "invalid_payload", 0),
             (b'{"a":1,"a":2}', {}, 400, "invalid_payload", 0),
+            (b'{"choices":{"a":1,"a":2}}', {}, 400, "invalid_payload", 0),
+            (b'{"a":NaN}', {}, 400, "invalid_payload", 0),
+            (b'{"a":"\xff"}', {}, 400, "invalid_payload", 0),
+            (b'[]', {}, 400, "invalid_payload", 0),
             (b'{"a":"\\ud800"}', {}, 400, "invalid_payload", 0),
             (valid, {}, 409, "m1_workspace_required", 1),
+            (json.dumps(payload | {"live": False}).encode().ljust(12288), {},
+             422, "M3_INVALID_EVIDENCE", 0),
             (payload | {"operation": "price"}, {}, 422, "M3_INVALID_EVIDENCE", 0),
             (payload | {"workspace": "other"}, {}, 422, "M3_INVALID_EVIDENCE", 0),
         ):
@@ -228,11 +242,38 @@ class VerifyAPI(unittest.TestCase):
                 self.call("/api/m3/validate", body, headers=headers, status=status, code=code, samples=samples)
         self.call("/api/m3/case?case_id=" + UNKNOWN + "&%63ase_id=" + UNKNOWN,
                   status=422, code="M3_INVALID_EVIDENCE", samples=0)
-        self.call("/api/m3/case?case_id=" + UNKNOWN, status=409, code="m1_workspace_required")
+        case_path = "/api/m3/case?case_id=" + UNKNOWN
+        self.call(case_path, status=409, code="m1_workspace_required")
+        for suffix in ("&idempotency_key=", "&%77orkspace=other"):
+            self.call(case_path + suffix, status=422, code="M3_INVALID_EVIDENCE", samples=0)
+        self.call("/api/m3/validate?case_id=" + UNKNOWN, payload,
+                  status=422, code="M3_INVALID_EVIDENCE", samples=0)
+        host = ("Host", f"127.0.0.1:{self.port}")
+        origin = ("Origin", "http://" + host[1])
+        local = ("X-DT-Local", "1")
+        content = ("Content-Type", "application/json")
+        length = ("Content-Length", str(len(valid)))
+        for raw_headers, code in (
+            ([host, host, origin, local, content], "invalid_host"),
+            ([host, local, content], "m1_same_origin_required"),
+            ([host, origin, origin, local, content], "invalid_origin"),
+            ([host, origin, local, local, content], "invalid_request"),
+            ([host, origin, local, content, content], "invalid_request"),
+        ):
+            self.call("/api/m3/validate", valid, raw_headers=raw_headers, status=403, code=code)
+        for framing, raw in (
+            ([], valid), ([length, length], valid), ([length], valid + b" "),
+            ([length, ("Transfer-Encoding", "chunked")], valid),
+        ):
+            self.call("/api/m3/validate", raw, raw_headers=[host, origin, local, content, *framing],
+                      status=400, code="invalid_payload")
+        self.call(case_path, b"x", method="GET", raw_headers=[host, ("Content-Length", "1")],
+                  status=400, code="invalid_payload")
         self.assertEqual(snapshot(profile_path), before)
 
     def test_content_and_replay_both_lines(self):
-        for site in ("CN", "PH"):
+        other = None
+        for site in ("CN", "PH", "CN"):
             with self.subTest(site=site):
                 case = fixtures.Case(self, site)
                 case.add("content_package", "v1", case.package())
@@ -257,6 +298,17 @@ class VerifyAPI(unittest.TestCase):
                 self.assertEqual(replay["receipt"], first["receipt"])
                 self.assertEqual(self.inspect(case_id, idempotency_key="key")["lookup"]["receipt"],
                                  first["receipt"])
+                if other is not None:
+                    other_handle, other_attempt, other_sku = other
+                    self.call("/api/m3/case?case_id=" + other_handle + "&idempotency_key=key",
+                              status=409, code="m1_conflict")
+                    self.call("/api/m3/reconcile", {"case_id": case_id, "attempt_id": other_attempt},
+                              status=422, code="M3_INVALID_EVIDENCE")
+                    self.assertNotEqual(first["attempt_id"], other_attempt)
+                    if site == "CN":
+                        self.assertEqual(case.identity["sku_id"], other_sku)
+                if other is None:
+                    other = case_id, first["attempt_id"], case.identity["sku_id"]
                 self.event(req | {"choices": fixtures.FIRST | {"hook_id": "h-2"}}, "key",
                            status=409, code="M3_IDEMPOTENCY_CONFLICT")
                 attempt = {"case_id": case_id, "attempt_id": first["attempt_id"]}
@@ -311,6 +363,54 @@ class VerifyAPI(unittest.TestCase):
                    code="M3_BLOCKED_INELIGIBLE_DECISION")
         self.assertEqual(self.inspect(case_id)["status"], "HISTORICAL")
 
+    def test_cn_listing_reconciliation_requires_current_proof(self):
+        for fault in ("expired", "superseded", "current"):
+            with self.subTest(fault=fault):
+                fixture = fixtures.cn_fixture.ListingCase()
+                self.addCleanup(fixture.doCleanups)
+                fixture.setUp()
+                case = fixture.case
+                cutoff = fixtures.cn_fixture.CUTOFF
+                now = datetime.fromisoformat(cutoff)
+                later = (now + timedelta(seconds=1)).isoformat()
+                windows = {"readback": {"expiry": later}} if fault == "expired" else None
+                source = fixture.intake(windows=windows)
+                fixture.parent()
+                OWNED.add(case.root)
+                config = CaseConfig(case.identity, "b" * 32, case.store, fixture.checkpoint,
+                                    fixtures.cn_fixture.EffectCheckpoint(case.profile),
+                                    cn_context=case.context, cn_cutoff=cutoff,
+                                    cn_listing_checkpoint=fixture.effects_checkpoint)
+                self.start(case.profile, Clock(cutoff), config)
+                case_id = self.session()["m3_cases"][0]["case_id"]
+                request = self.validate(case_id, "cn_listing", fixtures.cn_fixture.SNAPSHOT)
+                publish = listing._Listing.publish_effect
+
+                def interrupt(state, effect):
+                    publish(state, effect)
+                    raise RuntimeError("interrupted after durable proof")
+
+                with patch.object(listing._Listing, "publish_effect", interrupt):
+                    self.event(request, "listing", status=500, code="internal_error")
+                pending = self.inspect(case_id, idempotency_key="listing")["lookup"]
+                self.assertEqual(pending["status"], "UNCERTAIN")
+                attempt = {"case_id": case_id, "attempt_id": pending["attempt_id"]}
+                self.clock.value = later
+                if fault == "superseded":
+                    case.add("listing", fixtures.cn_fixture.SNAPSHOT["snapshot_id"],
+                             fixtures.cn_fixture.SNAPSHOT, revision=2, previous=source,
+                             observed=later, received=later, cutoff=later, recorded=later)
+                before = snapshot(case.profile)
+                if fault == "current":
+                    self.assertTrue(self.call("/api/m3/reconcile", attempt)["created"])
+                    self.assertFalse(self.call("/api/m3/reconcile", attempt)["created"])
+                else:
+                    status, code = ((422, "M3_INVALID_EVIDENCE") if fault == "expired"
+                                    else (409, "M3_STALE_PREVIEW"))
+                    denial = self.call("/api/m3/reconcile", attempt, status=status, code=code)
+                    self.assertEqual(denial["field_errors"], ["attempt_id"])
+                    self.assertEqual(snapshot(case.profile), before)
+
     def test_ph_screening_succession_clock_and_precedence(self):
         case = fixtures.Case(self, "PH")
         case.add("content_package", "v1", case.package())
@@ -328,7 +428,12 @@ class VerifyAPI(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.event(req, "old", status=409, code="m1_conflict")
         renewal = req | {"case_id": second}
+        before = snapshot(self.app.root)
+        self.event(renewal | {"decision_id": UNKNOWN}, "new", status=422, code="M3_INVALID_EVIDENCE")
+        self.call("/api/m3/reconcile", {"case_id": second, "attempt_id": UNKNOWN},
+                  status=422, code="M3_INVALID_EVIDENCE")
         self.event(renewal, "old", status=422, code="M3_BLOCKED_INELIGIBLE_DECISION")
+        self.assertEqual(snapshot(self.app.root), before)
         stop = case.fixture.case.app.m1.record_system_stop(second_screen, parent_decision_id=case.decision, idempotency_key="stop",
             reason="Sourced synthetic stop", now=self.clock.value)[0]["decision_id"]
         for key in ("old", "new"):
@@ -338,6 +443,25 @@ class VerifyAPI(unittest.TestCase):
         current = self.inspect(second)
         self.assertEqual(current["status"], "HISTORICAL")
         self.assertEqual(len(current["history"]), 2)
+        self.assertTrue(all(not row["reuse_allowed"] for row in current["history"]))
+
+    def test_ph_renewal_and_missing_link(self):
+        case = fixtures.Case(self, "PH")
+        case.add("content_package", "v1", case.package())
+        self.start(case.app.tasks_dir.parent, Clock(case.clock), self.config(case))
+        first = self.session()["m3_cases"][0]["case_id"]
+        request = self.validate(first, "content_v1", fixtures.FIRST)
+        successor = case.fixture.case.successor()
+        self.clock.value = case.fixture.case.now
+        self.assertEqual(self.session()["m3_cases"], [])
+        self.event(request, "existing", status=409, code="m1_conflict")
+        case.base["ph"]["case_bindings"][successor] = case.identity
+        second = self.session()["m3_cases"][0]["case_id"]
+        self.assertNotEqual(first, second)
+        before = snapshot(self.app.root)
+        self.event(request | {"case_id": second}, "new", status=409, code="M3_RENEWAL_REQUIRED")
+        self.assertEqual(self.inspect(second)["status"], "HISTORICAL")
+        self.assertEqual(snapshot(self.app.root), before)
 
     def test_corrupt_history_precedes_membership(self):
         case = fixtures.Case(self, "CN")
