@@ -341,6 +341,8 @@ class Case:
                                        result["status"] in ("READY", "SETTLED"))
         result["source_refs"] = refs or []
         return {**result, **offline_flags(), "case_id": self.handle, "line": self.content.site,
+                "workspace_id": self.content.scope["workspace_id"],
+                "loop_product_id": self.content.scope["loop_product_id"],
                 "screening": self.screening, "revision": self.revision, "preview_sha256": self.preview,
                 "decision_id": result.get("decision_id", self.current)}
 
