@@ -64,3 +64,13 @@
   .m3 { padding: 12px; }
   .m3 .m3-fields { grid-template-columns: 1fr; }
 }
+
+.m3 .m3-compare :is(article,h4) { margin-block: 12px; color: inherit; }
+.m3 .m3-versions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 16px; }
+.m3 .m3-compare article { padding: 12px; border-block-start: 2px solid var(--case-accent); }
+.m3 .m3-compare pre { padding: 8px; border-inline-start: 2px solid var(--case-edge); font: inherit; }
+.m3 .m3-confirm { background: var(--case-accent); color: var(--case-paper); }
+.m3 button[aria-disabled=true] { cursor: not-allowed; border-style: dashed; }
+@media (max-width: 600px) {
+  .m3 .m3-versions { grid-template-columns: 1fr; }
+}
