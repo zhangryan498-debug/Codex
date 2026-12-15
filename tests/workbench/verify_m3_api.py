@@ -33,6 +33,7 @@ M3_MODULES = {MODULE, "workflow_m3_transport"}
 M3_PATHS = {"/api/m3/" + name for name in ("case", "validate", "event", "reconcile")}
 BASE = "65325835347e9d3ef2bd1a6a41ab578fe5aa5b4c"
 UNKNOWN = "e" * 32
+IDENTITY_FIELDS = ("workspace_id", "loop_product_id")
 
 
 def static_scan():
@@ -195,9 +196,14 @@ def snapshot(root):
 
 
 class VerifyAPI(unittest.TestCase):
+    def setUp(self):
+        self.case_identities = {}
+
     def start(self, profile_path, clock, config=None):
         app = Workbench(profile_path, option.ROOT, None, None, m1_clock=clock, m3_case=config)
         clock.app = app
+        if config is not None:
+            self.case_identities[app] = dict(config.identity)
         self.addCleanup(app.executor.shutdown)
         while True:
             server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -259,12 +265,27 @@ class VerifyAPI(unittest.TestCase):
             if samples is None:
                 samples = 0 if status in (400, 403) else 1
             self.assertEqual(self.clock.samples - before, samples)
+            if status == 200:
+                self.assert_case_identity(result)
+                for attempt in result.get("attempts", ()):
+                    self.assert_case_identity(attempt)
+                if result.get("lookup") is not None:
+                    self.assert_case_identity(result["lookup"])
         if code:
             self.assertEqual(result["error"]["code"], code, result)
         return result
 
+    def assert_case_identity(self, response):
+        for field in IDENTITY_FIELDS:
+            self.assertIsInstance(response.get(field), str, field)
+            self.assertTrue(response[field], field)
+            self.assertEqual(response[field], self.case_identities[self.app][field], field)
+
     def session(self):
-        return self.call("/api/session")
+        response = self.call("/api/session")
+        for capability in response.get("m3_cases", ()):
+            self.assertEqual(set(capability), {"case_id", "line", "screening"})
+        return response
 
     def inspect(self, case_id, **query):
         return self.call("/api/m3/case?" + urlencode(dict(case_id=case_id, **query)))
@@ -391,6 +412,14 @@ class VerifyAPI(unittest.TestCase):
                 self.assertEqual(item["line"], self.config(case).identity["site_profile"])
                 before = snapshot(self.app.root)
                 req = self.validate(case_id, "content_v1", fixtures.FIRST)
+                for field in IDENTITY_FIELDS:
+                    supplied = {field: case.identity[field]}
+                    query = urlencode({"case_id": case_id, **supplied})
+                    self.call("/api/m3/case?" + query, status=422, code="M3_INVALID_EVIDENCE", samples=0)
+                    self.call("/api/m3/validate", req | supplied, status=422,
+                              code="M3_INVALID_EVIDENCE", samples=0)
+                    self.event(req | supplied, "key", status=422, code="M3_INVALID_EVIDENCE", samples=0)
+                self.assertEqual(snapshot(self.app.root), before)
                 self.call("/api/m3/case?case_id=" + UNKNOWN, status=409, code="m1_conflict")
                 self.event(req | {"decision_id": UNKNOWN}, "key", status=422,
                            code="M3_INVALID_EVIDENCE", samples=1)
@@ -444,6 +473,10 @@ class VerifyAPI(unittest.TestCase):
                                       "preview_sha256": pin["preview_sha256"]}, key,
                                status=409, code="M3_IDEMPOTENCY_CONFLICT")
                 attempt = {"case_id": case_id, "attempt_id": first["attempt_id"]}
+                for field in IDENTITY_FIELDS:
+                    self.call("/api/m3/reconcile", attempt | {field: case.identity[field]},
+                              status=422, code="M3_INVALID_EVIDENCE", samples=0)
+                self.assertEqual(snapshot(self.app.root), after)
                 reconciled = self.call("/api/m3/reconcile", attempt)
                 self.assert_projection(reconciled, current, status="SETTLED", reuse=True)
                 self.assertEqual(reconciled["receipt"], first["receipt"])
@@ -560,6 +593,10 @@ class VerifyAPI(unittest.TestCase):
         self.start(case.profile, Clock(config.cn_cutoff), config)
         case_id = self.session()["m3_cases"][0]["case_id"]
         before = snapshot(case.profile)
+        initial = self.inspect(case_id)
+        self.assertIsNone(initial["decision_id"])
+        self.assertEqual(initial["status"], "READY")
+        self.assertEqual(snapshot(case.profile), before)
         req = self.validate(case_id, "cn_choice", {"choice": "prepare", "reason_id": "reviewed"})
         self.assertIsNone(req["decision_id"])
         for reason in ("unknown-reason", "other-case-review"):
