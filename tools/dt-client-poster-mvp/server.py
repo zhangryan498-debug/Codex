@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import shutil
 from tempfile import TemporaryDirectory
 import threading
@@ -81,6 +82,7 @@ import workflow_selection_trial
 import workflow_selection_screen
 import workflow_m1_decision
 import workflow_m1_draft_route
+import workflow_m2_route
 import workflow_m1_seller_mapping
 import workflow_campaign_options
 import workflow_ad_experiment
@@ -436,6 +438,8 @@ class Workbench:
                 raise ValueError("M1 requires local profile task storage.")
             self.m1 = workflow_m1_seller_mapping.SellerMapping(self.tasks_dir, m1_context)
         self.m1_draft = workflow_m1_draft_route.DraftRoute(profile, self.m1, bind_data_path)
+        self.m2_sources = workflow_m2_route.SourceStore(self)
+        self.m2_journal = workflow_m2_route.journal.JournalStore(self)
         self.fixtures = read_json(APP / "fixtures" / "manifest.json")
         core_tools = {tool["id"]: (tool, run_role_tool) for tool in public_tools()}
         extra_tools = {tool["id"]: (tool, self.run_extra_role) for tool in role_tools_extra.public_tools()}
@@ -3722,8 +3726,13 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError(400, "invalid_payload", "请求数据格式无效或超出长度限制。") from None
 
     def guarded(self, action):
+        strict_wire = False
         try:
-            if urlsplit(self.path).path != "/api/m1/draft":
+            path = urlsplit(self.path).path
+            m2_route = ((self.command == "GET" and path == workflow_m2_route.LISTING)
+                        or (self.command == "POST" and path in workflow_m2_route.POST_OPERATIONS))
+            strict_wire = path == "/api/m1/draft" or m2_route
+            if not strict_wire:
                 self.allowed_origin()
             action()
         except douyin_own_post.OwnPostError as error:
@@ -3731,8 +3740,17 @@ class Handler(BaseHTTPRequestHandler):
             if error.retry_after is not None:
                 detail["retry_after_seconds"] = error.retry_after
             self.as_json({"error": detail, "manual_fallback": douyin_own_post.FALLBACK}, error.status)
+        except workflow_m2_route.RouteError as error:
+            body = {"error": {"code": error.code, "message": str(error)}}
+            if error.field_errors:
+                body["field_errors"] = error.field_errors
+            self.as_json(body, error.status)
+            if error.status in (400, 403):
+                self.finish_listing_denial()
         except (APIError, TaskModelError) as error:
             self.as_json({"error": {"code": error.code, "message": str(error)}}, error.status)
+            if strict_wire and error.status in (400, 403):
+                self.finish_listing_denial()
         except ConnectorError as error:
             self.as_json({"error": {"code": error.code, "message": str(error)}}, 400)
         except (BrokenPipeError, ConnectionResetError):
@@ -3741,6 +3759,23 @@ class Handler(BaseHTTPRequestHandler):
             self.as_json({"error": {"code": "not_found", "message": "请求的本机文件不存在。"}}, 404)
         except Exception:
             self.as_json({"error": {"code": "internal_error", "message": "本机程序未完成请求。"}}, 500)
+
+    def finish_listing_denial(self):
+        # On Windows, closing with an unread upload can reset the connection
+        # before the caller receives the JSON denial. Bound the discard.
+        self.close_connection = True
+        deadline = monotonic() + 0.05
+        remaining = workflow_m2_route.MAX_BODY + 1
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while remaining and monotonic() < deadline:
+                self.connection.settimeout(max(0.001, deadline - monotonic()))
+                chunk = self.connection.recv(min(remaining, 4096))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
 
     def do_GET(self):
         self.guarded(self.get)
@@ -3764,6 +3799,8 @@ class Handler(BaseHTTPRequestHandler):
             self.m1_decision(url.query)
         elif path == "/api/m1/draft":
             self.m1_draft(url.query)
+        elif path == workflow_m2_route.LISTING:
+            self.m2_listing(url, "inspect")
         elif path == "/api/session":
             self.as_json(self.app.session())
         elif path == "/api/model-workspace" and self.app.customer_models is not None:
@@ -3863,6 +3900,18 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError(error.status, error.code, str(error)) from None
         self.as_json(result)
 
+    def m2_listing(self, url, operation):
+        payload = workflow_m2_route.request(self, url, operation)
+        try:
+            result = workflow_m2_route.run(
+                self.app, operation, payload, read_local_proof=self.app.m2_journal._read_local_proof,
+            )
+        except (APIError, workflow_m2_route.RouteError):
+            raise
+        except Exception:
+            raise APIError(500, "internal_error", "本机程序未完成请求。") from None
+        self.as_json(result)
+
     def do_POST(self):
         self.guarded(self.post)
 
@@ -3913,6 +3962,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/api/m1/draft":
             return self.m1_draft(url.query, write=True)
+        if path in workflow_m2_route.POST_OPERATIONS:
+            return self.m2_listing(url, workflow_m2_route.POST_OPERATIONS[path])
         match = douyin_own_post.ROUTE.fullmatch(path)
         if match or self.app.own_post:
             body = self.fixture_post_body()
