@@ -1,0 +1,59 @@
+{
+  "kind": "seller",
+  "revision": 1,
+  "source_kind": "synthetic_offline_fixture",
+  "source_ref": "SYN-M2-SELLER-PH-DESK-001",
+  "match_class": "EXACT_SKU",
+  "seller_identity": {
+    "workspace_id": "WS-PH-SYN-001",
+    "site": "PH",
+    "seller_shop": "PH-SELLER-SHOP-SYN-01",
+    "product_id": "PH-SYN-PRODUCT",
+    "sku_id": "PH-SYN-SKU",
+    "sku_revision": 1
+  },
+  "site": "PH",
+  "currency": "PHP",
+  "scope": "synthetic_offline",
+  "execution_authorized": false,
+  "observed_at": "2026-12-12T08:00:00+08:00",
+  "valid_until": "2026-12-14T08:00:00+08:00",
+  "m1_source_sha256": {
+    "SYN-SELLER-CAT-PH-DESK-001": "0dde73cd9968d108af56c206d7d898100eb68b98be2d34180fe180edbe7f979c",
+    "SYN-SELLER-SPEC-PH-DESK-001": "dbe72fdba72854307593f9094ed97c84f9152b91406c96cc9a9af74a046f9e2e"
+  },
+  "references": [],
+  "values": {
+    "product_name": "Desk Organizer Pouch",
+    "pack_count": 1,
+    "compartment_count": 3,
+    "dimensions_cm": [
+      24,
+      16,
+      9
+    ],
+    "title_terms": [
+      "Desk Organizer Pouch",
+      "3 Compartments",
+      "1 Piece"
+    ],
+    "description": null,
+    "search_terms": [
+      "desk organizer pouch"
+    ],
+    "hashtags": [
+      "#DeskOrganizerPouch"
+    ],
+    "brand_status": "unbranded",
+    "category_id": "HOME_STORAGE",
+    "required_attributes": {},
+    "package_weight_g": 180,
+    "packaged_dimensions_cm": null,
+    "policy_facts": {
+      "certification": null,
+      "cod": null,
+      "delivery": null,
+      "returns": null
+    }
+  }
+}
