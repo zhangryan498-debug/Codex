@@ -586,10 +586,13 @@ label:has(input[type="checkbox"], input[type="radio"]) {
   min-height: 47px;
 }
 /* C4-2 danger end */
+#poster-form > .poster-fields { display:contents; }
 /* C5-3 (AD-C3, Role 2 option (a)): at >=1024px the product form's action row stays pinned to the viewport bottom so #make-poster is above the fold at 1366x768; scroll-padding keeps Tab focus clear of it (UX-16). */
 @media (min-width:1024px) {
   html { scroll-padding-bottom:140px; }
-  #poster-form > .form-bottom { position:sticky; bottom:0; z-index:2; background:var(--surface); border-top:1px solid var(--line); padding-block:12px; }
+  /* Bound sticky travel to the fields below the image chooser. */
+  #poster-form > .poster-fields { display:flex; flex-direction:column; flex:1 0 auto; }
+  #poster-form .form-bottom { position:sticky; bottom:0; z-index:2; background:var(--surface); border-top:1px solid var(--line); padding-block:12px; }
 }
 /* C6-1 (AD-C5, proposal:128/230/344): one 2-column desktop workspace for product, transcription and role views; the right preview stays in view while the left form scrolls. Narrow (<=1023) and Mobile (<=680) tiers above are unchanged; saved-product keeps its full-width result. */
 @media (min-width:1024px) {

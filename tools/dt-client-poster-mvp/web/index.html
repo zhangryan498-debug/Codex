@@ -219,6 +219,7 @@
               <label><input type="radio" name="workspace-image-mode" id="workspace-image-existing" checked> 用已有商品图</label>
               <label><input type="radio" name="workspace-image-mode" id="workspace-image-new"> 生成新图片</label>
             </fieldset>
+            <div class="poster-fields">
             <div class="ws-help" id="workspace-image-gate" hidden>
               <p id="workspace-image-need" role="status"></p><div data-v2-dispatch-wrap="image"><button type="button" class="button outline" data-v2-dispatch="image" hidden>验证本机生图路由</button><p data-v2-dispatch-result="image" class="muted" role="status"></p></div>
               <div class="ws-actions"><button type="button" class="button outline" id="workspace-image-models">配置图片生成模型</button><button type="button" class="button neutral" id="workspace-image-reuse">改用已有图片</button><button type="button" class="button neutral" id="workspace-image-later">稍后处理</button></div>
@@ -281,6 +282,7 @@
               <button type="submit" class="button primary" id="make-poster" disabled>保存商品资料</button>
               <button type="button" class="button danger" id="workspace-clear-product" hidden>清空草稿</button>
               <button type="button" class="button outline" id="workspace-undo-product" hidden>撤回清空</button>
+            </div>
             </div>
           </form>
           <section class="panel result" aria-label="结果预览">
