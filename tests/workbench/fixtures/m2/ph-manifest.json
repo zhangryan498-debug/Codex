@@ -1,0 +1,832 @@
+{
+  "schema_version": "m2a-ph-visual-manifest-v1",
+  "slice_id": "M2-A",
+  "plan_ref": "work/2026-12-13/m2-plan/final-plan-r1.md#L100-L104",
+  "plan_sha256": "826EC17EA0C67AD0411C12ECCC561E3EAD581CA937F57F579192F2ED7EA58F55",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "site": "PH",
+  "locale": "en-PH",
+  "currency": "PHP",
+  "scope": "synthetic_offline",
+  "m1a_matrix_pin": {
+    "path": "tests/workbench/m1a_seller_facts_copy_matrix.json",
+    "schema_version": "m1a-seller-facts-copy-matrix-v1",
+    "sha256": "10f063a50e84f49e3086546c955dddd65f158de00668431b67c358a1401217af",
+    "case_pin": {
+      "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+      "category": "HOME_STORAGE",
+      "template_id": "PH-DESK-POUCH",
+      "as_of": "2026-12-12T08:00:00+08:00",
+      "seller_identity": {
+        "workspace_id": "WS-PH-SYN-001",
+        "site": "PH",
+        "seller_shop": "PH-SELLER-SHOP-SYN-01",
+        "product_id": "PH-SYN-PRODUCT",
+        "sku_id": "PH-SYN-SKU",
+        "sku_revision": 1
+      },
+      "identity_mapping": {
+        "mapping_id": "MAP-PH-DESK-POUCH-R1",
+        "mapping_revision": 1,
+        "match_class": "EXACT_SKU",
+        "source_ref": "SYN-SELLER-MAP-PH-001",
+        "observed_at": "2026-12-12T07:00:00+08:00",
+        "valid_until": "2026-12-19T07:00:00+08:00",
+        "competitor_fields_copied_into_seller_record": false
+      }
+    }
+  },
+  "allowed_units": [
+    "cm",
+    "piece",
+    "compartments",
+    "en-PH_label",
+    "en-PH_text",
+    "PHP",
+    "inapplicability_rule"
+  ],
+  "typed_source_references": {
+    "SYN-SELLER-CAT-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_catalog",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M1-A",
+      "resolved_by": "M1-A_pinned_matrix",
+      "fields_covered": [
+        "product_name",
+        "pack_count",
+        "compartment_count"
+      ]
+    },
+    "SYN-SELLER-SPEC-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_spec_sheet",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M1-A",
+      "resolved_by": "M1-A_pinned_matrix",
+      "fields_covered": [
+        "dimensions_cm"
+      ]
+    },
+    "SYN-SELLER-M2-DESC-PH-DESK-001": {
+      "source_kind": "synthetic_offline_seller_source_ref",
+      "origin": "seller_listing_supplement",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M2-I_via_M2-S",
+      "resolved_by": "M2-I",
+      "field_kind": "product_description_en_ph",
+      "unit": "en-PH_text",
+      "min_words": 30,
+      "fields_covered": [
+        "product_description"
+      ]
+    },
+    "SYN-SELLER-M2-PRICE-PH-DESK-001": {
+      "source_kind": "synthetic_offline_seller_source_ref",
+      "origin": "seller_price_supplement",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M2-I_via_M2-S",
+      "resolved_by": "M2-I",
+      "field_kind": "selected_sku_price_php",
+      "unit": "PHP",
+      "fields_covered": [
+        "price"
+      ]
+    },
+    "SYN-SELLER-M2-SIZE-NA-PH-DESK-001": {
+      "source_kind": "synthetic_offline_seller_source_ref",
+      "origin": "seller_category_rule",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M2-I_via_M2-S",
+      "resolved_by": "M2-I",
+      "field_kind": "inapplicability_evidence",
+      "unit": "inapplicability_rule",
+      "applies_to_module": "size_choice",
+      "fields_covered": [
+        "size_choice_inapplicability"
+      ]
+    },
+    "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001": {
+      "source_kind": "synthetic_offline_fixture_rights_ref",
+      "origin": "local_static_visual_fixture_manifest",
+      "owner_identity": "seller_identity",
+      "resolution_stage": "M2-I_via_M2-S",
+      "resolved_by": "M2-I",
+      "field_kind": "local_static_visual_sample_rights",
+      "local_fixture_manifest": "tools/dt-client-poster-mvp/fixtures/manifest.json",
+      "fixture_manifest_key": "PH",
+      "rights_scope": "SYNTHETIC_FIXTURE_ONLY",
+      "fields_covered": [
+        "local_static_sample_fixture_use"
+      ]
+    }
+  },
+  "creation_proof": {
+    "manifest_status": "MANIFEST_SPEC_ONLY",
+    "generation_receipt_present": false,
+    "one_click_creation_verified": false,
+    "generation_receipt_sha256": null,
+    "main_bundle_sha256": null,
+    "detail_bundle_sha256": null,
+    "generated_bundle_digests": {
+      "main_images_zip_sha256": null,
+      "long_detail_zip_sha256": null
+    },
+    "verified_front_photograph_claimed": false,
+    "actual_angles_verified": false
+  },
+  "governance_and_rights": {
+    "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+    "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+    "fixture_use_evidence_path": "tools/dt-client-poster-mvp/fixtures/manifest.json",
+    "rights_cleared": false,
+    "upload_authorized": false,
+    "commercial_signoff_claimed": false,
+    "listing_publish_allowed": false,
+    "execution_authorized": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "hs_clearances": {
+      "HS-01": false,
+      "HS-02": false,
+      "HS-06": false,
+      "HS-08": false
+    },
+    "generated_media_count": 0,
+    "font_downloads": 0,
+    "gflow_calls": 0,
+    "outbound_network_calls": 0,
+    "h03_deletion_spans_edited": 0
+  },
+  "main_images": {
+    "design_dimensions_px": [
+      1600,
+      1600
+    ],
+    "delivery_position_count": 5,
+    "delivery_positions": [
+      {
+        "position": "P01",
+        "role": "cover",
+        "file": "cover.png",
+        "occupies_slot_position": "feature"
+      },
+      {
+        "position": "P02",
+        "role": "main_slot",
+        "slot": "advantage",
+        "file": "02-advantage/original.png"
+      },
+      {
+        "position": "P03",
+        "role": "main_slot",
+        "slot": "benefit",
+        "file": "03-benefit/original.png"
+      },
+      {
+        "position": "P04",
+        "role": "main_slot",
+        "slot": "proof",
+        "file": "04-proof/original.png"
+      },
+      {
+        "position": "P05",
+        "role": "main_slot",
+        "slot": "scene",
+        "file": "05-scene/original.png"
+      }
+    ],
+    "cover": {
+      "delivery_position": "P01",
+      "file": "cover.png",
+      "declared_view": "front",
+      "verified_front_photograph": false,
+      "background": "#FFFFFF",
+      "text_overlay_added": false,
+      "design_dimensions_px": [
+        1600,
+        1600
+      ],
+      "asset_mode": "supplied_local_static_sample",
+      "sample_path": "tools/dt-client-poster-mvp/fixtures/PH.png",
+      "sample_sha256": "958b765afddad30a01ac504c60dfac1b05efb6515ded832f1bc2e21d7410c6fb",
+      "sample_pixel_dimensions": [
+        100,
+        80
+      ],
+      "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+      "fixture_manifest_path": "tools/dt-client-poster-mvp/fixtures/manifest.json",
+      "fixture_manifest_key": "PH",
+      "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+      "rights_cleared": false
+    },
+    "slots": [
+      {
+        "order": 1,
+        "slot": "feature",
+        "piece": "P01",
+        "declared_view": "front",
+        "verified_front_photograph": false,
+        "design_dimensions_px": [
+          1600,
+          1600
+        ],
+        "copy": {
+          "title": "Desk Organizer Pouch",
+          "subtitle": "3 Compartments | 1 Piece",
+          "claim_ids": [
+            "CLM-SLOT-FEATURE"
+          ],
+          "fact_ids": [
+            "SF-01",
+            "SF-03",
+            "SF-02"
+          ],
+          "source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "compartments",
+            "piece"
+          ]
+        },
+        "typed_fact_binding": null,
+        "asset_mode": "supplied_local_static_sample",
+        "sample_path": "tools/dt-client-poster-mvp/fixtures/PH.png",
+        "sample_sha256": "958b765afddad30a01ac504c60dfac1b05efb6515ded832f1bc2e21d7410c6fb",
+        "sample_pixel_dimensions": [
+          100,
+          80
+        ],
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": "tools/dt-client-poster-mvp/fixtures/manifest.json",
+        "fixture_manifest_key": "PH",
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 2,
+        "slot": "advantage",
+        "piece": "P02",
+        "declared_view": "side",
+        "verified_front_photograph": false,
+        "design_dimensions_px": [
+          1600,
+          1600
+        ],
+        "copy": {
+          "title": "3 Compartments",
+          "subtitle": "Separate sections for daily desk items",
+          "claim_ids": [
+            "CLM-SLOT-ADVANTAGE"
+          ],
+          "fact_ids": [
+            "SF-03",
+            "SF-01"
+          ],
+          "source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001"
+          ],
+          "units": [
+            "compartments",
+            "en-PH_label"
+          ]
+        },
+        "typed_fact_binding": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 3,
+        "slot": "benefit",
+        "piece": "P03",
+        "declared_view": "back",
+        "verified_front_photograph": false,
+        "design_dimensions_px": [
+          1600,
+          1600
+        ],
+        "copy": {
+          "title": "Desk Organizer Pouch",
+          "subtitle": "1 Piece for tabletop storage",
+          "claim_ids": [
+            "CLM-SLOT-BENEFIT"
+          ],
+          "fact_ids": [
+            "SF-01",
+            "SF-02"
+          ],
+          "source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "piece"
+          ]
+        },
+        "typed_fact_binding": {
+          "fact_key": "price",
+          "source_ref": "SYN-SELLER-M2-PRICE-PH-DESK-001",
+          "currency": "PHP",
+          "inline_currency_in_copy": false
+        },
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 4,
+        "slot": "proof",
+        "piece": "P04",
+        "declared_view": "detail",
+        "verified_front_photograph": false,
+        "design_dimensions_px": [
+          1600,
+          1600
+        ],
+        "copy": {
+          "title": "24 × 16 × 9 cm",
+          "subtitle": "Fixture dimensions: 24 × 16 × 9 cm.",
+          "claim_ids": [
+            "CLM-SLOT-PROOF"
+          ],
+          "fact_ids": [
+            "SF-04"
+          ],
+          "source_refs": [
+            "SYN-SELLER-SPEC-PH-DESK-001"
+          ],
+          "units": [
+            "cm"
+          ]
+        },
+        "typed_fact_binding": {
+          "fact_key": "dimensions",
+          "source_ref": "SYN-SELLER-SPEC-PH-DESK-001",
+          "unit": "cm"
+        },
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 5,
+        "slot": "scene",
+        "piece": "P05",
+        "declared_view": "scene",
+        "verified_front_photograph": false,
+        "design_dimensions_px": [
+          1600,
+          1600
+        ],
+        "copy": {
+          "title": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+          "subtitle": "Compact 24 × 16 × 9 cm tabletop layout",
+          "claim_ids": [
+            "CLM-SLOT-SCENE"
+          ],
+          "fact_ids": [
+            "SF-01",
+            "SF-03",
+            "SF-02",
+            "SF-04"
+          ],
+          "source_refs": [
+            "SYN-SELLER-CAT-PH-DESK-001",
+            "SYN-SELLER-SPEC-PH-DESK-001"
+          ],
+          "units": [
+            "en-PH_label",
+            "compartments",
+            "piece",
+            "cm"
+          ]
+        },
+        "typed_fact_binding": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      }
+    ]
+  },
+  "long_detail": {
+    "width_px": 750,
+    "mobile_preview_width_px": 375,
+    "typed_facts": {
+      "price": {
+        "status": "provided",
+        "currency": "PHP",
+        "amount_minor": 19900,
+        "amount_display": "199.00",
+        "formatted_value": "PHP 199.00",
+        "unit": "PHP",
+        "source_ref": "SYN-SELLER-M2-PRICE-PH-DESK-001",
+        "resolution_stage": "M2-I_via_M2-S",
+        "verified_against_floor": false
+      },
+      "dimensions": {
+        "status": "provided",
+        "width": 24,
+        "depth": 16,
+        "height": 9,
+        "values_cm": [
+          24,
+          16,
+          9
+        ],
+        "unit": "cm",
+        "formatted_value": "24 × 16 × 9 cm",
+        "source_ref": "SYN-SELLER-SPEC-PH-DESK-001",
+        "m1a_fact_id": "SF-04"
+      }
+    },
+    "product_description": {
+      "export_file": "product-description.en-PH.txt",
+      "locale": "en-PH",
+      "source_ref": "SYN-SELLER-M2-DESC-PH-DESK-001",
+      "claim_id": "CLM-DETAIL-DESCRIPTION",
+      "fact_ids": [
+        "SF-01",
+        "SF-02",
+        "SF-03",
+        "SF-04"
+      ],
+      "units": [
+        "en-PH_text",
+        "en-PH_label",
+        "piece",
+        "compartments",
+        "cm"
+      ],
+      "text": "This Desk Organizer Pouch is supplied as 1 piece with 3 compartments for sorting everyday desk essentials at home or in a study workspace. Overall dimensions measure 24 × 16 × 9 cm from the seller specification record. Its structured layout helps keep pens, small cables, and flat notes separated cleanly on a tabletop.",
+      "min_words_required": 30
+    },
+    "modules": [
+      {
+        "order": 1,
+        "group": "S01",
+        "module": "fit",
+        "buyer_question": "Product and fit",
+        "status": "provided",
+        "typed_module": null,
+        "needs_image": true,
+        "title": "Desk Organizer Pouch",
+        "body": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+        "fact_ref": "SYN-SELLER-CAT-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-FIT"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "supplied_local_static_sample",
+        "sample_path": "tools/dt-client-poster-mvp/fixtures/PH.png",
+        "sample_sha256": "958b765afddad30a01ac504c60dfac1b05efb6515ded832f1bc2e21d7410c6fb",
+        "sample_pixel_dimensions": [
+          100,
+          80
+        ],
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": "tools/dt-client-poster-mvp/fixtures/manifest.json",
+        "fixture_manifest_key": "PH",
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 2,
+        "group": "S02",
+        "module": "quality",
+        "buyer_question": "Product details",
+        "status": "provided",
+        "typed_module": null,
+        "needs_image": true,
+        "title": "3 Compartments",
+        "body": "1 Piece organizer with 3 compartments for sorting tabletop items.",
+        "fact_ref": "SYN-SELLER-CAT-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-QUALITY"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 3,
+        "group": "S03",
+        "module": "spec",
+        "buyer_question": "Product dimensions",
+        "status": "provided",
+        "typed_module": "dimensions",
+        "needs_image": false,
+        "title": "Overall dimensions",
+        "body": "24 × 16 × 9 cm",
+        "fact_ref": "SYN-SELLER-SPEC-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-SPEC"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 4,
+        "group": "S04",
+        "module": "use",
+        "buyer_question": "How to use it",
+        "status": "provided",
+        "typed_module": null,
+        "needs_image": true,
+        "title": "Desk storage layout",
+        "body": "Sort pens, cables, and small stationery across 3 compartments in 1 piece.",
+        "fact_ref": "SYN-SELLER-CAT-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-USE"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 5,
+        "group": "S05",
+        "module": "value",
+        "buyer_question": "Price and options",
+        "status": "provided",
+        "typed_module": "price",
+        "needs_image": false,
+        "title": "Listed test price",
+        "body": "PHP 199.00",
+        "fact_ref": "SYN-SELLER-M2-PRICE-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-VALUE"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 6,
+        "group": "S06",
+        "module": "support",
+        "buyer_question": "After-sales support",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "After-sales support",
+        "body": "Support terms not provided",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "support",
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 7,
+        "group": "S07",
+        "module": "delivery",
+        "buyer_question": "Delivery and returns",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Delivery and returns",
+        "body": "Delivery and returns not confirmed",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "delivery",
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 8,
+        "group": "S08",
+        "module": "demand",
+        "buyer_question": "Customer feedback",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Customer feedback",
+        "body": "Sales and reviews not provided",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 9,
+        "group": "S09",
+        "module": "size_choice",
+        "buyer_question": "Choosing a size",
+        "status": "not_applicable",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Choosing a size",
+        "body": "Wearable sizing does not apply",
+        "fact_ref": "SYN-SELLER-M2-SIZE-NA-PH-DESK-001",
+        "claim_ids": [
+          "CLM-MOD-SIZE-CHOICE"
+        ],
+        "unknown_boundary_ref": null,
+        "inapplicability_evidence": {
+          "reason_code": "NON_WEARABLE_DESK_ORGANIZER",
+          "source_ref": "SYN-SELLER-M2-SIZE-NA-PH-DESK-001",
+          "category": "HOME_STORAGE",
+          "statement": "Desk Organizer Pouch is a non-wearable desk storage item; wearable sizing does not apply."
+        },
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 10,
+        "group": "S10",
+        "module": "payment",
+        "buyer_question": "Payment and COD",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Payment and COD",
+        "body": "COD availability not confirmed",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "cod",
+        "conflates_cod_with_returns_or_warranty": false,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 11,
+        "group": "S11",
+        "module": "local_returns",
+        "buyer_question": "Local returns and contact",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Local returns and contact",
+        "body": "Return terms not confirmed\nSupport channel not confirmed",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "returns",
+        "conflates_cod_with_returns_or_warranty": false,
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 12,
+        "group": "S12",
+        "module": "dispatch",
+        "buyer_question": "Dispatch and delivery timing",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Dispatch and delivery timing",
+        "body": "Delivery timing not confirmed",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "delivery",
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      },
+      {
+        "order": 13,
+        "group": "S13",
+        "module": "certification",
+        "buyer_question": "Product certification",
+        "status": "unknown",
+        "typed_module": null,
+        "needs_image": false,
+        "title": "Product certification",
+        "body": "Certification not confirmed",
+        "fact_ref": null,
+        "claim_ids": [],
+        "unknown_boundary_ref": "certification",
+        "inapplicability_evidence": null,
+        "asset_mode": "specification_only",
+        "sample_path": null,
+        "sample_sha256": null,
+        "sample_pixel_dimensions": null,
+        "fixture_use_evidence_ref": "SYN-SELLER-M2-VISUAL-FIXTURE-PH-001",
+        "fixture_manifest_path": null,
+        "fixture_manifest_key": null,
+        "source_rights_status": "SYNTHETIC_FIXTURE_ONLY",
+        "rights_cleared": false
+      }
+    ]
+  },
+  "canonical_payload_sha256": "beba069ea4e81f34628ef05ced4932915b898c7f23b43a5aa5a9260b7fc62e60"
+}
