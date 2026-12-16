@@ -464,7 +464,7 @@
       const startEdits = edits;
       review.replaceChildren();
       const fence = pending();
-      const revision = marks.get(identity);
+      let revision = marks.get(identity);
       const wasStopped = stopped.has(identity);
       const fresh = () => live(stamp) && marks.get(identity) === revision && stopped.has(identity) === wasStopped;
       locked = true;
@@ -483,6 +483,10 @@
         }
         const next = await read("/api/m3/case?case_id=" + encodeURIComponent(scope.case_id) +
           (fence?.key ? "&idempotency_key=" + encodeURIComponent(fence.key) : ""));
+        // Entry and history can start before either PH panel records the first revision.
+        if (!manual && scope.line === ph && revision === undefined && next.revision === marks.get(identity)) {
+          revision = next.revision;
+        }
         if (!fresh()) return;
         if (!verified(next, scope, token) || next.revision < (marks.get(identity) ?? 0) ||
             (next.profile != null && next.profile !== profile) ||
