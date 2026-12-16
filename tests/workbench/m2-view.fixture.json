@@ -1,0 +1,86 @@
+{
+  "synthetic": true,
+  "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+  "site": "PH",
+  "locale": "en-PH",
+  "currency": "PHP",
+  "title": "Desk Organizer Pouch",
+  "terms": {
+    "cod_fulfilment": null,
+    "returns_policy": null
+  },
+  "states": [
+    {
+      "state": "ready",
+      "name": "Ready for review",
+      "status": "Current draft",
+      "reason": "The latest selection and saved draft match. Service terms still need your review.",
+      "action": "Review service terms",
+      "detail": "These choices apply only to this example. Neither term implies the other."
+    },
+    {
+      "state": "blocked",
+      "name": "Blocked",
+      "status": "Draft required",
+      "reason": "The selected product has no reusable seller draft.",
+      "action": "Review draft requirements",
+      "detail": "Check the current seller mapping and save a draft in the selection step."
+    },
+    {
+      "state": "partial",
+      "name": "Partial result",
+      "status": "Readback incomplete",
+      "reason": "The title was returned but the package weight is missing.",
+      "action": "Inspect missing field",
+      "detail": "Package weight (g) · Unknown. Check the seller specification before validation."
+    },
+    {
+      "state": "expired_auth",
+      "name": "Authorisation expired",
+      "status": "Access paused",
+      "reason": "The offline authorisation record is past its validity window.",
+      "action": "Review access requirements",
+      "detail": "Wait for a current offline record from the workspace owner."
+    },
+    {
+      "state": "throttled",
+      "name": "Throttled",
+      "status": "Checks paused",
+      "reason": "The simulated request limit was reached.",
+      "action": "Check waiting instructions",
+      "detail": "Wait for the limit to clear. No request is queued."
+    },
+    {
+      "state": "uncertain",
+      "name": "Uncertain result",
+      "status": "Outcome unknown",
+      "reason": "The response was lost after reservation. A second attempt is locked.",
+      "envelope_id": "e1400000000000000000000000000001",
+      "action": "Reconcile status",
+      "detail": "Local history shows the reservation only. The outcome remains uncertain."
+    },
+    {
+      "state": "settled_simulated",
+      "name": "Settled simulation",
+      "status": "Simulated · Not Published",
+      "reason": "All required fields matched the offline readback.",
+      "action": "Inspect receipt outcome",
+      "detail": "The local simulator accepted the draft. No shop was contacted."
+    },
+    {
+      "state": "historical",
+      "name": "Historical receipt",
+      "status": "Historical · Reuse disabled",
+      "reason_code": "ELIMINATE_RED_LINE",
+      "reason": "A later screening stopped this product because supply became unstable.",
+      "reuse_allowed": false,
+      "action": "Review screening decision",
+      "detail": "The earlier simulation remains on record. The current selection blocks reuse."
+    }
+  ],
+  "receipt": {
+    "envelope_id": "e1400000000000000000000000000002",
+    "recorded_at": "2026-12-12T09:00:00+08:00",
+    "label": "Simulated · Not Published"
+  }
+}

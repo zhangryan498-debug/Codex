@@ -1,0 +1,453 @@
+{
+  "schema_version": "m1a-seller-facts-copy-matrix-v1",
+  "slice_id": "M1-A",
+  "plan_ref": "work/2026-12-12/product-aligned-plan/final-plan-r1.md#L132",
+  "plan_sha256": "EDF076CFACDA074534313299EFE9DC1CBFE91642A84DA96F610867FE91D2151E",
+  "owner": "Art Director",
+  "delegation": {
+    "direct_owner_only": true,
+    "assistants_assigned": []
+  },
+  "site": "PH",
+  "locale": "en-PH",
+  "currency": "PHP",
+  "scope": "synthetic_offline",
+  "governance_flags": {
+    "listing_publish_allowed": false,
+    "execution_authorized": false,
+    "native_review_verified": false,
+    "platform_policy_verified": false,
+    "commercial_signoff_claimed": false,
+    "hs08_signoff_claimed": false,
+    "generated_media_count": 0,
+    "font_downloads": 0,
+    "gflow_calls": 0,
+    "h03_deletion_spans_edited": 0,
+    "outbound_network_calls": 0
+  },
+  "case_pin": {
+    "loop_product_id": "LOOP-PH-DESK-POUCH-001",
+    "category": "HOME_STORAGE",
+    "template_id": "PH-DESK-POUCH",
+    "as_of": "2026-12-12T08:00:00+08:00",
+    "research_identity": {
+      "site": "PH",
+      "observed_shop": "PH-COMP-SHOP-OBS-01",
+      "product_id": "PH-COMP-PROD-9001",
+      "sku_id": "PH-COMP-SKU-9001-A"
+    },
+    "seller_identity": {
+      "workspace_id": "WS-PH-SYN-001",
+      "site": "PH",
+      "seller_shop": "PH-SELLER-SHOP-SYN-01",
+      "product_id": "PH-SYN-PRODUCT",
+      "sku_id": "PH-SYN-SKU",
+      "sku_revision": 1
+    },
+    "identity_mapping": {
+      "mapping_id": "MAP-PH-DESK-POUCH-R1",
+      "mapping_revision": 1,
+      "match_class": "EXACT_SKU",
+      "source_ref": "SYN-SELLER-MAP-PH-001",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "competitor_fields_copied_into_seller_record": false
+    }
+  },
+  "allowed_units": [
+    "cm",
+    "piece",
+    "compartments",
+    "en-PH_label"
+  ],
+  "seller_sources": {
+    "SYN-SELLER-CAT-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_catalog",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "fields_covered": [
+        "product_name",
+        "pack_count",
+        "compartment_count"
+      ]
+    },
+    "SYN-SELLER-SPEC-PH-DESK-001": {
+      "source_kind": "synthetic_offline_fixture",
+      "origin": "seller_spec_sheet",
+      "owner_identity": "seller_identity",
+      "observed_at": "2026-12-12T07:00:00+08:00",
+      "valid_until": "2026-12-19T07:00:00+08:00",
+      "fields_covered": [
+        "dimensions_cm"
+      ]
+    }
+  },
+  "seller_facts": [
+    {
+      "fact_id": "SF-01",
+      "field": "product_name",
+      "value": "Desk Organizer Pouch",
+      "unit": "en-PH_label",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-02",
+      "field": "pack_count",
+      "value": 1,
+      "unit": "piece",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-03",
+      "field": "compartment_count",
+      "value": 3,
+      "unit": "compartments",
+      "seller_source_ref": "SYN-SELLER-CAT-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    },
+    {
+      "fact_id": "SF-04",
+      "field": "dimensions_cm",
+      "value": [
+        24,
+        16,
+        9
+      ],
+      "axes": {
+        "width": 24,
+        "depth": 16,
+        "height": 9
+      },
+      "unit": "cm",
+      "seller_source_ref": "SYN-SELLER-SPEC-PH-DESK-001",
+      "match_class": "EXACT_SKU",
+      "permitted_for_copy": true
+    }
+  ],
+  "permitted_copy": [
+    {
+      "copy_id": "PC-TITLE-01",
+      "stage_surface": "2.1",
+      "slot": "title_term",
+      "text": "Desk Organizer Pouch",
+      "fact_ids": [
+        "SF-01"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label"
+      ],
+      "match_class": "EXACT_SKU"
+    },
+    {
+      "copy_id": "PC-TITLE-02",
+      "stage_surface": "2.1",
+      "slot": "title_term",
+      "text": "3 Compartments",
+      "fact_ids": [
+        "SF-03"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "compartments"
+      ],
+      "match_class": "EXACT_SKU"
+    },
+    {
+      "copy_id": "PC-TITLE-03",
+      "stage_surface": "2.1",
+      "slot": "title_term",
+      "text": "1 Piece",
+      "fact_ids": [
+        "SF-02"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "piece"
+      ],
+      "match_class": "EXACT_SKU"
+    },
+    {
+      "copy_id": "PC-TITLE-COMPOSED",
+      "stage_surface": "2.1",
+      "slot": "composed_title",
+      "text": "Desk Organizer Pouch | 3 Compartments | 1 Piece",
+      "join_separator": " | ",
+      "component_copy_ids": [
+        "PC-TITLE-01",
+        "PC-TITLE-02",
+        "PC-TITLE-03"
+      ],
+      "fact_ids": [
+        "SF-01",
+        "SF-03",
+        "SF-02"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-CAT-PH-DESK-001"
+      ],
+      "units": [
+        "en-PH_label",
+        "compartments",
+        "piece"
+      ],
+      "match_class": "EXACT_SKU"
+    },
+    {
+      "copy_id": "PC-DIM-LINE",
+      "stage_surface": "2.3",
+      "slot": "dimensions_line",
+      "text": "24 × 16 × 9 cm",
+      "dimensions_cm": [
+        24,
+        16,
+        9
+      ],
+      "fact_ids": [
+        "SF-04"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-SPEC-PH-DESK-001"
+      ],
+      "units": [
+        "cm"
+      ],
+      "match_class": "EXACT_SKU"
+    },
+    {
+      "copy_id": "PC-DIM-DRAFT",
+      "stage_surface": "2.3",
+      "slot": "draft_description",
+      "text": "Fixture dimensions: 24 × 16 × 9 cm.",
+      "dimensions_cm": [
+        24,
+        16,
+        9
+      ],
+      "fact_ids": [
+        "SF-04"
+      ],
+      "seller_source_refs": [
+        "SYN-SELLER-SPEC-PH-DESK-001"
+      ],
+      "units": [
+        "cm"
+      ],
+      "match_class": "EXACT_SKU"
+    }
+  ],
+  "near_match_comparison": {
+    "near_match_identity": {
+      "site": "PH",
+      "observed_shop": "PH-COMP-SHOP-OBS-02",
+      "product_id": "PH-SYN-NEAR-PRODUCT",
+      "sku_id": "PH-SYN-NEAR-SKU",
+      "match_class": "NEAR_SAME_USE",
+      "source_ref": "SYN-COMP-NEAR-PH-002",
+      "match_differences": [
+        "spec_differs",
+        "units_differs",
+        "manufacturer_code_differs"
+      ]
+    },
+    "quarantined_facts": [
+      {
+        "near_fact_id": "NF-01",
+        "field": "product_name",
+        "value": "Heavy-Duty Waterproof Desk Pouch",
+        "unit": "en-PH_label",
+        "source_ref": "SYN-COMP-NEAR-PH-002",
+        "permitted_for_seller_copy": false,
+        "rejection_reason": "NEAR_SAME_USE_NOT_EXACT_SKU"
+      },
+      {
+        "near_fact_id": "NF-02",
+        "field": "pack_count",
+        "value": 2,
+        "unit": "piece",
+        "source_ref": "SYN-COMP-NEAR-PH-002",
+        "permitted_for_seller_copy": false,
+        "rejection_reason": "NEAR_SAME_USE_UNITS_DIFFERS"
+      },
+      {
+        "near_fact_id": "NF-03",
+        "field": "dimensions_cm",
+        "value": [
+          28,
+          18,
+          10
+        ],
+        "display_text": "28 × 18 × 10 cm",
+        "unit": "cm",
+        "source_ref": "SYN-COMP-NEAR-PH-002",
+        "permitted_for_seller_copy": false,
+        "rejection_reason": "NEAR_SAME_USE_SPEC_DIFFERS"
+      },
+      {
+        "near_fact_id": "NF-04",
+        "field": "competitor_price",
+        "value": "PHP 299.00",
+        "unit": "PHP",
+        "source_ref": "SYN-COMP-NEAR-PH-002",
+        "permitted_for_seller_copy": false,
+        "rejection_reason": "COMPETITOR_PRICE_NEVER_COPIED_TO_SELLER_RECORD"
+      },
+      {
+        "near_fact_id": "NF-05",
+        "field": "competitor_margin_floor",
+        "value": "PHP 215.00",
+        "unit": "PHP",
+        "source_ref": "SYN-COMP-NEAR-PH-002",
+        "permitted_for_seller_copy": false,
+        "rejection_reason": "COMPETITOR_PRICE_FLOOR_NEVER_COPIED"
+      }
+    ]
+  },
+  "unknown_boundaries": {
+    "support": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — support terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "returns": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — return terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "after_sales": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — after-sales terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "warranty": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — warranty terms not confirmed",
+      "release_gate_ref": "HS-05"
+    },
+    "certification": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — certification not confirmed",
+      "release_gate_ref": "HS-08"
+    },
+    "cod": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — COD availability not confirmed (distinct from returns and warranty)",
+      "release_gate_ref": "HS-08"
+    },
+    "delivery": {
+      "status": "unknown",
+      "structured_value": null,
+      "permitted_default_selection": null,
+      "display_text": "Unknown — delivery timing not confirmed",
+      "release_gate_ref": "HS-05"
+    }
+  },
+  "forbidden_claims": {
+    "competitor": {
+      "rule": "Never copy competitor store names, competitor rankings, review counts, near-match titles/specs, or competitor price/margin/floor claims into seller copy.",
+      "forbidden_examples": [
+        "PH-COMP-SHOP-OBS-01",
+        "PH-COMP-SHOP-OBS-02",
+        "#1 bestseller on TikTok PH",
+        "Beats Top Competitor Store",
+        "4.9 stars from 10,000+ sold",
+        "Heavy-Duty Waterproof Desk Pouch",
+        "28 × 18 × 10 cm",
+        "PHP 299.00 competitor match"
+      ]
+    },
+    "cn_only": {
+      "rule": "Zero Han/CJK characters, CN currencies (CNY/RMB/yuan/¥), Douyin/Doudian/Qianchuan/Taobao/Tmall/PDD terms, or CN-only logistics/after-sales phrasing in PH copy.",
+      "forbidden_examples": [
+        "桌面收纳袋",
+        "抖音爆款",
+        "抖店专供",
+        "七天无理由退换",
+        "包邮",
+        "RMB 39",
+        "CNY 39",
+        "¥39",
+        "Doudian exclusive",
+        "Qianchuan verified"
+      ]
+    },
+    "warranty": {
+      "rule": "Zero fabricated warranties, guarantees, money-back promises, free-return commitments, or unverified after-sales SLAs while support/returns stay unknown.",
+      "forbidden_examples": [
+        "1-year warranty",
+        "Lifetime guarantee",
+        "Money-back guarantee",
+        "7-day free returns",
+        "30-day return policy",
+        "Free replacement guaranteed",
+        "Returns accepted anytime"
+      ]
+    },
+    "certification": {
+      "rule": "Zero fabricated PH or international regulatory/safety certifications or marks while certification stays unknown.",
+      "forbidden_examples": [
+        "FDA approved",
+        "DTI registered",
+        "PS mark certified",
+        "ICC certified",
+        "BPS certified",
+        "CE certified",
+        "ISO 9001 certified",
+        "Halal certified"
+      ]
+    }
+  },
+  "pass_lifecycle_contract": {
+    "pass_1_active": {
+      "draft_state": "LOCAL_SYNTHETIC_DRAFT",
+      "historical_label_required": false,
+      "reuse_enabled": true,
+      "listing_publish_allowed": false,
+      "execution_authorized": false
+    },
+    "pass_2_superseded": {
+      "trigger_decision": "ELIMINATE_RED_LINE",
+      "historical_label_required": true,
+      "required_visible_label": "historical",
+      "reuse_enabled": false,
+      "pass1_bytes_preserved": true,
+      "fabricates_customer_rejection": false
+    }
+  },
+  "protected_boundaries": {
+    "h02_font_downloads_forbidden": true,
+    "fa_a_03_r2_gflow_calls_forbidden": true,
+    "media_generation_forbidden": true,
+    "h03_protected_scopes": [
+      "C001 ARCHIVE-SCOPE sentence",
+      "ARCH5 class (c) backend C001-C029",
+      "ARCH5 class (c) frontend X01-X12/Y01-Y08",
+      "ARCH5 class (c) art X01-X23"
+    ]
+  }
+}

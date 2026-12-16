@@ -1,0 +1,13 @@
+{
+  "scope": "synthetic_offline_preset",
+  "release_status": "not_authorized",
+  "sha256": {
+    "scripts/campaign_ledger_semantics_v3.py": "32bfc31859d6c695770f49bca321d380d63386cca2b74d69db985f155fcb0f56",
+    "scripts/campaign_ledger_semantics_v4.py": "b889ba1a9b34210d0ae1a5e08b2f4c182e0ed8a106490b50d9c867b65ad298bf",
+    "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay/adapter/engine.py": "c077daf67c32e0b1e78c3ae5a80bc41ddd9398ae6687875d2e2d8ced9abe48cb",
+    "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay/public_input/CN_raw_cases.json": "39bf176a6c32a754acf043ccd564ee59bf2debfe7c2a489313278de08df0659c",
+    "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay/public_input/PH_raw_cases.json": "dff7d2c62d94e0aaab30e4886bf3d0298dc2855c58e24f46d41f5867647b695d",
+    "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay/public_input/execution_contract.json": "fadcd67831b71eb8cbe8e066c2ff89a4ba258ab74561e01c7df86dc04222a1b0",
+    "tools/dt-client-poster-mvp/fixtures/campaign-ledger-replay/public_input/public_rules.json": "00ffcd2141225a29d1b2c67ec59ae3aedb50cce9f756cb0a29174d2f7f4335f1"
+  }
+}

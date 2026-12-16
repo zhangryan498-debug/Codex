@@ -1,0 +1,4 @@
+﻿{"source":"agent_browser_eval on http://127.0.0.1:8788/ (tab t4), 2026-12-02T15:21:30.381Z UTC; nav buttons clicked in order 首页,商品任务,视频任务,任务记录,岗位工具,模型连接,设置 (view switches only, nothing saved)",
+"per_screen_all_8_identical":{"预览尚未启用系统安全保存":{"textNodes":1,"visible":0},"这里只演示本机替身，请勿输入真实 API Key":{"textNodes":1,"visible":0},"仅本机测试凭据":{"textNodes":0,"attrHits":1,"attrVisible":0},".sample-actions":"0 elements in DOM on every screen"},
+"session":{"status":200,"profile":"bava-tokenplan-new-customer-redesign","model_workspace_customer":true,"model_workspace_preview":false,"poster_agent_fixture":false,"model_workspace_protocol_fixture":false,"model_workspace_catalog_fixture":false,"model_workspace_v2":true,"ordinary_visual_chain":true,"settings":{"mode":"demo","model":"offline-demo","has_key":false}},
+"favicon":{"status":204,"contentType":null,"bytes":0},"linkIcons":[]}

@@ -1,0 +1,37 @@
+{
+    "outcomes":  [
+                     "not_installed",
+                     "version_unsupported",
+                     "not_logged_in",
+                     "wrong_auth_method",
+                     "account_busy",
+                     "selection_changed",
+                     "cli_language_only",
+                     "model_unavailable",
+                     "subscription_limit",
+                     "rate_limited",
+                     "timeout",
+                     "cancelled",
+                     "interrupted",
+                     "bad_response",
+                     "failed"
+                 ],
+    "probeStates":  [
+                        "not_installed",
+                        "version_unsupported",
+                        "not_logged_in",
+                        "wrong_auth_method",
+                        "login_unknown",
+                        "session_confirmed",
+                        "busy",
+                        "offline",
+                        "error"
+                    ],
+    "requestErrors":  [
+                          "not_cli_language_operation"
+                      ],
+    "notices":  [
+                    "submission_may_have_started",
+                    "login_unknown_uncertainty"
+                ]
+}

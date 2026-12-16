@@ -1,0 +1,1 @@
+﻿EMPTY DIFF r2 (Path, Length, LastWriteTimeUtc, SHA256; .app.lock LOCKED both times, held by pid 36084)

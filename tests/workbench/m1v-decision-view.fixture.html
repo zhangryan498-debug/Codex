@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M1-V 合成决策视图夹具</title>
+</head>
+<body>
+<main aria-labelledby="m1v-title">
+<h1 id="m1v-title">选品决策（合成夹具，仅本机）</h1>
+
+<section data-state="review" aria-label="待审核：合成商品 SYN-M1V-001">
+  <h2>待审核</h2>
+  <p>证据时间：<time datetime="2026-12-10T08:00:00Z" data-evidence-age-hours="48">2026-12-10 08:00 UTC（48 小时前）</time></p>
+  <p>来源：<span data-field="evidence_source">合成研究样本 r1（离线）</span></p>
+  <p>原因：<span data-field="reason" data-reason-code="READY_FOR_OFFLINE_TRIAL_REVIEW">精确匹配且供应评级 A，等待你选择准备或暂缓</span></p>
+  <fieldset data-field="returns_after_sales" data-value="unknown">
+    <legend>退货 / 售后：未知</legend>
+    <label><input type="radio" name="ras-001" value="supported"> 支持</label>
+    <label><input type="radio" name="ras-001" value="not_supported"> 不支持</label>
+    <label><input type="radio" name="ras-001" value="unknown"> 未知</label>
+  </fieldset>
+</section>
+
+<section data-state="deferred" aria-label="已暂缓：合成商品 SYN-M1V-002">
+  <h2>已暂缓</h2>
+  <p>证据时间：<time datetime="2026-12-11T20:00:00Z" data-evidence-age-hours="12">2026-12-11 20:00 UTC（12 小时前）</time></p>
+  <p>来源：<span data-field="evidence_source">合成研究样本 r2（离线）</span></p>
+  <p>原因：<span data-field="reason" data-reason-code="CUSTOMER_DEFER">你已选择暂缓：等待供应商补充起订量</span></p>
+  <fieldset data-field="returns_after_sales" data-value="unknown">
+    <legend>退货 / 售后：未知</legend>
+    <label><input type="radio" name="ras-002" value="supported"> 支持</label>
+    <label><input type="radio" name="ras-002" value="not_supported"> 不支持</label>
+    <label><input type="radio" name="ras-002" value="unknown"> 未知</label>
+  </fieldset>
+</section>
+
+<section data-state="blocked" aria-label="已阻止：合成商品 SYN-M1V-003">
+  <h2>已阻止</h2>
+  <p>证据时间：<time datetime="2026-12-09T08:00:00Z" data-evidence-age-hours="72">2026-12-09 08:00 UTC（72 小时前）</time></p>
+  <p>来源：<span data-field="evidence_source">合成筛选样本 Pass-2（离线）</span></p>
+  <p>原因：<span data-field="reason" data-reason-code="ELIMINATE_RED_LINE">系统自动阻止：供应不稳定（红线），并非你的拒绝</span></p>
+  <fieldset data-field="returns_after_sales" data-value="unknown">
+    <legend>退货 / 售后：未知</legend>
+    <label><input type="radio" name="ras-003" value="supported"> 支持</label>
+    <label><input type="radio" name="ras-003" value="not_supported"> 不支持</label>
+    <label><input type="radio" name="ras-003" value="unknown"> 未知</label>
+  </fieldset>
+</section>
+</main>
+</body>
+</html>

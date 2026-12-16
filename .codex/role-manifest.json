@@ -1,0 +1,142 @@
+[
+  {
+    "role": "douyin-ad-buyer",
+    "source": "runtime-agents/douyin-ad-buyer/agent.md",
+    "source_sha256": "4f2f80080b890c4bba0b13bf0f679f39b440eba233a5d5845f34f215d88d54cc",
+    "config": ".codex/agents/douyin-ad-buyer.toml",
+    "skill": ".agents/skills/douyin-ad-buyer-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-campaign-ops",
+    "source": "runtime-agents/douyin-campaign-ops/agent.md",
+    "source_sha256": "45e0a710de4fdbbf395a8008d1443a04a68d13b462d5c289d0ec14256f7cbad9",
+    "config": ".codex/agents/douyin-campaign-ops.toml",
+    "skill": ".agents/skills/douyin-campaign-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-competitor-analyst",
+    "source": "runtime-agents/douyin-competitor-analyst/agent.md",
+    "source_sha256": "2845dd8355c371ae77b3176e55206108d2691259011c591e15746a269e6b6325",
+    "config": ".codex/agents/douyin-competitor-analyst.toml",
+    "skill": ".agents/skills/douyin-competitor-analyst-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-lead",
+    "source": "runtime-agents/douyin-lead/agent.md",
+    "source_sha256": "3bc03a8592a7c1dceda1b98aa7dae45d006c8f781576ca1182692710e130e7ad",
+    "config": ".codex/agents/douyin-lead.toml",
+    "skill": ".agents/skills/douyin-lead-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-live-ops",
+    "source": "runtime-agents/douyin-live-ops/agent.md",
+    "source_sha256": "e6049053003fc4687cc124d2217a57f9c26031aebbc8bcaf18ba716188f3d607",
+    "config": ".codex/agents/douyin-live-ops.toml",
+    "skill": ".agents/skills/douyin-live-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-selection",
+    "source": "runtime-agents/douyin-selection/agent.md",
+    "source_sha256": "778c27c83af8f511c1930aaf1a48f406ce78f814170e54953a25cc0c183fef29",
+    "config": ".codex/agents/douyin-selection.toml",
+    "skill": ".agents/skills/douyin-selection-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-shop-ops",
+    "source": "runtime-agents/douyin-shop-ops/agent.md",
+    "source_sha256": "efccd626a7d9497d9320b9df0fe567dae48f6aa808d78ad2f59f3845f9979560",
+    "config": ".codex/agents/douyin-shop-ops.toml",
+    "skill": ".agents/skills/douyin-shop-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-video-director",
+    "source": "runtime-agents/douyin-video-director/agent.md",
+    "source_sha256": "c7a171c3a8058f35f36dcb7646ef35bfab7a02d057bd12d3e6f0760adbcea51a",
+    "config": ".codex/agents/douyin-video-director.toml",
+    "skill": ".agents/skills/douyin-video-director-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-video-teardown",
+    "source": "runtime-agents/douyin-video-teardown/agent.md",
+    "source_sha256": "fed71fc33b21567774cd0d0bdd9622ebc4afecff98dc48c5e4d5b3a68227e5e9",
+    "config": ".codex/agents/douyin-video-teardown.toml",
+    "skill": ".agents/skills/douyin-video-teardown-playbook/SKILL.md"
+  },
+  {
+    "role": "douyin-visual-designer",
+    "source": "runtime-agents/douyin-visual-designer/agent.md",
+    "source_sha256": "c906caa3f2e297eb4413f80b1795762bcf8fd6ede545648ddcd66e155a895ce4",
+    "config": ".codex/agents/douyin-visual-designer.toml",
+    "skill": ".agents/skills/douyin-visual-designer-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-ad-buyer",
+    "source": "runtime-agents/tiktok-ad-buyer/agent.md",
+    "source_sha256": "1383700d52b0906ede15f1d76529d127d440c51aac13cd173e1842c9edbb532a",
+    "config": ".codex/agents/tiktok-ad-buyer.toml",
+    "skill": ".agents/skills/tiktok-ad-buyer-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-campaign-ops",
+    "source": "runtime-agents/tiktok-campaign-ops/agent.md",
+    "source_sha256": "467937ed06654aa681d7db2700197f1ff43c01b953ac5e1940bf35d99b38b733",
+    "config": ".codex/agents/tiktok-campaign-ops.toml",
+    "skill": ".agents/skills/tiktok-campaign-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-competitor-analyst",
+    "source": "runtime-agents/tiktok-competitor-analyst/agent.md",
+    "source_sha256": "603fa6d1ac1709e5ba0e4ad41e943b27f2fe20661d21e841a78681e51ab01b09",
+    "config": ".codex/agents/tiktok-competitor-analyst.toml",
+    "skill": ".agents/skills/tiktok-competitor-analyst-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-lead",
+    "source": "runtime-agents/tiktok-lead/agent.md",
+    "source_sha256": "6a210606bef1ccf35af6641f0282bc1645fb8ae085c9dff9328b05d38979eda0",
+    "config": ".codex/agents/tiktok-lead.toml",
+    "skill": ".agents/skills/tiktok-lead-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-live-ops",
+    "source": "runtime-agents/tiktok-live-ops/agent.md",
+    "source_sha256": "193607bbeb48d76ef4c4d7c728f0915da3a904ee173606dc1c5a2671f479a260",
+    "config": ".codex/agents/tiktok-live-ops.toml",
+    "skill": ".agents/skills/tiktok-live-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-selection",
+    "source": "runtime-agents/tiktok-selection/agent.md",
+    "source_sha256": "cf6510fa5d82d8b510cd1c82e04bc87b682757df779304177a33bc0ddc25c545",
+    "config": ".codex/agents/tiktok-selection.toml",
+    "skill": ".agents/skills/tiktok-selection-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-shop-ops",
+    "source": "runtime-agents/tiktok-shop-ops/agent.md",
+    "source_sha256": "a9ac8e4e6f958cf56458eeef700580b77f7a85ae53309a1e5f37e7541cc0fa72",
+    "config": ".codex/agents/tiktok-shop-ops.toml",
+    "skill": ".agents/skills/tiktok-shop-ops-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-video-director",
+    "source": "runtime-agents/tiktok-video-director/agent.md",
+    "source_sha256": "bb3575f13d3b2885d469e2503576aaaf8153a83a8231fa3c284fed28c448a4cc",
+    "config": ".codex/agents/tiktok-video-director.toml",
+    "skill": ".agents/skills/tiktok-video-director-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-video-teardown",
+    "source": "runtime-agents/tiktok-video-teardown/agent.md",
+    "source_sha256": "c9953a1490565cc4beeb9e93519674a414690d6826f97243579ec2257c1ad68f",
+    "config": ".codex/agents/tiktok-video-teardown.toml",
+    "skill": ".agents/skills/tiktok-video-teardown-playbook/SKILL.md"
+  },
+  {
+    "role": "tiktok-visual-designer",
+    "source": "runtime-agents/tiktok-visual-designer/agent.md",
+    "source_sha256": "dc764883120c682b01d39ea63c4372e91c49377c55b0953918704b327ed13145",
+    "config": ".codex/agents/tiktok-visual-designer.toml",
+    "skill": ".agents/skills/tiktok-visual-designer-playbook/SKILL.md"
+  }
+]

@@ -1,0 +1,49 @@
+{
+  "schema": "dt-hs02-stress-strings-v1",
+  "spec": "work/2026-12-10/art-hs02-cjk-font-spec/hs02-cjk-font-substitution-spec.md",
+  "spec_sha256": "a8eb7b61147363141ceb21bec4ddf45d60db6186cb122b86f50f6aaa6be68de4",
+  "source": "Spec section 4.4 item 5, normalized per Role 2 condition 1 (Track B, 2026-12-10, thread 7d50cc24)",
+  "units_per_cjk_char": 8,
+  "fixtures": [
+    {
+      "id": "S2",
+      "surface": "T02 portrait poster subtitle",
+      "expect": "pass",
+      "max_chars_per_line": 21,
+      "max_units_per_line": 168,
+      "font_size_px": 25,
+      "available_width_px": 556,
+      "lines": [
+        "圆角边缘不刮手宽底结构放桌面更稳固不占地方",
+        "二十厘米精巧宽度适配书桌办公桌日常收纳好用"
+      ]
+    },
+    {
+      "id": "S4a",
+      "surface": "VID-CHK-06 burned-in video caption",
+      "expect": "pass",
+      "max_chars_per_line": 14,
+      "max_units_per_line": 112,
+      "font_size_px": 46,
+      "safe_box_x": [90, 990],
+      "lines": [
+        "二十厘米宽底展示架稳放不占地",
+        "圆角边缘顺滑书桌日常收纳好用"
+      ]
+    },
+    {
+      "id": "S4b",
+      "surface": "VID-CHK-06 burned-in video caption",
+      "expect": "reject_over_limit",
+      "max_chars_per_line": 14,
+      "max_units_per_line": 112,
+      "font_size_px": 46,
+      "safe_box_x": [90, 990],
+      "note": "Original spec S4 text, kept verbatim as the over-limit rejection fixture",
+      "lines": [
+        "二十厘米宽底桌面展示架稳放不占地",
+        "圆角塑料边缘顺滑日常书桌收纳好帮手"
+      ]
+    }
+  ]
+}

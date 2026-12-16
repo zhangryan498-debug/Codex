@@ -1,0 +1,2 @@
+Profile listing diff (before restart vs after restart): path, size, LastWriteTimeUtc, SHA-256
+NO DIFFERENCES: all 5 entries identical (including .app.lock size and LastWriteTimeUtc; its content is locked by the running server both times, so not hashable)

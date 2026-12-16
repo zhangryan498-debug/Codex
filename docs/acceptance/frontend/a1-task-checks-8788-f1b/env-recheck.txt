@@ -1,0 +1,5 @@
+﻿pid/HEAD re-check 2026-12-02T22:20:00+07:00
+- 127.0.0.1:8788 LISTEN owned by pid 36084 (python.exe, parent 33956 venv shim); cmdline --project ...\.local\v2-f1b-preview-test-wording --profile ...\customer-profiles\bava-tokenplan-new-customer-redesign --port 8788 --foreground-token-plan --customer-model-workspace
+- worktree .git -> f4-pr/repo/.git/worktrees/v2-f1b-preview-test-wording; HEAD = ref: refs/heads/fix/v2-f1b-customer-mode-preview-test-wording; loose ref = 7976257c707e96a7a29d3b3a36bcde120fc63290
+- git status: NOT VERIFIED - no git.exe on PATH or in Program Files/LocalAppData, no WSL distro, no dulwich/pygit2 in the venv
+round-2 re-check 2026-12-02T22:27:48.3905199+07:00: 8788 listener pid = 36084; F1b branch ref = 7976257c707e96a7a29d3b3a36bcde120fc63290; git status still not verified (no git client)

@@ -1,0 +1,35 @@
+{
+  "flow": {
+    "image": [
+      "nano2",
+      "t2i",
+      "gflow_generate_image"
+    ],
+    "video": [
+      "veo_lite",
+      "t2v",
+      "gflow_generate_video"
+    ]
+  },
+  "local": [
+    "unknown",
+    "busy",
+    "logged_out",
+    "locked",
+    "unexpected",
+    null
+  ],
+  "payg": {
+    "image": [
+      "wan2.6-t2i"
+    ],
+    "video": [
+      "wan2.7-t2v",
+      "wan2.7-t2v-2026-06-12"
+    ]
+  },
+  "plans": [
+    "personal-token-plan",
+    "team-token-plan"
+  ]
+}

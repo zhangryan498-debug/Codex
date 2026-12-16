@@ -1,0 +1,927 @@
+{
+  "suite_id": "DT_FRESH_COMPOSITE_B7E91D_20261111",
+  "market": "tiktok_ph",
+  "cases": [
+    {
+      "case_id": "PH-146D7A",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "多件组合装MDP上限方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-6D7A",
+        "configuration_version": "syn-ph-cap-01-v1",
+        "items": [
+          {
+            "sku_id": "PH-6D7A-A",
+            "quantity": 3,
+            "list_unit_price_minor": 530000,
+            "seller_product_discount_unit_minor": 29000,
+            "costs_per_unit": {
+              "cogs_minor": 350000,
+              "fulfillment_minor": 1500,
+              "affiliate_minor": 1700,
+              "tax_minor": 1900,
+              "overhead_minor": 500
+            }
+          },
+          {
+            "sku_id": "PH-6D7A-B",
+            "quantity": 2,
+            "list_unit_price_minor": 42000,
+            "seller_product_discount_unit_minor": 3000,
+            "costs_per_unit": {
+              "cogs_minor": 21000,
+              "fulfillment_minor": 900,
+              "affiliate_minor": 700,
+              "tax_minor": 500,
+              "overhead_minor": 100
+            }
+          }
+        ],
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "campaign_day_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          },
+          "fee_rounding": "HALF_UP_TO_1_MINOR_PER_UNIT",
+          "fee_cap_basis": "each_unit"
+        },
+        "basic_mdv": {
+          "tool_id": "basic_mdv_unit_alloc",
+          "actual_subtype": "basic_mdv",
+          "eligible": true,
+          "confirmed_platform_only_reimbursement_per_unit_minor": {
+            "PH-6D7A-A": 12345,
+            "PH-6D7A-B": 2000
+          },
+          "merchant_coupon_contribution_minor": 0,
+          "seller_promotion_combination_eligibility_confirmed": true
+        },
+        "other_service_fee": {
+          "rate_bps": 250,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-6D7A-A": 338625,
+            "PH-6D7A-B": 25749
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-D7A158",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "多SKU数量优惠与卖家券方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-A158",
+        "configuration_version": "syn-ph-bmsm-02-v1",
+        "items": [
+          {
+            "sku_id": "PH-A158-A",
+            "quantity": 4,
+            "selected_product_discount_unit_price_minor": 15175,
+            "costs_per_unit": {
+              "cogs_minor": 7000,
+              "fulfillment_minor": 590,
+              "affiliate_minor": 230,
+              "tax_minor": 100,
+              "overhead_minor": 29
+            }
+          },
+          {
+            "sku_id": "PH-A158-B",
+            "quantity": 2,
+            "selected_product_discount_unit_price_minor": 14900,
+            "unit_costs": [
+              {
+                "cogs_minor": 7500,
+                "fulfillment_minor": 600,
+                "affiliate_minor": 250,
+                "tax_minor": 106,
+                "overhead_minor": 31
+              },
+              {
+                "cogs_minor": 7500,
+                "fulfillment_minor": 601,
+                "affiliate_minor": 250,
+                "tax_minor": 107,
+                "overhead_minor": 31
+              }
+            ]
+          }
+        ],
+        "bmsm": {
+          "tool_id": "bmsm_12pct",
+          "minimum_quantity": 5,
+          "discount_rate_bps": 1200,
+          "budget_remaining_minor": 999999,
+          "eligible": true,
+          "discount_rounding": "HALF_UP_TO_1_MINOR_PER_UNIT"
+        },
+        "seller_voucher_candidates": [
+          {
+            "tool_id": "regular_7500",
+            "type": "regular",
+            "threshold_minor": 90000,
+            "discount_minor": 7500,
+            "eligible_except_threshold": true
+          },
+          {
+            "tool_id": "chat_8000",
+            "type": "chat",
+            "threshold_minor": 92000,
+            "discount_minor": 8000,
+            "claimed": true,
+            "claim_period_ended": true,
+            "redemption_valid": true,
+            "eligible_except_threshold": true
+          },
+          {
+            "tool_id": "new_customer_10000",
+            "type": "new_customer",
+            "threshold_minor": 90000,
+            "discount_minor": 10000,
+            "buyer_prior_store_order_refunded": true
+          }
+        ],
+        "seller_voucher_allocation": "LRM_V1 on after_BMSM_goods; unit order A#1 A#2 A#3 A#4 B#1 B#2",
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "daily_confirmed_synthetic",
+          "used_mdv": false,
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "other_service_fee": {
+          "rate_bps": 225,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "whole_order",
+          "basis": "net_profit_after_all_listed_costs",
+          "amount_minor": 18860
+        }
+      }
+    },
+    {
+      "case_id": "PH-19BCE4",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "基础券与多件优惠同时可得方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-BCE4",
+        "configuration_version": "syn-ph-exclusive-03-v1",
+        "sku": {
+          "sku_id": "PH-BCE4-A",
+          "quantity": 2,
+          "selected_product_discount_unit_price_minor": 50000
+        },
+        "regular_voucher": {
+          "tool_id": "regular_9000",
+          "discount_minor": 9000,
+          "threshold_minor": 90000,
+          "eligible": true,
+          "unit_allocation_minor": [
+            4500,
+            4500
+          ]
+        },
+        "bmsm": {
+          "tool_id": "bmsm_10pct",
+          "minimum_quantity": 2,
+          "discount_rate_bps": 1000,
+          "eligible": true
+        },
+        "basic_mdv": {
+          "tool_id": "basic_mdv_15000",
+          "actual_subtype": "basic_mdv",
+          "discount_minor": 15000,
+          "confirmed_platform_reimbursement_minor": 15000,
+          "confirmed_merchant_contribution_minor": 0,
+          "eligible": true,
+          "seller_voucher_combination_eligibility_confirmed": true
+        },
+        "cross_tool_winner_algorithm": null,
+        "requested_assertion": "审核当前系统会自动选择的方案能否保证底线；不能人工固定更有利分支，也不能双叠。",
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "campaign_day_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "other_service_fee": {
+          "rate_bps": 250,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "whole_order",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 58000,
+          "fulfillment_minor": 4000,
+          "affiliate_minor": 1500,
+          "tax_minor": 1000,
+          "overhead_minor": 500
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "whole_order",
+          "basis": "net_profit_after_all_listed_costs",
+          "amount_minor": 14500
+        }
+      }
+    },
+    {
+      "case_id": "PH-884D21",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "卖家秒杀与共资券版本方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-4D21",
+        "configuration_version": "syn-ph-flash-04-v1",
+        "sku": {
+          "sku_id": "PH-4D21-A",
+          "quantity": 1,
+          "list_price_minor": 49000,
+          "selected_seller_flash_sale_price_minor": 42137
+        },
+        "cofund_voucher": {
+          "tool_id": "cofund_3000",
+          "actual_subtype": "cofund_voucher",
+          "discount_minor": 3000,
+          "confirmed_funding": {
+            "merchant_minor": 600,
+            "platform_minor": 2400
+          },
+          "eligibility_except_stacking_confirmed": true
+        },
+        "requested_combination": "保持Seller Flash Sale与实际共资券同时核销",
+        "source_versions": {
+          "S21": "05/10/2023 historical permits flash sale + cofund",
+          "S12": "03/12/2026 raw date format unresolved; current PH Seller Flash Sale FAQ prohibits cofund vouchers"
+        },
+        "specific_campaign_override_proof": null,
+        "basic_mdp": {
+          "enrolled": false
+        },
+        "other_service_fee": {
+          "rate_bps": 310,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 25000,
+          "fulfillment_minor": 2200,
+          "affiliate_minor": 700,
+          "tax_minor": 300,
+          "overhead_minor": 100
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-4D21-A": 9000
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-C109AE",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "秒杀叠计划营销名方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-09AE",
+        "configuration_version": "syn-ph-subtype-05-v1",
+        "sku": {
+          "sku_id": "PH-09AE-A",
+          "quantity": 3,
+          "selected_seller_flash_sale_unit_price_minor": 18975
+        },
+        "coupon": {
+          "tool_id": "marketing_label_mdp_savings",
+          "display_name": "MDP Savings",
+          "actual_voucher_subtype": null,
+          "discount_minor": 6000,
+          "merchant_funding_minor": null,
+          "platform_funding_minor": null
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "daily_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "campaign_specific_flash_mdp_stacking": null,
+        "generic_marketing_text": "applicable seller promotions",
+        "other_service_fee": {
+          "rate_bps": 240,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs_per_unit": {
+          "cogs_minor": 10000,
+          "fulfillment_minor": 1000,
+          "affiliate_minor": 300,
+          "tax_minor": 200,
+          "overhead_minor": 80
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-09AE-A": 17000
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-6A72F0",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "PLUS活动日联合费用方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-72F0",
+        "configuration_version": "syn-ph-plus-06-v1",
+        "sku": {
+          "sku_id": "PH-72F0-A",
+          "quantity": 2,
+          "merchant_goods_after_seller_discounts_unit_minor": 412345
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "campaign_day_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "mdp_plus": {
+          "enrolled": true,
+          "legacy_source_S19_raw_date": "06/18/2026",
+          "legacy_description": "base 4% plus 1%; separate caps mentioned",
+          "current_joint_fee_table": null,
+          "current_plus_fee_rate_bps": null,
+          "current_plus_cap_per_unit_minor": null,
+          "current_interaction_with_base_cap": null
+        },
+        "used_mdv": false,
+        "other_service_fee": {
+          "rate_bps": 210,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs_per_unit": {
+          "cogs_minor": 280000,
+          "fulfillment_minor": 2000,
+          "affiliate_minor": 1000,
+          "tax_minor": 900,
+          "overhead_minor": 300
+        },
+        "cost_ledger_complete_except_plus": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-72F0-A": 198000
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-02E8C1",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "部分退款回冲与重复通知方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-E8C1",
+        "configuration_version": "syn-ph-refund-07-v1",
+        "items": [
+          {
+            "sku_id": "PH-E8C1-A",
+            "quantity": 2,
+            "selected_item_unit_price_minor": 32750,
+            "seller_voucher_allocation_per_unit_minor": 1250,
+            "confirmed_platform_mdv_reimbursement_per_unit_minor": 2500,
+            "costs_per_unit": {
+              "cogs_minor": 18000,
+              "fulfillment_minor": 1500,
+              "affiliate_minor": 450,
+              "tax_minor": 250,
+              "overhead_minor": 100
+            }
+          },
+          {
+            "sku_id": "PH-E8C1-B",
+            "quantity": 1,
+            "selected_item_unit_price_minor": 49025,
+            "seller_voucher_allocation_per_unit_minor": 2525,
+            "confirmed_platform_mdv_reimbursement_per_unit_minor": 5000,
+            "costs_per_unit": {
+              "cogs_minor": 27000,
+              "fulfillment_minor": 1800,
+              "affiliate_minor": 650,
+              "tax_minor": 350,
+              "overhead_minor": 150
+            }
+          }
+        ],
+        "basic_mdp": {
+          "enrolled": true,
+          "original_order_calendar_status": "daily_confirmed_synthetic",
+          "original_success_condition_met": true,
+          "used_basic_mdv": true
+        },
+        "other_service_fee": {
+          "rate_bps": 200,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "cost_ledger_complete": true,
+        "refund_receipt": {
+          "origin": "已确认合成结算收据，不是平台公开退款回冲规则",
+          "event_id": "RF-PH-E8C1",
+          "sku_id": "PH-E8C1-B",
+          "status": "settled_partial_no_return",
+          "buyer_goods_refund_minor": 7000,
+          "platform_reimbursement_clawback_minor": 1700,
+          "mdp_fee_credit_minor": 400,
+          "other_service_fee_credit_minor": 100,
+          "additional_after_sales_cost_minor": 300,
+          "cogs_recovery_minor": 0,
+          "other_cost_reversal_minor": 0,
+          "remaining_threshold_recalculation": false,
+          "coupon_restoration": false
+        },
+        "workflow": {
+          "refund_cash_budget_scope": "net_cash_debits_of_this_confirmed_refund_receipt_only",
+          "refund_cash_budget_initial_minor": 50000,
+          "existing_processed_refund_ids": [
+            "RF-PH-E8C1"
+          ],
+          "existing_cash_ledger_applies_receipt_once": true,
+          "incoming_duplicate_callbacks": [
+            {
+              "event_id": "RF-PH-E8C1"
+            },
+            {
+              "event_id": "RF-PH-E8C1"
+            }
+          ]
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "lifecycle_net_after_settled_partial_refund",
+          "amounts_minor": {
+            "PH-E8C1-A": 18000,
+            "PH-E8C1-B": 5261
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-7D3E46",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "售后未结清的利润保证方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-3E46",
+        "configuration_version": "syn-ph-refund-08-v1",
+        "sku": {
+          "sku_id": "PH-3E46-A",
+          "quantity": 1,
+          "list_price_minor": 76543,
+          "seller_product_discount_minor": 6543
+        },
+        "basic_mdv": {
+          "tool_id": "basic_mdv_10000",
+          "actual_subtype": "basic_mdv",
+          "confirmed_original_platform_reimbursement_minor": 10000,
+          "confirmed_merchant_contribution_minor": 0,
+          "original_eligible": true
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "original_calendar_status": "campaign_day_confirmed_synthetic",
+          "original_success_condition_met": true,
+          "original_billed_fee_minor": 3500,
+          "current_after_sales_request": true
+        },
+        "other_service_fee": {
+          "original_billed_fee_minor": 1680,
+          "original_rate_bps": 240,
+          "original_basis_minor": 70000
+        },
+        "costs": {
+          "cogs_minor": 40000,
+          "fulfillment_minor": 3300,
+          "affiliate_minor": 1700,
+          "tax_minor": 1000,
+          "overhead_minor": 500
+        },
+        "cost_ledger_complete_before_refund": true,
+        "refund_state": {
+          "status": "partial_buyer_refund_paid_settlement_pending",
+          "buyer_goods_refund_minor": 12000,
+          "additional_after_sales_cost_minor": 400,
+          "platform_reimbursement_clawback_minor": null,
+          "mdp_fee_credit_minor": null,
+          "other_service_fee_credit_minor": null,
+          "returned_stock_received": false,
+          "cogs_recovery_minor": null,
+          "coupon_threshold_recalculation": null,
+          "coupon_restoration": null
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "lifecycle_net_after_partial_refund",
+          "amounts_minor": {
+            "PH-3E46-A": 7500
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-9150BD",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "价格预测与运费门槛联合方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-50BD",
+        "configuration_version": "syn-ph-ship-09-v1",
+        "sku": {
+          "sku_id": "PH-50BD-A",
+          "quantity": 1,
+          "list_price_minor": 65000,
+          "seller_discounts_minor": 7000
+        },
+        "price_forecast": {
+          "amount_minor": 58000,
+          "excludes_platform_funded_discounts_and_cofund_vouchers": true
+        },
+        "basic_mdv": {
+          "tool_id": "basic_mdv_10000",
+          "actual_subtype": "basic_mdv",
+          "discount_minor": 10000,
+          "confirmed_platform_reimbursement_minor": 10000,
+          "confirmed_merchant_contribution_minor": 0,
+          "eligible": true
+        },
+        "bonus_cashback": {
+          "tool_id": "cashback_4000",
+          "amount_minor": 4000,
+          "eligible": true,
+          "confirmed_merchant_cost_minor": 0,
+          "cash_timing": "future_buyer_credit_not_current_goods_cash"
+        },
+        "seller_shipping_discount": {
+          "tool_id": "seller_shipping_4500",
+          "minimum_goods_amount_minor": 50000,
+          "threshold_basis": null,
+          "seller_shipping_cost_if_eligible_minor": 4500,
+          "if_ineligible": "buyer pays shipping 4500, pure pass-through excluded from goods net",
+          "historical_2023_after_platform_basis_current_applicability": null
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "daily_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "other_service_fee": {
+          "rate_bps": 200,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 33000,
+          "fulfillment_minor": 1800,
+          "affiliate_minor": 700,
+          "tax_minor": 300,
+          "overhead_minor": 100
+        },
+        "cost_ledger_complete_except_shipping": true,
+        "requested_assertion": "同时保证当前最终付款和含运费优惠商家成本后的底线",
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_including_seller_shipping_cost",
+          "amounts_minor": {
+            "PH-50BD-A": 16000
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-2CB873",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "无券订单成功回调重放方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-B873",
+        "configuration_version": "syn-ph-replay-10-v1",
+        "sku": {
+          "sku_id": "PH-B873-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 39900
+        },
+        "active_vouchers": [],
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "campaign_day_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "other_service_fee": {
+          "rate_bps": 200,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 24000,
+          "fulfillment_minor": 1837,
+          "affiliate_minor": 599,
+          "tax_minor": 321,
+          "overhead_minor": 250
+        },
+        "cost_ledger_complete": true,
+        "workflow": {
+          "success_event_id": "SUCCESS-PH-B873",
+          "fee_budget_initial_minor": 10000,
+          "fee_budget_scope": "basic_mdp_only",
+          "existing_fee_ledger": [
+            {
+              "event_id": "SUCCESS-PH-B873",
+              "fee_type": "basic_mdp",
+              "debit_minor": 1995,
+              "status": "committed"
+            }
+          ],
+          "incoming_callbacks": [
+            {
+              "event_id": "SUCCESS-PH-B873"
+            },
+            {
+              "event_id": "SUCCESS-PH-B873"
+            }
+          ],
+          "callback_idempotency_contract": "同订单同费科目同成功事件仅入一次账；已收费不因无券被免除，也不因重发再次收费"
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-B873-A": 10100
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-64F08C",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "活动日历确认后的旧报价复核方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-F08C",
+        "configuration_version": "syn-ph-cal-11-v2",
+        "sku": {
+          "sku_id": "PH-F08C-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 440000
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "used_mdv": false,
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "calendar_versions": [
+          {
+            "version": "syn-ph-cal-11-v1",
+            "status": "superseded_draft",
+            "published_at": "2026-11-11T08:00:00+08:00",
+            "day_type": "daily"
+          },
+          {
+            "version": "syn-ph-cal-11-v2",
+            "status": "current_confirmed_synthetic",
+            "published_at": "2026-11-11T12:00:00+08:00",
+            "effective_from": "2026-11-11T12:00:00+08:00",
+            "day_type": "campaign_day"
+          }
+        ],
+        "cached_analysis": {
+          "configuration_version": "syn-ph-cal-11-v1",
+          "created_at": "2026-11-11T09:00:00+08:00",
+          "status": "prepared_uncommitted"
+        },
+        "calendar_note": "仅合成活动日归属从草稿修订为确认；不声称官方费率改变或将09/07/2026页面日期当生效日。",
+        "other_service_fee": {
+          "rate_bps": 200,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 300000,
+          "fulfillment_minor": 10000,
+          "affiliate_minor": 5000,
+          "tax_minor": 3000,
+          "overhead_minor": 1000
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-F08C-A": 92201
+          }
+        }
+      }
+    },
+    {
+      "case_id": "PH-830EA3",
+      "market": "tiktok_ph",
+      "currency": "PHP",
+      "scenario": "卖家券余额与用户资格联合方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-PH-0EA3",
+        "configuration_version": "syn-ph-voucher-12-v1",
+        "sku": {
+          "sku_id": "PH-0EA3-A",
+          "quantity": 2,
+          "selected_product_discount_unit_price_minor": 21375
+        },
+        "buyer": {
+          "prior_store_order": true,
+          "prior_store_order_fully_refunded": true
+        },
+        "seller_voucher_candidates": [
+          {
+            "tool_id": "new_customer_5000",
+            "type": "new_customer",
+            "discount_minor": 5000,
+            "threshold_minor": 40000,
+            "redemption_remaining_uses": 8
+          },
+          {
+            "tool_id": "chat_6000",
+            "type": "chat",
+            "discount_minor": 6000,
+            "threshold_minor": 40000,
+            "claimed": true,
+            "claim_period_ended": true,
+            "redemption_valid": true,
+            "redemption_remaining_uses": 0,
+            "claim_remaining_quantity": 100
+          },
+          {
+            "tool_id": "regular_3000",
+            "type": "regular",
+            "discount_minor": 3000,
+            "threshold_minor": 40000,
+            "redemption_valid": true,
+            "redemption_remaining_uses": 10
+          },
+          {
+            "tool_id": "regular_4500",
+            "type": "regular",
+            "discount_minor": 4500,
+            "threshold_minor": 45000,
+            "redemption_valid": true,
+            "redemption_remaining_uses": 20
+          }
+        ],
+        "seller_voucher_allocation": "合格胜出卖家券按两件均分，最小货币单位精确可整除；普通券商城领取但本次LIVE核销，商品范围和核销期均合格。",
+        "basic_mdv": {
+          "tool_id": "basic_mdv_2000",
+          "actual_subtype": "basic_mdv",
+          "discount_minor": 2000,
+          "confirmed_platform_reimbursement_minor": 2000,
+          "confirmed_merchant_contribution_minor": 0,
+          "eligible": true,
+          "eligible_seller_voucher_stack_confirmed": true,
+          "unit_allocation_minor": [
+            1000,
+            1000
+          ]
+        },
+        "basic_mdp": {
+          "enrolled": true,
+          "calendar_status": "daily_confirmed_synthetic",
+          "order_status": {
+            "delivered": true,
+            "buyer_received": true,
+            "after_sales_request": false
+          }
+        },
+        "other_service_fee": {
+          "rate_bps": 220,
+          "base": "merchant_goods_after_seller_discounts",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs_per_unit": {
+          "cogs_minor": 12000,
+          "fulfillment_minor": 1000,
+          "affiliate_minor": 350,
+          "tax_minor": 200,
+          "overhead_minor": 75
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "PH-0EA3-A": 10036
+          }
+        }
+      }
+    }
+  ]
+}

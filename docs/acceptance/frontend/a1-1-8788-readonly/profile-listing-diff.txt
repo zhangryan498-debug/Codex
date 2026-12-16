@@ -1,0 +1,3 @@
+﻿# diff of profile listing entries (header lines excluded). '<=' only BEFORE, '=>' only AFTER.
+# compared_utc=2026-12-02T11:57:00.5657840Z
+NO DIFFERENCES: all 5 entries identical (path, size, mtime), including .app.lock

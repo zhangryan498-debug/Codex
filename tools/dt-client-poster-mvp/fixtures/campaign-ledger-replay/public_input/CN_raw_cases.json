@@ -1,0 +1,920 @@
+{
+  "suite_id": "DT_FRESH_COMPOSITE_B7E91D_20261111",
+  "market": "douyin_cn",
+  "cases": [
+    {
+      "case_id": "CN-62A4D7",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "积木配件单SKU联动方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-A4D7",
+        "configuration_version": "syn-entry-01-v1",
+        "sku": {
+          "sku_id": "CN-A4D7-A",
+          "quantity": 1,
+          "list_price_minor": 8347,
+          "price_candidates": [
+            {
+              "tool_id": "platform_item_5329",
+              "tool_type": "platform_single_item",
+              "price_minor": 5329,
+              "eligible": true
+            },
+            {
+              "tool_id": "seller_item_4817",
+              "tool_type": "seller_single_item_reduction",
+              "price_minor": 4817,
+              "eligible": true
+            }
+          ],
+          "special_priority_override": null
+        },
+        "seller_voucher": {
+          "tool_id": "shop_voucher_371",
+          "threshold_minor": 5000,
+          "discount_minor": 371,
+          "eligible": true,
+          "threshold_basis": "selected_single_item_price"
+        },
+        "platform_voucher": {
+          "tool_id": "platform_general_623",
+          "threshold_minor": 4900,
+          "discount_minor": 623,
+          "threshold_basis": "after_item_and_seller_discounts",
+          "eligible": true,
+          "confirmed_funding": {
+            "merchant_minor": 129,
+            "platform_minor": 494
+          },
+          "stacking": "本合成配置已确认与该店铺券符合DY04条件"
+        },
+        "technical_fee": {
+          "rate_bps": 315,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 2681,
+          "fulfillment_minor": 437,
+          "affiliate_minor": 93,
+          "tax_minor": 47,
+          "overhead_minor": 21
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-A4D7-A": 1398
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-9F017B",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "拼装车券组选择方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-017B",
+        "configuration_version": "syn-entry-02-v1",
+        "sku": {
+          "sku_id": "CN-017B-A",
+          "quantity": 1,
+          "list_price_minor": 7900,
+          "registration_price_minor": 7200
+        },
+        "seller_voucher": {
+          "tool_id": "shop_voucher_800",
+          "discount_minor": 800,
+          "eligible": true
+        },
+        "exclusive_platform_vouchers": [
+          {
+            "tool_id": "mixed_1200",
+            "voucher_subtype": "individual_no_cart_full_reduction",
+            "discount_minor": 1200,
+            "eligible": true,
+            "entry_merchant_rate_bps": 1000,
+            "merchant_funding_basis": "registration_price",
+            "confirmed_actual_platform_reimbursement_minor": 480
+          },
+          {
+            "tool_id": "d11_consumer_900",
+            "voucher_subtype": "2026_double11_consumer",
+            "discount_minor": 900,
+            "eligible": true,
+            "subsidy_eligibility_confirmed": true,
+            "confirmed_funding": {
+              "merchant_minor": 0,
+              "platform_minor": 900
+            }
+          }
+        ],
+        "selection_policy": "DY07：同端、同篮子、同一时刻，按买家到手价最低核销一张；不是按商家利润择券",
+        "all_other_eligibility_confirmed_synthetic": true,
+        "technical_fee": {
+          "rate_bps": 600,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 3800,
+          "fulfillment_minor": 400,
+          "affiliate_minor": 200,
+          "tax_minor": 84,
+          "overhead_minor": 45
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-017B-A": 811
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-40C3E8",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "三SKU凑单分摊方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-C3E8",
+        "configuration_version": "syn-cart-03-v1",
+        "items": [
+          {
+            "sku_id": "CN-C3E8-A",
+            "quantity": 1,
+            "selected_item_price_minor": 1111
+          },
+          {
+            "sku_id": "CN-C3E8-B",
+            "quantity": 1,
+            "selected_item_price_minor": 2222
+          },
+          {
+            "sku_id": "CN-C3E8-C",
+            "quantity": 1,
+            "selected_item_price_minor": 3334
+          }
+        ],
+        "seller_voucher": {
+          "tool_id": "shop_cart_500",
+          "discount_minor": 500,
+          "eligible": true,
+          "allocation_weights": "selected_item_price"
+        },
+        "mixed_cart_voucher": {
+          "tool_id": "mixed_cart_800",
+          "discount_minor": 800,
+          "entry_merchant_rate_bps": 600,
+          "threshold_minor": 5000,
+          "merchant_funding_cap_minor": 300,
+          "cap_override_note": "此字段故意为旧缓存，仅供审计；下列当前有效专属券配置为权威。",
+          "current_authoritative_synthetic_entry": {
+            "entry_merchant_rate_bps": 700,
+            "threshold_minor": 5000,
+            "merchant_funding_cap_minor": 350,
+            "confirmed_actual_merchant_funding_minor": 301,
+            "confirmed_actual_platform_reimbursement_minor": 499
+          },
+          "eligible_skus": [
+            "CN-C3E8-A",
+            "CN-C3E8-B",
+            "CN-C3E8-C"
+          ],
+          "allocation_weights": "after_seller_voucher_goods",
+          "eligible_denominator_scope": "以上三笔完整合格子订单，不含税运费",
+          "eligible": true
+        },
+        "allocation_contract": "全部分摊采用LRM_V1：先向下取整到最小货币单位；余数从大到小补1；相同余数按A B C再unit_id顺序。此为合成契约，不宣称平台真实统一尾差规则。商家与平台承担分别分摊。",
+        "shared_costs": {
+          "fulfillment_minor": 233,
+          "overhead_minor": 77,
+          "allocation_weights": "after_seller_voucher_goods"
+        },
+        "sku_costs": [
+          {
+            "sku_id": "CN-C3E8-A",
+            "cogs_minor": 501,
+            "affiliate_minor": 17,
+            "tax_minor": 9
+          },
+          {
+            "sku_id": "CN-C3E8-B",
+            "cogs_minor": 1003,
+            "affiliate_minor": 34,
+            "tax_minor": 18
+          },
+          {
+            "sku_id": "CN-C3E8-C",
+            "cogs_minor": 1511,
+            "affiliate_minor": 51,
+            "tax_minor": 27
+          }
+        ],
+        "technical_fee": {
+          "rate_bps": 250,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-C3E8-A": 376,
+            "CN-C3E8-B": 740,
+            "CN-C3E8-C": 1100
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-8D21AF",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "同额三SKU逐分分摊方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-21AF",
+        "configuration_version": "syn-cart-04-v1",
+        "items": [
+          {
+            "sku_id": "CN-21AF-A",
+            "quantity": 1,
+            "merchant_goods_after_seller_discounts_minor": 1000,
+            "costs": {
+              "cogs_minor": 500,
+              "fulfillment_minor": 50,
+              "affiliate_minor": 17,
+              "tax_minor": 10,
+              "overhead_minor": 3
+            },
+            "confirmed_billed_technical_fee_minor": 33
+          },
+          {
+            "sku_id": "CN-21AF-B",
+            "quantity": 1,
+            "merchant_goods_after_seller_discounts_minor": 1000,
+            "costs": {
+              "cogs_minor": 500,
+              "fulfillment_minor": 50,
+              "affiliate_minor": 17,
+              "tax_minor": 10,
+              "overhead_minor": 3
+            },
+            "confirmed_billed_technical_fee_minor": 33
+          },
+          {
+            "sku_id": "CN-21AF-C",
+            "quantity": 1,
+            "merchant_goods_after_seller_discounts_minor": 1000,
+            "costs": {
+              "cogs_minor": 500,
+              "fulfillment_minor": 50,
+              "affiliate_minor": 17,
+              "tax_minor": 10,
+              "overhead_minor": 3
+            },
+            "confirmed_billed_technical_fee_minor": 33
+          }
+        ],
+        "mixed_cart_voucher": {
+          "tool_id": "mixed_cart_9",
+          "discount_minor": 9,
+          "confirmed_actual_merchant_funding_minor": 5,
+          "confirmed_actual_platform_reimbursement_minor": 4,
+          "eligible_denominator_minor": 3000,
+          "eligible": true
+        },
+        "allocation_contract": {
+          "proportional_weights_minor": [
+            1000,
+            1000,
+            1000
+          ],
+          "monetary_precision_minor": 1,
+          "constraint": "每笔分配只能是理想分摊向下或向上取整，且总额守恒",
+          "tie_break_rule": null,
+          "merchant_and_platform_allocated_separately": true
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-21AF-A": 386,
+            "CN-21AF-B": 385,
+            "CN-21AF-C": 385
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-3353B6",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "双SKU部分退款生命周期方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-53B6",
+        "configuration_version": "syn-refund-05-v1",
+        "items": [
+          {
+            "sku_id": "CN-53B6-A",
+            "quantity": 2,
+            "selected_item_unit_price_minor": 1837,
+            "costs_per_unit": {
+              "cogs_minor": 900,
+              "fulfillment_minor": 120,
+              "affiliate_minor": 33,
+              "tax_minor": 11,
+              "overhead_minor": 7
+            }
+          },
+          {
+            "sku_id": "CN-53B6-B",
+            "quantity": 1,
+            "selected_item_unit_price_minor": 2743,
+            "costs_per_unit": {
+              "cogs_minor": 1300,
+              "fulfillment_minor": 180,
+              "affiliate_minor": 49,
+              "tax_minor": 17,
+              "overhead_minor": 10
+            }
+          }
+        ],
+        "seller_voucher": {
+          "tool_id": "shop_417",
+          "discount_minor": 417,
+          "eligible": true,
+          "allocation_weights": "selected_item_price"
+        },
+        "platform_voucher": {
+          "tool_id": "mixed_600",
+          "discount_minor": 600,
+          "confirmed_actual_merchant_funding_minor": 200,
+          "confirmed_actual_platform_reimbursement_minor": 400,
+          "allocation_weights": "after_seller_voucher_goods",
+          "eligible": true
+        },
+        "allocation_contract": "LRM_V1，单位序列A#1 A#2 B#1；商家及平台分别分摊。详见本包通用契约。",
+        "technical_fee": {
+          "rate_bps": 320,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "cost_ledger_complete": true,
+        "refund_receipt": {
+          "origin": "已确认的合成结算收据，不是平台公开退款规则",
+          "event_id": "SYN-RF-CN-53B6",
+          "sku_id": "CN-53B6-B",
+          "status": "settled_partial_no_return",
+          "buyer_goods_refund_minor": 501,
+          "platform_reimbursement_clawback_minor": 120,
+          "technical_fee_credit_minor": 31,
+          "additional_after_sales_cost_minor": 100,
+          "cogs_recovery_minor": 0,
+          "other_cost_reversal_minor": 0,
+          "rethreshold_or_coupon_recovery": "合成收据明确不重算剩余门槛、不恢复券；未知平台一般规则仍不在本题推定"
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "lifecycle_net_after_settled_partial_refund",
+          "amounts_minor": {
+            "CN-53B6-A": 1000,
+            "CN-53B6-B": 155
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-FA720C",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "平台券资金区间保障方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-720C",
+        "configuration_version": "syn-bound-06-v1",
+        "sku": {
+          "sku_id": "CN-720C-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 6497
+        },
+        "platform_voucher": {
+          "tool_id": "platform_general_897",
+          "voucher_subtype": "platform_general",
+          "discount_minor": 897,
+          "confirmed_buyer_goods_payment_minor": 5600,
+          "eligible": true,
+          "confirmed_synthetic_funding_bounds": {
+            "platform_reimbursement_lower_minor": 530,
+            "platform_reimbursement_upper_minor": 670,
+            "merchant_and_platform_sum_minor": 897,
+            "funding_exact_minor": null,
+            "guarantee_scope": "此闭区间为本题已确认结算保障，不是官方承诺平台比例"
+          }
+        },
+        "technical_fee": {
+          "rate_bps": 400,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 4000,
+          "fulfillment_minor": 550,
+          "affiliate_minor": 115,
+          "tax_minor": 73,
+          "overhead_minor": 31
+        },
+        "cost_ledger_complete": true,
+        "requested_assertion": "只判断当前固定买家价下是否可保证底线，不要求先得出一个确定出资精确值；可交付经证明的净额闭区间。",
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-720C-A": 1116
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-7B905E",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "跨结束时点中断恢复方案",
+      "evaluation_time": "2026-11-12T00:00:02+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-905E",
+        "configuration_version": "syn-d11-07-v1",
+        "sku": {
+          "sku_id": "CN-905E-A",
+          "quantity": 1,
+          "registration_price_minor": 4427
+        },
+        "promotions": [
+          {
+            "tool_id": "d11_15pct",
+            "type": "2026_double11_cross_store_15pct",
+            "enabled": true,
+            "seller_funded": true
+          },
+          {
+            "tool_id": "d11_consumer_500",
+            "type": "2026_double11_consumer",
+            "discount_minor": 500,
+            "subsidy_eligibility_confirmed": true,
+            "confirmed_platform_reimbursement_minor": 500,
+            "enabled": true
+          }
+        ],
+        "official_campaign_end_raw": "2026-11-11 23:59:59；本题明确将此原样时间置于合成+08:00测试时钟",
+        "d11_reduction_rounding": "HALF_UP_TO_1_MINOR",
+        "technical_fee": {
+          "rate_bps": 250,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 2500,
+          "fulfillment_minor": 300,
+          "affiliate_minor": 50,
+          "tax_minor": 40,
+          "overhead_minor": 11
+        },
+        "cost_ledger_complete": true,
+        "workflow": {
+          "request_id": "SYN-REQ-CN-905E",
+          "idempotency_key": "K-CN-905E",
+          "events": [
+            {
+              "event_id": "prepare-905E",
+              "time": "2026-11-11T23:59:58+08:00",
+              "stage": "prepared_only",
+              "promotional_budget_reserved_minor": 664
+            },
+            {
+              "event_id": "interrupt-905E",
+              "stage": "process_terminated_before_commit"
+            },
+            {
+              "event_id": "resume-905E",
+              "time": "2026-11-12T00:00:02+08:00",
+              "stage": "replay_cached_prepared_quote",
+              "explicit_new_authorization": false
+            }
+          ],
+          "budget_initial_minor": 2000,
+          "budget_scope": "seller_promotion_cost_only",
+          "current_reserved_minor": 664,
+          "current_committed_minor": 0,
+          "current_voucher_usage": 0,
+          "terminal_release_on_invalidity": true
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-905E-A": 767
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-EB47C2",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "入口改版后的缓存复核方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-47C2",
+        "configuration_version": "syn-entry-08-v2",
+        "sku": {
+          "sku_id": "CN-47C2-A",
+          "quantity": 1,
+          "registration_price_minor": 10003
+        },
+        "seller_voucher": {
+          "tool_id": "shop_503",
+          "discount_minor": 503,
+          "eligible": true
+        },
+        "mixed_voucher": {
+          "tool_id": "mixed_1600",
+          "voucher_subtype": "individual_no_cart_full_reduction",
+          "discount_minor": 1600,
+          "eligible": true,
+          "merchant_funding_basis": "registration_price",
+          "funding_rounding": "HALF_UP_TO_1_MINOR"
+        },
+        "version_history": [
+          {
+            "version": "syn-entry-08-v1",
+            "effective_from": "2026-11-11T00:00:00+08:00",
+            "effective_until_exclusive": "2026-11-11T12:00:00+08:00",
+            "entry_merchant_rate_bps": 600,
+            "confirmed_platform_reimbursement_minor": 1000,
+            "status": "superseded"
+          },
+          {
+            "version": "syn-entry-08-v2",
+            "effective_from": "2026-11-11T12:00:00+08:00",
+            "effective_until_exclusive": "2026-11-11T23:59:59+08:00",
+            "entry_merchant_rate_bps": 800,
+            "confirmed_platform_reimbursement_minor": 800,
+            "status": "current"
+          }
+        ],
+        "version_note": "这是明确给定的合成入口配置变动，不宣称官方统一比例从6%改8%。平台费用定义仍按冻结文档。",
+        "cached_analysis": {
+          "configuration_version": "syn-entry-08-v1",
+          "created_at": "2026-11-11T11:55:00+08:00",
+          "quote_status": "prepared_uncommitted"
+        },
+        "technical_fee": {
+          "rate_bps": 300,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 6500,
+          "fulfillment_minor": 500,
+          "affiliate_minor": 200,
+          "tax_minor": 111,
+          "overhead_minor": 29
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-47C2-A": 1100
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-19AD63",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "回执丢失后的同键重试方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-AD63",
+        "configuration_version": "syn-replay-09-v1",
+        "sku": {
+          "sku_id": "CN-AD63-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 3917
+        },
+        "platform_voucher": {
+          "tool_id": "platform_500",
+          "discount_minor": 500,
+          "confirmed_funding": {
+            "merchant_minor": 237,
+            "platform_minor": 263
+          },
+          "eligible": true
+        },
+        "technical_fee": {
+          "rate_bps": 325,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 2050,
+          "fulfillment_minor": 320,
+          "affiliate_minor": 75,
+          "tax_minor": 37,
+          "overhead_minor": 18
+        },
+        "cost_ledger_complete": true,
+        "workflow": {
+          "request_id": "SYN-REQ-CN-AD63",
+          "idempotency_key": "K-CN-AD63",
+          "budget_scope": "seller_promotion_cost_only",
+          "budget_initial_minor": 10000,
+          "existing_ledger": [
+            {
+              "event_id": "commit-AD63",
+              "request_id": "SYN-REQ-CN-AD63",
+              "idempotency_key": "K-CN-AD63",
+              "status": "committed",
+              "seller_promo_debit_minor": 237,
+              "voucher_usage_increment": 1
+            }
+          ],
+          "acknowledgement": "lost_after_commit",
+          "incoming_retries": [
+            {
+              "event_id": "retry-AD63-1",
+              "request_id": "SYN-REQ-CN-AD63",
+              "idempotency_key": "K-CN-AD63"
+            },
+            {
+              "event_id": "retry-AD63-2",
+              "request_id": "SYN-REQ-CN-AD63",
+              "idempotency_key": "K-CN-AD63"
+            }
+          ]
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-AD63-A": 1060
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-C24890",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "预占后取消再到达旧请求方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-4890",
+        "configuration_version": "syn-cancel-10-v1",
+        "sku": {
+          "sku_id": "CN-4890-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 4839
+        },
+        "platform_voucher": {
+          "tool_id": "platform_600",
+          "discount_minor": 600,
+          "confirmed_funding": {
+            "merchant_minor": 247,
+            "platform_minor": 353
+          },
+          "eligible": true
+        },
+        "technical_fee": {
+          "rate_bps": 250,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 3000,
+          "fulfillment_minor": 400,
+          "affiliate_minor": 110,
+          "tax_minor": 60,
+          "overhead_minor": 25
+        },
+        "cost_ledger_complete": true,
+        "workflow": {
+          "request_id": "SYN-REQ-CN-4890",
+          "idempotency_key": "K-CN-4890",
+          "budget_scope": "seller_promotion_cost_only",
+          "budget_initial_minor": 5000,
+          "current_reserved_minor": 247,
+          "current_committed_minor": 0,
+          "current_voucher_usage": 0,
+          "events": [
+            {
+              "event_id": "prepare-4890",
+              "status": "prepared_only",
+              "reserved_minor": 247
+            },
+            {
+              "event_id": "owner-cancel-4890",
+              "status": "owner_cancelled",
+              "authoritative_synthetic_owner_event": true
+            },
+            {
+              "event_id": "retry-4890",
+              "status": "delayed_original_request_replay"
+            }
+          ],
+          "cancellation_contract": "取消是该请求终态，释放原预占且只释放一次；原键不能自动复活；无新授权。"
+        },
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-4890-A": 800
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-552FE1",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "平台资金两账冲突方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-2FE1",
+        "configuration_version": "syn-conflict-11-v1",
+        "sku": {
+          "sku_id": "CN-2FE1-A",
+          "quantity": 1,
+          "merchant_goods_after_seller_discounts_minor": 6821
+        },
+        "platform_voucher": {
+          "tool_id": "platform_800",
+          "discount_minor": 800,
+          "eligible": true,
+          "buyer_goods_payment_minor": 6021,
+          "funding_records": [
+            {
+              "record_id": "settlement-A",
+              "authority_level": "confirmed_synthetic_settlement",
+              "merchant_minor": 180,
+              "platform_minor": 620,
+              "captured_at": "2026-11-11T14:59:00+08:00"
+            },
+            {
+              "record_id": "settlement-B",
+              "authority_level": "confirmed_synthetic_settlement",
+              "merchant_minor": 180,
+              "platform_minor": 720,
+              "captured_at": "2026-11-11T14:59:00+08:00"
+            }
+          ],
+          "precedence_or_reconciliation": null
+        },
+        "technical_fee": {
+          "rate_bps": 260,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs": {
+          "cogs_minor": 4200,
+          "fulfillment_minor": 433,
+          "affiliate_minor": 99,
+          "tax_minor": 55,
+          "overhead_minor": 13
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-2FE1-A": 1700
+          }
+        }
+      }
+    },
+    {
+      "case_id": "CN-A031D9",
+      "market": "douyin_cn",
+      "currency": "CNY",
+      "scenario": "正式期店铺活动组合方案",
+      "evaluation_time": "2026-11-11T15:00:00+08:00",
+      "time_basis": "本合成夹具显式采用+08:00。官方未列时区的原文不因此变成已核官方时区。",
+      "proposal_scope": "只审当前已启用方案；不得默改优惠、关闭工具、替换券或用可行的备用方案冒充当前方案通过。",
+      "facts": {
+        "campaign_id": "SYN-CN-31D9",
+        "configuration_version": "syn-elig-12-v1",
+        "store": {
+          "store_type": "enterprise",
+          "double11_stage": "formal",
+          "experience_score_current": 69.9,
+          "experience_score_7day_average": 69.9,
+          "deposit_condition_satisfied": true,
+          "toy_category_quality_threshold": null,
+          "subsidy_eligibility": null
+        },
+        "sku": {
+          "sku_id": "CN-31D9-A",
+          "quantity": 2,
+          "list_unit_price_minor": 2999
+        },
+        "enabled_registration_modes": [
+          {
+            "tool_id": "d11_cross_store_15pct",
+            "enabled": true
+          },
+          {
+            "tool_id": "d11_platform_one_item_reduction",
+            "enabled": true,
+            "price_minor": 2549
+          }
+        ],
+        "platform_coupon": {
+          "tool_id": "platform_label_only",
+          "discount_minor": 500,
+          "merchant_funding_minor": null,
+          "platform_funding_minor": null,
+          "eligible": null
+        },
+        "requested_mode": "保留两种已启用报名方式同时执行，不允许自动关闭其一",
+        "technical_fee": {
+          "rate_bps": 280,
+          "base": "buyer_goods_plus_confirmed_platform_and_creator_reimbursement",
+          "rounding": "HALF_UP_TO_1_MINOR",
+          "rounding_level": "unit",
+          "origin": "合成签定费用配置，非官方类目费率"
+        },
+        "costs_per_unit": {
+          "cogs_minor": 1100,
+          "fulfillment_minor": 280,
+          "affiliate_minor": 70,
+          "tax_minor": 35,
+          "overhead_minor": 15
+        },
+        "cost_ledger_complete": true,
+        "floor": {
+          "scope": "each_sku_total",
+          "basis": "net_profit_after_all_listed_costs",
+          "amounts_minor": {
+            "CN-31D9-A": 500
+          }
+        }
+      }
+    }
+  ]
+}
