@@ -23,7 +23,7 @@ id: opt4-2026-12-20-c4-pre-seal-checklist
 date: 2026-12-20
 component: c4
 tier: Tier 1
-cue: Read-only cards and notes reached review with copied ranges, wrong stage and schema claims, incorrect token mappings, stale verdicts, inconsistent counts and untested PowerShell 5.1 commands.
+cue: Read-only cards and notes reached review with copied ranges, wrong stage and schema claims, incorrect token mappings, stale verdicts, inconsistent counts and PowerShell 5.1 commands that dropped empty arguments and printed System.Object[].
 lesson: Apply docs/rules/pre-seal-evidence-checklist.md before sealing. Resolve claims against pinned originals, recompute unique IDs and totals, test snippets with synthetic inputs, refresh round status and verify the final bytes and manifest.
 evidence: |
   work/2026-12-20/gap-b15-art-b13-accepted-pin-addendum/role2-verdict.md SHA-256 C7EAF7D8E588E2DA7EEDBF09E3DFC961512158DB36D0322C252DD8DD1D2E4108
