@@ -8,6 +8,8 @@ Use this [Option 4+](option4-plus-improvement-sop.md) checklist for evidence not
 - [ ] **Refresh status immediately before sealing.** Read upstream and sibling round directories again. Match each head, round and reviewer position to the detached verdict and rehash every payload listed in its `SHA256SUMS.txt`. Compare the latest decision for each cited round with the draft. Keep historical and current results distinct. Stop on stale or unverifiable status and repeat after any edit.
 - [ ] **Verify the seal.** Check final payload and manifest bytes for strict UTF-8 without BOM, LF-only (`CR=0`) and final LF. Scan rendered text for leftover placeholders and unevaluated expressions, distinguishing intentional code literals. Require zero unresolved matches. For a single artifact require exactly one expected relative path in `SHA256SUMS.txt` and an independent SHA-256 readback of 1/1. Keep the manifest itself and detached reviewer verdicts outside the manifest. If readback fails, withhold delivery.
 
+Before sealing, run `python -B scripts/verify_pre_seal_evidence.py --bundle-dir <dir> --repo-root .` offline against the candidate manifest. Use `--emit-quotes` to compare endpoints with claims.
+
 ## Rollback
 
 For a merge into `dt-project`, open a rollback branch from `dt-project`. Use the `git revert <merge-commit>` procedure with first-parent selection for a two-parent merge (`git revert -m 1 <merge-commit>` after confirming parent 1 is the prior target). Preserve the append-only log by restoring its pre-revert contents and appending a linked rollback entry before submitting the rollback PR. Verify the checklist removal and log history. Runtime impact is zero.
