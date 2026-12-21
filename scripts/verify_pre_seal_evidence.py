@@ -28,7 +28,7 @@ def visible(text):
         if fence:
             if fence.fullmatch(line):
                 fence = None
-        elif match := re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+        elif match := re.match(r"^ {0,3}(`{3,}(?!.*`)|~{3,})", line):
             mark = match[1]
             fence = re.compile(rf" {{0,3}}{mark[0]}{{{len(mark)},}}\s*")
         else:
@@ -38,7 +38,7 @@ def visible(text):
 
 
 def verdict(name):
-    return re.fullmatch(".*verdict.*[.]md", name, re.I)
+    return re.fullmatch(r"role[12](?:-[a-z0-9]+)*-verdict(?:-[a-z0-9]+)*\.md", name, re.I | re.ASCII)
 
 
 def decode(name, raw, errors):
@@ -114,7 +114,7 @@ def cells(line):
     return [x.strip().strip("`*") for x in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
-def registers(lines):
+def registers(name, lines, errors):
     for i, line in enumerate(lines[:-1]):
         if "|" not in line or not separator(lines[i + 1]):
             continue
@@ -122,16 +122,24 @@ def registers(lines):
         if "ref" not in headers:
             continue
         columns = {}
+        duplicates = set()
         for j, h in enumerate(headers):
-            for key, pattern in (("path", r"\bpath\b|^(?:source )?file(?:name)?$"),
+            for key, pattern in (("ref", r"^ref$"),
+                                 ("path", r"\bpath\b|^(?:source )?file(?:name)?$"),
                                  ("bytes", r"\bbytes?\b"), ("lf", r"\blf\b"),
                                  ("sha256", r"sha[- ]?256")):
                 if re.search(pattern, h):
-                    columns[key] = j
+                    if key in columns:
+                        duplicates.add(key)
+                    else:
+                        columns[key] = j
                     break
         if "path" not in columns:
             continue
-        columns["ref"] = headers.index("ref")
+        if duplicates:
+            for key in sorted(duplicates):
+                errors.append(f"{name}:{i + 1}: duplicate column: {key}")
+            continue
         for j in range(i + 2, len(lines)):
             row = lines[j]
             if "|" not in row or (line.lstrip().startswith("|") and not row.lstrip().startswith("|")):
@@ -197,7 +205,7 @@ def defect(lines, start, end, strict):
             return f"blank endpoint {n}"
         if separator(lines[n - 1]):
             return f"separator endpoint {n}"
-    if strict and start == end and re.match(r"^#{1,6}\s+", lines[start - 1]):
+    if strict and start == end and re.match(r"^ {0,3}#{1,6}(?:[ \t]|$)", lines[start - 1]):
         return "heading-only citation"
 
 
@@ -218,7 +226,7 @@ def verify(args, errors, quotes):
                 errors.append(f"{name}:{n}: unresolved placeholder {match[0]}")
         if name.lower().endswith(".md"):
             docs[name] = lines
-            for ref, pin in registers(lines):
+            for ref, pin in registers(name, lines, errors):
                 if ref in pins:
                     errors.append(f"duplicate Ref: {ref}")
                 elif not ref:
@@ -231,6 +239,7 @@ def verify(args, errors, quotes):
             for match in CITE.finditer(line):
                 ref = match["ref"]
                 if ref not in sources:
+                    errors.append(f"{name}:{n}: unknown Ref: {ref}")
                     continue
                 src = sources[ref]
                 for first, last in re.findall(SPAN, match["lines"]):

@@ -68,6 +68,11 @@ class EvidenceTest(unittest.TestCase):
         self.write("|Ref|Path|\n|---|---|\n|R|source.md|\n\n[R:2]\n")
         self.check(0, '"start_text": "last"', "--emit-quotes")
 
+    def test_unknown_ref(self):
+        self.check(0, "1 valid spans")
+        self.write(self.register + "\n[R:2] [X:999]\n")
+        self.check(1, "note.md:5: unknown Ref: X")
+
     def test_bad_spans(self):
         for span, reason in [("L5-11", "out of bounds"), ("0", "out of bounds"), ("-1", "out of bounds"),
                              ("10", "out of bounds"), ("L8-4", "inverted"),
@@ -82,6 +87,15 @@ class EvidenceTest(unittest.TestCase):
         self.check(1, "heading-only")
         self.check(0, "1 valid spans", "--no-strict-endpoints")
 
+    def test_indented_heading(self):
+        raw = b"  #" + self.source.read_bytes()
+        self.source.write_bytes(raw)
+        pin = dict(self.pin, bytes=len(raw), sha256=digest(raw))
+        self.pins.write_text(json.dumps({"R": pin}))
+        self.write("[R:1]\n")
+        self.check(1, "heading-only", "--pins", self.pins)
+        self.check(0, "1 valid spans", "--pins", self.pins, "--no-strict-endpoints")
+
     def test_pin_defects(self):
         self.write("[R:2]\n")
         for key, value, reason in [("sha256", "0" * 64, "SHA-256 mismatch"),
@@ -91,6 +105,14 @@ class EvidenceTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.pins.write_text(json.dumps({"R": {**self.pin, key: value}}))
                 self.check(1, reason, "--pins", self.pins)
+
+    def test_duplicate_register_column(self):
+        self.check(0, "1 valid spans")
+        for second in ("SHA-256", "sha256", "SHA 256"):
+            with self.subTest(second=second):
+                self.write(f"| Ref | Path | SHA-256 | {second} |\n|---|---|---|---|\n"
+                           f"| R | source.md | {'0' * 64} | {self.pin['sha256']} |\n\n[R:2]\n")
+                self.check(1, "note.md:1: duplicate column: sha256")
 
     def test_duplicate_ref(self):
         self.write(self.register + self.row)
@@ -120,6 +142,14 @@ class EvidenceTest(unittest.TestCase):
         self.seal.write_bytes(self.seal.read_bytes() + digest(b"extra\n").encode() + b"  Role1-Verdict.md\n")
         self.check(1, "forbidden seal entry", "--allow-verdicts")
 
+    def test_verdict_summary_is_payload(self):
+        summary = self.bundle / "verdict-summary.md"
+        raw = b"summary\n"
+        summary.write_bytes(raw)
+        self.check(1, "unsealed stray file: verdict-summary.md", "--allow-verdicts")
+        self.seal.write_bytes(self.seal.read_bytes() + f"{digest(raw)}  {summary.name}\n".encode())
+        self.check(0, "PASS", "--allow-verdicts")
+
     def test_bad_seal(self):
         seal = self.seal.read_bytes()
         for modified, reason in [(seal * 2, "duplicate seal"), (b"junk\n", "malformed"),
@@ -140,6 +170,12 @@ class EvidenceTest(unittest.TestCase):
                 self.check(1, "unresolved placeholder")
         self.write(self.register + "\n````md\n```\n[R:100] {{x}}\n````\n~~~\nTODO_HASH\n~~~\n")
         self.check(0, "0 valid spans")
+
+    def test_inline_backticks(self):
+        self.write("~~~example\nTODO_HASH\n~~~\n")
+        self.check(0, "PASS")
+        self.write("```example```\nTODO_HASH\n")
+        self.check(1, "note.md:2: unresolved placeholder TODO_HASH")
 
     def test_nested_payload(self):
         sub = self.bundle / "sub"

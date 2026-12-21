@@ -39,7 +39,7 @@ date: 2026-12-20
 component: c7
 tier: Tier 1
 cue: Six Role 2 verdict files dated 2026-12-20 by disk mtime after 09:24 MT begin with REJECTED. The CF-4 skill diff plan claimed a pre-seal pass despite blank A4 endpoints 57 and 78 and separator row 80.
-lesson: Follow up opt4-2026-12-20-c4-pre-seal-checklist with scripts/verify_pre_seal_evidence.py after writing the candidate seal. Check the reported source and span counts, then compare --emit-quotes against each claim for semantic alignment. The 13 offline tests in scripts/test_verify_pre_seal_evidence.py passed. The rejected CF-4 plan exited 1 and the approved CF-4/CF-5 prelaunch wording matrix r2 exited 0.
+lesson: Follow up opt4-2026-12-20-c4-pre-seal-checklist with the offline verifier. Run python -B -m unittest -v scripts/test_verify_pre_seal_evidence.py to check the verifier. After writing the candidate seal, run python -B scripts/verify_pre_seal_evidence.py --bundle-dir <dir> --repo-root . and compare --emit-quotes with the claims for coverage and semantic alignment.
 evidence: |
   work/2026-12-20/gap-post-b15-art-cf4-skill-diff-and-rollback-plan/role2-verdict.md SHA-256 70EB811E362A6353686F6368D70B02C2571BF9C116C3AF8AEA0CFA027E3CE5CE
   work/2026-12-20/gap-post-b15-art-cf4-cf5-prelaunch-wording-matrix/role2-verdict.md SHA-256 59A51378F9A62AB7BAD89D407128E9F49F9FABE923276C2A01402FBE28299795
