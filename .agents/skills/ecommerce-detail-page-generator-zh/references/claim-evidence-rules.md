@@ -55,6 +55,8 @@
 - `claim_type`：feature、benefit、experience、proof、offer、comparison 或 trust。
 - `source`：user_provided、visible_product_proof、derived_from_category 或 unsupported。
 - `claim_strength`：strong、moderate 或 soft。
+- `applicable_sku`：该主张适用的具体 SKU、型号或规格范围（如单款、指定颜色/容量/版本或全系列），防止跨 SKU 误用。
+- `applicable_conditions`：该主张成立的前提或限定条件（如检测/实验条件、适用人群、使用方式、促销门槛或有效期）；无附加条件时标明「通用/无附加条件」，有限定条件时不得省略。
 - `evidence_required`：true / false。
 - `evidence_available`：true / false。
 - `allowed_customer_copy`：最终页面可用安全文案。
