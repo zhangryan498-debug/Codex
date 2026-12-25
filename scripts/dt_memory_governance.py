@@ -1,8 +1,13 @@
 """Offline c3 ledger. Only the trusted host supplies identity, policy and approvals."""
 import json
+import re
 import sqlite3
+from collections import Counter, defaultdict
+from contextlib import contextmanager
+from math import log1p
+from unicodedata import normalize
 from types import MappingProxyType
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from hashlib import sha256
 
 
@@ -36,9 +41,39 @@ class Approval:
     artifact_sha256: str
 
 
+@dataclass(frozen=True, slots=True)
+class Compaction:
+    objective: str
+    artifact_id: str
+    artifact_sha: str
+    holds: tuple[str, ...]
+    owner: str
+    next_dependency: str
+    unresolved: tuple[str, ...]
+
+    def __post_init__(self):
+        if type(self.holds) is not tuple or type(self.unresolved) is not tuple:
+            raise ValueError("expected lists of holds and work")
+        values = (self.objective, self.artifact_id, self.artifact_sha, self.owner,
+                  self.next_dependency, *self.holds, *self.unresolved)
+        if not all(type(x) is str and x.strip() for x in values) or not re.fullmatch(
+                r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", self.artifact_sha):
+            raise ValueError("invalid compaction")
+
+
+def _tokens(text):
+    for word in re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+",
+                           normalize("NFKC", text).casefold()):
+        yield word
+
+
 def verify(approval, note):
+    _verify_action(approval, note, "accept")
+
+
+def _verify_action(approval, note, action):
     if (type(approval) is not Approval or approval.relay not in ("Ryan", "Wen", "Wen前台")
-            or approval != Approval(approval.relay, "accept", note.scope, note.key, note.digest())):
+            or approval != Approval(approval.relay, action, note.scope, note.key, note.digest())):
         raise PermissionError("approval mismatch")
 
 
@@ -63,9 +98,23 @@ class Ledger:
         self.db.execute("""CREATE TABLE IF NOT EXISTS lookups(
             scope TEXT, actor TEXT, key TEXT, attempts TEXT, outcome TEXT, source TEXT,
             revision INTEGER, projection INTEGER, recorded TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS inbox(
+            seq INTEGER PRIMARY KEY, scope TEXT, digest TEXT, body TEXT, relay TEXT,
+            ack TEXT, UNIQUE(scope,digest))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS reviews(
+            seq INTEGER PRIMARY KEY, scope TEXT, key TEXT, digest TEXT, body TEXT,
+            decision TEXT, result TEXT, relay TEXT)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS snapshots(
+            seq INTEGER PRIMARY KEY, scope TEXT, task TEXT, body TEXT)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS review_digest ON reviews(scope,digest,seq)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS review_key ON reviews(scope,key)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS snapshot_task ON snapshots(scope,task,seq)")
         for op in ("DELETE", "UPDATE"):
             self.db.execute(f"""CREATE TRIGGER IF NOT EXISTS immutable_{op}
                 BEFORE {op} ON accepted BEGIN SELECT RAISE(ABORT,'immutable'); END""")
+            for table in ("reviews", "snapshots"):
+                self.db.execute(f"""CREATE TRIGGER IF NOT EXISTS immutable_{table}_{op}
+                    BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END""")
 
     def _require_owner(self):
         if self.actor != self.owner:
@@ -119,22 +168,188 @@ class Ledger:
         return tuple(result)
 
     def apply(self, pairs):
+        with self._transaction():
+            return self._apply(tuple(pairs))
+
+    def _apply(self, batch):
+        plan = self.preview(n for n, _ in batch)
+        for outcome, (note, approval) in zip(plan, batch):
+            verify(approval, note)
+            if outcome == "new":
+                if self._decision(note) in ("Later", "Forget", "Edit"):
+                    raise PermissionError("candidate requires review or was retired")
+                self.db.execute("INSERT INTO accepted VALUES (?,?,?,?,?)",
+                                (self.scope, note.key, note.revision, note.encode(), approval.relay))
+            elif outcome == "conflict":
+                self.db.execute("INSERT OR IGNORE INTO quarantine VALUES (?,?,?,?)",
+                                (self.scope, note.key, note.digest(), note.encode()))
+        return plan
+
+    @contextmanager
+    def _transaction(self):
         self._require_owner()
-        batch = tuple(pairs)
         if self.db.in_transaction:
             raise RuntimeError("dedicated idle connection required")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            plan = self.preview(n for n, _ in batch)
-            for outcome, (note, approval) in zip(plan, batch):
-                verify(approval, note)
-                if outcome == "new":
-                    self.db.execute("INSERT INTO accepted VALUES (?,?,?,?,?)",
-                                    (self.scope, note.key, note.revision, note.encode(), approval.relay))
-                elif outcome == "conflict":
-                    self.db.execute("INSERT OR IGNORE INTO quarantine VALUES (?,?,?,?)",
-                                    (self.scope, note.key, note.digest(), note.encode()))
-            return plan
+            yield
+
+    def enqueue(self, note, approval):
+        """Persist an approved intent before delivery. Digest is the retry key."""
+        with self._transaction():
+            self._validate(note)
+            verify(approval, note)
+            self._durable()
+            if self._decision(note) in ("Later", "Forget", "Edit"):
+                raise PermissionError("candidate requires review or was retired")
+            self.db.execute("""INSERT INTO inbox(scope,digest,body,relay) VALUES (?,?,?,?)
+                ON CONFLICT(scope,digest) DO NOTHING""",
+                (self.scope, note.digest(), note.encode(), approval.relay))
+        return note.digest()
+
+    def _durable(self):
+        if (not self.db.execute("PRAGMA database_list").fetchone()[2]
+                or self.db.execute("PRAGMA synchronous").fetchone()[0] < 2
+                or self.db.execute("PRAGMA journal_mode").fetchone()[0] in ("off", "memory")):
+            raise ValueError("durable file-backed database required")
+
+    def drain(self):
+        with self._transaction():
+            self._durable()
+            rows = self.db.execute("""SELECT seq,digest,body,relay FROM inbox
+                WHERE scope=? AND ack IS NULL ORDER BY seq""", (self.scope,)).fetchall()
+            pairs = []
+            for _, digest, body, relay in rows:
+                n = Note(**json.loads(body))
+                pairs.append((n, Approval(relay, "accept", self.scope, n.key, digest)))
+            results = self._apply(pairs)
+            self.db.executemany("UPDATE inbox SET ack=? WHERE seq=?",
+                                [(result, row[0]) for result, row in zip(results, rows)])
+            return results
+
+    def _retired(self, note):
+        return (note.status.strip().casefold() in ("obsolete", "superseded")
+                or self._decision(note) == "Forget")
+
+    def _decision(self, note):
+        row = self.db.execute("""SELECT decision FROM reviews WHERE scope=? AND digest=?
+            ORDER BY seq DESC LIMIT 1""", (self.scope, note.digest())).fetchone()
+        return row[0] if row else None
+
+    def _record(self, note, decision, result=None, relay=None):
+        self.db.execute("""INSERT INTO reviews(scope,key,digest,body,decision,result,relay)
+            VALUES (?,?,?,?,?,?,?)""", (self.scope, note.key, note.digest(), note.encode(),
+                                        decision, result, relay))
+
+    def stage(self, note):
+        with self._transaction():
+            if self.preview([note]) != ("new",) or self._decision(note):
+                raise ValueError("fresh candidate required")
+            if self.db.execute("SELECT 1 FROM inbox WHERE scope=? AND digest=? AND ack IS NULL",
+                               (self.scope, note.digest())).fetchone():
+                raise ValueError("already queued")
+            self._record(note, "Later")
+
+    def pending(self):
+        self._require_owner()
+        rows = self.db.execute("""SELECT body FROM reviews WHERE seq IN
+            (SELECT max(seq) FROM reviews WHERE scope=? GROUP BY digest)
+            AND decision='Later' ORDER BY seq""", (self.scope,))
+        notes = tuple(Note(**json.loads(body)) for body, in rows)
+        for note in notes:
+            self._validate(note)
+        return notes
+
+    def review(self, note, decision, approval=None, *, detail=None):
+        with self._transaction():
+            self._validate(note)
+            pending = self._decision(note) == "Later"
+            if decision != "Edit" and detail is not None:
+                raise ValueError("only Edit takes detail")
+            if decision == "Forget":
+                if not pending and self.history(note.key)[-1:] != (note,):
+                    raise ValueError("pending or current note required")
+                _verify_action(approval, note, "forget")
+                self._record(note, decision, relay=approval.relay)
+                return
+            if not pending or decision not in ("Keep", "Edit", "Later"):
+                raise ValueError("invalid review")
+            if decision == "Later":
+                return
+            final = replace(note, detail=detail) if decision == "Edit" else note
+            if decision == "Edit" and final == note:
+                raise ValueError("use Keep for unchanged detail")
+            self._validate(final)
+            verify(approval, final)
+            if self.preview([final]) != ("new",):
+                raise ValueError("stale candidate")
+            self._record(note, decision, final.digest(), approval.relay)
+            self._apply([(final, approval)])
+
+    def compact(self, task, state):
+        with self._transaction():
+            if type(task) is not str or not task.strip() or type(state) is not Compaction:
+                raise ValueError("invalid snapshot")
+            if state.owner != self.owner:
+                raise PermissionError("wrong owner")
+            self.db.execute("INSERT INTO snapshots(scope,task,body) VALUES (?,?,?)",
+                            (self.scope, task, json.dumps(asdict(state))))
+
+    def reconstruct(self, scope, task):
+        self._require_owner()
+        if scope != self.scope:
+            raise PermissionError("scope denied")
+        row = self.db.execute("""SELECT body FROM snapshots WHERE scope=? AND task=?
+            ORDER BY seq DESC LIMIT 1""", (scope, task)).fetchone()
+        if not row:
+            raise KeyError(task)
+        data = json.loads(row[0])
+        for name in ("holds", "unresolved"):
+            if type(data[name]) is not list:
+                raise ValueError("invalid snapshot")
+            data[name] = tuple(data[name])
+        state = Compaction(**data)
+        if state.owner != self.owner:
+            raise PermissionError("wrong owner")
+        return state
+
+    def search(self, scope, query, aliases=None, *, audit=False):
+        """Build a scoped in-memory postings index from a consistent snapshot."""
+        self._require_owner()
+        if scope != self.scope:
+            raise PermissionError("scope denied")
+        terms = set(_tokens(query))
+        postings = defaultdict(dict)
+        lengths, active = {}, set()
+        with self._transaction():
+            keys = self.db.execute("SELECT DISTINCT key FROM accepted WHERE scope=?", (scope,))
+            for key, in keys:
+                chain = self.history(key)
+                if not self._retired(chain[-1]):
+                    active.add(chain[-1])
+                for note in chain:
+                    if not audit and note not in active:
+                        continue
+                    names = (aliases or {}).get(key, ())
+                    if isinstance(names, str):
+                        names = (names,)
+                    counts = Counter(_tokens(" ".join((key, note.detail, *names))))
+                    lengths[note] = sum(counts.values())
+                    for term, count in counts.items():
+                        postings[term][note] = count
+        size = len(lengths)
+        avg = sum(lengths.values()) / max(size, 1) or 1
+        scores = Counter()
+        for term in sorted(terms):
+            hits = postings[term]
+            weight = log1p((size - len(hits) + 0.5) / (len(hits) + 0.5))
+            for note, freq in hits.items():
+                scores[note] += weight * freq * 2.2 / (freq + 0.3 + 0.9 * lengths[note] / avg)
+        for note in lengths:
+            if note.key == query:
+                scores[note] += 1
+        return tuple(sorted(scores, key=lambda n: (n not in active, n.key != query,
+                                                   -scores[n], n.key, -n.revision)))
 
     def lookup(self, scope, key, room=None):
         self._require_owner()
@@ -165,21 +380,27 @@ class Ledger:
             raise ValueError("invalid key")
         if scope != self.scope:
             raise PermissionError("scope denied")
+        suppressed = bool(self.db.execute(
+            "SELECT 1 FROM reviews WHERE scope=? AND key=? LIMIT 1", (scope, key)).fetchone())
         try:
             chain = self._history(key)
             value = chain[-1] if chain else None
-            attempts = [("memory", "hit" if value else "missing_confirmed")]
+            if value and self._retired(value):
+                suppressed = True
+                value = None
+            outcome = "hit" if value else ("suppressed" if suppressed else "missing_confirmed")
+            attempts = [("memory", outcome)]
         except (sqlite3.Error, TypeError, ValueError):
             value = None
             attempts = [("memory", "source_unavailable")]
-        if not value and not projection:
+        if not value and not projection and not suppressed:
             try:
                 if room is None:
                     raise OSError("no authorized room adapter")
                 candidate = room(scope, key)
                 if candidate is not None:
                     self._validate(candidate)
-                    if candidate.key != key:
+                    if candidate.key != key or self._retired(candidate):
                         raise ValueError("wrong key")
                     value = candidate
                 attempts.append(("room", "fallback_hit" if value else "missing_confirmed"))

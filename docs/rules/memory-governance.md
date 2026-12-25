@@ -1,4 +1,4 @@
-# Offline memory governance · Eval 2 P0
+# Offline memory governance · Eval 2 P0 and P1
 
 This successor procedure extends [Option 4+ c3](option4-plus-improvement-sop.md).
 It preserves the original WS3 scores, review tracks, Tier 1 adoption requirements
@@ -90,3 +90,47 @@ memory or review sections. Keep all earlier decisions and evidence.
 - **50-Decisions/Wen-Relay-Authority.md** — DT-ACC-r1 continues unchanged.
   Accept verified Wen and Wen前台 relays of Ryan decisions for the bound
   action, scope and artifact without asking Ryan to act again.
+
+## Offline P1 operations
+
+Use the same trusted host and one idle default SQLite connection. Initialization
+adds inbox, reviews and snapshots without changing Note encoding or approvals.
+The CLI stays synthetic. Use the Python methods below only inside the owner
+boundary. Exercise them with temporary databases.
+
+- **AM-P1-1**. Call search(scope, query, aliases) with a scoped mapping from
+  keys to tuples of approved aliases. Each call builds local postings from a
+  single snapshot using normalized Han characters and case-folded words.
+  BM25 scores order matches within each active or historical group, with
+  exact keys first. Default results contain only current active Notes.
+  audit=True adds older, obsolete, superseded and forgotten matches last.
+  Always use lookup and its fresh receipt for authoritative recall. A retired
+  head or a reviewed key with no accepted head yields suppressed and skips
+  room fallback. Only a new approved successor can restore a retired key.
+- **AM-P1-2**. Call enqueue(note, approval) on a local file database with
+  synchronous FULL or stronger and disk journaling. Retry the identical
+  note after an uncertain response. The returned digest identifies a
+  committed intent. Call drain() after restart. It commits application
+  and outcome together in queue order. New, duplicate and quarantined
+  conflict outcomes follow P0. Inspect conflicts before correction.
+  A failed transaction leaves all its intents outstanding. This guarantee
+  covers only local SQLite effects. Keep durable receipts and the database
+  together. Never lower durability or reuse an in-flight intent for staging.
+- **NOD-P1-1**. stage(note) adds a fresh candidate to pending().
+  review(note, "Later") leaves it pending. Keep requires acceptance of the
+  staged note. Edit takes detail= and requires acceptance of the resulting
+  note, preserving source, owner and revision. Forget requires action
+  forget bound to the pending or current note. Decisions append events
+  containing the original candidate and, on promotion, its final digest.
+  history(key) retains all accepted bodies. A stale draft cannot overwrite
+  a successor. Resolve it with Forget and stage a fresh revision.
+- **NOD-P1-2**. compact(task, state) appends a Compaction containing
+  objective, artifact_id, artifact_sha (40 or 64 hex digits), holds, owner,
+  next_dependency and unresolved work. Use ordered tuples for both lists.
+  reconstruct(scope, task) returns the latest owner snapshot or raises
+  KeyError for an unknown task. Compare every field before resuming.
+  Peers still receive only the P0 handoff projection.
+
+Run python -B -m unittest discover -s tests -p "test_dt_memory_governance_p*.py"
+and repeat with -O -B. The replay probes simulate transaction failure and
+a lost response after commit. They do not measure physical disk failures.
