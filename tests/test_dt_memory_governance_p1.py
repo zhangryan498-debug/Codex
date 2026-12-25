@@ -58,6 +58,30 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.l.history("A"), (self.n, self.new))
         self.assertEqual(self.db.execute("SELECT ack FROM inbox").fetchall(), [("new",)] * 2)
 
+    def test_stage_during_fallback_suppresses_hit(self):
+        def room(scope, key):
+            self.l.stage(self.n)
+            return self.n
+
+        value, receipt = self.l.lookup("be", "A", room)
+        self.assertEqual(self.l.pending(), (self.n,))
+        self.assertIsNone(value)
+        self.assertEqual(receipt.outcome, "suppressed")
+        self.assertIsNone(receipt.source)
+        self.assertNotIn(("room", "fallback_hit"), receipt.attempts)
+        self.l.require_receipt("A", receipt)
+
+    def test_acceptance_during_fallback_wins(self):
+        def room(scope, key):
+            self.l.apply([(n, approval(n)) for n in (self.n, self.new)])
+            return self.n
+
+        value, receipt = self.l.lookup("be", "A", room)
+        self.assertEqual(value, self.new)
+        self.assertEqual(receipt.outcome, "hit")
+        self.assertEqual(receipt.source, self.new.source)
+        self.assertNotIn(("room", "fallback_hit"), receipt.attempts)
+
     def test_review(self):
         n = self.n
         self.l.stage(n)

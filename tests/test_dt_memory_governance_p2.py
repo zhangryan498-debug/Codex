@@ -115,6 +115,14 @@ class Governance(unittest.TestCase):
         self.assertEqual(self.l.admin_search("be", "restored"), (("current", restored),))
         self.assertEqual(self.l.search("be", "draft", semantic=True), ())
 
+    def test_search_requires_boolean_flags(self):
+        for invalid in ("false", 1, 0, None):
+            for enabled in (False, True):
+                for flags in (dict(audit=invalid, semantic=enabled),
+                              dict(audit=enabled, semantic=invalid)):
+                    with self.subTest(**flags), self.assertRaises(ValueError):
+                        self.l.search("be", "purchase", **flags)
+
     def test_empty_and_explicit_audit(self):
         empty = g.Ledger(self.l.db, "empty", "lead", "lead")
         self.assertEqual(empty.usage("empty")["body_bytes"], 0)

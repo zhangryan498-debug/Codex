@@ -441,7 +441,9 @@ class Ledger:
     def search(self, scope, query, aliases=None, *, audit=False, semantic=False):
         """Build a scoped in-memory postings index from a consistent snapshot."""
         self._authorize(scope)
-        if type(semantic) is not bool:
+        if not isinstance(audit, bool):
+            raise ValueError("audit must be boolean")
+        if not isinstance(semantic, bool):
             raise ValueError("semantic must be boolean")
         documents, active = {}, set()
         with self._transaction():
@@ -505,6 +507,10 @@ class Ledger:
         return MappingProxyType({name: getattr(note, name) for name in
                                  ("status", "owner", "blocker", "receipt", "successor_ref")})
 
+    def _has_reviews(self, scope, key):
+        return bool(self.db.execute(
+            "SELECT 1 FROM reviews WHERE scope=? AND key=? LIMIT 1", (scope, key)).fetchone())
+
     def _read(self, scope, key, room, projection=False):
         if self.db.in_transaction:
             raise RuntimeError("dedicated idle connection required")
@@ -512,8 +518,7 @@ class Ledger:
             raise ValueError("invalid key")
         if scope != self.scope:
             raise PermissionError("scope denied")
-        suppressed = bool(self.db.execute(
-            "SELECT 1 FROM reviews WHERE scope=? AND key=? LIMIT 1", (scope, key)).fetchone())
+        suppressed = self._has_reviews(scope, key)
         try:
             chain = self._history(key)
             value = chain[-1] if chain else None
@@ -539,11 +544,25 @@ class Ledger:
             except Exception:
                 # A broken adapter cannot certify absence. Never log its exception text.
                 attempts.append(("room", "source_unavailable"))
-        outcome = attempts[-1][1]
-        if value is None and attempts[0][1] == "source_unavailable":
-            outcome = "source_unavailable"
-        source = value.source if value else None
         with self.db:
+            if attempts[-1] == ("room", "fallback_hit"):
+                # Serialize the post-callback check and receipt without locking across room I/O.
+                self.db.execute("BEGIN IMMEDIATE")
+                try:
+                    chain = self._history(key)
+                    if chain or self._has_reviews(scope, key):
+                        value = chain[-1] if chain and not self._retired(chain[-1]) else None
+                        attempts[-1] = ("room", "suppressed")
+                        if value:
+                            attempts.append(("memory", "hit"))
+                except (sqlite3.Error, TypeError, ValueError):
+                    value = None
+                    attempts[-1] = ("room", "suppressed")
+                    attempts.append(("memory", "source_unavailable"))
+            outcome = attempts[-1][1]
+            if value is None and attempts[0][1] == "source_unavailable":
+                outcome = "source_unavailable"
+            source = value.source if value else None
             row = self.db.execute("""INSERT INTO lookups
                 (scope,actor,key,attempts,outcome,source,revision,projection) VALUES (?,?,?,?,?,?,?,?)""",
                 (scope, self.actor, key, json.dumps(attempts), outcome, source,
