@@ -32,3 +32,13 @@ evidence: |
   work/2026-12-20/gap-b15-fe-parity-triage-runbook/role2-verdict.md SHA-256 0937E2187AF6CF863362AC5AAE5A2452F8B459277656EBE76E2BB67DD7F65889
   work/2026-12-20/gap-option4-plus-failure-catalog-delta/role1-verdict.md SHA-256 F88076296F6A90B77F44292FE6FF4FF20D0FB2F1A09A3E2DE86D01B0EDAEB345
 ```
+
+```yaml
+id: opt4-2026-12-25-c3-scoped-memory-recall
+date: 2026-12-25
+component: c3
+tier: Tier 1
+cue: A retired decision can resurface in a handoff when a successor is missed or room fallback is attempted after retirement.
+lesson: Use current scoped search and a fresh lookup receipt. Keep retired records in owner audit only. Replay the retired-head and bilingual retrieval tests in both normal and optimized Python before adoption.
+evidence: a59d3a6ce4ba5bf68dcdad5537a332984712a534 tests/test_dt_memory_governance_p1.py test_retired_head_never_falls_back
+```

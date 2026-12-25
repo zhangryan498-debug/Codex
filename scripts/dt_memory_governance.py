@@ -4,7 +4,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import contextmanager
-from math import log1p
+from math import log1p, sqrt
 from unicodedata import normalize
 from types import MappingProxyType
 from dataclasses import asdict, dataclass, fields, replace
@@ -24,9 +24,15 @@ class Note:
     blocker: str = ""
     receipt: str = ""
     successor_ref: str = ""
+    category: str = ""
+    predecessor: str = ""
 
     def encode(self):
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        data = asdict(self)
+        for field in ("category", "predecessor"):
+            if data[field] == "":
+                del data[field]
+        return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def digest(self):
         return sha256(self.encode().encode("ascii")).hexdigest()
@@ -65,6 +71,46 @@ def _tokens(text):
     for word in re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+",
                            normalize("NFKC", text).casefold()):
         yield word
+
+
+def _text(note, aliases):
+    names = (aliases or {}).get(note.key, ())
+    if isinstance(names, str):
+        names = (names,)
+    return " ".join((note.key, note.detail, *names))
+
+
+def _features(text):
+    counts = Counter()
+    for token in _tokens(text):
+        if len(token) < 3:
+            counts[token] += 1
+        else:
+            counts.update(token[i:i+3] for i in range(len(token)-2))
+    for run in re.findall(r"[\u3400-\u9fff]+", normalize("NFKC", text)):
+        for i in range(len(run)-1):
+            counts[run[i:i+2]] += 2
+    return counts
+
+
+def _cosine(query, documents):
+    """Local subword TF-IDF. Compute document frequencies only over eligible notes."""
+    vectors = {n: _features(text) for n, text in documents.items()}
+    df = Counter(t for vector in vectors.values() for t in vector)
+
+    def unit(counts):
+        weights = {t: count * log1p(len(vectors) / (1 + df[t]))
+                   for t, count in counts.items()}
+        norm = sqrt(sum(x*x for x in weights.values())) or 1
+        return {t: w / norm for t, w in weights.items()}
+
+    target = unit(_features(query))
+    scores = {}
+    for note, vector in vectors.items():
+        score = sum(target.get(t, 0) * w for t, w in unit(vector).items())
+        if score > 0:
+            scores[note] = score
+    return scores
 
 
 def verify(approval, note):
@@ -313,14 +359,91 @@ class Ledger:
             raise PermissionError("wrong owner")
         return state
 
-    def search(self, scope, query, aliases=None, *, audit=False):
-        """Build a scoped in-memory postings index from a consistent snapshot."""
+    def _authorize(self, scope):
         self._require_owner()
         if scope != self.scope:
             raise PermissionError("scope denied")
-        terms = set(_tokens(query))
-        postings = defaultdict(dict)
-        lengths, active = {}, set()
+
+    def _records(self):
+        """Classify before filtering so an old source cannot become current."""
+        seen = set()
+        keys = self.db.execute("SELECT DISTINCT key FROM accepted WHERE scope=? ORDER BY key",
+                               (self.scope,))
+        for key, in keys:
+            chain = self.history(key)
+            for note in chain:
+                if self._decision(note) == "Forget":
+                    seen.add(note.digest())
+                    yield "forgotten", note
+                elif note != chain[-1] or note.status.strip().casefold() in ("obsolete", "superseded"):
+                    yield "superseded", note
+                else:
+                    yield "current", note
+        # Forgotten drafts have no accepted revision. Count each digest once.
+        for digest, body in self.db.execute("""SELECT digest,body FROM reviews
+                WHERE scope=? AND decision='Forget' ORDER BY seq""", (self.scope,)):
+            if digest not in seen:
+                note = Note(**json.loads(body))
+                self._validate(note)
+                seen.add(digest)
+                yield "forgotten", note
+
+    def admin_search(self, scope, query="", aliases=None, *, category=None, source=None,
+                     owner=None, supersession_state="current"):
+        self._authorize(scope)
+        if supersession_state not in ("current", "superseded", "forgotten", "all"):
+            raise ValueError("invalid supersession_state")
+        needle = normalize("NFKC", query).casefold()
+        with self._transaction():
+            return tuple((state, n) for state, n in self._records()
+                         if supersession_state in ("all", state)
+                         and (category is None or category == n.category)
+                         and (source is None or source == n.source)
+                         and (owner is None or owner == n.owner)
+                         and needle in normalize("NFKC", _text(n, aliases)).casefold())
+
+    def _handoffs(self):
+        for body, in self.db.execute("""SELECT body FROM accepted WHERE scope=?
+                                       ORDER BY key,revision""", (self.scope,)):
+            note = Note(**json.loads(body))
+            self._validate(note)
+            if note.successor_ref.strip() and note.receipt.strip():
+                yield note
+
+    def handoff_history(self, scope, *, task=None, owner=None, predecessor=None):
+        self._authorize(scope)
+        return tuple(dict(task=n.key, owner=n.owner, predecessor=n.predecessor,
+                          revision=n.revision, successor_ref=n.successor_ref, receipt=n.receipt)
+                     for n in self._handoffs()
+                     if (task is None or task == n.key) and (owner is None or owner == n.owner)
+                     and (predecessor is None or predecessor == n.predecessor))
+
+    def usage(self, scope):
+        self._authorize(scope)
+        with self._transaction():
+            counts = Counter()
+            context = 0
+            for state, note in self._records():
+                counts[state] += 1
+                if state == "current":
+                    context += len(note.encode().encode("ascii"))
+            sizes = {}
+            for table in ("accepted", "quarantine", "inbox", "reviews", "snapshots"):
+                sizes[table] = self.db.execute(
+                    f"SELECT count(*),coalesce(sum(length(cast(body as blob))),0) "
+                    f"FROM {table} WHERE scope=?", (scope,)).fetchone()
+            return dict(active=counts["current"], superseded=counts["superseded"],
+                        forgotten=counts["forgotten"], pending=len(self.pending()),
+                        quarantined=sizes["quarantine"][0], handoff=sum(1 for _ in self._handoffs()),
+                        compaction=sizes["snapshots"][0], body_bytes=sum(b for _, b in sizes.values()),
+                        estimated_context_tokens=(context + 3) // 4, cost="unknown")
+
+    def search(self, scope, query, aliases=None, *, audit=False, semantic=False):
+        """Build a scoped in-memory postings index from a consistent snapshot."""
+        self._authorize(scope)
+        if type(semantic) is not bool:
+            raise ValueError("semantic must be boolean")
+        documents, active = {}, set()
         with self._transaction():
             keys = self.db.execute("SELECT DISTINCT key FROM accepted WHERE scope=?", (scope,))
             for key, in keys:
@@ -328,15 +451,28 @@ class Ledger:
                 if not self._retired(chain[-1]):
                     active.add(chain[-1])
                 for note in chain:
-                    if not audit and note not in active:
-                        continue
-                    names = (aliases or {}).get(key, ())
-                    if isinstance(names, str):
-                        names = (names,)
-                    counts = Counter(_tokens(" ".join((key, note.detail, *names))))
-                    lengths[note] = sum(counts.values())
-                    for term, count in counts.items():
-                        postings[term][note] = count
+                    if audit or note in active:
+                        documents[note] = _text(note, aliases)
+        if semantic:
+            scores = _cosine(query, documents)
+        else:
+            scores = self._keyword_scores(query, documents)
+        for note in documents:
+            if note.key == query:
+                scores.setdefault(note, 1)
+        return tuple(sorted(scores, key=lambda n: (n not in active, n.key != query,
+                                                   -scores[n], n.key, -n.revision)))
+
+    @staticmethod
+    def _keyword_scores(query, documents):
+        terms = set(_tokens(query))
+        postings = defaultdict(dict)
+        lengths = {}
+        for note, text in documents.items():
+            counts = Counter(_tokens(text))
+            lengths[note] = sum(counts.values())
+            for term, count in counts.items():
+                postings[term][note] = count
         size = len(lengths)
         avg = sum(lengths.values()) / max(size, 1) or 1
         scores = Counter()
@@ -345,11 +481,7 @@ class Ledger:
             weight = log1p((size - len(hits) + 0.5) / (len(hits) + 0.5))
             for note, freq in hits.items():
                 scores[note] += weight * freq * 2.2 / (freq + 0.3 + 0.9 * lengths[note] / avg)
-        for note in lengths:
-            if note.key == query:
-                scores[note] += 1
-        return tuple(sorted(scores, key=lambda n: (n not in active, n.key != query,
-                                                   -scores[n], n.key, -n.revision)))
+        return scores
 
     def lookup(self, scope, key, room=None):
         self._require_owner()

@@ -1,4 +1,4 @@
-# Offline memory governance · Eval 2 P0 and P1
+# Offline memory governance · Eval 2 P0 through P2
 
 This successor procedure extends [Option 4+ c3](option4-plus-improvement-sop.md).
 It preserves the original WS3 scores, review tracks, Tier 1 adoption requirements
@@ -41,7 +41,7 @@ connection. File administrators remain trusted. Use synthetic data until adoptio
    key. Keep the original source and history intact. Use history(key) to audit.
 4. **NOD-P0-2**. Bind acceptance to action accept, exact scope, artifact_id
    equal to key, and artifact_sha256 equal to Note.digest() over sorted,
-   compact ASCII-escaped JSON including all defaults. DT-ACC-r1 applies.
+   compact ASCII-escaped JSON including legacy defaults. Empty P2 fields are omitted. DT-ACC-r1 applies.
    Verified Ryan decisions relayed by Wen or Wen前台 have the same effect as
    direct Ryan decisions without any repeat action. A mismatch aborts the batch.
 5. **NOD-P0-3**. Call handoff(scope, key) only for authorized section peers.
@@ -134,3 +134,55 @@ boundary. Exercise them with temporary databases.
 Run python -B -m unittest discover -s tests -p "test_dt_memory_governance_p*.py"
 and repeat with -O -B. The replay probes simulate transaction failure and
 a lost response after commit. They do not measure physical disk failures.
+
+## Offline P2 operations
+
+All four methods require the designated owner and exact scope. PermissionError
+denies other callers. Empty matches return an empty tuple. No schema migration
+is needed. New nonempty Note.category and Note.predecessor strings participate
+in the approval digest. Upgrade readers before writing these fields. Legacy
+records use empty strings for missing values. Never rewrite previous receipts.
+
+- **AM-P2-1**. handoff_history(scope, task=..., owner=..., predecessor=...)
+  intersects optional exact filters. Task is Note.key. Predecessor is the
+  original thread reference. Accepted revisions with both a nonblank receipt
+  and successor_ref appear in key then revision order, including retired
+  records for audit. The result preserves both strings verbatim, alongside
+  task, owner, predecessor and revision. Use handoff for current peer access.
+- **AM-P2-2**. search(scope, query, aliases, semantic=True) opts into local
+  TF-IDF cosine ranking over normalized word trigrams, short tokens, Han
+  characters and double-weighted adjacent Han pairs. Nonboolean flags raise
+  ValueError. Default False retains BM25. Exact keys keep priority. Only an
+  explicit audit=True includes retired accepted notes. Supply scope-specific
+  aliases. No model, network, index files or external packages are needed.
+  This approximation depends on shared fragments and cannot reliably find
+  arbitrary synonyms. Use fresh lookup receipts for decisions.
+- **NOD-P2-1**. admin_search(scope, query="", aliases=None, category=...,
+  source=..., owner=..., supersession_state="current") returns (state, Note)
+  pairs. Omit optional exact filters to include all values. Text matches
+  normalized case-insensitive substrings in key, detail or approved aliases.
+  Classify before filtering. Forgotten digests include discarded drafts once.
+  Older accepted revisions and obsolete or superseded heads are superseded
+  unless forgotten. Use current, superseded, forgotten or all. Other states
+  raise ValueError. Pending candidates remain in pending().
+- **NOD-P2-2**. usage(scope) reports counts in one transaction. Handoffs
+  overlap accepted states. body_bytes sums stored body bytes in accepted,
+  reviews, inbox, quarantine and snapshots, including repeated event bodies.
+  It excludes indexes, lookup metadata and SQLite overhead. Estimate context
+  by dividing current serialized ASCII bytes by four, rounding up. This
+  heuristic does not measure billed tokens. Monetary and subscription cost
+  remain "unknown".
+
+The P2 test compares the same five queries against the same synthetic corpus.
+Top-one paraphrase hits increase from 1/3 to 3/3 (申请退款, 撤销订单,
+cancel purchase). Two literal controls remain 2/2. Both modes exclude stale,
+forgotten and unrelated scopes from every default result. The separate fixed
+usage fixture has 3 active, 1 superseded, 1 forgotten, 1 pending, 1 quarantined,
+2 handoffs and 1 compaction, 1782 body bytes and 153 estimated context tokens.
+These are offline examples only. Run the P0–P2 discovery command above and
+python -B -m unittest discover -s tests/rule_checks -p test_tool_admission.py
+in both modes.
+
+After Track B approval only, append the P1 replay and review procedure and
+these P2 owner-only retrieval and accounting limits to the companion
+40-Workflows-and-Rules/Evidence-and-Memory.md. Leave live adoption separate.
